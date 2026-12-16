@@ -65,6 +65,7 @@ export interface QueuedScenarioPreview extends RunLoadProfilePreview {
 export interface QueuedScenarioRow {
   group: ScenarioGroup
   detail?: ScenarioScriptDetail
+  libraryDetail?: ScenarioScriptDetail
   actionCount: number | null
   initCount: number | null
   teardownCount: number | null
@@ -102,9 +103,9 @@ export function buildQueuedScenarioPreview(test: TestSummary | null | undefined,
       duration,
       test?.start_delay,
       Boolean(test?.resource_baseline),
-      // A run summary carries no traffic profile; its groups are drawn from
-      // their configured ramps and stages.
-      undefined,
+      // A traffic-profile run's summary carries its profile: drawn from it,
+      // the preview shows the planned TPS steps rather than configured ramps.
+      test?.traffic_profile,
       test?.scenario_mode,
       test?.goal_config?.target_average_tps,
     )
@@ -144,6 +145,7 @@ export function buildQueuedScenarioRows(
     return {
       group,
       detail,
+      libraryDetail: library,
       actionCount: library ? library.script?.actions?.length ?? 0 : null,
       initCount: library ? library.script?.init?.length ?? 0 : null,
       teardownCount: library ? library.script?.teardown?.length ?? 0 : null,

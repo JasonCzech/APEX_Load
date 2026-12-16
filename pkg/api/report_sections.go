@@ -587,6 +587,7 @@ var reportSectionLabels = map[string]string{
 	"insights":             "Insights",
 	"scalability":          "Scalability",
 	"targets":              "Targets",
+	"goal_attainment":      "Target vs. achieved throughput",
 	// The dashboard-only cards' server renderings (report_sections_series.go).
 	"phases_timeline":         "Network phases over time",
 	"infrastructure_timeline": "Infrastructure over time",
@@ -1269,6 +1270,10 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	for _, section := range reportSeriesSections() {
 		reg[section.ID] = section
 	}
+	// Goal attainment shares the series sections' rendering but reads the
+	// report's own timeline; it applies only to a run with a TPS target.
+	goal := reportGoalAttainmentSection()
+	reg[goal.ID] = goal
 
 	// --- Network phases ----------------------------------------------------
 	add(reportSectionRenderer{ID: "network_phases", Label: "Network Phase Breakdown",

@@ -36,6 +36,9 @@ type reportDocumentChartSpec struct {
 	Height      int
 	// Bands shade a line chart's breach windows (EX5.3).
 	Bands []reportChartBand
+	// Ranges shade a line chart's y spans between two series (a tolerance
+	// band around a target), behind the lines.
+	Ranges []reportChartRange
 }
 
 type reportDocumentChart struct {
@@ -128,13 +131,14 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 }
 
 // reportChartSectionOrder is the order the sections' charts join a
-// document's chart set: the performance graphs, the time anatomy, then the
-// dashboard-only cards' server renderings.
-var reportChartSectionOrder = append([]string{"graphs", "time_anatomy"}, reportSeriesSectionIDs...)
+// document's chart set: goal attainment, the performance graphs, the time
+// anatomy, then the dashboard-only cards' server renderings.
+var reportChartSectionOrder = append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...)
 
 // reportSectionChartSpecs are the charts one section draws: the graphs over
 // the placing card's window, the time anatomy's stacked bars, or a
-// dashboard-only card's server charts. Other sections draw none.
+// dashboard-only card's (or goal attainment's) server charts. Other sections
+// draw none.
 func reportSectionChartSpecs(id string, report *RunArchiveReport, plan *reportDefinitionPlan) []reportDocumentChartSpec {
 	switch id {
 	case "graphs":
@@ -249,6 +253,13 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			}
 		}
 	}
+	for _, r := range spec.Ranges {
+		for _, value := range r.Upper {
+			if reportChartFinite(value) && value > maxValue {
+				maxValue = value
+			}
+		}
+	}
 	if maxValue <= 0 {
 		maxValue = 1
 	}
@@ -257,6 +268,9 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			x1 := left + int(band.From*float64(right-left)/float64(points-1))
 			x2 := left + int(band.To*float64(right-left)/float64(points-1))
 			chartFillRect(img, x1, top, max(x2, x1+2*scale), bottom, chartBand)
+		}
+		for _, r := range spec.Ranges {
+			drawReportChartRange(img, r, points, left, right, top, bottom, maxValue)
 		}
 	}
 	for _, fraction := range []float64{0, 0.5, 1} {
@@ -285,11 +299,52 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			x2 := left + int(float64(index)*float64(right-left)/float64(len(series.Values)-1))
 			y1 := bottom - int(previous/maxValue*float64(bottom-top))
 			y2 := bottom - int(current/maxValue*float64(bottom-top))
+			if series.Step {
+				// The value holds to the next point, then moves to it.
+				chartLine(img, x1, y1, x2, y1, paint)
+				chartLine(img, x2, y1, x2, y2, paint)
+				continue
+			}
 			chartLine(img, x1, y1, x2, y2, paint)
 		}
 	}
-	if len(spec.Series) >= 2 {
-		drawReportChartLegend(img, spec.Series, legendLeft, right, regular)
+	if legend := reportChartLegendSeries(spec.Series, spec.Ranges); len(legend) >= 2 {
+		drawReportChartLegend(img, legend, legendLeft, right, regular)
+	}
+}
+
+// drawReportChartRange shades a range column by column: each pixel column
+// fills between the range's lower and upper value at that point (the value
+// held since the last point for a step range, else interpolated).
+func drawReportChartRange(img *image.RGBA, r reportChartRange, points, left, right, top, bottom int, maxValue float64) {
+	n := min(len(r.Lower), len(r.Upper), points)
+	if n < 2 || right <= left {
+		return
+	}
+	paint := reportChartPaint(reportChartRangeColor(r))
+	valueAt := func(values []float64, position float64) float64 {
+		index := int(position)
+		if index >= n-1 {
+			return values[n-1]
+		}
+		if r.Step {
+			return values[index]
+		}
+		fraction := position - float64(index)
+		return values[index] + (values[index+1]-values[index])*fraction
+	}
+	for x := left; x <= right; x++ {
+		position := float64(x-left) * float64(points-1) / float64(right-left)
+		if position > float64(n-1) {
+			break
+		}
+		lower, upper := valueAt(r.Lower, position), valueAt(r.Upper, position)
+		if !reportChartFinite(lower) || !reportChartFinite(upper) || upper <= lower {
+			continue
+		}
+		y1 := bottom - int(math.Min(upper, maxValue)/maxValue*float64(bottom-top))
+		y2 := bottom - int(math.Max(lower, 0)/maxValue*float64(bottom-top))
+		chartFillRect(img, x, y1, x+1, y2, paint)
 	}
 }
 

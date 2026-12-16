@@ -2957,6 +2957,154 @@ describe('RunReportPage', () => {
         ;(mocks.archiveModel as { archivePopulation?: string }).archivePopulation = prevPop
       }
     })
+
+    it('matches LatencyDistribution SLA to script/scenario SLAs on All transactions and mixed-SLA scopes', async () => {
+      const prevHasArchive = mocks.archiveModel.hasArchive
+      const prevPop = (mocks.archiveModel as { archivePopulation?: string }).archivePopulation
+      const prevGetDist = mocks.api.getTestArchiveLatencyDistribution
+      try {
+        mocks.polling.test = buildTest('COMPLETE')
+        mocks.archiveModel.hasArchive = true
+        ;(mocks.archiveModel as { archivePopulation?: string }).archivePopulation = 'transaction'
+        mocks.api.getTestArchiveLatencyDistribution.mockResolvedValue({
+          population: 'transaction',
+          count: 100,
+          errors: 0,
+          intervals: 2,
+          quality: 'sketch',
+          histogram: {
+            edges_ms: [100, 200, 400, 800, 1600, 3200],
+            counts: [10, 20, 40, 20, 10],
+            series: [
+              { name: 'Checkout', group: 'Orders', count: 50, counts: [5, 10, 20, 10, 5] },
+              { name: 'InquireAccountProfile', group: 'Accounts', count: 50, counts: [5, 10, 20, 10, 5] },
+            ],
+          },
+          percentile_curve: [{ p: 50, ms: 500 }, { p: 95, ms: 1400 }, { p: 99, ms: 2600 }],
+        })
+
+        // Uniform 2000 ms script/group SLA overrides goalConfig.p95_latency_ms (800 ms) even with no filter selected.
+        const uniformBase = failingReport()
+        mocks.archiveModel.archiveReport = {
+          ...uniformBase,
+          manifest: {
+            ...uniformBase.manifest,
+            provenance: {
+              ...uniformBase.manifest?.provenance,
+              goal_config: { p95_latency_ms: 800, max_error_pct: 1 },
+              groups: [
+                { name: 'Orders', transaction_response_time_sla_ms: 2000 },
+                { name: 'Accounts', transaction_response_time_sla_ms: 2000 },
+              ],
+            },
+          },
+          metric_populations: {
+            transaction: { transactions: 100, errors: 0, error_pct: 0, avg_response_ms: 500, min_response_ms: 100, max_response_ms: 2800 },
+          },
+          by_transaction: {
+            Checkout: { transactions: 50, errors: 0, error_pct: 0, avg_response_ms: 450, min_response_ms: 100, max_response_ms: 1500 },
+            InquireAccountProfile: { transactions: 50, errors: 0, error_pct: 0, avg_response_ms: 550, min_response_ms: 150, max_response_ms: 2800 },
+          },
+          by_group: {
+            Orders: { transactions: 50, by_transaction: { Checkout: { transactions: 50 } } },
+            Accounts: { transactions: 50, by_transaction: { InquireAccountProfile: { transactions: 50 } } },
+          },
+          sla_rows: {
+            Checkout: { name: 'Checkout', volume: 50, p95_ms: 700, sla_ms: 800, has_sla: true, response_time_sla_ms: 2000, error_pct: 0, result: 'Pass', result_kind: 'pass' },
+            InquireAccountProfile: { name: 'InquireAccountProfile', volume: 50, p95_ms: 1400, sla_ms: 800, has_sla: true, response_time_sla_ms: 2000, error_pct: 0, result: 'Pass', result_kind: 'pass' },
+          },
+        } as unknown as RunArchiveReport
+
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ sla_ms: 2000 }), expect.anything())
+
+        // Mixed SLAs (800 ms on Orders + 3000 ms script SLA on Accounts): All transactions omits sla_ms; tx=InquireAccountProfile requests sla_ms: 3000.
+        mocks.api.getTestArchiveLatencyDistribution.mockClear()
+        mocks.archiveModel.archiveReport = {
+          ...mocks.archiveModel.archiveReport,
+          manifest: {
+            ...mocks.archiveModel.archiveReport.manifest,
+            provenance: {
+              ...mocks.archiveModel.archiveReport.manifest?.provenance,
+              goal_config: { p95_latency_ms: 800, max_error_pct: 1 },
+              groups: [
+                { name: 'Orders', resolved_transaction_sla: null },
+                {
+                  name: 'Accounts',
+                  resolved_transaction_sla: {
+                    default_required_met_pct: 95,
+                    transactions: {
+                      InquireAccountProfile: { name: 'InquireAccountProfile', threshold_ms: 3000, required_met_pct: 95, threshold_source: 'script' },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          sla_rows: {
+            Checkout: { name: 'Checkout', volume: 50, p95_ms: 700, sla_ms: 800, has_sla: true, error_pct: 0, result: 'Pass', result_kind: 'pass' },
+            InquireAccountProfile: { name: 'InquireAccountProfile', volume: 50, p95_ms: 1400, sla_ms: 800, has_sla: true, response_time_sla_ms: 3000, error_pct: 0, result: 'Pass', result_kind: 'pass' },
+          },
+        } as unknown as RunArchiveReport
+
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.not.objectContaining({ sla_ms: expect.anything() }), expect.anything())
+        expect(container.querySelector('[data-testid="latency-mixed-sla-note"]')?.textContent).toContain('SLAs vary by transaction')
+
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" viewQuery="tx=InquireAccountProfile" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'InquireAccountProfile', sla_ms: 3000 }), expect.anything())
+
+        // Auto-request row in "All recorded rows" must not inherit group RT SLA (2,000 ms), and case-differing tx selection keeps RT SLA.
+        mocks.api.getTestArchiveLatencyDistribution.mockClear()
+        mocks.archiveModel.archiveReport = {
+          ...mocks.archiveModel.archiveReport,
+          manifest: {
+            ...mocks.archiveModel.archiveReport.manifest,
+            transaction_response_time_sla_results: [
+              { group: 'Orders', transaction: 'Checkout', threshold_ms: 2000, status: 'pass' },
+            ],
+            provenance: {
+              ...mocks.archiveModel.archiveReport.manifest?.provenance,
+              goal_config: { p95_latency_ms: 800, max_error_pct: 1 },
+              groups: [{ name: 'Orders', transaction_response_time_sla_ms: 2000 }],
+            },
+          },
+          by_transaction: {
+            checkout: { transactions: 50, errors: 0, error_pct: 0, avg_response_ms: 450, min_response_ms: 100, max_response_ms: 1500 },
+            'GET /auto': { origin: 'automatic_request', transactions: 50, errors: 0, error_pct: 0, avg_response_ms: 120, min_response_ms: 50, max_response_ms: 240 },
+          },
+          by_group: {
+            Orders: {
+              transactions: 100,
+              by_transaction: {
+                checkout: { transactions: 50 },
+                'GET /auto': { origin: 'automatic_request', transactions: 50 },
+              },
+            },
+          },
+          sla_rows: {
+            checkout: { name: 'checkout', volume: 50, p95_ms: 700, sla_ms: 800, has_sla: true, response_time_sla_ms: 2000, error_pct: 0, result: 'Pass', result_kind: 'pass' },
+            'GET /auto': { name: 'GET /auto', volume: 50, p95_ms: 200, sla_ms: 800, has_sla: true, error_pct: 0, result: 'Pass', result_kind: 'pass' },
+          },
+        } as unknown as RunArchiveReport
+
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" viewQuery="tx=GET+%2Fauto" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'GET /auto', sla_ms: 800 }), expect.anything())
+
+        mocks.api.getTestArchiveLatencyDistribution.mockClear()
+        await act(async () => root.render(<RunReportPage testId="run-1" initialSection="performance" initialPopulation="transaction" viewQuery="tx=checkout" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+        await flush()
+        expect(mocks.api.getTestArchiveLatencyDistribution).toHaveBeenLastCalledWith('run-1', expect.objectContaining({ name: 'checkout', sla_ms: 2000 }), expect.anything())
+      } finally {
+        mocks.archiveModel.hasArchive = prevHasArchive
+        ;(mocks.archiveModel as { archivePopulation?: string }).archivePopulation = prevPop
+        mocks.api.getTestArchiveLatencyDistribution = prevGetDist
+      }
+    })
   })
 })
 

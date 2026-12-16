@@ -17,6 +17,21 @@ import { transactionChartSeriesKey, transactionCountKey } from '../transactionCh
 import type { MetricPopulation } from './reportPresentation'
 import { shortAutomaticName } from './transactionCollapseModel'
 
+/** Looks up `name` in `record` using an exact key match first, then a case-insensitive trimmed fallback. */
+export function lookupCaseInsensitive<T>(
+  record: Record<string, T> | null | undefined,
+  name: string,
+): T | undefined {
+  if (!record || !name) return undefined
+  if (Object.prototype.hasOwnProperty.call(record, name)) return record[name]
+  const lower = name.trim().toLowerCase()
+  if (!lower) return undefined
+  for (const [key, value] of Object.entries(record)) {
+    if (key.trim().toLowerCase() === lower) return value
+  }
+  return undefined
+}
+
 export type FilterItemOrigin = 'script' | 'automatic_request' | 'action' | 'unknown'
 
 export interface FilterCatalogItem {
@@ -183,10 +198,10 @@ export function buildFilterCatalogItems(
       const explicitAuto =
         stats.origin === 'automatic_request' ||
         stats.origin === 'auto_request' ||
-        (!stats.origin && Boolean(report.by_request?.[name]))
+        (!stats.origin && Boolean(lookupCaseInsensitive(report.by_request, name)))
       origin = explicitAuto ? 'automatic_request' : 'script'
     }
-    const slaRow = report.sla_rows?.[name]
+    const slaRow = lookupCaseInsensitive(report.sla_rows, name)
     const groups = Array.from(itemGroups.get(name) || []).sort((a, b) => a.localeCompare(b))
     const displayName = origin === 'automatic_request' || population === 'action' ? shortAutomaticName(name) : name
     return {
@@ -251,9 +266,10 @@ export function resolveSelectionGroups(
   }
 
   const selectedSet = new Set(selectedNames)
+  const selectedLowerSet = new Set(selectedNames.map(name => name.trim().toLowerCase()).filter(Boolean))
   const resolvedSet = new Set<string>()
   for (const item of catalogItems) {
-    if (!selectedSet.has(item.name)) continue
+    if (!hasSelectedName(item.name, selectedSet, selectedLowerSet)) continue
     for (const group of item.groups) {
       resolvedSet.add(group)
     }
@@ -692,14 +708,25 @@ export function computeWindowTelemetrySummary(history: readonly MetricsHistoryPo
   }
 }
 
+function hasSelectedName(
+  name: string,
+  selectedSet: ReadonlySet<string>,
+  selectedLowerSet?: ReadonlySet<string>,
+): boolean {
+  if (selectedSet.has(name)) return true
+  if (!selectedLowerSet) return false
+  return selectedLowerSet.has(name.trim().toLowerCase())
+}
+
 function filterActionStatsMap(
   source: Record<string, RunArchiveActionStats> | undefined,
   selectedSet: ReadonlySet<string>,
+  selectedLowerSet?: ReadonlySet<string>,
 ): Record<string, RunArchiveActionStats> | undefined {
   if (!source) return undefined
   const out: Record<string, RunArchiveActionStats> = {}
   for (const [name, stats] of Object.entries(source)) {
-    if (selectedSet.has(name)) out[name] = stats
+    if (hasSelectedName(name, selectedSet, selectedLowerSet)) out[name] = stats
   }
   return out
 }
@@ -939,11 +966,12 @@ export function scopeReportToSelectedItems(
   }
 
   const selectedSet = new Set(uniqueSelected)
+  const selectedLowerSet = new Set(uniqueSelected.map(name => name.trim().toLowerCase()).filter(Boolean))
 
-  const nextByTx = filterActionStatsMap(report.by_transaction, selectedSet) || {}
-  const nextByReq = filterActionStatsMap(report.by_request, selectedSet) || {}
-  const nextByUnknown = filterActionStatsMap(report.by_unknown, selectedSet) || {}
-  const nextByAction = filterActionStatsMap(report.by_action, selectedSet) || {}
+  const nextByTx = filterActionStatsMap(report.by_transaction, selectedSet, selectedLowerSet) || {}
+  const nextByReq = filterActionStatsMap(report.by_request, selectedSet, selectedLowerSet) || {}
+  const nextByUnknown = filterActionStatsMap(report.by_unknown, selectedSet, selectedLowerSet) || {}
+  const nextByAction = filterActionStatsMap(report.by_action, selectedSet, selectedLowerSet) || {}
 
   const selectedStatsList: RunArchiveActionStats[] =
     population === 'transaction'
@@ -1001,7 +1029,12 @@ export function scopeReportToSelectedItems(
     const filteredRows: Record<string, RunArchiveSLARow> = {}
     const rollup: RunArchiveSLARollup = { evaluated: 0, passed: 0, warned: 0, failed: 0, na: 0, worst_kind: 'na' }
     for (const [key, row] of Object.entries(report.sla_rows)) {
-      if (!selectedSet.has(key) && !selectedSet.has(row.name)) continue
+      if (
+        !selectedSet.has(key)
+        && !selectedSet.has(row.name)
+        && !selectedLowerSet.has(key.trim().toLowerCase())
+        && !selectedLowerSet.has(row.name.trim().toLowerCase())
+      ) continue
       filteredRows[key] = row
       switch (row.result_kind) {
         case 'pass':
@@ -1034,7 +1067,7 @@ export function scopeReportToSelectedItems(
         const keptItems: Record<string, RunArchiveMetricPopulation> = {}
         const entries: RunArchiveActionStats[] = []
         for (const [itemName, itemStats] of Object.entries(gVal.items || {})) {
-          if (!selectedSet.has(itemName)) continue
+          if (!hasSelectedName(itemName, selectedSet, selectedLowerSet)) continue
           keptItems[itemName] = itemStats
           entries.push(itemStats)
         }
@@ -1057,19 +1090,21 @@ export function scopeReportToSelectedItems(
     ? {
         ...report.time_anatomy,
         transactions: (report.time_anatomy.transactions || []).filter((tx: RunArchiveTransactionAnatomy) =>
-          selectedSet.has(tx.name),
+          hasSelectedName(tx.name, selectedSet, selectedLowerSet),
         ),
       }
     : undefined
 
   const nextErrorPatterns: RunArchiveErrorPattern[] | undefined = report.error_patterns
     ? report.error_patterns.filter(
-        pattern => !pattern.actions || pattern.actions.length === 0 || pattern.actions.some(a => selectedSet.has(a)),
+        pattern => !pattern.actions || pattern.actions.length === 0 || pattern.actions.some(a => hasSelectedName(a, selectedSet, selectedLowerSet)),
       )
     : undefined
 
   const nextRtResults = report.transaction_response_time_sla_results
-    ? report.transaction_response_time_sla_results.filter(res => selectedSet.has(res.transaction))
+    ? report.transaction_response_time_sla_results.filter(
+        res => selectedSet.has(res.transaction) || selectedLowerSet.has(res.transaction.trim().toLowerCase()),
+      )
     : undefined
 
   const nextKpis: Record<string, RunArchiveReportKpiSet> | undefined = report.kpis

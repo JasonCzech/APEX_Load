@@ -17,7 +17,7 @@ describe('appRouting', () => {
   })
 
   it('maps run workspaces to the sidebar area that owns their current flow', () => {
-    for (const tab of [undefined, 'overview', 'control', 'graphs', 'diagnostics'] as const) {
+    for (const tab of [undefined, 'scenario', 'scripts', 'inputs', 'infrastructure', 'datasources', 'overview', 'control', 'graphs', 'diagnostics'] as const) {
       expect(navPageForAppView({ page: 'test', testId: 'run-1', ...(tab ? { tab } : {}) })).toBe('command-center')
     }
     for (const tab of ['archive', 'action-summary', 'load-impact', 'transaction-drilldown'] as const) {
@@ -29,17 +29,36 @@ describe('appRouting', () => {
     expect(navPageForAppView({ page: 'schedules' })).toBe('monitoring')
   })
 
+  it('parses Advanced run details setup tabs and normalizes legacy live tabs', async () => {
+    const { ADVANCED_RUN_DETAILS_TABS, normalizeAdvancedRunDetailsTab } = await import('./appRouting')
+    expect(ADVANCED_RUN_DETAILS_TABS).toEqual(['scenario', 'scripts', 'inputs', 'infrastructure', 'datasources'])
+    for (const tab of ADVANCED_RUN_DETAILS_TABS) {
+      expect(parseAppViewFromHash(`#/test/run-1?tab=${tab}`)).toEqual({ page: 'test', testId: 'run-1', tab })
+      expect(normalizeAdvancedRunDetailsTab(tab)).toBe(tab)
+    }
+    expect(normalizeAdvancedRunDetailsTab('overview')).toBe('scenario')
+    expect(normalizeAdvancedRunDetailsTab('configuration')).toBe('scenario')
+    expect(normalizeAdvancedRunDetailsTab('control')).toBe('scenario')
+    expect(normalizeAdvancedRunDetailsTab('diagnostics')).toBe('datasources')
+    expect(normalizeAdvancedRunDetailsTab('graphs')).toBe('datasources')
+    expect(normalizeAdvancedRunDetailsTab(undefined)).toBe('scenario')
+  })
+
   it('opens Fleet and Schedules from a monitoring category link', () => {
     expect(parseAppViewFromHash('#/monitoring?category=fleet')).toEqual({ page: 'fleet' })
     expect(parseAppViewFromHash('#/monitoring?category=schedules&projectId=p-1')).toEqual({ page: 'schedules', projectId: 'p-1' })
   })
 
-  it('keeps the Command Center analysis view in the address', () => {
+  it('keeps the Command Center analysis view and tab in the address', () => {
     expect(parseAppViewFromHash('#/command-center/run-1?view=wall')).toEqual({ page: 'command-center', testId: 'run-1', ccView: 'wall' })
+    expect(parseAppViewFromHash('#/command-center/run-1?tab=diagnostics')).toEqual({ page: 'command-center', testId: 'run-1', ccTab: 'diagnostics' })
+    expect(parseAppViewFromHash('#/command-center/run-1?tab=live-tables')).toEqual({ page: 'command-center', testId: 'run-1', ccTab: 'live-tables' })
+    expect(parseAppViewFromHash('#/command-center/run-1?tab=bogus')).toEqual({ page: 'command-center', testId: 'run-1' })
     expect(parseAppViewFromHash('#/command-center?view=analysis')).toEqual({ page: 'command-center', ccView: 'analysis' })
     // Unknown views fall back to operations.
     expect(parseAppViewFromHash('#/command-center/run-1?view=bogus')).toEqual({ page: 'command-center', testId: 'run-1' })
     expect(viewToLocationHash({ page: 'command-center', testId: 'run-1', ccView: 'wall' })).toBe('#/command-center/run-1?view=wall')
+    expect(viewToLocationHash({ page: 'command-center', testId: 'run-1', ccTab: 'diagnostics' })).toBe('#/command-center/run-1?tab=diagnostics')
     expect(viewToLocationHash({ page: 'command-center', testId: 'run-1' })).toBe('#/command-center/run-1')
   })
 

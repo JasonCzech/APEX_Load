@@ -1100,6 +1100,7 @@ export interface RunArchiveManifest {
   status?: string
   error?: string
   provenance?: RunArchiveProvenance
+  initial_provenance?: RunArchiveProvenance
   transactions_file: string
   transactions_parquet_file?: string
   resource_samples_file: string
@@ -2226,7 +2227,26 @@ export interface RunArchiveOverview {
     within_windows: number
     over_windows: number
     under_windows: number
+    /** Counts failed transactions too; present only when the run recorded failures. */
+    attempted_average_tps?: number
+    /** How far the furthest window went over, and fell under, its target (percent of target). */
+    peak_overshoot_pct?: number
+    worst_shortfall_pct?: number
+    /** Each group that carried its own target, judged the same way. */
+    by_group?: Record<string, RunArchiveGroupGoalAttainment>
   }
+}
+
+export interface RunArchiveGroupGoalAttainment {
+  target_average_tps: number
+  achieved_average_tps: number
+  attempted_average_tps?: number
+  windows: number
+  within_windows: number
+  over_windows: number
+  under_windows: number
+  peak_overshoot_pct?: number
+  worst_shortfall_pct?: number
 }
 
 export interface RunArchiveThroughputAttainment {

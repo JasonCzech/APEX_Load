@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../../types'
 import type { ArchiveLatencyDistribution } from '../../../types/latencyDistribution'
 import type { CapturedFigure, FigureMeta } from './captureFigure'
-import { latencyDistributionBlock, latencyItemsMeta, snapshotLatencyDistribution, type LatencyDistributionBlockView } from './latencyDistribution'
+import { latencyDistributionBlock, latencyDistributionScope, latencyItemsMeta, snapshotLatencyDistribution, type LatencyDistributionBlockView } from './latencyDistribution'
 import LatencyDistributionStage from './LatencyDistributionStage'
 import type { BlockContext } from './types'
 
@@ -222,5 +222,141 @@ describe('Latency distribution block', () => {
     expect(latencyItemsMeta(ctx, ['tx_a'])).toEqual([{ name: 'tx_a', displayName: 'TX_A', color: 'var(--chart-1)', slaMs: 650 }])
     expect(latencyItemsMeta(ctx, [])?.map(item => [item.name, item.color])).toEqual([['tx_a', 'var(--chart-1)'], ['tx_b', 'var(--chart-2)']])
     expect(latencyItemsMeta(context(), [])).toBeUndefined()
+  })
+
+  it('resolves script/scenario SLA on All transactions and handles mixed SLAs in block scopes', async () => {
+    mocks.get.mockResolvedValue(distribution({ name: undefined }))
+    const filters: BlockContext['filters'] = {
+      selected: [],
+      all: ['InquireCollectionData', 'InquireAccountProfile'],
+      groups: [],
+      allGroups: ['2611+ICD+T3', '2611+IAP-IDP'],
+      groupsOf: names => (names[0] === 'InquireAccountProfile' ? ['2611+IAP-IDP'] : ['2611+ICD+T3']),
+      displayName: name => name,
+    }
+
+    // Uniform 2000 ms across both groups overrides goalConfig.p95_latency_ms (800 ms) even with nothing selected.
+    const uniformCtx = context({
+      filters,
+      report: {
+        manifest: {
+          provenance: {
+            groups: [
+              { name: '2611+ICD+T3', transaction_response_time_sla_ms: 2000 },
+              { name: '2611+IAP-IDP', transaction_response_time_sla_ms: 2000 },
+            ],
+          },
+        },
+      } as unknown as RunArchiveReport,
+    })
+    await stage(uniformCtx, {})
+    expect(mocks.get).toHaveBeenCalledWith('run-1', expect.objectContaining({ sla_ms: 2000 }), expect.anything())
+
+    // Mixed SLAs (800 ms vs 3000 ms): unselected omits sla_ms; selecting InquireAccountProfile sends sla_ms: 3000.
+    mocks.get.mockClear()
+    const mixedCtx = context({
+      filters,
+      slaPoliciesByGroup: {
+        '2611+ICD+T3': null,
+        '2611+IAP-IDP': {
+          default_required_met_pct: 95,
+          transactions: {
+            InquireAccountProfile: { name: 'InquireAccountProfile', threshold_ms: 3000, required_met_pct: 95, threshold_source: 'script' },
+          },
+        },
+      },
+      slaResults: [{ group: '2611+IAP-IDP', transaction: 'InquireAccountProfile', threshold_ms: 3000 }] as unknown as BlockContext['slaResults'],
+    })
+    expect(latencyItemsMeta(mixedCtx, [])).toEqual([
+      { name: 'InquireCollectionData', displayName: 'InquireCollectionData', groups: ['2611+ICD+T3'], color: 'var(--chart-1)', slaMs: 800 },
+      { name: 'InquireAccountProfile', displayName: 'InquireAccountProfile', groups: ['2611+IAP-IDP'], color: 'var(--chart-2)', slaMs: 3000 },
+    ])
+    await stage(mixedCtx, {})
+    expect(mocks.get).toHaveBeenCalledWith('run-1', expect.not.objectContaining({ sla_ms: expect.anything() }), expect.anything())
+    const mixedSnapshot = await snapshotLatencyDistribution(mixedCtx, {}, container, { capture: fakeCapture })
+    expect(mixedSnapshot.facts?.find(f => f.label === 'Limit')).toBeUndefined()
+    expect(mixedSnapshot.notes).toContain('SLAs vary by transaction in this scope, so no single SLA limit or over-SLA count is shown.')
+
+    mocks.get.mockClear()
+    await stage(mixedCtx, { tx: ['InquireAccountProfile'] })
+    expect(mocks.get).toHaveBeenCalledWith('run-1', expect.objectContaining({ name: 'InquireAccountProfile', sla_ms: 3000 }), expect.anything())
+
+    // Scoped empty transaction_response_time_sla_results must not leak whole-run manifest SLA results.
+    mocks.get.mockClear()
+    const scopedEmptyCtx = context({
+      filters: {
+        ...filters,
+        selected: ['InquireCollectionData'],
+      },
+      slaResults: undefined,
+      report: {
+        interval_scope: { from: '2026-11-02T15:00:00Z', to: '2026-11-02T15:01:00Z' },
+        transaction_response_time_sla_results: [],
+        manifest: {
+          transaction_response_time_sla_results: [
+            { group: '2611+ICD+T3', transaction: 'InquireCollectionData', threshold_ms: 4200 },
+          ],
+        },
+      } as unknown as RunArchiveReport,
+    })
+    await stage(scopedEmptyCtx, { tx: ['InquireCollectionData'] })
+    expect(mocks.get).toHaveBeenCalledWith('run-1', expect.objectContaining({ name: 'InquireCollectionData', sla_ms: 800 }), expect.anything())
+
+    // RunReportPage-shaped context: ctx.report/ctx.slaResults are narrowed to filters.selected,
+    // while ctx.unfilteredReport keeps off-selection items (auto-requests & per-tx RT SLAs) intact.
+    const unfilteredReport = {
+      by_transaction: {
+        Checkout: { transactions: 100, errors: 0, error_pct: 0, avg_response_ms: 120, min_response_ms: 50, max_response_ms: 300, origin: 'script' },
+        InquireAccountProfile: { transactions: 50, errors: 0, error_pct: 0, avg_response_ms: 400, min_response_ms: 100, max_response_ms: 900, origin: 'script' },
+        'GET /auto': { transactions: 40, errors: 0, error_pct: 0, avg_response_ms: 30, min_response_ms: 10, max_response_ms: 80, origin: 'automatic_request' },
+      },
+      sla_rows: {
+        Checkout: { name: 'Checkout', volume: 100, p95_ms: 250, sla_ms: 2000, has_sla: true, response_time_sla_ms: 2000, error_pct: 0, result_kind: 'pass', result: 'Pass' },
+        InquireAccountProfile: { name: 'InquireAccountProfile', volume: 50, p95_ms: 600, sla_ms: 3000, has_sla: true, response_time_sla_ms: 3000, error_pct: 0, result_kind: 'pass', result: 'Pass' },
+        'GET /auto': { name: 'GET /auto', volume: 40, p95_ms: 60, sla_ms: 800, has_sla: true, error_pct: 0, result_kind: 'pass', result: 'Pass' },
+      },
+      transaction_response_time_sla_results: [
+        { group: '2611+ICD+T3', transaction: 'Checkout', threshold_ms: 2000 },
+        { group: '2611+IAP-IDP', transaction: 'InquireAccountProfile', threshold_ms: 3000 },
+      ],
+    } as unknown as RunArchiveReport
+    const narrowedReport = {
+      by_transaction: { Checkout: unfilteredReport.by_transaction!.Checkout },
+      sla_rows: { Checkout: unfilteredReport.sla_rows!.Checkout },
+      transaction_response_time_sla_results: [unfilteredReport.transaction_response_time_sla_results![0]],
+    } as unknown as RunArchiveReport
+    const pageShapedCtx = context({
+      filters: {
+        selected: ['Checkout'],
+        all: ['Checkout', 'InquireAccountProfile', 'GET /auto'],
+        groups: ['2611+ICD+T3'],
+        allGroups: ['2611+ICD+T3', '2611+IAP-IDP'],
+        groupsOf: names => (names[0] === 'InquireAccountProfile' ? ['2611+IAP-IDP'] : ['2611+ICD+T3']),
+        displayName: name => name,
+      },
+      report: narrowedReport,
+      unfilteredReport,
+      slaPoliciesByGroup: {
+        '2611+ICD+T3': { default_threshold_ms: 2000, default_required_met_pct: 95 },
+        '2611+IAP-IDP': { default_threshold_ms: 2000, default_required_met_pct: 95 },
+      },
+      slaResults: narrowedReport.transaction_response_time_sla_results,
+    })
+    expect(latencyDistributionScope(pageShapedCtx, { tx: ['GET /auto'] }).slaMs).toBe(800)
+    expect(latencyDistributionScope(pageShapedCtx, { tx: ['InquireAccountProfile'] }).slaMs).toBe(3000)
+
+    // Default collapsed "Transactions" mode passes filters.isAutoRequest backed by scriptOnly catalogItems,
+    // which returns false for GET /auto; buildBlockSlaInput must still honor isAutoRequestFromReport.
+    const collapsedPageShapedCtx = context({
+      filters: {
+        ...pageShapedCtx.filters!,
+        isAutoRequest: () => false,
+      },
+      report: narrowedReport,
+      unfilteredReport,
+      slaPoliciesByGroup: pageShapedCtx.slaPoliciesByGroup,
+      slaResults: narrowedReport.transaction_response_time_sla_results,
+    })
+    expect(latencyDistributionScope(collapsedPageShapedCtx, { tx: ['GET /auto'] }).slaMs).toBe(800)
   })
 })

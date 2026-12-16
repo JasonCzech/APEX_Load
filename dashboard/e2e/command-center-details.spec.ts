@@ -29,18 +29,24 @@ test('advanced details returns to the same run without losing cockpit edits or g
   const run = await seedLiveRun({ label: 'command-details-return' })
   await page.goto(`/#/command-center/${run.testId}`)
   const cockpit = page.locator('.command-center-page')
-  const target = cockpit.getByRole('spinbutton', { name: 'smoke target VUsers', exact: true })
-  await target.fill('5')
+  await cockpit.getByRole('button', { name: 'Adjust run', exact: true }).click()
+  const adjustDialog = page.getByRole('dialog', { name: 'Adjust run', exact: true })
+  await adjustDialog.getByRole('spinbutton', { name: 'smoke target VUsers', exact: true }).fill('5')
+  await adjustDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(adjustDialog).toBeHidden()
   await cockpit.getByRole('searchbox', { name: 'Filter command center table rows' }).fill('smoke')
   await cockpit.getByRole('button', { name: 'Advanced run details', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/test/${run.testId}\\?`))
-  await expect(page.getByRole('tab', { name: /^Run state/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'Scenario & schedule', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'External data sources', exact: true })).toBeVisible()
   await expect(cockpit).toBeHidden()
   await page.getByRole('button', { name: 'Back to Command Center', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/command-center/${run.testId}`))
-  await expect(target).toHaveValue('5')
   await expect(cockpit.getByRole('searchbox')).toHaveValue('smoke')
   await expect(cockpit.getByRole('button', { name: 'Advanced run details', exact: true })).toBeFocused()
+  await cockpit.getByRole('button', { name: 'Adjust run', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Adjust run', exact: true }).getByRole('spinbutton', { name: 'smoke target VUsers', exact: true })).toHaveValue('5')
+  await page.getByRole('dialog', { name: 'Adjust run', exact: true }).getByRole('button', { name: 'Cancel', exact: true }).click()
   await cockpit.getByRole('button', { name: 'Graph Wall', exact: true }).click()
   await cockpit.getByRole('button', { name: 'Advanced run details', exact: true }).click()
   await page.reload()
@@ -108,8 +114,8 @@ test('runtime workspace keeps essential metrics readable and settings in an opaq
       inset: parseFloat(style.getPropertyValue('--command-scroll-inset')) - parseFloat(getComputedStyle(scroller).paddingTop),
     }
   }), { timeout: 15_000, message: 'Command Center scroll offsets match the narrow viewport layout' }).toEqual({ header: 0, shelf: 0, inset: 0 })
-  const currentLoad = cockpit.locator('.command-group-row [data-label="Current VUsers"]').first()
-  expect(await currentLoad.evaluate(element => getComputedStyle(element, '::before').content)).toBe('"Current VUsers"')
+  await expect(cockpit.getByRole('region', { name: 'Run event stream', exact: true })).toBeVisible()
+  await expect(scenario.getByRole('columnheader', { name: /Current VUsers/ })).toBeVisible()
   const groupActions = cockpit.getByRole('button', { name: 'smoke group actions', exact: true })
   await groupActions.evaluate(element => element.scrollIntoView({ block: 'start' }))
   await groupActions.focus()
@@ -212,49 +218,106 @@ test('live run keeps view, group, and graph controls in the right sidebar at des
   }
 })
 
-test('ops load cards sit side by side on desktop and stack on narrow screens', async ({ page, seedLiveRun }, testInfo) => {
+test('ops event stream and load model cards sit side by side on desktop and stack on narrow screens without layout shift', async ({ page, seedLiveRun }, testInfo) => {
+  test.setTimeout(90_000)
   const run = await seedLiveRun({ label: 'command-paired-load-cards' })
-  await page.goto(`/#/command-center/${run.testId}`)
-  const cockpit = page.locator('.command-center-page')
-  const groupLoad = cockpit.getByRole('region', { name: 'Group load and health', exact: true })
-  const loadModel = cockpit.getByRole('region', { name: 'Load model profile', exact: true })
-  const target = groupLoad.getByRole('spinbutton', { name: 'smoke target VUsers', exact: true })
-  await target.fill('5')
+  await page.route(`**/api/v1/tests/${run.testId}/notes`, route => route.fulfill({
+    status: 200,
+    json: {
+      notes: [{
+        id: 'note-e2e-1',
+        test_id: run.testId,
+        body: 'Warmup baseline checked',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        created_by: 'Operator',
+      }],
+    },
+  }))
+  try {
+    await page.goto(`/#/command-center/${run.testId}`)
+    const cockpit = page.locator('.command-center-page')
+    const eventStream = cockpit.getByRole('region', { name: 'Run event stream', exact: true })
+    const loadModel = cockpit.getByRole('region', { name: 'Load model profile', exact: true })
+    await expect(eventStream).toBeVisible()
+    await expect(loadModel).toBeVisible()
+    const noteRow = eventStream.locator('.command-event-row').filter({ hasText: 'Warmup baseline checked' })
+    await expect(noteRow).toHaveCount(1)
 
-  for (const width of [1440, 1280, 1100, 1024, 900, 760, 560]) {
-    await test.step(`load cards at ${width}px`, async () => {
-      await page.setViewportSize({ width, height: 1000 })
-      await expect(groupLoad).toBeVisible()
-      await expect(loadModel).toBeVisible()
-      await expect(target).toHaveValue('5')
-      await expect.poll(() => cockpit.evaluate((element, narrowViewport) => {
-        const row = element.querySelector<HTMLElement>('.command-load-model-row')
-        const groups = row?.querySelector<HTMLElement>('.command-group-panel')
-        const model = row?.querySelector<HTMLElement>('.command-load-model-panel')
-        const input = groups?.querySelector<HTMLInputElement>('input[type="number"]')
-        if (!row || !groups || !model || !input) return null
-        const stacked = narrowViewport || row.clientWidth <= 600
-        const left = groups.getBoundingClientRect()
-        const right = model.getBoundingClientRect()
-        const inputBox = input.getBoundingClientRect()
-        const rowBox = row.getBoundingClientRect()
+    const computedEventStyles = await eventStream.evaluate(panel => {
+      const styleOf = (root: Element, sel: string) => {
+        const el = root.querySelector(sel)
+        if (!el) return null
+        const cs = getComputedStyle(el)
         return {
-          positioned: stacked ? right.top >= left.bottom : right.left >= left.right,
-          aligned: Math.abs(stacked ? right.left - left.left : right.top - left.top) <= 1,
-          contained: left.width > 0 && right.width > 0 && right.right <= rowBox.right + 1,
-          groupFits: groups.scrollWidth <= groups.clientWidth + 1,
-          modelFits: model.scrollWidth <= model.clientWidth + 1,
-          targetFits: inputBox.width > 0 && inputBox.left >= left.left && inputBox.right <= left.right,
+          display: cs.display,
+          fontSize: cs.fontSize,
+          fontWeight: cs.fontWeight,
+          fontVariantNumeric: cs.fontVariantNumeric,
         }
-      }, width <= 1024)).toEqual({ positioned: true, aligned: true, contained: true, groupFits: true, modelFits: true, targetFits: true })
-      if (width === 1440 || width === 1280 || width === 760) {
-        await cockpit.locator('.command-load-model-row').screenshot({ path: testInfo.outputPath(`ops-load-cards-${width}.png`) })
+      }
+      const row = Array.from(panel.querySelectorAll('.command-event-row')).find(el => el.textContent?.includes('Warmup baseline checked'))
+      if (!row) return null
+      return {
+        filterCount: styleOf(panel, '.command-event-filter-count'),
+        wallTime: styleOf(row, '.command-event-time time'),
+        elapsed: styleOf(row, '.command-event-elapsed'),
+        meta: styleOf(row, '.command-event-meta'),
+        action: styleOf(row, '.command-event-action'),
       }
     })
+    expect(computedEventStyles?.filterCount?.fontVariantNumeric).toContain('tabular-nums')
+    expect(computedEventStyles?.wallTime?.fontSize).toBe('11px')
+    expect(computedEventStyles?.wallTime?.fontWeight).toBe('700')
+    expect(computedEventStyles?.elapsed?.fontSize).toBe('10px')
+    expect(computedEventStyles?.meta?.display).toBe('flex')
+    expect(computedEventStyles?.action?.display).toBe('flex')
+
+    // Verify the Alerts popover on the sticky shelf never shifts OPS content downward.
+    const opsTopBefore = await cockpit.locator('.command-layout-ops').evaluate(el => el.getBoundingClientRect().top)
+    const alertsBtn = cockpit.locator('.command-shelf-alerts-btn').first()
+    if (await alertsBtn.isVisible()) {
+      await alertsBtn.click()
+      await expect(page.getByRole('dialog', { name: 'Run alerts and events', exact: true })).toBeVisible()
+      const opsTopDuringPopover = await cockpit.locator('.command-layout-ops').evaluate(el => el.getBoundingClientRect().top)
+      expect(Math.abs(opsTopDuringPopover - opsTopBefore)).toBeLessThanOrEqual(1)
+      await page.keyboard.press('Escape')
+    }
+
+    for (const width of [1440, 1280, 1100, 1024, 900, 760, 560]) {
+      await test.step(`load cards at ${width}px`, async () => {
+        await page.setViewportSize({ width, height: 1000 })
+        await expect(eventStream).toBeVisible()
+        await expect(loadModel).toBeVisible()
+        await expect.poll(() => cockpit.evaluate((element, narrowViewport) => {
+          const row = element.querySelector<HTMLElement>('.command-load-model-row')
+          const stream = row?.querySelector<HTMLElement>('.command-event-stream-panel')
+          const model = row?.querySelector<HTMLElement>('.command-load-model-panel')
+          if (!row || !stream || !model) return null
+          const stacked = narrowViewport || row.clientWidth <= 600
+          const left = stream.getBoundingClientRect()
+          const right = model.getBoundingClientRect()
+          const rowBox = row.getBoundingClientRect()
+          return {
+            positioned: stacked ? right.top >= left.bottom : right.left >= left.right,
+            aligned: Math.abs(stacked ? right.left - left.left : right.top - left.top) <= 1,
+            contained: left.width > 0 && right.width > 0 && right.right <= rowBox.right + 1,
+            streamFits: stream.scrollWidth <= stream.clientWidth + 1,
+            modelFits: model.scrollWidth <= model.clientWidth + 1,
+          }
+        }, width <= 1024)).toEqual({ positioned: true, aligned: true, contained: true, streamFits: true, modelFits: true })
+        if (width === 1440 || width === 1280 || width === 760) {
+          await cockpit.locator('.command-load-model-row').screenshot({ path: testInfo.outputPath(`ops-load-cards-${width}.png`) })
+        }
+      })
+    }
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' })
   }
 })
 
 test('load model shades elapsed time up to the moving Now marker', async ({ page, seedLiveRun }, testInfo) => {
+  test.setTimeout(90_000)
   const run = await seedLiveRun({ label: 'command-elapsed-load-model', duration: '5m' })
   const now = Date.now()
   await page.clock.install({ time: new Date(now) })

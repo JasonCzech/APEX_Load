@@ -292,4 +292,26 @@ describe('RunReportRightRail', () => {
     const filtersTabAfter = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Filters'))!
     expect(filtersTabAfter.getAttribute('aria-selected')).toBe('true')
   })
+
+  it('matches actionsStats case-insensitively in the transaction inspector', async () => {
+    await act(async () => root.render(
+      <RunReportRightRail
+        {...baseProps()}
+        detailsFocusTrigger={1}
+        selection={{ kind: 'transaction', name: 'IDWOL_Lookup', population: 'transaction' }}
+        actionsStats={{
+          idwol_lookup: {
+            transactions: 48000,
+            errors: 12,
+            error_pct: 0.025,
+            avg_response_ms: 777,
+            min_response_ms: 100,
+            max_response_ms: 2100,
+          },
+        }}
+      />,
+    ))
+    const panel = container.querySelector('[data-testid="run-report-rail-transaction"]')!
+    expect(panel.textContent).toContain('777 ms')
+  })
 })

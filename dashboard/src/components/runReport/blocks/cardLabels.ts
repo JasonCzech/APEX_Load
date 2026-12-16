@@ -31,6 +31,7 @@ export const CARD_LABELS: Readonly<Record<CardBlockId, string>> = {
   'card.iteration_replay': 'Iteration replay',
   'card.sla_margin': 'SLA margin',
   'card.run_shape': 'Run shape',
+  'card.goal_attainment': 'Target vs. achieved throughput',
   'card.scalability': 'Scalability curve',
   'card.latency_distribution': 'Latency distribution',
   'card.anatomy_stack': 'Stacked time anatomy',

@@ -783,6 +783,18 @@ func applyRuntimeGoalTargetsToLiveMetrics(test *ManagedTest, live *LiveMetrics) 
 		metrics.GoalWindowTargetTPS = window.groupTargets[group.Name]
 		metrics.GoalGapPct = signedGoalGapPct(window.groups[group.Name], window.groupTargets[group.Name])
 	}
+	// A group without a target (an observer canary, a group a traffic
+	// profile does not map) is taken out of the run's attempted TPS by its
+	// attempted rate, so its failures need one too: without it the run would
+	// read as failing for a group the goal does not steer.
+	for _, metrics := range live.GroupMetrics {
+		if metrics == nil || metrics.AttemptedTPS > 0 || metrics.Errors <= 0 {
+			continue
+		}
+		if attempted, known := attemptedTPSOf(metrics.TPS, metrics.Transactions, metrics.Errors, live.SampleWindowSeconds); known {
+			metrics.AttemptedTPS = attempted
+		}
+	}
 	if live.GoalStatus != nil {
 		targetAverage := totalTargetTPS
 		live.GoalStatus.TargetAverageTPS = &targetAverage

@@ -19,7 +19,11 @@ interface ExecutionScenarioPreviewModel {
 export function buildScenarioSnapshot(test: TestSummary | null, manifest: TestRunManifest | null): TestSummary | null {
   if (!test || !manifest) return test
 
-  const initial = manifest.initial_configuration
+  const initial = manifest.initial_configuration ?? {}
+  const current = manifest.current_configuration ?? {}
+  const immutable = manifest.initial_configuration_provenance?.immutable === true
+  const hasManifestConfig = immutable || Object.keys(initial).length > 0 || Object.keys(current).length > 0
+
   return {
     ...test,
     name: manifest.test_name || test.name,
@@ -36,9 +40,21 @@ export function buildScenarioSnapshot(test: TestSummary | null, manifest: TestRu
     script_shakeout: initial.script_shakeout ?? test.script_shakeout,
     resource_baseline: initial.resource_baseline ?? test.resource_baseline,
     assignment: initial.assignment ?? test.assignment,
-    goal_config: initial.goal_config ?? test.goal_config,
-    runtime_settings: initial.runtime_settings ?? test.runtime_settings,
-    groups: initial.groups ?? test.groups,
+    goal_config: immutable
+      ? initial.goal_config
+      : hasManifestConfig
+        ? (initial.goal_config ?? current.goal_config)
+        : test.goal_config,
+    runtime_settings: immutable
+      ? initial.runtime_settings
+      : hasManifestConfig
+        ? (initial.runtime_settings ?? current.runtime_settings)
+        : test.runtime_settings,
+    groups: immutable
+      ? (initial.groups ?? [])
+      : hasManifestConfig
+        ? (initial.groups ?? current.groups ?? test.groups)
+        : test.groups,
     // Operational state remains live so start blockers and queue status are
     // accurate. Configuration comes from the manifest when available, while
     // initial_configuration_provenance determines whether it is immutable.
@@ -58,9 +74,13 @@ type ScriptLoader = (id: string) => Promise<StoredScript>
  * defaults as values). A failed read leaves that script's detail unknown (the preview then says
  * which values it cannot show).
  */
-function useQueuedScenarioScriptDetails(snapshot: TestSummary | null, getScript?: ScriptLoader): Record<string, ScenarioScriptDetail> {
+function useQueuedScenarioScriptDetails(
+  snapshot: TestSummary | null,
+  getScript?: ScriptLoader,
+  includeAllStatuses = false,
+): Record<string, ScenarioScriptDetail> {
   const [details, setDetails] = useState<Record<string, ScenarioScriptDetail>>({})
-  const previewed = Boolean(snapshot && PREVIEW_STATUSES.has(snapshot.status))
+  const previewed = Boolean(snapshot && (includeAllStatuses || PREVIEW_STATUSES.has(snapshot.status)))
   // One string key, so a new snapshot object with the same scripts does not read them again.
   const scriptKey = previewed
     ? Array.from(new Set((snapshot?.groups ?? []).map(group => group.script_id).filter((id): id is string => Boolean(id)))).sort().join('\n')
@@ -92,10 +112,14 @@ type GroupRuntimeSettingsLoader = (testId: string, group: string) => Promise<Tes
  * script_settings, the queue-time script before any override. Keyed by group name; a failed
  * read leaves that group to the current library script (the preview says so).
  */
-function useQueuedScenarioRunScriptDetails(snapshot: TestSummary | null, getGroupRuntimeSettings?: GroupRuntimeSettingsLoader): Record<string, ScenarioScriptDetail> {
+function useQueuedScenarioRunScriptDetails(
+  snapshot: TestSummary | null,
+  getGroupRuntimeSettings?: GroupRuntimeSettingsLoader,
+  includeAllStatuses = false,
+): Record<string, ScenarioScriptDetail> {
   // Held with the run they belong to, so another run's groups of the same name never show.
   const [state, setState] = useState<{ testId: string; details: Record<string, ScenarioScriptDetail> }>({ testId: '', details: {} })
-  const previewed = Boolean(snapshot?.id && PREVIEW_STATUSES.has(snapshot.status))
+  const previewed = Boolean(snapshot?.id && (includeAllStatuses || PREVIEW_STATUSES.has(snapshot.status)))
   const testId = previewed ? snapshot?.id ?? '' : ''
   const groupKey = previewed
     ? Array.from(new Set((snapshot?.groups ?? []).map(group => group.name).filter(Boolean))).sort().join('\n')
@@ -134,10 +158,29 @@ export function useExecutionScenarioPreviewModel(
   manifestError: string,
   getScript?: ScriptLoader,
   getGroupRuntimeSettings?: GroupRuntimeSettingsLoader,
+  options?: { includeAllStatuses?: boolean },
 ): ExecutionScenarioPreviewModel {
+  const includeAllStatuses = options?.includeAllStatuses === true
   const scenarioSnapshot = useMemo(() => buildScenarioSnapshot(test, manifest), [manifest, test])
-  const scriptDetails = useQueuedScenarioScriptDetails(scenarioSnapshot, getScript)
-  const runScriptDetails = useQueuedScenarioRunScriptDetails(scenarioSnapshot, getGroupRuntimeSettings)
+  const scriptDetails = useQueuedScenarioScriptDetails(scenarioSnapshot, getScript, includeAllStatuses)
+  const fetchedRunScriptDetails = useQueuedScenarioRunScriptDetails(scenarioSnapshot, getGroupRuntimeSettings, includeAllStatuses)
+  const runScriptDetails = useMemo(() => {
+    if (!manifest?.scripts?.length) return fetchedRunScriptDetails
+    const merged: Record<string, ScenarioScriptDetail> = { ...fetchedRunScriptDetails }
+    for (const item of manifest.scripts) {
+      if (!merged[item.group_name] && item.script_config) {
+        merged[item.group_name] = {
+          id: item.script_id || '',
+          name: item.script_name || '',
+          protocol: item.protocol || '',
+          version: item.script_version,
+          source: 'run_snapshot',
+          script: { config: item.script_config as NonNullable<ScenarioScriptDetail['script']>['config'] },
+        }
+      }
+    }
+    return merged
+  }, [fetchedRunScriptDetails, manifest?.scripts])
   const queuedScenarioRows = useMemo(() => buildQueuedScenarioRows(scenarioSnapshot, scriptDetails, runScriptDetails), [scenarioSnapshot, scriptDetails, runScriptDetails])
   const queuedScenarioPreview = useMemo(() => buildQueuedScenarioPreview(scenarioSnapshot), [scenarioSnapshot])
 

@@ -301,6 +301,33 @@ function payloadForUrl(url: string): unknown {
       status: 'COMPLETED', groups: [], total_vusers: 0, duration: '1m', created_at: '',
     }
   }
+  if (scopeFixturesEnabled && url.includes('/tests/run-live-samples')) {
+    return {
+      id: 'run-live-samples',
+      name: 'Live Sample Run',
+      project_id: 'project-b',
+      application_id: 'project-b-app-b',
+      release_id: 'project-b-app-b-release-b',
+      status: 'RUNNING',
+      groups: [{ name: 'Buyers', protocol: 'http', script_id: 's1', script_name: 'Buyers', vusers: 10 }],
+      total_vusers: 10,
+      duration: '5m',
+      created_at: '',
+      live_metrics: {
+        timestamp: '2026-07-30T12:00:00Z',
+        active_vusers: 10,
+        tps: 5,
+        avg_response_ms: 42,
+        error_pct: 0,
+        total_transactions: 25,
+        total_errors: 0,
+        p50_ms: 30,
+        p90_ms: 60,
+        p95_ms: 80,
+        p99_ms: 110,
+      },
+    }
+  }
   if (scopeFixturesEnabled && url.includes('/tests/run-live')) {
     return {
       id: 'run-live',
@@ -1403,6 +1430,39 @@ describe('AppShell hook-order stability across navigation', () => {
 
     expect(currentPage()).toBe('page-command-center')
     expect(document.activeElement).toBe(container.querySelector('[data-command-details]'))
+    expect(hookOrderErrors).toEqual([])
+  })
+
+  it('keeps CommandCenterPrototype mounted across command center workspace tab switches without detailsOrigin', async () => {
+    scopeFixturesEnabled = true
+    await import('./components/CommandCenterPrototype')
+    window.history.replaceState({}, '', `#/command-center/run-live-samples?${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+
+    for (let i = 0; i < 60 && !container.querySelector('.command-center-page [aria-label="OPS data tables"] [role="tab"]'); i += 1) {
+      await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    }
+    const initialRoot = container.querySelector('.command-center-page')
+    expect(initialRoot).not.toBeNull()
+
+    const diagnosticsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="OPS data tables"] [role="tab"]'))
+      .find(tab => tab.textContent?.includes('Diagnostics'))
+    expect(diagnosticsTab).not.toBeUndefined()
+    await act(async () => { diagnosticsTab!.click() })
+    await flush()
+    expect(window.location.hash).toContain('tab=diagnostics')
+    expect(container.querySelector('.command-center-page')).toBe(initialRoot)
+
+    const infraTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="OPS data tables"] [role="tab"]'))
+      .find(tab => tab.textContent?.includes('Infrastructure'))
+    expect(infraTab).not.toBeUndefined()
+    await act(async () => { infraTab!.click() })
+    await flush()
+    expect(window.location.hash).toContain('tab=infrastructure')
+    expect(container.querySelector('.command-center-page')).toBe(initialRoot)
     expect(hookOrderErrors).toEqual([])
   })
 

@@ -85,6 +85,9 @@ import { insightsNotEvaluated, rankFindings, type FindingJump } from './runRepor
 import SlaMarginChart from './runReport/charts/SlaMarginChart'
 import { slaMarginRows } from './runReport/charts/slaMarginModel'
 import RunShapeStrip from './runReport/charts/RunShapeStrip'
+import GoalTargetComparisonChart from './GoalTargetComparisonChart'
+import GoalAttainmentGroupTable from './GoalAttainmentGroupTable'
+import { REPORT_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
 import ScalabilityCurve from './runReport/charts/ScalabilityCurve'
 import { reportScalability } from './runReport/charts/scalabilityCurveModel'
 import TimeAnatomyStack from './runReport/charts/TimeAnatomyStack'
@@ -93,6 +96,7 @@ import PayloadCard from './runReport/charts/PayloadCard'
 import SectionTimeline from './runReport/SectionTimeline'
 import { anatomyPhaseAverage } from './runReport/charts/phaseAveragesModel'
 import LatencyDistribution from './runReport/charts/LatencyDistribution'
+import { resolveLatencyDistributionItemSlaMs, resolveLatencyDistributionScopeSlaMs, type LatencyDistributionSlaInput } from './runReport/charts/latencyDistributionModel'
 import ExemplarScatter from './runReport/charts/ExemplarScatter'
 import { scoreboardGroups } from './runReport/charts/scoreboardGroupsModel'
 import { timelineGraphsDefaultIn } from './runReport/timelineGraphModel'
@@ -109,7 +113,7 @@ import { metricSlaResultsForReport } from './metricSlaModel'
 import JourneyRiskPanel from './runReport/JourneyRiskPanel'
 import BrowserIntelligenceView from './runReport/BrowserIntelligenceView'
 import { deriveSlaMissPercentages } from './transactionChartSeries'
-import { resolveTransactionSlaTooltipSummary, type TransactionSlaPolicyMap } from './testExecutionChartModel'
+import { buildEffectiveSlaPoliciesByGroup, resolveArchiveProvenanceConfig, type TransactionSlaPolicyMap } from './testExecutionChartModel'
 import TransactionTimeAnatomy from './runReport/TransactionTimeAnatomy'
 import IterationReplay from './runReport/IterationReplay'
 import ArchiveExemplarBrowser, { defaultEventSource, type EventSource } from './runReport/ArchiveExemplarBrowser'
@@ -121,6 +125,7 @@ import {
   buildCompactVUserHeatmapModel,
   buildFilterCatalogItems,
   effectivePointVUsers,
+  lookupCaseInsensitive,
   resolveSelectionGroups,
   scopeReportToSelectedItems,
   scopeTimelineHistory,
@@ -790,6 +795,12 @@ export default function RunReportPage({
     [archiveSummaryHistory, archiveSummarySampled, scriptTransactionNames, timelineBasis],
   )
 
+  // The goal chart judges what the archive judged: the raw interval
+  // summaries, whose tps is passed business transactions. The timeline's
+  // history is rebased to the selected population and joined with resource
+  // samples, which would disagree with the attainment figures beside it.
+  const goalComparisonHistory = archiveSummaryHistory
+
   const baseTimelineHistory = useMemo(() => {
     // Lost intervals are marked before the resource samples join, so the
     // marking reads the summaries' own spacing.
@@ -1048,32 +1059,109 @@ export default function RunReportPage({
     const entries = Object.entries(stats).sort((a, b) => b[1].transactions - a[1].transactions)
     if (selectedItems.length === 0) return entries
     const allowed = new Set(selectedItems)
-    return entries.filter(([name]) => allowed.has(name))
+    const allowedLower = new Set(selectedItems.map(item => item.trim().toLowerCase()).filter(Boolean))
+    return entries.filter(([name]) => allowed.has(name) || allowedLower.has(name.trim().toLowerCase()))
   }, [archiveModel.archiveActionEntries, archiveModel.archivePopulation, archiveModel.archiveReport, population, scopedReport, selectedItems])
-  const scopedSelectedArchiveAction =
-    selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
-      ? ''
-      : (scopedArchiveActionEntries.some(([name]) => name === archiveModel.selectedArchiveAction) ? archiveModel.selectedArchiveAction : '')
-  const scopedSelectedAnatomyAction =
-    selectedItems.length > 0 && archiveModel.selectedArchiveAction && !selectedItems.includes(archiveModel.selectedArchiveAction)
-      ? ''
-      : archiveModel.selectedArchiveAction
+  const scopedSelectedArchiveAction = useMemo(() => {
+    const selected = archiveModel.selectedArchiveAction
+    if (!selected) return ''
+    const selectedLower = selected.trim().toLowerCase()
+    const inSelectedItems = selectedItems.length === 0 || selectedItems.some(
+      item => item === selected || item.trim().toLowerCase() === selectedLower,
+    )
+    if (!inSelectedItems) return ''
+    const matchedEntry = scopedArchiveActionEntries.find(
+      ([name]) => name === selected || name.trim().toLowerCase() === selectedLower,
+    )
+    return matchedEntry?.[0] ?? ''
+  }, [archiveModel.selectedArchiveAction, scopedArchiveActionEntries, selectedItems])
+  const scopedSelectedAnatomyAction = useMemo(() => {
+    const selected = archiveModel.selectedArchiveAction
+    if (!selected || selectedItems.length === 0) return selected
+    const selectedLower = selected.trim().toLowerCase()
+    const inSelectedItems = selectedItems.some(
+      item => item === selected || item.trim().toLowerCase() === selectedLower,
+    )
+    return inSelectedItems ? (scopedSelectedArchiveAction || selected) : ''
+  }, [archiveModel.selectedArchiveAction, scopedSelectedArchiveAction, selectedItems])
   const scopedTransactionCollapse = useMemo(() => collapseTransactions(scopedReport), [scopedReport])
   const pageCollapse = collapsingTransactions ? scopedTransactionCollapse : undefined
 
-  const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(() => {
-    const groups = scopedReport?.manifest?.provenance?.groups?.length
-      ? scopedReport.manifest.provenance.groups
-      : test?.groups
-    return Object.fromEntries((groups ?? []).map(group => [group.name, group.resolved_transaction_sla ?? null]))
-  }, [scopedReport?.manifest?.provenance?.groups, test?.groups])
+  const isReportScoped = Boolean(scopedReport?.interval_scope || selectedItems.length > 0)
+  const { goalConfig, groups: provenanceGroups } = useMemo(
+    () => resolveArchiveProvenanceConfig(scopedReport?.manifest, test?.groups),
+    [scopedReport?.manifest, test?.groups],
+  )
+  const effectiveSlaResults = useMemo(() => {
+    if (isReportScoped) return scopedReport?.transaction_response_time_sla_results
+    if (scopedReport?.transaction_response_time_sla_results?.length) {
+      return scopedReport.transaction_response_time_sla_results
+    }
+    return scopedReport?.manifest?.transaction_response_time_sla_results
+  }, [isReportScoped, scopedReport?.manifest?.transaction_response_time_sla_results, scopedReport?.transaction_response_time_sla_results])
+  const slaPoliciesByGroup = useMemo<TransactionSlaPolicyMap>(
+    () => buildEffectiveSlaPoliciesByGroup(provenanceGroups, goalConfig),
+    [goalConfig, provenanceGroups],
+  )
 
-  const distributionItemsMeta = useMemo<LatencyDistributionItemMeta[]>(() => {
-    const byName = new Map(catalogItems.map(item => [item.name, item]))
-    const slaResults = scopedReport?.transaction_response_time_sla_results
-    return timelineFilterTransactions.map((itemName, index) => {
-      const catalog = byName.get(itemName)
-      const itemSla = resolveTransactionSlaTooltipSummary(itemName, slaPoliciesByGroup, slaResults)?.thresholdMs
+  const catalogByName = useMemo(
+    () => new Map(catalogItems.map(item => [item.name, item])),
+    [catalogItems],
+  )
+  const catalogByNameLower = useMemo(() => {
+    const map = new Map<string, (typeof catalogItems)[number]>()
+    for (const item of catalogItems) {
+      const lower = item.name.trim().toLowerCase()
+      if (lower && !map.has(lower)) map.set(lower, item)
+    }
+    return map
+  }, [catalogItems])
+  const lookupCatalogItem = useCallback(
+    (name: string) => catalogByName.get(name) ?? catalogByNameLower.get(name.trim().toLowerCase()),
+    [catalogByName, catalogByNameLower],
+  )
+  const catalogSlaGroupsOf = useCallback(
+    (name: string) => lookupCatalogItem(name)?.groups ?? EMPTY_STRING_LIST,
+    [lookupCatalogItem],
+  )
+  const catalogSlaIsAutoRequest = useCallback(
+    (name: string) => lookupCatalogItem(name)?.origin === 'automatic_request',
+    [lookupCatalogItem],
+  )
+
+  const distributionSlaInput = useMemo<LatencyDistributionSlaInput>(() => ({
+    selectedNames: selectedItems,
+    allNames: catalogItemNames,
+    groupsOf: catalogSlaGroupsOf,
+    activeGroups: selectionGroups.groups,
+    isAutoRequest: catalogSlaIsAutoRequest,
+    slaPoliciesByGroup,
+    slaResults: effectiveSlaResults,
+    slaRows: scopedReport?.sla_rows,
+    goalConfig,
+    population: distributionPopulation,
+  }), [
+    catalogItemNames,
+    catalogSlaGroupsOf,
+    catalogSlaIsAutoRequest,
+    distributionPopulation,
+    effectiveSlaResults,
+    goalConfig,
+    scopedReport?.sla_rows,
+    selectedItems,
+    selectionGroups.groups,
+    slaPoliciesByGroup,
+  ])
+
+  const distributionSlaMs = useMemo(
+    () => resolveLatencyDistributionScopeSlaMs(distributionSlaInput),
+    [distributionSlaInput],
+  )
+
+  const distributionItemsMeta = useMemo<LatencyDistributionItemMeta[]>(
+    () => timelineFilterTransactions.map((itemName, index) => {
+      const catalog = lookupCatalogItem(itemName)
+      const itemSla = resolveLatencyDistributionItemSlaMs(itemName, distributionSlaInput)
       return {
         name: itemName,
         displayName: catalog?.displayName || itemName,
@@ -1081,8 +1169,9 @@ export default function RunReportPage({
         color: `var(--chart-${(index % 8) + 1})`,
         ...(typeof itemSla === 'number' && Number.isFinite(itemSla) && itemSla > 0 ? { slaMs: itemSla } : {}),
       }
-    })
-  }, [catalogItems, scopedReport?.transaction_response_time_sla_results, slaPoliciesByGroup, timelineFilterTransactions])
+    }),
+    [distributionSlaInput, lookupCatalogItem, timelineFilterTransactions],
+  )
 
   // The headline tiles count script transactions when they are collapsed: the
   // archive's script-only totals. A baseline without them has no like figure.
@@ -1126,7 +1215,6 @@ export default function RunReportPage({
   const sustainedBreachBands = useMemo(() => reportBreachWindows ? breachWindowsAsTimeline(reportBreachWindows.sustained) : undefined, [reportBreachWindows])
   const slaPopulation: MetricPopulation = scopedReport?.metric_populations ? 'transaction' : 'unknown'
   const slaRows = useMemo(() => slaRowsForReport(scopedReport), [scopedReport])
-  const goalConfig = scopedReport?.manifest?.provenance?.goal_config
 
   const handleTimeWindowChange = useCallback((nextStartIdx: number, nextEndIdx: number) => {
     const count = filterTimelineHistory.length
@@ -1807,6 +1895,7 @@ export default function RunReportPage({
   const blockContext = (): BlockContext => ({
     testId,
     report,
+    unfilteredReport: activeServerReport,
     history: timelineHistory,
     timelineBasis,
     kpis,
@@ -1820,14 +1909,15 @@ export default function RunReportPage({
     showBaseline: timelineShowsBaseline,
     baselineId: primaryCompareId || undefined,
     slaPoliciesByGroup,
-    slaResults: report?.transaction_response_time_sla_results,
+    slaResults: effectiveSlaResults,
     filters: {
       selected: selectedItems,
       all: catalogItemNames,
       groups: selectionGroups.groups,
       allGroups: timelineAllGroups,
       groupsOf: names => resolveSelectionGroups(catalogItems, names).groups,
-      displayName: name => catalogItems.find(item => item.name === name)?.displayName || name,
+      isAutoRequest: catalogSlaIsAutoRequest,
+      displayName: name => lookupCatalogItem(name)?.displayName || name,
       vusersMin: viewState.vusersMin,
       vusersMax: viewState.vusersMax,
       eventWindow: eventWindow ? { from: eventWindow.from, to: eventWindow.to } : undefined,
@@ -1878,6 +1968,8 @@ export default function RunReportPage({
     'card.timeline': timelineHistory.length === 0,
     'card.sla_margin': slaMarginEmpty,
     'card.run_shape': runShapeEmpty,
+    // A goal or traffic-profile run judged against its TPS target.
+    'card.goal_attainment': !report?.overview?.goal_attainment,
     'card.findings': !findings,
     'card.scalability': !scalability?.points?.length,
     'card.load_impact': loadImpactEmpty,
@@ -1974,8 +2066,8 @@ export default function RunReportPage({
   // "Exactly what I see": the section's registered cards with their live views.
   // Read when the builder opens, so a zoom still on its way to the address is included.
   const liveCards: Partial<Record<ReportArea, CardBlockId[]>> = {
-    Verdict: ['card.sla_margin', 'card.run_shape', 'card.findings', 'card.group_breakdown'],
-    Performance: ['card.kpi_scorecard', 'card.timeline', 'card.latency_distribution', 'card.sla_scoreboard', 'card.scalability', 'card.load_impact', ...(hasBrowserEvidence ? [] : ['card.journey_risk' as const]), 'card.llm'],
+    Verdict: ['card.sla_margin', 'card.run_shape', 'card.goal_attainment', 'card.findings', 'card.group_breakdown'],
+    Performance: ['card.kpi_scorecard', 'card.goal_attainment', 'card.timeline', 'card.latency_distribution', 'card.sla_scoreboard', 'card.scalability', 'card.load_impact', ...(hasBrowserEvidence ? [] : ['card.journey_risk' as const]), 'card.llm'],
     Time: ['card.anatomy_stack', 'card.time_anatomy', 'card.connection', 'card.payload', 'card.root_cause', 'card.phases_timeline', 'card.iteration_replay', 'card.network_phases', 'card.exemplar_scatter', 'card.exemplars'],
     Errors: errorsSection === 'none' ? ['card.errors_state'] : ['card.errors_timeline', 'card.error_patterns', 'card.soap_breakdown'],
     Infrastructure: ['card.resource_peaks', 'card.infrastructure_timeline', 'card.system_under_test', 'card.imported_dashboards'],
@@ -2386,6 +2478,11 @@ export default function RunReportPage({
                         sustainedWindows={sustainedBreachBands}
                       />)}
                     </div>
+                    {report.overview?.goal_attainment && (
+                      <div data-help-topic="goal-attainment">
+                        {frameCard('card.goal_attainment', <GoalTargetComparisonChart history={goalComparisonHistory} archived={report.overview.goal_attainment} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} surface="run-report" compact height={200} />)}
+                      </div>
+                    )}
                   </div>
                 )}
                 <ReleaseReadinessSummary report={report} />
@@ -2417,7 +2514,7 @@ export default function RunReportPage({
                     <TransactionSlaScoreboard
                       rows={scoreboardRows}
                       actionsStats={reportPopulationActions(report, population) ?? undefined}
-                      responseTimeSlaResults={population === 'transaction' ? report?.transaction_response_time_sla_results : undefined}
+                      responseTimeSlaResults={population === 'transaction' ? effectiveSlaResults : undefined}
                       population={population}
                       collapse={pageCollapse}
                       history={timelineHistory}
@@ -2429,7 +2526,9 @@ export default function RunReportPage({
                       // A row's events are the Events card's, which the selection filters: no second pane here.
                       hideDrilldown
                       onSelectAction={(name, group) => {
-                        const targetPop = population === 'action' && !(report?.by_request?.[name] || (!report?.metric_populations && report?.by_action?.[name])) && report?.sla_rows?.[name]
+                        const targetPop = population === 'action'
+                          && !(lookupCaseInsensitive(report?.by_request, name) || (!report?.metric_populations && lookupCaseInsensitive(report?.by_action, name)))
+                          && lookupCaseInsensitive(report?.sla_rows, name)
                           ? slaPopulation
                           : (population === 'transaction' || population === 'action' ? population : slaPopulation)
                         selectActionInPopulation(targetPop, name, group || '')
@@ -2444,7 +2543,7 @@ export default function RunReportPage({
                     Latency distribution for:{' '}
                     <strong>
                       {selectedItems.length === 1
-                        ? (catalogItems.find(i => i.name === selectedItems[0])?.displayName || selectedItems[0])
+                        ? (lookupCatalogItem(selectedItems[0])?.displayName || selectedItems[0])
                         : selectedItems.length > 1
                           ? `${selectedItems.length} selected items`
                           : distributionAll}
@@ -2470,21 +2569,23 @@ export default function RunReportPage({
                     vusersMin={latencyVusersMin}
                     vusersMax={latencyVusersMax}
                     vuserGroups={selectionGroups.groups.length > 0 ? selectionGroups.groups : undefined}
-                    slaMs={
-                      (selectedItems.length === 1
-                        ? resolveTransactionSlaTooltipSummary(
-                            selectedItems[0],
-                            slaPoliciesByGroup,
-                            report?.transaction_response_time_sla_results,
-                          )?.thresholdMs
-                        : undefined) ?? goalConfig?.p95_latency_ms
-                    }
+                    slaMs={distributionSlaMs}
                     runStartMs={scopeOriginMs}
                     onLoaded={handleDistributionLoaded}
                     onSelectTimeWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
                     onModeChange={mode => { latencyModeRef.current = mode }}
                   />)}
                 </div>}
+                {report?.overview?.goal_attainment && (
+                  <div data-help-topic="goal-attainment">
+                    {frameCard('card.goal_attainment', (
+                      <>
+                        <GoalTargetComparisonChart history={goalComparisonHistory} archived={report.overview.goal_attainment} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} surface="run-report" />
+                        <GoalAttainmentGroupTable groups={report.overview.goal_attainment.by_group} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} />
+                      </>
+                    ))}
+                  </div>
+                )}
                 <div data-timeline="performance">
                   <TimelineHeatmapCard
                     tab={timelineTab}
@@ -2503,7 +2604,10 @@ export default function RunReportPage({
                                             onOverlaySelect={selectTimelineOverlay}
                                             goalConfig={goalConfig}
                                             slaPoliciesByGroup={slaPoliciesByGroup}
-                                            slaResults={report?.transaction_response_time_sla_results}
+                                            slaResults={effectiveSlaResults}
+                                            slaGroupsOf={catalogSlaGroupsOf}
+                                            slaIsAutoRequest={catalogSlaIsAutoRequest}
+                                            slaRows={scopedReport?.sla_rows}
                                             loading={archiveSummariesLoading || archiveResourcesLoading || baselineSummaryLoading}
                                             error={archiveSummaryError || archiveResourceError}
                                             showBaseline={timelineShowsBaseline}

@@ -1533,12 +1533,9 @@ From the Command Center you can also control the run while it is in flight:
 Pause and Stop become unavailable once a run enters `STOPPING` — from there only Abort
 remains.
 
-Each of these asks for confirmation first, and so does a group's **Apply** in the
-group load panel: its dialog names the change and what it does to the run (for
-example "Store_Browse 2 → 4 VUsers · run total 6 → 8 VUsers"). A run that has not
-started takes target edits without asking. Once the page scrolls past the run
-controls, they fold into one row (the run, its load, throughput, time and errors,
-and the controls) that stays at the top.
+Each run control asks for confirmation first, and **Adjust run** opens one dialog where you can review live group telemetry alongside proportional target indicators, adjust per-group VUser or TPS targets (choosing **Immediate** or **Gradual** ramp transitions), extend or shorten duration (unless pinned to `stop_at`), and preview server capacity before choosing **Apply changes** (showing projected scenario duration, peak VUsers, recommended generators, scenario end time, and per-group **Planned end** cells). You can also open **Runtime settings**, **Inputs**, or **Open script** directly from any group's action menu in the **Groups** table or inside **Adjust run**. Once the page scrolls past the run controls, they fold into one row (the run, its load, throughput, time, errors, active alerts/events, and the controls) that stays at the top.
+
+In **OPS View**, the **Run event stream** panel pairs beside **Load model** to keep a chronological feed of SLA threshold alerts (with inline **Ack** / **Ack all** and resolved duration summaries), statistical anomalies, error pattern surges, generator or capacity pressure, runtime adjustments, and run notes without shifting the layout above charts or tables. When viewing **Graph Wall** or scrolled down the page, the **Alerts** pill in the run control shelf opens the same event stream in an anchored popover.
 
 Watch throughput, response-time percentiles (p50/p95/p99), and error rate together.
 Live throughput and error rates count requests once the run has sent any, as the
@@ -1611,7 +1608,14 @@ controller holds its scale-up and Command Center says so under the run's figures
 the table is read by explicit script actions, it keeps scaling and notes that adding
 VUsers helps only where producers are short. Runs that use live tables also show a
 **Live tables** panel in Command Center with each table's available and leased rows,
-waits and unknown outcomes; **Open live tables** leads to the run page's previews.
+waits and unknown outcomes; **Inspect live tables** expands row previews,
+operation counters and finalization controls inline inside Command Center. Live
+connection health, telemetry policy & stage budgets, protocol diagnostics (gRPC,
+WebSocket, Java HTTP, Kafka/Event Hubs messaging) and live external monitor timelines live in
+Command Center's **Diagnostics** tab. Opening **Advanced run details** shows only
+the static scenario setup, compiled scripts, bound data inputs/secrets, controller/generator
+topology and external data-source connections organized across five tabs (**Scenario & schedule**,
+**Groups & scripts**, **Data & inputs**, **Controllers & generators**, **External data sources**).
 
 A browser group's pages request every document, script, image and style they load.
 A run that mixes browser groups with others keeps one Requests/s, the same on every

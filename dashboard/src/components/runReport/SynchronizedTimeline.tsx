@@ -19,13 +19,14 @@ import {
   YAxis,
 } from 'recharts'
 
-import type { GoalConfig, MetricsHistoryPoint, RunArchiveBreachWindow, TransactionResponseTimeSLAResult } from '../../types'
+import type { GoalConfig, MetricsHistoryPoint, RunArchiveBreachWindow, RunArchiveSLARow, TransactionResponseTimeSLAResult } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import {
   resolveSharedSlaBreachBudgetPct,
   resolveTransactionSlaTooltipSummary,
   type TransactionSlaPolicyMap,
 } from '../testExecutionChartModel'
+import { resolveLatencyDistributionScopeSla, resolveScopedGroupsForItem } from './charts/latencyDistributionModel'
 import { formatFixed } from '../../utils/numberFormat'
 import { isTransactionChartSeriesKey, transactionChartSeriesNames } from '../transactionChartSeries'
 import { buildBreachWindows, clipBreachWindows, type TimelineBreachWindow } from './runReportModel'
@@ -132,6 +133,12 @@ interface Props {
   filterGroups?: readonly string[]
   /** True when the right-rail filter has narrowed items to a 1..N subset. */
   filterIsSubset?: boolean
+  /** Owning group resolver used for per-item/scope SLA policy narrowing (uncapped). */
+  slaGroupsOf?: (name: string) => readonly string[]
+  /** Identifies auto-captured request rows excluded from transaction RT SLA policies. */
+  slaIsAutoRequest?: (name: string) => boolean
+  /** Run archive SLA rows used for fallback SLA agreement resolution. */
+  slaRows?: Record<string, RunArchiveSLARow> | null
   /** Shared report time axis format when controlled by the page. */
   timeAxis?: 'elapsed' | 'clock'
   onTimeAxisChange?: (axis: 'elapsed' | 'clock') => void
@@ -165,6 +172,11 @@ const LaneChart = memo(function LaneChart({
   annotations,
   overlayBands = [],
   slaTransactionNames = [],
+  slaTransactions,
+  slaGroups,
+  slaGroupsOf,
+  slaIsAutoRequest,
+  slaRows,
   slaPoliciesByGroup,
   slaResults,
   syncId,
@@ -194,6 +206,11 @@ const LaneChart = memo(function LaneChart({
   runId?: string
   baselineId?: string
   slaTransactionNames?: string[]
+  slaTransactions?: readonly string[]
+  slaGroups?: readonly string[]
+  slaGroupsOf?: (name: string) => readonly string[]
+  slaIsAutoRequest?: (name: string) => boolean
+  slaRows?: Record<string, RunArchiveSLARow> | null
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   slaResults?: ReadonlyArray<TransactionResponseTimeSLAResult>
 }) {
@@ -296,20 +313,59 @@ const LaneChart = memo(function LaneChart({
   // single selected transaction shows its own SLA target when active groups agree.
   const isLatencyLane = lane.id === 'latency' || lane.id === 'p50' || lane.id === 'p90' || lane.id === 'p95' || lane.id === 'p99'
   const showSubsetSla = transactionScoped || (filterMode && filterIsSubset)
-  const singleTxTarget = showSubsetSla && isLatencyLane && transactions?.length === 1
-    ? resolveTransactionSlaTooltipSummary(transactions[0], slaPoliciesByGroup, slaResults)
-    : undefined
-  const slaBreachBudget = lane.id === 'slaMisses'
-    ? resolveSharedSlaBreachBudgetPct(
-        showSubsetSla ? (transactions ?? []) : slaTransactionNames,
+  const isRequestsBasis = countBasis === 'requests'
+  const effectiveSlaNames = slaTransactions ?? transactions
+  const effectiveSlaGroups = slaGroups ?? groups
+  const singleTxName = effectiveSlaNames?.length === 1 ? effectiveSlaNames[0] : undefined
+  const singleScope = singleTxName
+    ? resolveScopedGroupsForItem(slaGroupsOf?.(singleTxName), effectiveSlaGroups)
+    : { groups: effectiveSlaGroups, requireAllGroupsCovered: false }
+  const singleTxTarget = showSubsetSla && isLatencyLane && !isRequestsBasis && singleTxName && !slaIsAutoRequest?.(singleTxName)
+    ? resolveTransactionSlaTooltipSummary(
+        singleTxName,
         slaPoliciesByGroup,
         slaResults,
+        singleScope.groups,
+        { requireAllGroupsCovered: singleScope.requireAllGroupsCovered },
       )
+    : undefined
+  const slaBreachBudget = (() => {
+    if (lane.id !== 'slaMisses' || isRequestsBasis) return undefined
+    const rawNames = showSubsetSla
+      ? (effectiveSlaNames ?? [])
+      : (effectiveSlaNames?.length ? effectiveSlaNames : slaTransactionNames)
+    const eligibleNames = slaIsAutoRequest
+      ? rawNames.filter(name => !slaIsAutoRequest(name))
+      : rawNames
+    const derivedGroups = effectiveSlaGroups?.length
+      ? effectiveSlaGroups
+      : slaGroupsOf && eligibleNames.length > 0
+        ? [...new Set(eligibleNames.flatMap(name => slaGroupsOf(name)).filter(Boolean))]
+        : undefined
+    return resolveSharedSlaBreachBudgetPct(
+      eligibleNames,
+      slaPoliciesByGroup,
+      slaResults,
+      derivedGroups,
+    )
+  })()
+  const wholeRunSla = wholeRunScope && (lane.id === 'latency' || lane.id === 'p95')
+    ? resolveLatencyDistributionScopeSla({
+        allNames: effectiveSlaNames?.length ? effectiveSlaNames : slaTransactionNames,
+        groupsOf: slaGroupsOf,
+        activeGroups: effectiveSlaGroups,
+        isAutoRequest: slaIsAutoRequest,
+        slaPoliciesByGroup,
+        slaResults,
+        slaRows,
+        goalConfig,
+        population: isRequestsBasis ? 'action' : undefined,
+      })
     : undefined
   const sla = !wholeRunScope
     ? undefined
     : lane.id === 'latency' || lane.id === 'p95'
-      ? goalConfig?.p95_latency_ms
+      ? wholeRunSla?.thresholdMs
       : lane.id === 'errors'
         ? goalConfig?.max_error_pct
         : undefined
@@ -410,7 +466,11 @@ const LaneChart = memo(function LaneChart({
                     stroke="var(--danger)"
                     strokeDasharray="4 3"
                     label={{
-                      value: lane.id === 'errors' ? 'Error SLA' : 'P95 SLA',
+                      value: lane.id === 'errors'
+                        ? 'Error SLA'
+                        : wholeRunSla?.source === 'response_time_sla'
+                          ? `SLA ≤ ${sla.toLocaleString()} ms`
+                          : 'P95 SLA',
                       fill: 'var(--danger)',
                       fontSize: 11,
                     }}
@@ -578,6 +638,9 @@ export default function SynchronizedTimeline({
   filterTransactions,
   filterGroups,
   filterIsSubset = false,
+  slaGroupsOf,
+  slaIsAutoRequest,
+  slaRows,
   timeAxis: controlledTimeAxis,
   onTimeAxisChange,
 }: Props) {
@@ -1100,6 +1163,11 @@ export default function SynchronizedTimeline({
             showBaseline={showBaseline}
             transactions={filterMode ? (cappedFilterTransactions ?? []) : (selectedOnly ? selectedTransactions : undefined)}
             groups={filterMode ? (cappedFilterGroups ?? []) : undefined}
+            slaTransactions={filterMode ? (filterTransactions ?? []) : (selectedOnly ? selectedTransactions : undefined)}
+            slaGroups={filterMode ? (filterGroups ?? []) : undefined}
+            slaGroupsOf={slaGroupsOf}
+            slaIsAutoRequest={slaIsAutoRequest}
+            slaRows={slaRows}
             filterMode={filterMode}
             filterIsSubset={filterIsSubset}
             onRemove={toggleGraph}

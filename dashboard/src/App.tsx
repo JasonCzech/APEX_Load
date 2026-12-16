@@ -65,7 +65,7 @@ import {
   withAppHistoryIndex,
   workspaceScopeForAppView,
 } from "./appRouting";
-import type { CommandCenterRouteView } from "./appRouting";
+import type { CommandCenterRouteTab, CommandCenterRouteView } from "./appRouting";
 import { appendBoundedMetricsHistory } from "./appMetricsHistory";
 import { resolveScenarioDraftOwner } from "./appProjectScope";
 import { mapExecutionMetricToHistoryPoint } from "./components/testExecutionMetricsModel";
@@ -2426,6 +2426,15 @@ function AppShell({
       return ccView ? { ...next, ccView } : next;
     });
   }, []);
+  const handleCommandCenterTabChange = useCallback((ccTab: CommandCenterRouteTab | undefined) => {
+    setView((current) => {
+      if (current.page !== "command-center" || current.ccTab === ccTab) return current;
+      replaceRouteOnNextViewSync.current = true;
+      const next = { ...current };
+      delete next.ccTab;
+      return ccTab ? { ...next, ccTab } : next;
+    });
+  }, []);
   const handleActivityQueryChange = useCallback((activityQuery: string) => {
     setView((current) => {
       if (current.page !== "activity" || (current.activityQuery || "") === activityQuery) return current;
@@ -3820,8 +3829,8 @@ function AppShell({
           ...(view.page === "test" ? { tab: undefined } : {}),
           ...(view.page === "activity" ? { activityQuery: undefined } : {}),
           ...(view.page === "results" ? { resultsQuery: undefined } : {}),
-          // Command Center analysis views switch in place.
-          ...(view.page === "command-center" ? { ccView: undefined } : {}),
+          // Command Center analysis views and workspace tabs switch in place.
+          ...(view.page === "command-center" ? { ccView: undefined, ccTab: undefined } : {}),
           ...("returnTo" in view ? { returnTo: undefined } : {}),
           applicationId: undefined,
           releaseId: undefined,
@@ -4272,6 +4281,8 @@ function AppShell({
                 <CommandCenterPrototype
                   routeView={view.page === "command-center" ? view.ccView : undefined}
                   onRouteViewChange={handleCommandCenterViewChange}
+                  routeTab={view.page === "command-center" ? view.ccTab : undefined}
+                  onRouteTabChange={handleCommandCenterTabChange}
                   canManageTests={canManageTests}
                   // Only when access is known: the server still enforces every control.
                   liveStreamState={connectionState}
@@ -4300,10 +4311,11 @@ function AppShell({
                   }}
                   thresholdAlerts={thresholdAlerts}
                   onAcknowledgeThresholdAlert={acknowledgeThresholdAlertByKey}
+                  telemetryDiagnostics={telemetryDiagnostics}
                   onOpenExecution={(id, focusTarget) => {
                     writeDetailsOriginRunId(id);
                     setDetailsOrigin({ testId: id, projectId: activeProject?.id, routeKey: routeBoundaryKey, ...(focusTarget ? { focusTarget } : {}) });
-                    navigateToTest(id, "overview");
+                    navigateToTest(id, focusTarget === "live-tables" ? "inputs" : "scenario");
                   }}
                   onEditScript={navigateToScriptEdit}
                   onOpenScenario={navigateToScenarioInspect}

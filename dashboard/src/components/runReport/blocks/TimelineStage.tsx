@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 
 import SynchronizedTimeline from '../SynchronizedTimeline'
 import { serverBreachWindows } from '../runReportModel'
+import { resolveBlockSlaSources } from './latencyDistribution'
 import { timelineBlockFilter } from './timeline'
 import { resolveTimelineView, type TimelineBlockView } from './timelineView'
 import type { BlockContext } from './types'
@@ -16,15 +17,23 @@ import type { BlockContext } from './types'
 export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: TimelineBlockView }) {
   const resolved = useMemo(() => resolveTimelineView(view, ctx.history, ctx.startedAt).view, [ctx.history, ctx.startedAt, view])
   const { filter } = useMemo(() => timelineBlockFilter(ctx, resolved, 'view'), [ctx, resolved])
+  const slaSources = useMemo(() => resolveBlockSlaSources(ctx, Boolean(filter?.filterIsSubset)), [ctx, filter?.filterIsSubset])
+  const slaGroupsOf = useMemo(
+    () => (ctx.filters ? (name: string) => ctx.filters!.groupsOf([name]) : undefined),
+    [ctx.filters],
+  )
   return (
     <SynchronizedTimeline
       data={ctx.history}
       annotations={ctx.timelineAnnotations}
       runId={ctx.testId}
       startedAt={ctx.startedAt}
-      goalConfig={ctx.goalConfig}
-      slaPoliciesByGroup={ctx.slaPoliciesByGroup}
-      slaResults={ctx.slaResults}
+      goalConfig={slaSources.effectiveGoalConfig}
+      slaPoliciesByGroup={slaSources.effectivePolicies}
+      slaResults={slaSources.effectiveSlaResults}
+      slaGroupsOf={slaGroupsOf}
+      slaIsAutoRequest={slaSources.isAutoRequest}
+      slaRows={slaSources.slaRows}
       showBaseline={ctx.showBaseline}
       baselineId={ctx.baselineId}
       viewState={resolved}

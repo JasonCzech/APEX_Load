@@ -21,7 +21,7 @@ test('Java representations retain their own live action population and archived 
     return route.fulfill({ response, json: { ...record, status: archived ? 'COMPLETE' : 'RUNNING', ...(archived ? { archive: { transaction_count: 2 }, started_at: '2026-10-01T00:00:00Z', ended_at: '2026-10-01T00:00:02Z' } : {}), live_metrics: { total_transactions: 999, total_errors: 0, active_vusers: 1, transactions: {}, ...(available ? { java_http: { version: 1, actions: { 'Read object': { population: 2, diagnostics } } } } : {}) } } })
   })
   await page.route(`**/api/v1/tests/${id}/archive/report*`, route => route.fulfill({ json: { manifest: { test_id: id, test_name: 'Java representations', status: 'COMPLETE', provenance: { started_at: '2026-10-01T00:00:00Z', duration: '2s', total_vusers: 1 } }, overview: { transactions: 999 }, by_action: { 'Read object': { transactions: 3, java_http: { ...diagnostics, population: 2 } } } } }))
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   const panel = page.getByRole('region', { name: 'Java HTTP representation diagnostics', exact: true })
   await expect(page.getByText('Create project analytics panel', { exact: true })).toBeVisible()
   await expect(panel).toHaveCount(0)
@@ -58,7 +58,7 @@ test('Java native panel saves and reopens paired sums with compression and missi
     expect(query).not.toHaveProperty('evidence_mode'); reads++
     return route.fulfill({ json: { current: { run_id: id, unit: 'ratio', java_http_compression: 'gzip', warnings: [], identities: ['Read object'], buckets: [{ from: '2026-10-01T00:00:00Z', to: '2026-10-01T00:00:10Z', offset_seconds: 0, count: 2, value: .5 }, { from: '2026-10-01T00:00:10Z', to: '2026-10-01T00:00:20Z', offset_seconds: 10, count: 0, value: null, reason: 'measurement_unavailable' }] }, baseline: { run_id: 'java-reference', unit: 'ratio', java_http_compression: 'gzip', warnings: [], identities: ['Read object'], buckets: [{ from: '2026-10-01T00:00:00Z', to: '2026-10-01T00:00:10Z', offset_seconds: 0, count: 7, value: 0 }, { from: '2026-10-01T00:00:10Z', to: '2026-10-01T00:00:20Z', offset_seconds: 10, count: 3, value: null, reason: 'incomplete_representation_evidence' }] }, comparable: false, warnings: [], added: [], removed: [] } })
   })
-  await page.goto(`/#/test/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
+  await page.goto(`/#/command-center/${id}?tab=diagnostics&${scopeQuery(workspace)}`); await page.reload()
   await page.getByText('Create project analytics panel', { exact: true }).click()
   await page.getByLabel('Panel title', { exact: true }).fill('Java representation ratio')
   await page.getByRole('combobox', { name: 'Evidence population', exact: true }).selectOption('java_http_action')

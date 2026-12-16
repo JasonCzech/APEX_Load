@@ -2,7 +2,7 @@ import type { GraphGroupTabId, UnderLoadDisplayMode } from './TestExecutionChart
 import type { WorkspaceHelpTopic } from './ux/WorkspaceCompanionRail'
 
 export type CommandCenterHelpVariant = 'ops' | 'grafana'
-export type CommandCenterHelpTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas'
+export type CommandCenterHelpTableTab = 'groups' | 'transactions' | 'errors' | 'infrastructure' | 'metric_slas' | 'diagnostics'
 
 export interface CommandCenterHelpContext {
   variant: CommandCenterHelpVariant
@@ -19,14 +19,14 @@ const ROOT_CAUSE_DOCS = '#/docs?guide=user-guide&article=root-cause'
 const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopic> = {
   groups: {
     id: 'ops-groups',
-    eyebrow: 'OPS View · Groups',
-    title: 'Monitor and scale live load groups',
+    eyebrow: 'OPS View · Groups & Run event stream',
+    title: 'Monitor groups, triage live events, and scale the run',
     summary:
-      'Track each script group’s active virtual users, committed targets, recent throughput, response times, and cumulative error rate from one table.',
+      'Follow threshold breaches, anomalies, errors, infrastructure pressure, and runtime changes in Run event stream, inspect per-group metrics in Groups, and scale load or duration from Adjust run.',
     points: [
-      'Adjust individual group VUser or TPS targets inline, then click Apply to confirm the change against the running test.',
-      'Switch between Immediate and Gradual transitions when scaling VUsers to control whether load ramps over a duration.',
-      'Select a group name to open its live runtime settings or run inputs without leaving the cockpit.',
+      'Click Adjust run in the run shelf (or choose Adjust run from a group action menu) to edit group VUser or TPS targets, switch Immediate vs. Gradual ramps, and extend or shorten remaining duration together.',
+      'Open the action menu on any group in Groups or Adjust run to jump straight to live Runtime settings, Inputs, or Open script.',
+      'Filter Run event stream across Alerts, Errors, Infra, and Changes, or acknowledge active threshold alerts inline or from the run shelf Alerts popover.',
     ],
     callout:
       'Rates reflect the rolling 10 s average while error counts and percentages stay run-to-date so transient spikes remain visible.',
@@ -95,6 +95,22 @@ const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopi
     ],
     callout:
       'Provisional: judged on the data collected so far. The verdict in the run report is final. Metric SLAs never stop a run.',
+    docsHref: MONITORING_RUN_DOCS,
+    docsLabel: 'Open live run guide',
+  },
+  diagnostics: {
+    id: 'ops-diagnostics',
+    eyebrow: 'OPS View · Diagnostics',
+    title: 'Inspect connection health, protocol telemetry, and external monitors',
+    summary:
+      'Review live TCP/TLS connection reuse, telemetry sampling policy & stage budgets, gRPC/WebSocket/Java/Messaging diagnostics, and external monitor evidence without leaving Command Center.',
+    points: [
+      'Inspect Telemetry policy and segment conditions or adjust stage budgets in flight when permissions allow.',
+      'Open External monitor evidence to inspect Prometheus, Elasticsearch/OpenSearch, Dynatrace, and collector timelines.',
+      'Author or view project-level Native Analytics panels directly from live telemetry series.',
+    ],
+    callout:
+      'Advanced run details (#/test/{id}) stays focused on static scenario setup and pre-run connectivity; live run telemetry lives here.',
     docsHref: MONITORING_RUN_DOCS,
     docsLabel: 'Open live run guide',
   },
@@ -200,7 +216,7 @@ export function getCommandCenterDefaultHelpTopic(context: CommandCenterHelpConte
       return {
         ...base,
         callout:
-          'This goal-oriented run targets TPS. Edit a group’s Target TPS inline and watch the controller scale VUsers within the run guardrail.',
+          'This goal-oriented run targets TPS. Open Adjust run in the run control shelf to change a group’s Target TPS column and watch the controller scale VUsers within the run guardrail.',
       }
     }
     return base

@@ -644,3 +644,86 @@ func TestGoalCapFenceRetryStopsWithTheExecutionContext(t *testing.T) {
 		})
 	}
 }
+
+// Attainment judges each group with a target of its own, records how far the
+// worst windows strayed either way, and reports attempted TPS only when the
+// run recorded failures.
+func TestGoalAttainmentJudgesGroupsAndExtremes(t *testing.T) {
+	start := time.Date(2026, 10, 12, 6, 36, 0, 0, time.UTC)
+	var summaries []IntervalSummaryRecord
+	for second := 0; second < 30; second++ {
+		fast, slow, slowAttempted := 10.0, 10.0, 0.0
+		switch {
+		case second < 10:
+			slow = 6 // 40 % short
+		case second < 20:
+			fast = 12 // 20 % over
+		default:
+			slow, slowAttempted = 8, 10 // failing: 20 % short on passes
+		}
+		summaries = append(summaries, IntervalSummaryRecord{
+			Timestamp:    start.Add(time.Duration(second) * time.Second),
+			TPS:          fast + slow,
+			AttemptedTPS: fast + max(slow, slowAttempted),
+			TargetTPS:    20,
+			Groups: map[string]*GroupLiveMetrics{
+				"fast": {TPS: fast, TargetTPS: 10},
+				"slow": {TPS: slow, AttemptedTPS: slowAttempted, TargetTPS: 10},
+			},
+		})
+	}
+	attainment := buildRunArchiveGoalAttainment(summaries, nil)
+	if attainment == nil || attainment.Windows != 3 {
+		t.Fatalf("attainment = %+v, want 3 windows", attainment)
+	}
+	if math.Abs(attainment.WorstShortfallPct-20) > 1e-9 || math.Abs(attainment.PeakOvershootPct-10) > 1e-9 {
+		t.Fatalf("extremes = %+v, want 20%% worst shortfall and 10%% peak overshoot", attainment)
+	}
+	// Passed averages 18.67; attempted counts the failing window at 20.
+	if math.Abs(attainment.AttemptedAverageTPS-(16+22+20)/3.0) > 1e-9 {
+		t.Fatalf("attempted average = %v, want %v", attainment.AttemptedAverageTPS, (16+22+20)/3.0)
+	}
+	fast, slow := attainment.ByGroup["fast"], attainment.ByGroup["slow"]
+	if fast.Windows != 3 || fast.OverWindows != 1 || fast.WithinWindows != 2 || fast.AttemptedAverageTPS != 0 || math.Abs(fast.PeakOvershootPct-20) > 1e-9 {
+		t.Fatalf("fast = %+v, want 1 over and 2 within, no attempted figure", fast)
+	}
+	if slow.UnderWindows != 2 || slow.WithinWindows != 1 || math.Abs(slow.WorstShortfallPct-40) > 1e-9 || math.Abs(slow.AttemptedAverageTPS-(6+10+10)/3.0) > 1e-9 {
+		t.Fatalf("slow = %+v, want 2 under, 40%% worst shortfall and an attempted average", slow)
+	}
+}
+
+// An untargeted canary that fails must not make the goal read as failing:
+// its attempted rate, derived from its counts in an older archive, leaves the
+// run's attempted series with it.
+func TestGoalAttainmentLeavesAnUntargetedGroupsFailuresOut(t *testing.T) {
+	start := time.Date(2026, 10, 12, 6, 36, 0, 0, time.UTC)
+	var summaries []IntervalSummaryRecord
+	for second := 0; second < 20; second++ {
+		summaries = append(summaries, IntervalSummaryRecord{
+			Timestamp:    start.Add(time.Duration(second) * time.Second),
+			TPS:          25,
+			AttemptedTPS: 30,
+			TargetTPS:    20,
+			Groups: map[string]*GroupLiveMetrics{
+				"shop":   {TPS: 20, TargetTPS: 20, Transactions: 200},
+				"canary": {TPS: 5, Transactions: 50, Errors: 50},
+			},
+		})
+		if second >= 10 {
+			// The canary fails outright: its attempted rate comes from its
+			// errors over the sample window.
+			last := &summaries[len(summaries)-1]
+			last.SampleWindowSeconds = 10
+			last.TPS = 20
+			last.AttemptedTPS = 25
+			last.Groups["canary"] = &GroupLiveMetrics{Errors: 50}
+		}
+	}
+	attainment := buildRunArchiveGoalAttainment(summaries, map[string]bool{"canary": true})
+	if attainment == nil || attainment.WithinWindows != attainment.Windows {
+		t.Fatalf("attainment = %+v, want every window on target", attainment)
+	}
+	if attainment.AttemptedAverageTPS != 0 {
+		t.Fatalf("attempted average = %v, want none: the targeted load never failed", attainment.AttemptedAverageTPS)
+	}
+}

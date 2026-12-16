@@ -7861,13 +7861,17 @@ export interface operations {
               "errors"?: number;
               "goal_attainment"?: ({
                 "achieved_average_tps"?: number;
+                "attempted_average_tps"?: number;
+                "by_group"?: Record<string, Record<string, unknown>>;
                 "over_windows"?: number;
+                "peak_overshoot_pct"?: number;
                 "target_average_tps"?: number;
                 "tolerance_pct"?: number;
                 "under_windows"?: number;
                 "window_seconds"?: number;
                 "windows"?: number;
                 "within_windows"?: number;
+                "worst_shortfall_pct"?: number;
               }) | null;
               "goal_completion"?: ({
                 "achieved_transactions"?: number;
@@ -8271,6 +8275,7 @@ export interface operations {
             }>;
             "summary_timeline"?: Array<{
               "active_vusers"?: number;
+              "attempted_tps"?: number;
               "browser_documents"?: ({
                 "dropped_observations"?: number;
                 "incomplete"?: boolean;
@@ -110747,13 +110752,27 @@ export interface operations {
               "errors": number;
               "goal_attainment"?: ({
                 "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "by_group"?: Record<string, {
+                  "achieved_average_tps": number;
+                  "attempted_average_tps"?: number;
+                  "over_windows": number;
+                  "peak_overshoot_pct"?: number;
+                  "target_average_tps": number;
+                  "under_windows": number;
+                  "windows": number;
+                  "within_windows": number;
+                  "worst_shortfall_pct"?: number;
+                }>;
                 "over_windows": number;
+                "peak_overshoot_pct"?: number;
                 "target_average_tps": number;
                 "tolerance_pct": number;
                 "under_windows": number;
                 "window_seconds": number;
                 "windows": number;
                 "within_windows": number;
+                "worst_shortfall_pct"?: number;
               }) | null;
               "goal_completion"?: ({
                 "achieved_transactions": number;
@@ -111280,6 +111299,7 @@ export interface operations {
             }>;
             "summary_timeline"?: Array<{
               "active_vusers": number;
+              "attempted_tps"?: number;
               "browser_documents"?: ({
                 "dropped_observations": number;
                 "incomplete": boolean;

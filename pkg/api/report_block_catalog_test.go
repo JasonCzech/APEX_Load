@@ -94,7 +94,7 @@ func TestReportBlockCatalogServerOnlyMatchesSpec(t *testing.T) {
 		"section.baseline_comparison", "section.release_trend",
 		"section.telemetry_acceptance", "section.completeness", "section.schema_compatibility", "section.change_attribution", "section.controller_failover",
 		"section.audit_identity", "section.authorization", "section.governance", "section.provenance", "section.evidence_tiers", "section.artifact_integrity", "section.report_authorship",
-		"section.insights", "section.scalability", "section.targets",
+		"section.insights", "section.scalability", "section.targets", "section.goal_attainment",
 	}
 	var got []string
 	for _, block := range reportBlockCatalog() {

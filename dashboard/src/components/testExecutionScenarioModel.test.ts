@@ -39,7 +39,8 @@ describe('testExecutionScenarioModel', () => {
   it('draws a queued run exactly as the scenario editors draw its scenario (AUTH-3)', () => {
     // The execution preview and the editors share one projection, so start
     // offsets, stages, baselines and goal TPS agree for every corpus scenario.
-    for (const scenario of SCENARIO_PARITY_FIXTURES.filter(fixture => !fixture.traffic_profile)) {
+    // Traffic-profile scenarios included: a run summary carries its profile.
+    for (const scenario of SCENARIO_PARITY_FIXTURES) {
       const groups = [...scenario.scripts].sort((left, right) => left.order - right.order)
       const queued = buildQueuedScenarioPreview({
         id: scenario.id,
@@ -52,6 +53,7 @@ describe('testExecutionScenarioModel', () => {
         resource_baseline: scenario.resource_baseline,
         scenario_mode: scenario.scenario_mode,
         goal_config: scenario.goal_config,
+        traffic_profile: scenario.traffic_profile,
         groups: groups.map(group => ({
           name: group.name || '',
           script_id: group.script_id,
@@ -71,6 +73,22 @@ describe('testExecutionScenarioModel', () => {
       expect(queued.totalSeconds, scenario.id).toBe(edited.totalSeconds)
       expect(queued.preBaselineSeconds, scenario.id).toBe(edited.preBaselineSeconds)
     }
+  })
+
+  it('draws a queued traffic-profile run from its profile, not its configured ramps', () => {
+    const preview = buildQueuedScenarioPreview({
+      id: 'profile', name: 'Profile', status: 'QUEUED', created_at: '', total_vusers: 5, duration: '2m',
+      scenario_mode: 'goal_oriented',
+      groups: [{ name: 'Checkout', script_id: 'a', script_name: 'A', protocol: 'http', vusers: 5 }],
+      traffic_profile: {
+        version: 1, source: {} as never, value_semantics: 'rate' as never, runtime_target: 'tps', interpolation: 'step',
+        source_duration: '2m', target_duration: '2m', refreshed_at: '',
+        mappings: [{ series_key: 's', series_name: 's', group_name: 'Checkout', peak_target: 40, points: [{ offset_ms: 0, target: 10 }, { offset_ms: 60_000, target: 40 }] as never }],
+      },
+    } as TestSummary)
+    const at = (second: number) => preview.points.find(point => point.second === second)
+    expect(at(0)?.totalTps).toBe(10)
+    expect(at(60)?.totalTps).toBe(40)
   })
 
   it('starts a delayed group at its offset and holds it to the shared deadline', () => {

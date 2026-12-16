@@ -9,7 +9,7 @@ import { formatElapsed, formatMetric } from '../metricVocabulary'
 import ChartTableToggle from './ChartTableToggle'
 import { linePath, niceCeil, round, useChartWidth } from './chartGeometry'
 import {
-  binIndexOf, coverageText, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
+  binIndexOf, coverageText, hasMixedSlaTargets, HEAT_COLOURS, heatLegend, heatLevel, heatmapCells, heatmapColumns, histogramBinStats, histogramSigmaBands, hitHistogramSeriesAt, LATENCY_MARKED_PERCENTILES, latencyViews, limitPlacement, logDomain, logScale, ninesOf, percentileAt, resolveHistogramMarks, resolveHistogramSeries, tooltipPlacement,
   type HeatmapCell, type HeatmapColumnSummary,
 } from './latencyDistributionModel'
 import './charts.css'
@@ -218,14 +218,63 @@ export default function LatencyDistribution({ testId, population, name, names, g
     return new Set(activeItems)
   }, [key, selectedHistSeries, validHistSeriesKeys])
   const hasSeriesSelection = isMultiSeries && selectedHistSet.size > 0
-  const singleSelectedSeries = useMemo(
-    () => (hasSeriesSelection && selectedHistSet.size === 1 ? resolvedSeries.find(s => selectedHistSet.has(s.key)) : undefined),
+  const selectedSeriesList = useMemo(
+    () => (hasSeriesSelection ? resolvedSeries.filter(s => selectedHistSet.has(s.key)) : []),
     [hasSeriesSelection, resolvedSeries, selectedHistSet],
   )
+  const namedSeriesNames = useMemo(
+    () => new Set(resolvedSeries.filter(s => !s.isOther).map(s => s.name)),
+    [resolvedSeries],
+  )
+  const tailMetaItems = useMemo(
+    () => (itemsMeta ?? []).filter(item => !namedSeriesNames.has(item.name)),
+    [itemsMeta, namedSeriesNames],
+  )
+  const selectedSeriesSlaMs = useMemo(() => {
+    if (selectedSeriesList.length === 0) return validQuerySlaMs
+    const explicitValues: Array<number | undefined> = []
+    for (const series of selectedSeriesList) {
+      if (series.isOther && tailMetaItems.length > 0) {
+        for (const item of tailMetaItems) explicitValues.push(item.slaMs)
+      } else {
+        explicitValues.push(series.slaMs)
+      }
+    }
+    if (explicitValues.every(v => v === undefined)) return validQuerySlaMs
+    if (explicitValues.some(v => v === undefined)) return undefined
+    const first = explicitValues[0]!
+    return explicitValues.every(v => Math.abs(v! - first) < 1e-6) ? first : undefined
+  }, [selectedSeriesList, tailMetaItems, validQuerySlaMs])
   const isHistogramChart = view === 'histogram' && !asTable
-  const effectiveSlaMs = isHistogramChart && singleSelectedSeries?.slaMs !== undefined ? singleSelectedSeries.slaMs : validQuerySlaMs
+  const effectiveSlaMs = isHistogramChart && hasSeriesSelection ? selectedSeriesSlaMs : validQuerySlaMs
   const hasLimit = typeof effectiveSlaMs === 'number' && effectiveSlaMs > 0
   const limitSlaMs = validQuerySlaMs
+  const hasMixedSeriesSlas = useMemo(() => {
+    if (isHistogramChart && hasSeriesSelection) {
+      const selectedSlas: Array<number | undefined> = []
+      for (const series of selectedSeriesList) {
+        if (series.isOther && tailMetaItems.length > 0) {
+          for (const item of tailMetaItems) selectedSlas.push(item.slaMs)
+        } else {
+          selectedSlas.push(series.slaMs)
+        }
+      }
+      return hasMixedSlaTargets(selectedSlas)
+    }
+    const candidates = resolvedSeries.filter(s => !s.isOther)
+    if (candidates.length > 0) {
+      const hasOtherSeries = resolvedSeries.some(s => s.isOther)
+      const combinedSlas = [
+        ...candidates.map(s => s.slaMs),
+        ...(tailMetaItems.length > 0 && (hasOtherSeries || validQuerySlaMs === undefined)
+          ? tailMetaItems.map(item => item.slaMs)
+          : []),
+      ]
+      return hasMixedSlaTargets(combinedSlas)
+    }
+    return itemsMeta ? hasMixedSlaTargets(itemsMeta.map(m => m.slaMs)) : false
+  }, [hasSeriesSelection, isHistogramChart, itemsMeta, resolvedSeries, selectedSeriesList, tailMetaItems, validQuerySlaMs])
+  const showMixedSlaNote = !asTable && !(isHistogramChart ? hasLimit : limitSlaMs !== undefined) && hasMixedSeriesSlas
   const totalHistogramSummary = useMemo(
     () => (data?.histogram
       ? histogramBinStats(
@@ -1439,6 +1488,11 @@ export default function LatencyDistribution({ testId, population, name, names, g
             </button>
           </li>
         )}
+        {limitSlaMs === undefined && showMixedSlaNote && (
+          <li className="rr-chart-muted" data-testid="latency-mixed-sla-note">
+            SLAs vary by transaction — filter to one to view its limit
+          </li>
+        )}
         {hasHeatSelection && (
           <li>
             <button
@@ -1545,7 +1599,7 @@ export default function LatencyDistribution({ testId, population, name, names, g
       </div>
       {asTable ? <div className="table-viewport-wrap">{table}</div> : <div ref={wrapRef}>{chart}</div>}
       {!asTable && selectionFooter}
-      {view !== 'heatmap' && !asTable && <ul className="rr-chart-legend" aria-label="Marks">
+      {view !== 'heatmap' && !asTable && (view === 'histogram' || viewHasLimit || showMixedSlaNote) && <ul className="rr-chart-legend" aria-label="Marks">
         {view === 'histogram' && <li><span className="rr-latency-mark-swatch" aria-hidden="true" />P50, P95, P99</li>}
         {view === 'histogram' && showCumulative && <li><span className="rr-latency-cdf-swatch" aria-hidden="true" />Cumulative %</li>}
         {view === 'histogram' && showSigmaBands && histogramSigma && (
@@ -1555,6 +1609,13 @@ export default function LatencyDistribution({ testId, population, name, names, g
           </li>
         )}
         {viewHasLimit && <li><span className="rr-latency-limit-swatch" aria-hidden="true" />SLA limit {ms(viewSlaMs)}</li>}
+        {showMixedSlaNote && (
+          <li className="rr-chart-muted" data-testid="latency-mixed-sla-note">
+            {view === 'histogram'
+              ? 'SLAs vary by transaction — select one to view its limit'
+              : 'SLAs vary by transaction — filter to one to view its limit'}
+          </li>
+        )}
       </ul>}
       {captions.map(caption => <p key={caption} className="rr-chart-muted rr-latency-caption">{caption}</p>)}
     </ExportableChart>

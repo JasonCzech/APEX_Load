@@ -1,18 +1,44 @@
 .runtime-adjustment-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; box-sizing: border-box; padding: 24px; background: rgb(4 10 20 / .72); }
-.runtime-adjustment-dialog { box-sizing: border-box; width: min(1040px, 96vw); max-width: 100%; max-height: 92vh; overflow: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-secondary); color: var(--text-primary); box-shadow: 0 28px 80px rgb(0 0 0 / .4); }
+.runtime-adjustment-dialog { box-sizing: border-box; width: min(1180px, 96vw); max-width: 100%; max-height: 92vh; overflow: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-secondary); color: var(--text-primary); box-shadow: 0 28px 80px rgb(0 0 0 / .4); }
 .runtime-adjustment-dialog > header, .runtime-adjustment-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
 .runtime-adjustment-dialog > header > div { min-width: 0; }.runtime-adjustment-dialog > header > button { flex: 0 0 auto; }
 .runtime-adjustment-dialog > header h2 { margin: 0; }.runtime-adjustment-dialog > header p { margin: 4px 0 0; color: var(--text-secondary); }
+.runtime-adjustment-guardrail { color: var(--warning-text, var(--text-secondary)); font-size: 12px; font-weight: 600; }
 .runtime-adjustment-dialog > footer { justify-content: flex-end; border-top: 1px solid var(--border); border-bottom: 0; }
 .runtime-adjustment-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 18px 22px; }
 .runtime-adjustment-tool, .runtime-adjustment-transition { display: flex; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-surface); }
-.runtime-adjustment-tool input { width: 88px; }.runtime-adjustment-table-wrap { overflow-x: auto; padding: 0 22px 16px; }
-.runtime-adjustment-table { width: 100%; border-collapse: collapse; }.runtime-adjustment-table th, .runtime-adjustment-table td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
-.runtime-adjustment-table td small { display: block; margin-top: 3px; color: var(--text-secondary); }.runtime-adjustment-table input[type='text'], .runtime-adjustment-table input:not([type]) { width: 110px; }
-.runtime-adjustment-transition, .runtime-adjustment-impact, .runtime-adjustment-error { margin: 0 22px 16px; }.runtime-adjustment-transition { flex-wrap: wrap; }.runtime-adjustment-transition input:last-child { width: 90px; }
+.runtime-adjustment-tool { flex-wrap: wrap; }
+.runtime-adjustment-tool input { width: 88px; }
+.runtime-adjustment-quick-steps { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.runtime-adjustment-table-wrap { overflow-x: auto; padding: 0 22px 16px; }
+.runtime-adjustment-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.runtime-adjustment-table th, .runtime-adjustment-table td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.runtime-adjustment-table th:nth-child(2), .runtime-adjustment-table td:nth-child(2) { min-width: 156px; }
+.runtime-adjustment-table th.numeric, .runtime-adjustment-table td.numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.runtime-adjustment-table td.warning { color: var(--warning-text); }
+.runtime-adjustment-table td.danger { color: var(--danger-text); }
+.runtime-adjustment-table td.healthy { color: var(--success-text); }
+.runtime-adjustment-table td small { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 11px; }
+.runtime-adjustment-table input[type='text'], .runtime-adjustment-table input:not([type]) { width: 92px; }
+.runtime-adjustment-target-cell { min-width: 170px; }
+.runtime-adjustment-target-cell input[type='number'] { width: 100%; max-width: 120px; margin-bottom: 6px; }
+.runtime-adjustment-rate-cell { display: grid; gap: 2px; justify-items: end; }
+.runtime-adjustment-transition, .runtime-adjustment-impact, .runtime-adjustment-error { margin: 0 22px 16px; }
+.runtime-adjustment-transition { flex-wrap: wrap; gap: 12px; }
+.runtime-adjustment-ramp-label { display: inline-flex; align-items: center; gap: 8px; }
+.runtime-adjustment-ramp-label input { width: 84px; }
 .runtime-adjustment-impact { padding: 14px; border: 1px solid var(--border); border-radius: 10px; }.runtime-adjustment-impact.allowed { border-color: var(--success); }.runtime-adjustment-impact.blocked, .runtime-adjustment-error { border-color: var(--danger); }
 .runtime-adjustment-impact p { margin: 6px 0; }.runtime-adjustment-error { padding: 10px 14px; border-style: solid; border-width: 1px; border-radius: 8px; }
-@media (max-width: 760px) { .runtime-adjustment-backdrop { padding: 12px; }.runtime-adjustment-tools { grid-template-columns: 1fr; padding-inline: 14px; }.runtime-adjustment-dialog { width: 100%; }.runtime-adjustment-dialog > header, .runtime-adjustment-dialog > footer { padding-inline: 14px; }.runtime-adjustment-dialog > footer { flex-wrap: wrap; }.runtime-adjustment-tool { min-width: 0; flex-wrap: wrap; }.runtime-adjustment-table-wrap { box-sizing: border-box; max-width: 100%; padding-inline: 14px; }.runtime-adjustment-transition, .runtime-adjustment-impact, .runtime-adjustment-error { margin-inline: 14px; } }
-.runtime-adjustment-tool { flex-wrap: wrap; }
 .runtime-adjustment-tool .runtime-adjustment-error { flex-basis: 100%; margin: 4px 0 0; padding: 6px 10px; font-size: 12px; }
 .runtime-adjustment-hint { margin: 0 22px 12px; color: var(--text-secondary); font-size: 13px; }
+.action-parameter-menu.command-group-context-menu.nested-in-dialog { zoom: 1; z-index: 1250; }
+@media (max-width: 760px) {
+  .runtime-adjustment-backdrop { padding: 12px; }
+  .runtime-adjustment-tools { grid-template-columns: 1fr; padding-inline: 14px; }
+  .runtime-adjustment-dialog { width: 100%; }
+  .runtime-adjustment-dialog > header, .runtime-adjustment-dialog > footer { padding-inline: 14px; }
+  .runtime-adjustment-dialog > footer { flex-wrap: wrap; }
+  .runtime-adjustment-tool { min-width: 0; flex-wrap: wrap; }
+  .runtime-adjustment-table-wrap { box-sizing: border-box; max-width: 100%; padding-inline: 14px; }
+  .runtime-adjustment-transition, .runtime-adjustment-impact, .runtime-adjustment-error { margin-inline: 14px; }
+}
