@@ -496,15 +496,23 @@ test('Confluence Data Center 8.5 setup and Report Builder composed publish workf
       return route.fulfill({ json: { publication } })
     })
 
+    await expect.poll(async () => (await request.get(`/api/v1/tests/${run.testId}/report`)).ok(), { timeout: 60000 }).toBe(true)
+
     await page.goto(`/#/report/${run.testId}`)
-    await page.getByRole('button', { name: 'Build a report', exact: true }).click()
+    await page.getByRole('button', { name: 'Report draft', exact: true }).click()
     const builder = page.getByRole('dialog', { name: 'Report builder' })
-    await expect(builder).toBeVisible()
+    await expect(builder).toBeVisible({ timeout: 30000 })
+    await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem').first()).toBeVisible()
+    await builder.getByLabel('Start from').selectOption('builtin:engineer')
+    const replaceBtn = page.getByRole('button', { name: 'Replace blocks', exact: true })
+    await expect(replaceBtn).toBeVisible()
+    await replaceBtn.click()
+    await expect(replaceBtn).toBeHidden()
     await builder.getByRole('button', { name: 'Publish to Confluence', exact: true }).click()
     await expect(builder.getByRole('combobox', { name: 'Confluence destination' })).toHaveValue('dc-1')
     await builder.getByRole('button', { name: 'Publish page', exact: true }).click()
     await expect.poll(() => postedIncludeCharts).toBe(true)
-    await expect(builder.locator('.rb-confluence-panel a')).toHaveAttribute('href', publication.page_url)
+    await expect(builder.locator('.rb-confluence-panel').getByRole('link', { name: 'Open page' })).toHaveAttribute('href', publication.page_url)
   } finally {
     await abortLiveRun(request, run)
   }
