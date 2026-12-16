@@ -313,6 +313,8 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		browserAuthoredSource:        vu.browserAuthoredSource,
 		browserAuthoredDefinition:    vu.browserAuthoredDefinition,
 		Metrics:                      vu.Metrics,
+		ThroughputCap:                vu.ThroughputCap,
+		capTally:                     vu.capTally,
 		ResultSink:                   sink,
 		Variables:                    variables,
 		DataProvider:                 vu.DataProvider,

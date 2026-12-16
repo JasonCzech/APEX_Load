@@ -27,10 +27,21 @@ import (
 // send more anyway.
 //
 // A group the cap itself holds back — a seed that over-estimates the script
-// while it fades, or the correction after a burst — reads as short too, and is
-// scaled up although more VUsers would not help. The cap still holds its
-// throughput, so the cost is idle VUsers (and room under max_vusers), not
-// overshoot; the seed fades within a few iterations.
+// while it fades, the correction after a burst, a step down — reads as short
+// too, although more VUsers would not help. Three checks keep such a group
+// from ratcheting up to max_vusers, since this controller never scales a
+// group down:
+//
+//   - Where the engine reports how many VUsers wait on the cap, the
+//     per-VUser rate is measured over the busy ones only, and a group whose
+//     VUsers wait on the cap is not short of VUsers at all.
+//   - A shortfall must be larger than the window's counting noise (at 10 TPS
+//     a 9 s window holds about 90 transactions, and ±10 % of that is chance)
+//     or have lasted goalPersistentShortfall: chance does not keep a group
+//     short window after window, so a steady shortfall at a low rate is
+//     still answered.
+//   - A scale-up that did not raise the group's attempts holds the group at
+//     its target: whatever limits it is not its VUsers.
 
 const (
 	// goalScaleUpCadence is how soon after a scale the controller may scale a
@@ -50,6 +61,36 @@ const (
 	// doubling it and this many more VUsers, so a rate measured while new
 	// VUsers were still starting cannot size a group many times over.
 	goalMaxScaleUpStep = 50
+	// goalCapWaitingMin is the least mean number of VUsers waiting on a
+	// group's cap, and goalCapWaitingShare the least share of its VUsers,
+	// for the group to count as held back by the cap rather than short of
+	// VUsers. The warm reserve keeps about 12 % waiting when a group is
+	// sized right, so a group at either bound has VUsers to spare.
+	goalCapWaitingMin   = 0.5
+	goalCapWaitingShare = 0.05
+	// goalShortfallNoiseSigmas is how many standard deviations of the
+	// window's transaction count (Poisson: the square root of the count the
+	// target asks for) a shortfall must exceed to be acted on.
+	goalShortfallNoiseSigmas = 2.0
+	// goalScaleUpMinGain is the least share of a scale-up's expected gain in
+	// attempts the next settled window must show for the group to be scaled
+	// again for the same target.
+	goalScaleUpMinGain = 0.25
+	// goalIneffectiveScaleHold is how long a group whose scale-up did not
+	// raise its attempts is held before the controller tries again.
+	goalIneffectiveScaleHold = 2 * time.Minute
+	// goalPersistentShortfall is how long a group must have been short of
+	// its target, sample after sample, for a shortfall within counting noise
+	// to be acted on.
+	goalPersistentShortfall = 20 * time.Second
+	// goalScaleUpJudgeDelay is how long after a scale-up its effect is
+	// judged: new VUsers count as active while they still run init (a
+	// login, a warm-up) and the window's means lag, so an earlier window
+	// would read a working scale-up as ineffective.
+	goalScaleUpJudgeDelay = 15 * time.Second
+	// goalShortfallSampleGap is the longest gap between samples a shortfall
+	// spell survives; a pause or a stall in reporting starts a new one.
+	goalShortfallSampleGap = 5 * time.Second
 )
 
 // goalGroupWindowStats is one group's settled goal window: means over the
@@ -69,6 +110,14 @@ type goalGroupWindowStats struct {
 	vusers    float64
 	// unknown is set when no sample of the window has an attempted rate.
 	unknown bool
+	// waiting is the mean VUsers waiting on the group's throughput cap over
+	// the samples that report it; waitingKnown is set when every sample of
+	// the window does (older generators do not).
+	waiting      float64
+	waitingKnown bool
+	// span is the time the window covers, from its oldest sample to its
+	// newest plus one sample interval; zero with a single sample.
+	span time.Duration
 }
 
 // goalSettledVUsersTolerance is how far a sample's active VUsers may differ
@@ -82,7 +131,8 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 	ordered := append([]goalThroughputSample(nil), samples...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].at.After(ordered[j].at) })
 	settledTarget, settledVUsers, started := 0.0, 0.0, false
-	known := 0
+	known, waitingReported := 0, 0
+	var newest, oldest time.Time
 	for _, sample := range ordered {
 		target, ok := sample.groupTargets[name]
 		if !ok {
@@ -102,6 +152,14 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 		stats.target += target
 		stats.passed += sample.groups[name]
 		stats.vusers += vusers
+		if newest.IsZero() {
+			newest = sample.at
+		}
+		oldest = sample.at
+		if waiting, ok := sample.groupWaiting[name]; ok {
+			waitingReported++
+			stats.waiting += waiting
+		}
 		if sample.groupAttemptsUnknown[name] {
 			continue
 		}
@@ -117,17 +175,55 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 		if known > 0 {
 			stats.attempted /= float64(known)
 		}
+		stats.waitingKnown = waitingReported == stats.samples
+		if waitingReported > 0 {
+			stats.waiting /= float64(waitingReported)
+		}
+		if stats.samples > 1 && newest.After(oldest) {
+			covered := newest.Sub(oldest)
+			stats.span = covered + covered/time.Duration(stats.samples-1)
+		}
 	}
 	return stats
 }
 
-// perVUserTPS is the window's attempted TPS per active VUser, zero when the
-// window does not show it.
+// capLimited reports whether the group's VUsers wait on its throughput cap:
+// it then has VUsers to spare, and a shortfall is the cap's (a seed fading,
+// a step down settling), not one more VUsers would close.
+func (stats goalGroupWindowStats) capLimited() bool {
+	return stats.waitingKnown && stats.waiting >= math.Max(goalCapWaitingMin, goalCapWaitingShare*stats.vusers)
+}
+
+// shortfallBeyondNoise reports whether the window's shortfall from floor is
+// more than chance: a Poisson count of the transactions the target asks for
+// over the window varies by its square root. A window whose span is not
+// known (a single sample) is taken at its word.
+func (stats goalGroupWindowStats) shortfallBeyondNoise(floor float64) bool {
+	if stats.attempted >= floor {
+		return false
+	}
+	seconds := stats.span.Seconds()
+	if !(seconds > 0) {
+		return true
+	}
+	expected := stats.target * seconds
+	deficit := (stats.target - stats.attempted) * seconds
+	return deficit > math.Max(3, goalShortfallNoiseSigmas*math.Sqrt(expected))
+}
+
+// perVUserTPS is the window's attempted TPS per busy VUser, zero when the
+// window does not show it. VUsers waiting on the cap are not busy: counting
+// them would read the group as slower than it is and size it too high. With
+// no waiting count (an older generator), every active VUser counts.
 func (stats goalGroupWindowStats) perVUserTPS() float64 {
 	if stats.unknown || stats.samples < goalMinSizingSamples || stats.vusers <= 0 || stats.attempted <= 0 {
 		return 0
 	}
-	rate := stats.attempted / stats.vusers
+	busy := stats.vusers
+	if stats.waitingKnown {
+		busy = math.Max(1, stats.vusers-stats.waiting)
+	}
+	rate := stats.attempted / busy
 	if math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return 0
 	}
@@ -135,11 +231,14 @@ func (stats goalGroupWindowStats) perVUserTPS() float64 {
 }
 
 // recordGoalGroupRates keeps each group's per-VUser rate as of the window
-// that ends at sample. A window short of its target shows what the group's
-// VUsers can do, and replaces the rate. A window at its target shows only a
-// lower bound — the cap held the VUsers back, more so after a pre-warm added
-// VUsers ahead of a step — so it replaces the rate only when it is the first
-// or a higher one. A window that does not show a rate keeps the last.
+// that ends at sample. A window measured over busy VUsers (the engine
+// reports those waiting on the cap) shows what a VUser delivers, and
+// replaces the rate, so a rate measured during a latency spike does not
+// outlive it. Without that count, a window short of its target shows what
+// the group's VUsers can do, and replaces the rate; a window at its target
+// shows only a lower bound — the cap held the VUsers back — so it replaces
+// the rate only when it is the first or a higher one. A window that does
+// not show a rate keeps the last.
 func recordGoalGroupRates(state *goalControllerState, sample goalThroughputSample) {
 	if state == nil || sample.at.IsZero() {
 		return
@@ -147,13 +246,14 @@ func recordGoalGroupRates(state *goalControllerState, sample goalThroughputSampl
 	samples := goalWindowSamples(state, sample)
 	for name := range sample.groupTargets {
 		stats := goalGroupWindow(samples, name)
+		trackGoalGroupShortfall(state, name, stats, sample.at)
 		rate := stats.perVUserTPS()
 		if rate <= 0 {
 			continue
 		}
 		stored := state.groupRates[name]
 		short := stats.attempted < stats.target*(1-goalShortfallTolerance)
-		if !short && stored > 0 && rate <= stored {
+		if !stats.waitingKnown && !short && stored > 0 && rate <= stored {
 			continue
 		}
 		if state.groupRates == nil {
@@ -161,6 +261,44 @@ func recordGoalGroupRates(state *goalControllerState, sample goalThroughputSampl
 		}
 		state.groupRates[name] = rate
 	}
+}
+
+// trackGoalGroupShortfall remembers since when a group has been short of its
+// target without its VUsers waiting on the cap; any sample that is not
+// short ends the spell, and so does a target change.
+func trackGoalGroupShortfall(state *goalControllerState, name string, stats goalGroupWindowStats, at time.Time) {
+	short := stats.samples > 0 && stats.target > 0 && !stats.unknown && !stats.capLimited() &&
+		stats.attempted < stats.target*(1-goalShortfallTolerance)
+	spell, tracked := state.groupShortSince[name]
+	switch {
+	case !short:
+		delete(state.groupShortSince, name)
+	case !tracked || math.Abs(spell.target-stats.target) > 1e-9 || at.Sub(spell.seen) > goalShortfallSampleGap:
+		if state.groupShortSince == nil {
+			state.groupShortSince = make(map[string]goalShortfallSpell)
+		}
+		state.groupShortSince[name] = goalShortfallSpell{since: at, seen: at, target: stats.target}
+	default:
+		spell.seen = at
+		state.groupShortSince[name] = spell
+	}
+}
+
+// goalShortfallSpell is when a group's current shortfall began, when it was
+// last seen short, and the target it was short of.
+type goalShortfallSpell struct {
+	since, seen time.Time
+	target      float64
+}
+
+// goalShortfallPersisted reports whether a group has been short of its
+// current target for goalPersistentShortfall.
+func goalShortfallPersisted(state *goalControllerState, name string, target float64, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	spell, ok := state.groupShortSince[name]
+	return ok && math.Abs(spell.target-target) <= 1e-9 && now.Sub(spell.since) >= goalPersistentShortfall
 }
 
 // goalVUsersForTPS is the VUsers a group needs to attempt targetTPS when
@@ -205,9 +343,13 @@ type goalGroupScalePlan struct {
 	// group's target has since moved is stale and is not applied.
 	targetTPS map[string]float64
 	// holding is set when a group is short of its passed target while its
-	// attempts meet it, or while it records only failures: the target system
-	// is failing and more VUsers would not deliver more.
+	// attempts meet it, while it records only failures, or when its last
+	// scale-up did not raise its attempts: the target system is failing or
+	// saturated and more VUsers would not deliver more.
 	holding bool
+	// attempted is each planned group's attempted TPS when it was sized, so
+	// the next window can tell whether the scale-up helped.
+	attempted map[string]float64
 }
 
 // planGoalGroupScaleUp sizes each goal-managed load group that is short of
@@ -246,13 +388,24 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			continue
 		}
 		floor := stats.target * (1 - goalShortfallTolerance)
-		if current > 0 && stats.attempted >= floor {
+		if current > 0 && (stats.attempted >= floor || stats.capLimited() ||
+			(stats.samples >= goalMinSizingSamples && !stats.shortfallBeyondNoise(floor) &&
+				!goalShortfallPersisted(state, group.Name, stats.target, now))) {
+			// On target, held back by the cap rather than short of VUsers, or
+			// short by no more than chance.
 			if stats.samples >= goalMinSizingSamples {
 				plan.sized = true
 			}
-			if stats.passed < floor {
+			if stats.passed < floor && stats.attempted >= floor {
 				plan.holding = true
 			}
+			continue
+		}
+		if current > 0 && goalScaleUpWasIneffective(state, group.Name, target.TargetTPS, current, stats, now) {
+			// The last scale-up for this target added VUsers without adding
+			// attempts: the target system or the generators limit the group,
+			// not its VUsers.
+			plan.holding = true
 			continue
 		}
 		desired := 0
@@ -270,16 +423,18 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			plan.sized = true
 			// A suspended group woken by a target: start from the rate it had,
 			// or a single VUser.
-			desired = max(1, goalVUsersForTPS(target.TargetTPS, goalRememberedRate(state, group.Name)))
+			desired = max(1, goalVUsersForTPS(target.TargetTPS, goalRememberedRate(test, state, group.Name)))
 		}
 		desired = boundGoalScaleUpStep(current, desired)
 		if desired > current {
 			if plan.targets == nil {
 				plan.targets = make(map[string]int)
 				plan.targetTPS = make(map[string]float64)
+				plan.attempted = make(map[string]float64)
 			}
 			plan.targets[group.Name] = desired
 			plan.targetTPS[group.Name] = target.TargetTPS
+			plan.attempted[group.Name] = stats.attempted
 		}
 	}
 	plan.targets = fitGoalGroupTargetsToMaxVUsers(test, plan.targets)
@@ -301,11 +456,78 @@ func boundGoalScaleUpStep(current, desired int) int {
 	return min(desired, goalMaxScaleUpStep)
 }
 
-func goalRememberedRate(state *goalControllerState, group string) float64 {
-	if state == nil {
+// goalRememberedRate is a group's last measured attempted TPS per VUser or,
+// before the run has measured it, the rate its calibration receipt implies.
+func goalRememberedRate(test *ManagedTest, state *goalControllerState, group string) float64 {
+	if state != nil && state.groupRates[group] > 0 {
+		return state.groupRates[group]
+	}
+	if test == nil || test.GoalConfig == nil || test.GoalConfig.Calibration == nil {
 		return 0
 	}
-	return state.groupRates[group]
+	receipt, ok := test.GoalConfig.Calibration.Groups[group]
+	if !ok {
+		return 0
+	}
+	return goalCalibrationSeedRate(receipt)
+}
+
+// goalGroupScaleUp is a group's last per-group scale-up: the target it was
+// sized for, its VUsers before and after, and its attempted TPS before.
+type goalGroupScaleUp struct {
+	at              time.Time
+	targetTPS       float64
+	before, after   int
+	attemptedBefore float64
+}
+
+// recordGoalGroupScaleUps remembers the per-group scale-ups a round applied.
+// Caller holds tr.mu.
+func recordGoalGroupScaleUps(state *goalControllerState, update goalControllerUpdate, before map[string]int, applied map[string]int, at time.Time) {
+	if state == nil || update.ScaleDirection != "up" || len(update.GroupTargets) == 0 {
+		return
+	}
+	for name, after := range applied {
+		sizedFor, ok := update.GroupTargetTPS[name]
+		if !ok {
+			continue
+		}
+		if state.groupScaleUps == nil {
+			state.groupScaleUps = make(map[string]goalGroupScaleUp)
+		}
+		state.groupScaleUps[name] = goalGroupScaleUp{
+			at: at, targetTPS: sizedFor, before: before[name], after: after, attemptedBefore: update.GroupAttempted[name],
+		}
+	}
+}
+
+// goalScaleUpWasIneffective reports whether a group's last scale-up, for the
+// target it still has, added VUsers that did not add attempts: its window
+// at the new VUsers shows less than a quarter of the gain the added VUsers
+// should have brought. The hold lapses after goalIneffectiveScaleHold, so a
+// target system that recovers is tried again.
+func goalScaleUpWasIneffective(state *goalControllerState, group string, targetTPS float64, current int, stats goalGroupWindowStats, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	last, ok := state.groupScaleUps[group]
+	if !ok || math.Abs(last.targetTPS-targetTPS) > 1e-9 || last.after <= last.before || now.Sub(last.at) > goalIneffectiveScaleHold {
+		return false
+	}
+	// Judge only a window settled at the scaled-up VUsers, once they have
+	// had time to start iterating.
+	if now.Sub(last.at) < goalScaleUpJudgeDelay || current < last.after || stats.samples < goalMinSizingSamples || stats.vusers < float64(last.after)*(1-goalSettledVUsersTolerance)-1 {
+		return false
+	}
+	perVUser := 0.0
+	if last.before > 0 {
+		perVUser = last.attemptedBefore / float64(last.before)
+	}
+	expectedGain := math.Min(perVUser*float64(last.after-last.before), math.Max(0, targetTPS-last.attemptedBefore))
+	if !(expectedGain > 0) {
+		return false
+	}
+	return stats.attempted-last.attemptedBefore < goalScaleUpMinGain*expectedGain
 }
 
 // fitGoalGroupTargetsToMaxVUsers shares the room under the run's max_vusers
@@ -376,6 +598,7 @@ func applyGoalGroupScalePlan(update *goalControllerUpdate, plan goalGroupScalePl
 		update.ShouldScale = true
 		update.GroupTargets = plan.targets
 		update.GroupTargetTPS = plan.targetTPS
+		update.GroupAttempted = plan.attempted
 		update.ScaleDirection = "up"
 		update.ScaleReason = "below_target_tps"
 		update.TargetTotal = currentTotalVUsers + plan.increase

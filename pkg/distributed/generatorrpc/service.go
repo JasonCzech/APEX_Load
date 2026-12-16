@@ -2739,8 +2739,13 @@ func (s *Service) metricsBatchForAssignment(testID string, assignment assignedTe
 	// Each group's execution reports its own completed iterations; a group
 	// with no execution stats yet has completed none.
 	for _, group := range batch.Groups {
-		iterations := assignment.groupStats[group.GetName()].CompletedIterations
+		groupStats := assignment.groupStats[group.GetName()]
+		iterations := groupStats.CompletedIterations
 		group.CompletedIterations = &iterations
+		if groupStats.ThroughputCapWaitingReported {
+			waiting := groupStats.ThroughputCapWaiting
+			group.ThroughputCapWaiting = &waiting
+		}
 	}
 	batch.TransactionResponseTimeSla = transactionResponseTimeSLA
 	batch.HttpVersionMix = httpVersionMixToProto(assignment.groupHTTPVersions)
@@ -3274,6 +3279,10 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 		stats.CompletedIterations = exec.engine.CompletedIterations()
 	} else if exec.owner != nil {
 		stats.CompletedIterations = exec.engine.GroupCompletedIterations(exec.groupName)
+	}
+	stats.ThroughputCapWaiting, stats.ThroughputCapWaitingReported = 0, false
+	if exec.engine != nil && exec.groupName != "" {
+		stats.ThroughputCapWaiting, stats.ThroughputCapWaitingReported = exec.engine.GroupThroughputCapWaiting(exec.groupName)
 	}
 	droppedSubscriberBatches := s.metricsBroker.droppedCount()
 	changes := classifyExecutionMetricsChanges(previous, snapshot, snapshotOK, stats, droppedSubscriberBatches, false)

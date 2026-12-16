@@ -52,6 +52,9 @@ type goalCalibrationSink struct {
 	done     chan struct{}
 	target   int
 	closed   bool
+	// warmupOnly ends the step at its first completed iteration: the
+	// warm-up pass before step 1.
+	warmupOnly bool
 }
 
 type goalCalibrationCounts struct {
@@ -92,6 +95,10 @@ func (s *goalCalibrationSink) OnIterationCompleted(ev engine.IterationEvent) {
 		s.warmed[ev.VUserID] = true
 		s.warmSum += wall
 		s.warmSeen++
+		if s.warmupOnly && !s.closed {
+			s.closed = true
+			close(s.done)
+		}
 		return
 	}
 	s.sum += wall
@@ -162,11 +169,15 @@ func goalCalibrationProbeScript(script *dsl.Script) *dsl.Script {
 }
 
 // goalCalibrationDeferReason says why a group cannot be probed on the
-// controller, or "" when it can.
-func goalCalibrationDeferReason(group engine.GroupConfig) string {
+// controller, or "" when it can. A distributed run's Java and browser groups
+// run on generators set up for them; the controller may have neither a JVM
+// nor a browser, so they run uncalibrated (as the goal worksheet says).
+func goalCalibrationDeferReason(group engine.GroupConfig, distributed ...bool) string {
 	switch {
 	case group.Script == nil:
 		return "the group has no script"
+	case len(distributed) > 0 && distributed[0] && goalCalibrationAuthoringNeedsRun(group.Script.Protocol):
+		return "Java and browser scripts of a distributed run are not probed on the controller"
 	case dsl.CanonicalWorkloadModel(group.Script.Config.RunLogic.WorkloadModel) != "closed":
 		return "open-workload groups set their own arrival rate"
 	case len(group.Script.Config.Pacing.RateStages) > 0:
@@ -193,9 +204,11 @@ func goalCalibrationScriptUses(script *dsl.Script, actionType string) bool {
 	return found
 }
 
-// runGoalCalibrationStep runs one capped probe step of a group.
-func runGoalCalibrationStep(ctx context.Context, base engine.GroupConfig, runID string, vusers int, capTPS, cost float64, duration time.Duration) (goalCalibrationProbe, error) {
+// runGoalCalibrationStep runs one capped probe step of a group. A warm-up
+// step ends at its first completed iteration.
+func runGoalCalibrationStep(ctx context.Context, base engine.GroupConfig, runID string, vusers int, capTPS, cost float64, duration time.Duration, warmup bool) (goalCalibrationProbe, error) {
 	sink := newGoalCalibrationSink(goalCalibrationStepMaxIters)
+	sink.warmupOnly = warmup
 	group := engine.GroupConfig{
 		Name:                     base.Name,
 		Script:                   goalCalibrationProbeScript(base.Script),
@@ -220,7 +233,10 @@ func runGoalCalibrationStep(ctx context.Context, base engine.GroupConfig, runID 
 	}
 	defer mge.ClosePreparedRuntime()
 	sink.counters = func() (int64, int64) {
-		return mge.GroupAttemptedTransactions(base.Name), mge.GroupCompletedIterations(base.Name)
+		// Main-iteration transactions over every iteration that ended:
+		// Init's transactions are not an iteration's, and an interrupted
+		// iteration's transactions were still attempted.
+		return mge.GroupIterationAttemptedTransactions(base.Name), mge.GroupEndedIterations(base.Name)
 	}
 	stepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -252,8 +268,8 @@ func runGoalCalibrationStep(ctx context.Context, base engine.GroupConfig, runID 
 		probe.Iterations, probe.Attempted, probe.Elapsed = int(completed), attempted, elapsed
 	} else {
 		// One completed iteration: the whole step stands in.
-		probe.Iterations = int(mge.GroupCompletedIterations(base.Name))
-		probe.Attempted = mge.GroupAttemptedTransactions(base.Name)
+		probe.Iterations = int(mge.GroupEndedIterations(base.Name))
+		probe.Attempted = mge.GroupIterationAttemptedTransactions(base.Name)
 		probe.Elapsed = time.Since(started)
 	}
 	return probe, nil
@@ -283,11 +299,18 @@ var goalCalibrationStepMaxDuration = 60 * time.Second
 // at least Step1 (lengthened for slow scripts up to Step1Max), step 2 Step2.
 type goalCalibrationTiming struct {
 	Step1, Step1Max, Step2 time.Duration
+	// HeadroomPct is the cycle's headroom over the projected peak iteration
+	// (goalCalibrationHeadroomPct); zero means none.
+	HeadroomPct float64
+	// Distributed is set for a distributed run's pre-run calibration.
+	Distributed bool
+	// SkipWarmup leaves out the warm-up iteration before step 1.
+	SkipWarmup bool
 }
 
 // goalCalibrationPreRunTiming is the timing of a run's pre-run calibration.
 func goalCalibrationPreRunTiming() goalCalibrationTiming {
-	return goalCalibrationTiming{Step1: goalCalibrationStep1Duration, Step1Max: goalCalibrationStepMaxDuration, Step2: goalCalibrationStep2Duration}
+	return goalCalibrationTiming{Step1: goalCalibrationStep1Duration, Step1Max: goalCalibrationStepMaxDuration, Step2: goalCalibrationStep2Duration, HeadroomPct: goalCalibrationDefaultHeadroomPct}
 }
 
 // goalCalibrationStep1Length is step 1's length: long enough for about four
@@ -312,13 +335,14 @@ func goalCalibrationFailure(step string, err error) string {
 	return text
 }
 
+// goalCalibrationStepStarted reports that a probe step began: its number
+// (0 for the warm-up iteration, then 1 or 2), its rate and VUsers, and the
+// longest it runs.
+type goalCalibrationStepStarted func(step int, tps float64, vusers int, length time.Duration)
+
 // calibrateGoalGroup runs both probe steps of a group against its peak target
 // and fits its receipt. maxVUsers is the group's share of the run's VUser
 // limit at the peak (0: none).
-// goalCalibrationStepStarted reports that a probe step began: its number
-// (1 or 2), its rate and VUsers, and how long it runs.
-type goalCalibrationStepStarted func(step int, tps float64, vusers int, length time.Duration)
-
 func calibrateGoalGroup(ctx context.Context, group engine.GroupConfig, runID string, peakTPS float64, maxVUsers int, now func() time.Time, started goalCalibrationStepStarted) (runcontract.GoalGroupCalibration, error) {
 	return calibrateGoalGroupWithTiming(ctx, group, runID, peakTPS, maxVUsers, now, started, goalCalibrationPreRunTiming())
 }
@@ -342,7 +366,7 @@ func calibrateGoalGroupWithTiming(ctx context.Context, group engine.GroupConfig,
 	deferred := func(reason string) runcontract.GoalGroupCalibration {
 		return stamp(runcontract.GoalGroupCalibration{Deferred: true, DeferredReason: reason})
 	}
-	if reason := goalCalibrationDeferReason(group); reason != "" {
+	if reason := goalCalibrationDeferReason(group, timing.Distributed); reason != "" {
 		return deferred(reason), nil
 	}
 	if !(peakTPS > 0) {
@@ -350,23 +374,46 @@ func calibrateGoalGroupWithTiming(ctx context.Context, group engine.GroupConfig,
 	}
 	step1TPS, step2TPS := goalCalibrationStepRates(peakTPS)
 	step1VUsers, step1Length := min(2, max(1, int(math.Ceil(step1TPS)))), goalCalibrationStep1Length(group.Script, step1TPS, timing)
+	warmupMs := 0.0
+	if !timing.SkipWarmup {
+		// One VUser, one iteration, at step 1's rate: connections, caches
+		// and the target's own first-request costs are paid before anything
+		// is measured. Step 1 still leaves out each VUser's first iteration.
+		warmupLength := max(timing.Step1Max, step1Length)
+		started(0, step1TPS, 1, warmupLength)
+		warm, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-warmup", 1, step1TPS, 0, warmupLength, true)
+		if err != nil {
+			if ctx.Err() != nil {
+				return runcontract.GoalGroupCalibration{}, ctx.Err()
+			}
+			return deferred(goalCalibrationFailure("the warm-up iteration", err)), nil
+		}
+		warmupMs = warm.IterMs
+	}
 	started(1, step1TPS, step1VUsers, step1Length)
-	step1, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-1", step1VUsers, step1TPS, 0, step1Length)
+	step1, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-1", step1VUsers, step1TPS, 0, step1Length, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			return runcontract.GoalGroupCalibration{}, ctx.Err()
 		}
 		return deferred(goalCalibrationFailure("step 1", err)), nil
 	}
+	fit := func(step2 goalCalibrationProbe) runcontract.GoalGroupCalibration {
+		receipt := fitGoalCalibrationWithHeadroom(group.Name, peakTPS, step1, step2, maxVUsers, timing.HeadroomPct, now())
+		receipt.WarmupIterMs = warmupMs
+		receipt.PeakTPS = peakTPS
+		setGoalCalibrationVUserGuardrails(&receipt, peakTPS)
+		return stamp(receipt)
+	}
 	if !(step1.transactionsPerIteration() > 0) || !(step1.IterMs > 0) {
-		return stamp(fitGoalCalibration(group.Name, peakTPS, step1, goalCalibrationProbe{}, maxVUsers, now())), nil
+		return fit(goalCalibrationProbe{}), nil
 	}
 	// Step 2's VUsers: enough to deliver its rate at the unloaded iteration
 	// time with a margin, at most 25.
 	perVUser := step1.transactionsPerIteration() * 1000 / step1.IterMs
 	vusers := min(goalCalibrationStep2MaxVU, max(2, int(math.Ceil(step2TPS/perVUser*1.5))))
 	started(2, step2TPS, vusers, timing.Step2)
-	step2, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-2", vusers, step2TPS, step1.transactionsPerIteration(), timing.Step2)
+	step2, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-2", vusers, step2TPS, step1.transactionsPerIteration(), timing.Step2, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			return runcontract.GoalGroupCalibration{}, ctx.Err()
@@ -374,5 +421,5 @@ func calibrateGoalGroupWithTiming(ctx context.Context, group engine.GroupConfig,
 		// Step 1 alone still sizes the group, with the flat growth floor.
 		step2 = goalCalibrationProbe{}
 	}
-	return stamp(fitGoalCalibration(group.Name, peakTPS, step1, step2, maxVUsers, now())), nil
+	return fit(step2), nil
 }

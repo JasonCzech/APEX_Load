@@ -1772,4 +1772,13 @@ describe('goal calibration payload', () => {
     expect(payload?.calibration).not.toBe(calibration)
     expect(buildGoalConfigPayload('vuser_driven', { p95_latency_ms: 500, calibration })?.calibration).toBeUndefined()
   })
+
+  it('saves headroom and the pacing switch, clamping headroom to what the controller accepts', () => {
+    expect(buildGoalConfigPayload('goal_oriented', { calibration: { pre_run_mode: 'auto', headroom_pct: 40, apply_cycle_pacing: false } })?.calibration)
+      .toEqual({ pre_run_mode: 'auto', headroom_pct: 40, apply_cycle_pacing: false })
+    expect(buildGoalConfigPayload('goal_oriented', { calibration: { pre_run_mode: 'auto', headroom_pct: 450 } })?.calibration?.headroom_pct).toBe(200)
+    expect(buildGoalConfigPayload('goal_oriented', { calibration: { pre_run_mode: 'auto', headroom_pct: -1 } })?.calibration?.headroom_pct).toBe(0)
+    expect(buildGoalConfigPayload('goal_oriented', { calibration: { pre_run_mode: 'auto', headroom_pct: Number.NaN } })?.calibration).toEqual({ pre_run_mode: 'auto' })
+    expect(buildGoalConfigPayload('goal_oriented', { calibration: { pre_run_mode: 'sometimes' as never } })?.calibration?.pre_run_mode).toBe('auto')
+  })
 })

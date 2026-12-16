@@ -51,6 +51,7 @@ describe('GoalCalibrationProbePanel', () => {
         groups={[{ name: 'Checkout', scriptId: 'http-script', peakTps: 100 }, { name: 'Browse', scriptId: 'browser-script', peakTps: 300 }, { name: 'Empty', scriptId: '', peakTps: 10 }]}
         maxVUsers={200}
         calibrate={calibrate}
+        identity="form-1"
         onReceipt={onReceipt}
       />,
     ))
@@ -77,7 +78,7 @@ describe('GoalCalibrationProbePanel', () => {
     expect(probes[0][0]).toBe('http-script')
     // The probe is pinned to the revision whose hosts the author confirmed.
     expect(probes[0][1]).toMatchObject({ expected_content_revision: 'rev-7', expected_target_hosts: ['shop.example.test', 'pay.example.test'] })
-    expect(onReceipt).toHaveBeenCalledWith('Checkout', expect.objectContaining({ group: 'Checkout', calibrated_cycle_ms: 1200 }))
+    expect(onReceipt).toHaveBeenCalledWith('Checkout', expect.objectContaining({ group: 'Checkout', calibrated_cycle_ms: 1200 }), 'form-1')
     expect(container.textContent).toContain('Calibrated 1 group. Not probed here: Browse')
   })
 
@@ -86,13 +87,103 @@ describe('GoalCalibrationProbePanel', () => {
       if (payload.dry_run) return { script_id: 's', target_hosts: ['shop.example.test'], steps: [{ step: 1, tps: 5, seconds: 4 }] }
       throw new Error('the controller is already running its limit of calibration probes')
     })
-    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: 's', peakTps: 10 }]} calibrate={calibrate} onReceipt={vi.fn()} />))
+    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: 's', peakTps: 10 }]} calibrate={calibrate} identity="form-1" onReceipt={vi.fn()} />))
     await click('Auto-calibrate scripts now')
     expect(calibrate.mock.calls[0][1].max_vusers).toBeUndefined()
     await click('Send traffic and calibrate')
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Calibrating Checkout failed: the controller is already running its limit of calibration probes')
 
-    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: '', peakTps: 10 }]} calibrate={calibrate} onReceipt={vi.fn()} />))
+    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: '', peakTps: 10 }]} calibrate={calibrate} identity="form-1" onReceipt={vi.fn()} />))
     expect(button('Auto-calibrate scripts now').disabled).toBe(true)
+  })
+
+  it('sends the scenario\'s headroom with the dry run and the probe, and omits it when unset', async () => {
+    const calibrate = vi.fn(async (scriptId: string, payload: GoalCalibrationProbeRequest): Promise<GoalCalibrationProbeResponse> => payload.dry_run
+      ? { script_id: scriptId, content_revision: 'rev-1', target_hosts: ['shop.example.test'], steps: [{ step: 1, tps: 1, seconds: 4 }] }
+      : { script_id: scriptId, target_hosts: ['shop.example.test'], receipt: { ...receipt, headroom_pct: 0 } })
+    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: 's', peakTps: 10 }]} headroomPct={0} calibrate={calibrate} identity="form-1" onReceipt={vi.fn()} />))
+    await click('Auto-calibrate scripts now')
+    await click('Send traffic and calibrate')
+    expect(calibrate.mock.calls.map(([, payload]) => payload.headroom_pct)).toEqual([0, 0])
+
+    calibrate.mockClear()
+    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: 's', peakTps: 10 }]} calibrate={calibrate} identity="form-2" onReceipt={vi.fn()} />))
+    await click('Auto-calibrate scripts now')
+    expect(calibrate.mock.calls[0][1]).not.toHaveProperty('headroom_pct')
+  })
+
+  it('tells the author the controller is busy when it answers 503', async () => {
+    const calibrate = vi.fn(async (): Promise<GoalCalibrationProbeResponse> => { throw Object.assign(new Error('Service Unavailable'), { status: 503 }) })
+    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: 's', peakTps: 10 }]} calibrate={calibrate} identity="form-1" onReceipt={vi.fn()} />))
+    await click('Auto-calibrate scripts now')
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Could not plan calibration: The controller is busy with other calibration probes. Try again shortly.')
+  })
+
+  it('turns calibration on when the author asks for the probe, not when a receipt lands', async () => {
+    const onStart = vi.fn()
+    const calibrate = vi.fn(async (): Promise<GoalCalibrationProbeResponse> => ({ script_id: 's', target_hosts: [], steps: [] }))
+    act(() => root.render(<GoalCalibrationProbePanel groups={[{ name: 'Checkout', scriptId: 's', peakTps: 10 }]} calibrate={calibrate} identity="form-1" onStart={onStart} onReceipt={vi.fn()} />))
+    expect(onStart).not.toHaveBeenCalled()
+    await click('Auto-calibrate scripts now')
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
+})
+
+/** A calibrate mock whose probes wait until released, recording each request's signal. */
+function heldCalibrate() {
+  const signals: AbortSignal[] = []
+  const releases: Array<() => void> = []
+  const calibrate = vi.fn((scriptId: string, payload: GoalCalibrationProbeRequest, options?: { signal?: AbortSignal }): Promise<GoalCalibrationProbeResponse> => {
+    if (options?.signal) signals.push(options.signal)
+    if (payload.dry_run) return Promise.resolve({ script_id: scriptId, content_revision: 'rev-1', target_hosts: ['shop.example.test'], steps: [{ step: 1, tps: 1, seconds: 4 }] })
+    // The held probe ignores its signal, as a slow server might, until released.
+    return new Promise(resolve => { releases.push(() => resolve({ script_id: scriptId, target_hosts: ['shop.example.test'], receipt: { ...receipt, group: payload.group ?? '' } })) })
+  })
+  const releaseAll = async () => { await act(async () => { releases.splice(0).forEach(release => release()) }) }
+  return { calibrate, signals, releaseAll }
+}
+
+describe('GoalCalibrationProbePanel cancellation', () => {
+  const groups = [{ name: 'Checkout', scriptId: 'http-script', peakTps: 10 }]
+
+  it('aborts a probe and drops its receipt when the form changes', async () => {
+    const { calibrate, signals, releaseAll } = heldCalibrate()
+    const onReceipt = vi.fn()
+    act(() => root.render(<GoalCalibrationProbePanel groups={groups} calibrate={calibrate} identity="scenario-a" onReceipt={onReceipt} />))
+    await click('Auto-calibrate scripts now')
+    await click('Send traffic and calibrate')
+    expect(container.textContent).toContain('Calibrating Checkout (1 of 1)')
+    const probeSignal = signals[signals.length - 1]
+
+    // Another scenario is opened in the same builder.
+    act(() => root.render(<GoalCalibrationProbePanel groups={groups} calibrate={calibrate} identity="scenario-b" onReceipt={onReceipt} />))
+    expect(probeSignal.aborted).toBe(true)
+    expect(container.textContent).not.toContain('Calibrating Checkout')
+    await releaseAll()
+    expect(onReceipt).not.toHaveBeenCalled()
+    expect(container.textContent).not.toContain('Calibrated 1 group')
+  })
+
+  it('aborts on unmount and does not start a second probe beside one still finishing', async () => {
+    const { calibrate, signals, releaseAll } = heldCalibrate()
+    const onReceipt = vi.fn()
+    act(() => root.render(<GoalCalibrationProbePanel groups={groups} calibrate={calibrate} identity="form-1" onReceipt={onReceipt} />))
+    await click('Auto-calibrate scripts now')
+    await click('Send traffic and calibrate')
+    const probeSignal = signals[signals.length - 1]
+
+    act(() => root.unmount())
+    expect(probeSignal.aborted).toBe(true)
+    root = createRoot(container)
+    act(() => root.render(<GoalCalibrationProbePanel groups={groups} calibrate={calibrate} identity="form-1" onReceipt={onReceipt} />))
+    const callsBefore = calibrate.mock.calls.length
+    await click('Auto-calibrate scripts now')
+    expect(calibrate.mock.calls.length).toBe(callsBefore)
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Another calibration probe is still finishing. Try again when it ends.')
+
+    await releaseAll()
+    expect(onReceipt).not.toHaveBeenCalled()
+    await click('Auto-calibrate scripts now')
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
   })
 })

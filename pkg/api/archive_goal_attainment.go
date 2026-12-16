@@ -47,6 +47,30 @@ func (j *goalAttainmentJudge) add(index int64, tps, attempted, target float64) {
 	}
 }
 
+// goalWindowGapPct is how far a window's achieved TPS fell short of its
+// target, in percent of the target: negative when it went over. ok is false
+// for a window without a target (a traffic profile paused at zero), which is
+// neither on, over nor under target, so it is not judged at all.
+func goalWindowGapPct(achieved, target float64) (gap float64, ok bool) {
+	if !(target > 0) || math.IsInf(target, 0) || math.IsNaN(achieved) || math.IsInf(achieved, 0) {
+		return 0, false
+	}
+	return (target - achieved) / target * 100, true
+}
+
+// goalWindowVerdict places a window's gap against the tolerance: -1 under
+// target, 1 over it and 0 within it.
+func goalWindowVerdict(gap, tolerance float64) int {
+	switch {
+	case gap >= tolerance:
+		return -1
+	case gap <= -tolerance:
+		return 1
+	default:
+		return 0
+	}
+}
+
 type goalAttainmentVerdict struct {
 	targetAverage, achievedAverage, attemptedAverage float64
 	windows, within, over, under                     int64
@@ -66,16 +90,15 @@ func (j *goalAttainmentJudge) judge() (goalAttainmentVerdict, bool) {
 		verdict.attemptedAverage = j.totalAttempted / float64(j.samples)
 	}
 	for _, current := range j.windows {
-		target := current.target / float64(current.samples)
-		if target <= 0 {
+		gap, ok := goalWindowGapPct(current.tps/float64(current.samples), current.target/float64(current.samples))
+		if !ok {
 			verdict.windows--
 			continue
 		}
-		gap := (target - current.tps/float64(current.samples)) / target * 100
-		switch {
-		case gap >= goalAttainmentTolerancePct:
+		switch goalWindowVerdict(gap, goalAttainmentTolerancePct) {
+		case -1:
 			verdict.under++
-		case gap <= -goalAttainmentTolerancePct:
+		case 1:
 			verdict.over++
 		default:
 			verdict.within++
@@ -98,7 +121,9 @@ func buildRunArchiveGoalAttainment(summaries []IntervalSummaryRecord, untargeted
 	var first int64
 	firstSet := false
 	for _, summary := range summaries {
-		if summary.TargetTPS <= 0 || summary.Timestamp.IsZero() || math.IsNaN(summary.TPS) || math.IsInf(summary.TPS, 0) {
+		if !(summary.TargetTPS > 0) || math.IsInf(summary.TargetTPS, 0) || summary.Timestamp.IsZero() || !finiteTPS(summary.TPS) {
+			// An interval without a target (a traffic profile paused at
+			// zero) has nothing to be judged against.
 			continue
 		}
 		at := summary.Timestamp.UnixNano()
@@ -107,30 +132,23 @@ func buildRunArchiveGoalAttainment(summaries []IntervalSummaryRecord, untargeted
 		}
 		index := (at - first) / int64(goalThroughputWindow)
 		tps := summary.TPS
-		attempted := summary.AttemptedTPS
-		if !(attempted > 0) || math.IsNaN(attempted) || math.IsInf(attempted, 0) {
-			attempted = tps
-		}
+		// The run's failures are the judged groups' failures, summed: a
+		// failure in an observer canary or another untargeted group is not
+		// the goal's, and taking its attempted rate away from the run's
+		// would leave a rounding residue that reads as an attempt.
+		judgedFailures, groupsSeen := 0.0, false
 		for name, group := range summary.Groups {
-			if group == nil {
+			if group == nil || !finiteTPS(group.TPS) {
 				continue
 			}
-			groupAttempted := group.AttemptedTPS
-			if !(groupAttempted > 0) || math.IsNaN(groupAttempted) || math.IsInf(groupAttempted, 0) {
-				groupAttempted = group.TPS
-				// An archive written before untargeted groups carried their
-				// attempted rate: derive it from the group's counts, so its
-				// failures do not count as the run's.
-				if derived, known := attemptedTPSOf(group.TPS, group.Transactions, group.Errors, summary.SampleWindowSeconds); known && derived > groupAttempted {
-					groupAttempted = derived
-				}
-			}
+			groupsSeen = true
+			groupAttempted := goalIntervalAttemptedTPS(group.TPS, group.AttemptedTPS, group.Transactions, group.Errors, summary.SampleWindowSeconds)
 			if untargeted[name] {
 				tps -= group.TPS
-				attempted -= groupAttempted
 				continue
 			}
-			if group.TargetTPS > 0 && !math.IsNaN(group.TPS) && !math.IsInf(group.TPS, 0) {
+			judgedFailures += max(groupAttempted-group.TPS, 0)
+			if group.TargetTPS > 0 && !math.IsInf(group.TargetTPS, 0) {
 				judge := groups[name]
 				if judge == nil {
 					judge = newGoalAttainmentJudge()
@@ -138,6 +156,13 @@ func buildRunArchiveGoalAttainment(summaries []IntervalSummaryRecord, untargeted
 				}
 				judge.add(index, max(group.TPS, 0), max(groupAttempted, 0), group.TargetTPS)
 			}
+		}
+		attempted := tps + judgedFailures
+		if !groupsSeen {
+			// An interval without a group breakdown has only the run's own
+			// figures, so its attempted rate is read, or derived from its
+			// counts, the way a group's is.
+			attempted = goalIntervalAttemptedTPS(tps, summary.AttemptedTPS, summary.TotalTx, summary.TotalErrors, summary.SampleWindowSeconds)
 		}
 		run.add(index, max(tps, 0), max(attempted, 0), summary.TargetTPS)
 	}
@@ -179,6 +204,25 @@ func buildRunArchiveGoalAttainment(summaries []IntervalSummaryRecord, untargeted
 		}
 	}
 	return attainment
+}
+
+// goalIntervalAttemptedTPS is one interval's attempted TPS (passed and failed)
+// for the run or one group: the recorded rate when there is one, else derived
+// from the interval's passed and failed counts, which is all an archive
+// written before the rate was recorded has. Without failures it is the
+// passed TPS.
+func goalIntervalAttemptedTPS(tps, recorded float64, transactions, errors int64, windowSeconds float64) float64 {
+	if recorded > 0 && finiteTPS(recorded) {
+		return max(recorded, tps)
+	}
+	if derived, known := attemptedTPSOf(tps, transactions, errors, windowSeconds); known && finiteTPS(derived) && derived > tps {
+		return derived
+	}
+	return tps
+}
+
+func finiteTPS(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // untargetedGoalGroups names a goal run's groups that carry no goal target:

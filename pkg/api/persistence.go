@@ -4411,10 +4411,18 @@ func (tr *TestRunner) populateRunArchiveTrendPoint(record *storage.RunArchiveRec
 		slog.Warn("archive trend point could not be generated", "test_id", record.TestID, "err", err)
 		return
 	}
-	encoded, err := json.Marshal(trendPointFromRun(releaseTrendRun{Test: test, Report: report}))
+	// The goal attainment summary rides in the trend point, which is saved
+	// with the archive record, so a run reloaded from storage gets it back
+	// (maskManagedTestWithOptions reads it from there).
+	goal := goalAttainmentSummaryOf(report.Overview.GoalAttainment)
+	encoded, err := json.Marshal(runArchiveTrendPointRecord{
+		ReleaseTrendPoint: trendPointFromRun(releaseTrendRun{Test: test, Report: report}),
+		GoalAttainment:    goal,
+	})
 	if err == nil {
 		record.TrendPointJSON = string(encoded)
 	}
+	tr.recordGoalAttainmentSummary(test, goal)
 }
 
 func (tr *TestRunner) captureUsageSnapshotForTerminalRun(testID string, projectID string) {

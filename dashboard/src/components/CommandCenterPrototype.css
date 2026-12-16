@@ -2902,3 +2902,54 @@ button.command-group-name:focus-visible {
   gap: 6px;
   justify-content: flex-end;
 }
+
+.command-calibration-banner {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-border, var(--border));
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.command-calibration-banner-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.command-calibration-banner-heading span,
+.command-calibration-banner p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.command-calibration-banner-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+}
+
+.command-calibration-banner-facts div {
+  display: flex;
+  gap: 6px;
+}
+
+.command-calibration-banner-facts dt {
+  color: var(--text-muted);
+}
+
+.command-calibration-banner-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.goal-comparison-card .goal-comparison {
+  padding: 0 4px 4px;
+}

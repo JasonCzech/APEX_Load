@@ -98,6 +98,7 @@ import './CommandCenterPrototype.css'
 import { MISSING_VALUE } from './runReport/reportPresentation'
 import { formatGapToTarget, isOffTarget, profilePosition, throughputGapToTarget } from './goalThroughputModel'
 import GoalTargetComparisonChart from './GoalTargetComparisonChart'
+import GoalCalibrationBanner from './GoalCalibrationBanner'
 import { hasGoalTarget, LIVE_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
 import LoadingState from './ux/LoadingState'
 import CommandCenterRightRail, { type CommandCenterRightRailTab } from './CommandCenterRightRail'
@@ -1629,12 +1630,35 @@ export default function CommandCenterPrototype({
     }
   }, [eventStream.pinnedAlerts, onAcknowledgeThresholdAlert])
 
+  // The Graph Wall's target vs. achieved card, for a run with a TPS target:
+  // windows fixed to the run start, so the oldest points leaving the page's
+  // history never move them.
+  const goalOriginMs = Date.parse(displayTest.started_at || displayTest.start_time || '')
+  const goalCalibrationConfig = displayTest.goal_config?.calibration
+  const goalRunCalibrated = displayTest.scenario_mode === 'goal_oriented'
+  const renderGraphWallGoalComparison = useCallback((history: MetricsHistoryPoint[]) => (
+    <GoalTargetComparisonChart
+      history={history}
+      tolerancePct={LIVE_GOAL_TOLERANCE_PCT}
+      surface="graph-wall"
+      height={200}
+      originMs={Number.isFinite(goalOriginMs) ? goalOriginMs : undefined}
+      windowAnchor="origin"
+      historyTrimmed={history.length >= EXECUTION_STREAM_HISTORY_LIMIT}
+      calibration={goalRunCalibrated ? goalCalibrationConfig ?? null : undefined}
+    />
+  ), [goalCalibrationConfig, goalOriginMs, goalRunCalibrated])
+  // The calibration the run reports: the WebSocket's latest step, else the
+  // one the run record carries (a page opened mid-step shows it at once).
+  const goalCalibrationProgress = calibrationProgress ?? activeLiveTest?.goal_calibration_progress
+  const calibrating = liveMode && activeLiveTest?.status === 'INITIALIZING' && goalCalibrationProgress !== undefined
+
   const feedback = loadError
     || prototypeFixturesError
     || (hasLiveRoute && !activeLiveTest ? 'Loading live run data for the command center…' : '')
     || (emptyMode ? 'No active run is selected for the command center.' : '')
     || (historicalRun ? DEFAULT_HISTORICAL_FEEDBACK : '')
-    || (liveMode && activeLiveTest?.status === 'INITIALIZING' && calibrationProgress ? goalCalibrationProgressLabel(calibrationProgress) : '')
+    || (calibrating && goalCalibrationProgress ? goalCalibrationProgressLabel(goalCalibrationProgress) : '')
     || (liveMode && state.feedback === DEFAULT_PROTOTYPE_FEEDBACK ? DEFAULT_LIVE_FEEDBACK : state.feedback)
 
   const setRunStatus = (runStatus: TestStatus, feedback: string) => {
@@ -2066,6 +2090,7 @@ export default function CommandCenterPrototype({
         onCreateQueuedCopy={queuedRevisionScope ? () => { void queuedRevision.open() } : undefined}
         queuedCopyLoading={queuedRevision.loading}
       />
+      {calibrating && goalCalibrationProgress && <GoalCalibrationBanner progress={goalCalibrationProgress} />}
       {liveMode && !historicalRun && !runControlsReadOnlyReason && startCapacityConflict && ['QUEUED', 'PENDING', 'RESERVED', 'SHAKEOUT_REVIEW'].includes(runStatus) && (
         <section className="command-conflict-alert" role="alert" aria-label="Capacity shortfall start warning">
           <strong>Projected capacity shortfall</strong>
@@ -2373,6 +2398,7 @@ export default function CommandCenterPrototype({
           totalDurationSeconds={totalDurationSeconds}
           remainingSeconds={remainingSeconds}
           onErrorSelect={selectError}
+          renderGoalComparison={goalRunCalibrated || displayTest.traffic_profile ? renderGraphWallGoalComparison : undefined}
         />
       )}
         </>
@@ -3068,6 +3094,8 @@ interface GrafanaWallViewProps extends CommonViewProps {
   routeLatencyTargetNames?: ReadonlyMap<string, string>
   /** The run's metric SLA status, polled once by the page. */
   metricSlaStatus: MetricSlaLiveStatusState
+  /** The target vs. achieved throughput card's body, for a run with a TPS target. */
+  renderGoalComparison?: (history: MetricsHistoryPoint[]) => ReactNode
 }
 
 function OpsCockpitView({
@@ -3275,6 +3303,7 @@ function GrafanaWallView({
   runStatus,
   routeLatencyTargetNames,
   metricSlaStatus,
+  renderGoalComparison,
 }: GrafanaWallViewProps) {
   const metricSlaLines = useMemo(() => metricSlaRouteLatencyLines(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
   const [activeGraphGroupTab, setActiveGraphGroupTab] = useCommandViewState<GraphGroupTabId>('graphTab', 'test_results')
@@ -3351,6 +3380,7 @@ function GrafanaWallView({
             runFinished={isHistoricalRunStatus(runStatus)}
             metricSlaLines={metricSlaLines}
             routeLatencyTargetNames={routeLatencyTargetNames}
+            renderGoalComparison={renderGoalComparison}
           />
         </div>
         <aside className="command-grafana-side" aria-label="Graph wall sidebar">
@@ -5071,6 +5101,7 @@ interface CommandRuntimeGraphsProps {
   metricSlaLines?: readonly MetricSlaChartLine[]
   /** Route latency series key → probed target name, from the run's archive. */
   routeLatencyTargetNames?: ReadonlyMap<string, string>
+  renderGoalComparison?: (history: MetricsHistoryPoint[]) => ReactNode
 }
 
 function CommandRuntimeGraphs({
@@ -5117,6 +5148,7 @@ function CommandRuntimeGraphs({
   runFinished = false,
   metricSlaLines,
   routeLatencyTargetNames,
+  renderGoalComparison,
 }: CommandRuntimeGraphsProps) {
   const groupNames = groups.map(group => group.name)
   const groupColors = groups.map(group => group.color)
@@ -5218,6 +5250,7 @@ function CommandRuntimeGraphs({
         underLoadDisplayMode={underLoadDisplayMode}
         externalControlsTarget={externalControlsTarget}
         runFinished={runFinished}
+        renderGoalComparison={variant === 'grafana' ? renderGoalComparison : undefined}
       />
     </div>
   )
@@ -5296,7 +5329,17 @@ function GoalAwareLoadPanel(props: Parameters<typeof LoadModelPanel>[0]) {
               <p>Within ±{LIVE_GOAL_TOLERANCE_PCT}% counts as on target, judged as the run is steered.</p>
             </div>
           </div>
-          <GoalTargetComparisonChart history={props.history} tolerancePct={LIVE_GOAL_TOLERANCE_PCT} surface="command-center" height={240} originMs={Number.isFinite(startedAtMs) ? startedAtMs : undefined} />
+          <GoalTargetComparisonChart
+            history={props.history}
+            tolerancePct={LIVE_GOAL_TOLERANCE_PCT}
+            surface="command-center"
+            height={240}
+            originMs={Number.isFinite(startedAtMs) ? startedAtMs : undefined}
+            // Windows stay on the run start's 10 s grid while old points leave the page.
+            windowAnchor="origin"
+            historyTrimmed={props.history.length >= EXECUTION_STREAM_HISTORY_LIMIT}
+            calibration={props.test.goal_config?.calibration ?? null}
+          />
         </section>
       )}
       <div hidden={showThroughput}><LoadModelPanel {...props} /></div>

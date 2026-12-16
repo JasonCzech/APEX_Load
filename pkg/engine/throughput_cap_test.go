@@ -27,6 +27,7 @@ func runCappedWorkers(t *testing.T, c *GroupThroughputCap, attempts, iterations 
 			for c.Admit(ctx) {
 				attempts.Add(int64(txPerIteration))
 				iterations.Add(1)
+				c.IterationDone()
 			}
 		}()
 	}
@@ -34,9 +35,12 @@ func runCappedWorkers(t *testing.T, c *GroupThroughputCap, attempts, iterations 
 	return attempts.Load() - start
 }
 
+// newCountedCap returns a cap reading attempts, and a counter of completed
+// iterations the test workers keep for their own assertions (the cap counts
+// ended iterations itself, through IterationDone).
 func newCountedCap() (*GroupThroughputCap, *atomic.Int64, *atomic.Int64) {
 	var attempts, iterations atomic.Int64
-	c := newGroupThroughputCap(attempts.Load, iterations.Load)
+	c := newGroupThroughputCap(attempts.Load)
 	return c, &attempts, &iterations
 }
 
@@ -257,7 +261,7 @@ func TestGroupThroughputCapInitialCostPreventsColdStartOvershoot(t *testing.T) {
 }
 
 func TestGroupThroughputCapCostBlendsInitialWithObserved(t *testing.T) {
-	c, attempts, iterations := newCountedCap()
+	c, attempts, _ := newCountedCap()
 	if got := c.costLocked(); got != 1 {
 		t.Fatalf("cost with no seed and no iterations = %v, want 1", got)
 	}
@@ -266,23 +270,23 @@ func TestGroupThroughputCapCostBlendsInitialWithObserved(t *testing.T) {
 		t.Fatalf("cost before the first iteration = %v, want the seed 8", got)
 	}
 	// One iteration that recorded 2.
-	iterations.Store(1)
+	c.ended = 1
 	attempts.Store(2)
 	if got := c.costLocked(); math.Abs(got-6) > 1e-9 {
 		t.Fatalf("cost after one iteration = %v, want ⅓×2 + ⅔×8 = 6", got)
 	}
-	iterations.Store(2)
+	c.ended = 2
 	attempts.Store(4)
 	if got := c.costLocked(); math.Abs(got-4) > 1e-9 {
 		t.Fatalf("cost after two iterations = %v, want ⅔×2 + ⅓×8 = 4", got)
 	}
-	iterations.Store(throughputCapSeedIterations)
+	c.ended = throughputCapSeedIterations
 	attempts.Store(throughputCapSeedIterations * 3)
 	if got := c.costLocked(); got != 3 {
 		t.Fatalf("cost once the seed has faded = %v, want the observed 3", got)
 	}
 	c.SetInitialCost(0.2)
-	iterations.Store(0)
+	c.ended = 0
 	attempts.Store(0)
 	if got := c.costLocked(); got != 1 {
 		t.Fatalf("cost before an iteration with a seed under one = %v, want 1 (never start above target)", got)

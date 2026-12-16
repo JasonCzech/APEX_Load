@@ -82664,6 +82664,18 @@ paths:
                                     type: object
                                     description: 'Go type: GeneratorShardSummary'
                                     additionalProperties: true
+                                goal_attainment:
+                                  type: object
+                                  description: 'Go type: TestGoalAttainmentSummary'
+                                  readOnly: true
+                                  additionalProperties: true
+                                  nullable: true
+                                goal_calibration_progress:
+                                  type: object
+                                  description: 'Go type: GoalCalibrationProgressSnapshot'
+                                  readOnly: true
+                                  additionalProperties: true
+                                  nullable: true
                                 goal_config:
                                   type: object
                                   description: 'Go type: GoalConfig'
@@ -116858,6 +116870,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -120762,6 +120853,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -126210,6 +126305,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -130114,6 +130288,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -135557,6 +135735,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -139461,6 +139718,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -144916,6 +145177,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -148820,6 +149160,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -154275,6 +154619,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -158179,6 +158602,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -163634,6 +164061,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -167538,6 +168044,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -172993,6 +173503,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -176897,6 +177486,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64
@@ -308410,193 +309003,13 @@ paths:
       summary: Calibrate Goal Script
       description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
       operationId: handleCalibrateGoalScript
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                dry_run:
-                  type: boolean
-                expected_content_revision:
-                  type: string
-                  nullable: true
-                expected_target_hosts:
-                  type: array
-                  items:
-                    type: string
-                group:
-                  type: string
-                max_vusers:
-                  type: integer
-                  format: int64
-                peak_tps:
-                  type: number
-                  format: double
       responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  content_revision:
-                    type: string
-                  deferred_reason:
-                    type: string
-                  dry_run:
-                    type: boolean
-                  hosts_incomplete:
-                    type: boolean
-                  receipt:
-                    type: object
-                    properties:
-                      applied_cycle_ms:
-                        type: integer
-                        format: int64
-                      baseline_think_cushion_ms:
-                        type: number
-                        format: double
-                      calibrated_at:
-                        type: string
-                      calibrated_cycle_ms:
-                        type: integer
-                        format: int64
-                      capacity_limited:
-                        type: boolean
-                      deferred:
-                        type: boolean
-                      deferred_reason:
-                        type: string
-                      group:
-                        type: string
-                      latency_slope_ms_per_tps:
-                        type: number
-                        format: double
-                      max_vusers:
-                        type: integer
-                        format: int64
-                      pacing_applied:
-                        type: boolean
-                      pacing_note:
-                        type: string
-                      pacing_skipped_reason:
-                        type: string
-                      peak_tps:
-                        type: number
-                        format: double
-                      projected_peak_iter_ms:
-                        type: number
-                        format: double
-                      recommended_peak_vusers:
-                        type: integer
-                        format: int64
-                      script_fingerprint:
-                        type: string
-                      step1_art_ms:
-                        type: number
-                        format: double
-                      step1_iter_ms:
-                        type: number
-                        format: double
-                      step1_tps:
-                        type: number
-                        format: double
-                      step2_art_ms:
-                        type: number
-                        format: double
-                      step2_iter_ms:
-                        type: number
-                        format: double
-                      step2_tps:
-                        type: number
-                        format: double
-                      transactions_per_iter:
-                        type: number
-                        format: double
-                    required:
-                      - baseline_think_cushion_ms
-                      - calibrated_cycle_ms
-                      - group
-                      - projected_peak_iter_ms
-                      - recommended_peak_vusers
-                      - step1_art_ms
-                      - step1_iter_ms
-                      - step1_tps
-                      - transactions_per_iter
-                    nullable: true
-                  script_id:
-                    type: string
-                  steps:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        seconds:
-                          type: integer
-                          format: int64
-                        step:
-                          type: integer
-                          format: int64
-                        tps:
-                          type: number
-                          format: double
-                      required:
-                        - seconds
-                        - step
-                        - tps
-                  target_hosts:
-                    type: array
-                    items:
-                      type: string
-                required:
-                  - content_revision
-                  - script_id
-                  - target_hosts
-        "400":
-          description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "401":
-          description: Authentication required or invalid.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: Authentication required or invalid.
-        "403":
-          description: Authenticated principal lacks the required role or service-account scope.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: Insufficient permissions for this operation.
-        "409":
-          description: Conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "413":
-          description: Request Entity Too Large
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "503":
-          description: Service Unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        default:
-          description: Additional handler-defined response.
+        2XX:
+          description: Successful response; the exact status and representation are operation-specific.
+        4XX:
+          description: Request, authentication, authorization, resource, or state error.
+        5XX:
+          description: Controller-side failure.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
       parameters:
         - name: id
@@ -488765,6 +489178,85 @@ paths:
                         - group
                         - target
                         - vusers
+                  goal_attainment:
+                    type: object
+                    readOnly: true
+                    properties:
+                      achieved_average_tps:
+                        type: number
+                        format: double
+                      attempted_average_tps:
+                        type: number
+                        format: double
+                      over_windows:
+                        type: integer
+                        format: int64
+                      target_average_tps:
+                        type: number
+                        format: double
+                      tolerance_pct:
+                        type: number
+                        format: double
+                      under_windows:
+                        type: integer
+                        format: int64
+                      window_seconds:
+                        type: integer
+                        format: int64
+                      windows:
+                        type: integer
+                        format: int64
+                      within_windows:
+                        type: integer
+                        format: int64
+                    required:
+                      - achieved_average_tps
+                      - over_windows
+                      - target_average_tps
+                      - tolerance_pct
+                      - under_windows
+                      - window_seconds
+                      - windows
+                      - within_windows
+                    nullable: true
+                  goal_calibration_progress:
+                    type: object
+                    readOnly: true
+                    properties:
+                      detail:
+                        type: string
+                      group:
+                        type: string
+                      groups:
+                        type: integer
+                        format: int64
+                      index:
+                        type: integer
+                        format: int64
+                      state:
+                        type: string
+                      step:
+                        type: integer
+                        format: int64
+                      step_seconds:
+                        type: integer
+                        format: int64
+                      step_tps:
+                        type: number
+                        format: double
+                      step_vusers:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - group
+                      - groups
+                      - index
+                      - state
+                      - updated_at
+                    nullable: true
                   goal_config:
                     type: object
                     properties:
@@ -491330,6 +491822,10 @@ paths:
                               avg_response_ms:
                                 type: number
                                 format: double
+                              cap_waiting_vusers:
+                                type: number
+                                format: double
+                                nullable: true
                               completed_iterations:
                                 type: integer
                                 format: int64
@@ -498157,6 +498653,10 @@ paths:
                             avg_response_ms:
                               type: number
                               format: double
+                            cap_waiting_vusers:
+                              type: number
+                              format: double
+                              nullable: true
                             completed_iterations:
                               type: integer
                               format: int64
@@ -512900,6 +513400,85 @@ paths:
                         - group
                         - target
                         - vusers
+                  goal_attainment:
+                    type: object
+                    readOnly: true
+                    properties:
+                      achieved_average_tps:
+                        type: number
+                        format: double
+                      attempted_average_tps:
+                        type: number
+                        format: double
+                      over_windows:
+                        type: integer
+                        format: int64
+                      target_average_tps:
+                        type: number
+                        format: double
+                      tolerance_pct:
+                        type: number
+                        format: double
+                      under_windows:
+                        type: integer
+                        format: int64
+                      window_seconds:
+                        type: integer
+                        format: int64
+                      windows:
+                        type: integer
+                        format: int64
+                      within_windows:
+                        type: integer
+                        format: int64
+                    required:
+                      - achieved_average_tps
+                      - over_windows
+                      - target_average_tps
+                      - tolerance_pct
+                      - under_windows
+                      - window_seconds
+                      - windows
+                      - within_windows
+                    nullable: true
+                  goal_calibration_progress:
+                    type: object
+                    readOnly: true
+                    properties:
+                      detail:
+                        type: string
+                      group:
+                        type: string
+                      groups:
+                        type: integer
+                        format: int64
+                      index:
+                        type: integer
+                        format: int64
+                      state:
+                        type: string
+                      step:
+                        type: integer
+                        format: int64
+                      step_seconds:
+                        type: integer
+                        format: int64
+                      step_tps:
+                        type: number
+                        format: double
+                      step_vusers:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - group
+                      - groups
+                      - index
+                      - state
+                      - updated_at
+                    nullable: true
                   goal_config:
                     type: object
                     properties:
@@ -515465,6 +516044,10 @@ paths:
                               avg_response_ms:
                                 type: number
                                 format: double
+                              cap_waiting_vusers:
+                                type: number
+                                format: double
+                                nullable: true
                               completed_iterations:
                                 type: integer
                                 format: int64
@@ -522292,6 +522875,10 @@ paths:
                             avg_response_ms:
                               type: number
                               format: double
+                            cap_waiting_vusers:
+                              type: number
+                              format: double
+                              nullable: true
                             completed_iterations:
                               type: integer
                               format: int64
@@ -598569,6 +599156,85 @@ paths:
                         - group
                         - target
                         - vusers
+                  goal_attainment:
+                    type: object
+                    readOnly: true
+                    properties:
+                      achieved_average_tps:
+                        type: number
+                        format: double
+                      attempted_average_tps:
+                        type: number
+                        format: double
+                      over_windows:
+                        type: integer
+                        format: int64
+                      target_average_tps:
+                        type: number
+                        format: double
+                      tolerance_pct:
+                        type: number
+                        format: double
+                      under_windows:
+                        type: integer
+                        format: int64
+                      window_seconds:
+                        type: integer
+                        format: int64
+                      windows:
+                        type: integer
+                        format: int64
+                      within_windows:
+                        type: integer
+                        format: int64
+                    required:
+                      - achieved_average_tps
+                      - over_windows
+                      - target_average_tps
+                      - tolerance_pct
+                      - under_windows
+                      - window_seconds
+                      - windows
+                      - within_windows
+                    nullable: true
+                  goal_calibration_progress:
+                    type: object
+                    readOnly: true
+                    properties:
+                      detail:
+                        type: string
+                      group:
+                        type: string
+                      groups:
+                        type: integer
+                        format: int64
+                      index:
+                        type: integer
+                        format: int64
+                      state:
+                        type: string
+                      step:
+                        type: integer
+                        format: int64
+                      step_seconds:
+                        type: integer
+                        format: int64
+                      step_tps:
+                        type: number
+                        format: double
+                      step_vusers:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - group
+                      - groups
+                      - index
+                      - state
+                      - updated_at
+                    nullable: true
                   goal_config:
                     type: object
                     properties:
@@ -601134,6 +601800,10 @@ paths:
                               avg_response_ms:
                                 type: number
                                 format: double
+                              cap_waiting_vusers:
+                                type: number
+                                format: double
+                                nullable: true
                               completed_iterations:
                                 type: integer
                                 format: int64
@@ -607961,6 +608631,10 @@ paths:
                             avg_response_ms:
                               type: number
                               format: double
+                            cap_waiting_vusers:
+                              type: number
+                              format: double
+                              nullable: true
                             completed_iterations:
                               type: integer
                               format: int64
@@ -622543,6 +623217,85 @@ paths:
                         - group
                         - target
                         - vusers
+                  goal_attainment:
+                    type: object
+                    readOnly: true
+                    properties:
+                      achieved_average_tps:
+                        type: number
+                        format: double
+                      attempted_average_tps:
+                        type: number
+                        format: double
+                      over_windows:
+                        type: integer
+                        format: int64
+                      target_average_tps:
+                        type: number
+                        format: double
+                      tolerance_pct:
+                        type: number
+                        format: double
+                      under_windows:
+                        type: integer
+                        format: int64
+                      window_seconds:
+                        type: integer
+                        format: int64
+                      windows:
+                        type: integer
+                        format: int64
+                      within_windows:
+                        type: integer
+                        format: int64
+                    required:
+                      - achieved_average_tps
+                      - over_windows
+                      - target_average_tps
+                      - tolerance_pct
+                      - under_windows
+                      - window_seconds
+                      - windows
+                      - within_windows
+                    nullable: true
+                  goal_calibration_progress:
+                    type: object
+                    readOnly: true
+                    properties:
+                      detail:
+                        type: string
+                      group:
+                        type: string
+                      groups:
+                        type: integer
+                        format: int64
+                      index:
+                        type: integer
+                        format: int64
+                      state:
+                        type: string
+                      step:
+                        type: integer
+                        format: int64
+                      step_seconds:
+                        type: integer
+                        format: int64
+                      step_tps:
+                        type: number
+                        format: double
+                      step_vusers:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - group
+                      - groups
+                      - index
+                      - state
+                      - updated_at
+                    nullable: true
                   goal_config:
                     type: object
                     properties:
@@ -625108,6 +625861,10 @@ paths:
                               avg_response_ms:
                                 type: number
                                 format: double
+                              cap_waiting_vusers:
+                                type: number
+                                format: double
+                                nullable: true
                               completed_iterations:
                                 type: integer
                                 format: int64
@@ -631935,6 +632692,10 @@ paths:
                             avg_response_ms:
                               type: number
                               format: double
+                            cap_waiting_vusers:
+                              type: number
+                              format: double
+                              nullable: true
                             completed_iterations:
                               type: integer
                               format: int64
@@ -655897,6 +656658,85 @@ paths:
                         - group
                         - target
                         - vusers
+                  goal_attainment:
+                    type: object
+                    readOnly: true
+                    properties:
+                      achieved_average_tps:
+                        type: number
+                        format: double
+                      attempted_average_tps:
+                        type: number
+                        format: double
+                      over_windows:
+                        type: integer
+                        format: int64
+                      target_average_tps:
+                        type: number
+                        format: double
+                      tolerance_pct:
+                        type: number
+                        format: double
+                      under_windows:
+                        type: integer
+                        format: int64
+                      window_seconds:
+                        type: integer
+                        format: int64
+                      windows:
+                        type: integer
+                        format: int64
+                      within_windows:
+                        type: integer
+                        format: int64
+                    required:
+                      - achieved_average_tps
+                      - over_windows
+                      - target_average_tps
+                      - tolerance_pct
+                      - under_windows
+                      - window_seconds
+                      - windows
+                      - within_windows
+                    nullable: true
+                  goal_calibration_progress:
+                    type: object
+                    readOnly: true
+                    properties:
+                      detail:
+                        type: string
+                      group:
+                        type: string
+                      groups:
+                        type: integer
+                        format: int64
+                      index:
+                        type: integer
+                        format: int64
+                      state:
+                        type: string
+                      step:
+                        type: integer
+                        format: int64
+                      step_seconds:
+                        type: integer
+                        format: int64
+                      step_tps:
+                        type: number
+                        format: double
+                      step_vusers:
+                        type: integer
+                        format: int64
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - group
+                      - groups
+                      - index
+                      - state
+                      - updated_at
+                    nullable: true
                   goal_config:
                     type: object
                     properties:
@@ -658462,6 +659302,10 @@ paths:
                               avg_response_ms:
                                 type: number
                                 format: double
+                              cap_waiting_vusers:
+                                type: number
+                                format: double
+                                nullable: true
                               completed_iterations:
                                 type: integer
                                 format: int64
@@ -665289,6 +666133,10 @@ paths:
                             avg_response_ms:
                               type: number
                               format: double
+                            cap_waiting_vusers:
+                              type: number
+                              format: double
+                              nullable: true
                             completed_iterations:
                               type: integer
                               format: int64
@@ -685246,6 +686094,10 @@ paths:
                               avg_response_ms:
                                 type: number
                                 format: double
+                              cap_waiting_vusers:
+                                type: number
+                                format: double
+                                nullable: true
                               completed_iterations:
                                 type: integer
                                 format: int64
@@ -692021,6 +692873,10 @@ paths:
                             avg_response_ms:
                               type: number
                               format: double
+                            cap_waiting_vusers:
+                              type: number
+                              format: double
+                              nullable: true
                             completed_iterations:
                               type: integer
                               format: int64
@@ -716470,6 +717326,85 @@ paths:
                             - group
                             - target
                             - vusers
+                      goal_attainment:
+                        type: object
+                        readOnly: true
+                        properties:
+                          achieved_average_tps:
+                            type: number
+                            format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          over_windows:
+                            type: integer
+                            format: int64
+                          target_average_tps:
+                            type: number
+                            format: double
+                          tolerance_pct:
+                            type: number
+                            format: double
+                          under_windows:
+                            type: integer
+                            format: int64
+                          window_seconds:
+                            type: integer
+                            format: int64
+                          windows:
+                            type: integer
+                            format: int64
+                          within_windows:
+                            type: integer
+                            format: int64
+                        required:
+                          - achieved_average_tps
+                          - over_windows
+                          - target_average_tps
+                          - tolerance_pct
+                          - under_windows
+                          - window_seconds
+                          - windows
+                          - within_windows
+                        nullable: true
+                      goal_calibration_progress:
+                        type: object
+                        readOnly: true
+                        properties:
+                          detail:
+                            type: string
+                          group:
+                            type: string
+                          groups:
+                            type: integer
+                            format: int64
+                          index:
+                            type: integer
+                            format: int64
+                          state:
+                            type: string
+                          step:
+                            type: integer
+                            format: int64
+                          step_seconds:
+                            type: integer
+                            format: int64
+                          step_tps:
+                            type: number
+                            format: double
+                          step_vusers:
+                            type: integer
+                            format: int64
+                          updated_at:
+                            type: string
+                            format: date-time
+                        required:
+                          - group
+                          - groups
+                          - index
+                          - state
+                          - updated_at
+                        nullable: true
                       goal_config:
                         type: object
                         properties:
@@ -720374,6 +721309,10 @@ paths:
                                 avg_response_ms:
                                   type: number
                                   format: double
+                                cap_waiting_vusers:
+                                  type: number
+                                  format: double
+                                  nullable: true
                                 completed_iterations:
                                   type: integer
                                   format: int64

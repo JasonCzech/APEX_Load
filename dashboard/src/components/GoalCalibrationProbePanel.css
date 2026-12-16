@@ -42,3 +42,19 @@
   text-align: left;
   vertical-align: top;
 }
+
+.goal-calibration-settings {
+  display: grid;
+  gap: 8px;
+}
+
+.goal-calibration-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px 16px;
+  align-items: start;
+}
+
+.goal-calibration-settings-grid .scenario-field small {
+  color: var(--text-secondary);
+}

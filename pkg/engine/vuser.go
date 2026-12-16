@@ -213,6 +213,10 @@ type VUser struct {
 	iterationThinkTime time.Duration
 	userWorkStarted    bool
 	resultPhase        string
+	// capTally counts, for the group's throughput cap, the transactions the
+	// VUser records while its main iterations run. A parallel branch's VUser
+	// shares its parent's, so branch transactions are the iteration's.
+	capTally *capIterationTally
 	// endingIteration marks the transactions recorded because the iteration
 	// ended on its own (Result.EndsIteration).
 	endingIteration bool

@@ -39,6 +39,14 @@ func TestEstimateScriptTransactionsPerIteration(t *testing.T) {
 			estimateSourceTx("lr_start_transaction", "login"), request, estimateSourceTx("lr_fail_trans_with_error", "login"), estimateSourceTx("lr_end_transaction", "login"),
 			estimateSourceTx("lr_start_transaction", "buy"), estimateSourceTx("lr_end_transaction", "buy"),
 		), 2},
+		{"an http_sequence an open imported transaction owns records nothing", script("",
+			estimateSourceTx("lr_start_transaction", "Login"), ownedSequence("login"), estimateSourceTx("lr_end_transaction", "Login"),
+		), 1},
+		{"an http_sequence after its imported transaction closed records its own", script("",
+			estimateSourceTx("lr_start_transaction", "login"), estimateSourceTx("lr_end_transaction", "login"), ownedSequence("login"),
+		), 2},
+		{"an imported transaction opened in init owns a main-iteration http_sequence",
+			&dsl.Script{Init: []dsl.Action{estimateSourceTx("lr_start_transaction", "session")}, Actions: []dsl.Action{ownedSequence("session"), ownedSequence("other")}}, 1},
 		{"init and teardown are not part of an iteration", &dsl.Script{Init: []dsl.Action{transaction}, Actions: []dsl.Action{transaction}, Teardown: []dsl.Action{transaction}}, 1},
 		{"explicit transactions only outside the main actions", &dsl.Script{Init: []dsl.Action{transaction}, Actions: []dsl.Action{request}}, 0},
 	}
@@ -49,6 +57,12 @@ func TestEstimateScriptTransactionsPerIteration(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ownedSequence is an http_sequence whose metadata names the imported
+// transaction it belongs to.
+func ownedSequence(transaction string) dsl.Action {
+	return dsl.Action{Type: "http_sequence", Name: "seq", Metadata: map[string]any{"source_transaction": transaction}}
 }
 
 func estimateSourceTx(function, name string) dsl.Action {

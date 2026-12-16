@@ -3089,6 +3089,9 @@ func validateScenarioRequestWithRevisionSource(req CreateTestRequest, revisionSo
 	if req.GoalConfig.StopOnMaxErrors && req.GoalConfig.MaxErrorCount == nil {
 		return "", fmt.Errorf("goal-oriented scenarios require max_error_count when stop_on_max_errors is enabled")
 	}
+	if err := validateGoalCalibrationConfig(req.GoalConfig.Calibration); err != nil {
+		return "", err
+	}
 	return scenarioMode, nil
 }
 

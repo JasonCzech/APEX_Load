@@ -62,7 +62,7 @@ export interface ImportedStatValue {
 export interface ChartConfig {
   id: string
   title: string
-  type: 'area' | 'line-multi' | 'line-latency' | 'area-multi' | 'area-stacked' | 'line-io' | 'line-network' | 'line-impact' | 'line-prometheus' | 'line-load-impact' | 'line-load-impact-percentiles' | 'load-impact-heatmap' | 'stat-tile' | 'phase-waterfall' | 'phase-share-heatmap'
+  type: 'area' | 'line-multi' | 'line-latency' | 'area-multi' | 'area-stacked' | 'line-io' | 'line-network' | 'line-impact' | 'line-prometheus' | 'line-load-impact' | 'line-load-impact-percentiles' | 'load-impact-heatmap' | 'stat-tile' | 'phase-waterfall' | 'phase-share-heatmap' | 'goal-target-comparison'
   dataKey?: string
   color?: string
   totalKey?: string
@@ -274,6 +274,9 @@ export const SLA_MISSES_CHART_ID = 'sla_misses'
 export const LIVE_WATERFALL_CHART_ID = 'tx_live_waterfall'
 /** L6: each network phase's share of sampled time per interval. */
 export const PHASE_SHARE_HEATMAP_CHART_ID = 'tx_phase_share_heatmap'
+/** Graph Wall: a goal or traffic-profile run's target vs. achieved throughput card. */
+export const GOAL_TARGET_COMPARISON_CHART_ID = 'goal_target_comparison'
+export const goalTargetComparisonChart: ChartConfig = { id: GOAL_TARGET_COMPARISON_CHART_ID, title: 'Target vs. achieved throughput', type: 'goal-target-comparison' }
 export const LOAD_IMPACT_PERCENTILES_CHART_ID = 'load_impact_percentiles'
 export const LOAD_IMPACT_PERCENTILE_KEYS = ['p50', 'p90', 'p95', 'p99'] as const
 export const ART_STD_DEV_BAND_KEY = 'avgMsStdDevBand'
@@ -434,9 +437,13 @@ export function isPhaseShareHeatmapChart(chart: ChartConfig) {
   return chart.type === 'phase-share-heatmap' || chart.id === PHASE_SHARE_HEATMAP_CHART_ID
 }
 
+export function isGoalTargetComparisonChart(chart: ChartConfig) {
+  return chart.type === 'goal-target-comparison' || chart.id === GOAL_TARGET_COMPARISON_CHART_ID
+}
+
 /** Cards that draw their own panel, not a time-axis Recharts graph. */
 export function isPanelChart(chart: ChartConfig) {
-  return isLiveWaterfallChart(chart) || isPhaseShareHeatmapChart(chart)
+  return isLiveWaterfallChart(chart) || isPhaseShareHeatmapChart(chart) || isGoalTargetComparisonChart(chart)
 }
 
 export function isLoadImpactPercentilesChart(chart: ChartConfig) {
@@ -823,7 +830,7 @@ export function buildLLMCharts(hasLLMData: boolean): ChartConfig[] {
 // default visible instead — the same exemption loadImpactDefaultVisibleChartIds
 // already applies to load-impact charts.
 export function presetExemptChartIds(charts: ChartConfig[]): string[] {
-  return charts.filter(chart => isPrometheusChart(chart) || isImportedDashboardChart(chart) || isLLMChart(chart)).map(chart => chart.id)
+  return charts.filter(chart => isPrometheusChart(chart) || isImportedDashboardChart(chart) || isLLMChart(chart) || isGoalTargetComparisonChart(chart)).map(chart => chart.id)
 }
 
 export const monitorPresets = [

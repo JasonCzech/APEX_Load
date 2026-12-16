@@ -1,6 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { goalCalibrationEnabled, goalCalibrationGroupName, withGoalCalibration, withGoalCalibrationReceipt } from './goalCalibrationModel'
-import GoalCalibrationProbePanel from './GoalCalibrationProbePanel'
+import { goalCalibrationGroupName } from './goalCalibrationModel'
+import GoalCalibrationSettings, { type GoalConfigUpdate } from './GoalCalibrationSettings'
 import { useScriptApi } from '../hooks/api/useScriptApi'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
 import { describeMetricSla, metricSlaOverrideChoice, metricSlaScenarioSummary } from './metricSlaModel'
@@ -1173,7 +1173,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setSettledFormSnapshot(next)
     return json
   }, [])
+  // Advances whenever another form is loaded into the builder (another
+  // scenario, a resumed draft, a reset), so a worksheet calibration probe
+  // started for one form never writes its receipts into the next.
+  const calibrationFormGenerationRef = useRef(0)
+  const [calibrationFormGeneration, setCalibrationFormGeneration] = useState(0)
   const applyLoadedForm = useCallback((nextForm: ScenarioFormState, serialized?: string) => {
+    calibrationFormGenerationRef.current += 1
+    setCalibrationFormGeneration(calibrationFormGenerationRef.current)
     cleanFormRef.current = nextForm
     setForm(nextForm)
     const nextSnapshot = { form: nextForm, json: serialized ?? JSON.stringify(nextForm) }
@@ -1963,6 +1970,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const peakTps = profileDriven ? mapping?.peak_target ?? 0 : Number(goalDrivenConfig.groups[goalDrivenGroupKey(index)]?.target_tps) || 0
     return [{ name, scriptId: group.script_id, peakTps }]
   }), [form.traffic_profile, formGroups, goalDrivenConfig.groups, requestGroupNames, scriptsById])
+
+  const calibrationIdentity = `calibration-form-${calibrationFormGeneration}`
+  const isCurrentCalibrationIdentity = useCallback((identity: string) => identity === `calibration-form-${calibrationFormGenerationRef.current}`, [])
+  const updateCalibrationGoalConfig = useCallback<GoalConfigUpdate>(update => {
+    setForm(previous => ({ ...previous, goal_config: update(previous.goal_config) }))
+  }, [])
 
   const scenarioInputsRequest = useMemo<EffectiveInputsRequest | null>(() => {
     if (!showForm || !parametersTabActive) return null
@@ -7143,12 +7156,14 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 										</div>
 									)}
 									<div className="stepped-ramp-equation" aria-live="polite"><strong>{activeGoalDrivenDefinition.art ? `${activeGoalDrivenDefinition.target_tps} TPS × ${(activeGoalDrivenDefinition.art.art_ms / 1000).toLocaleString()}s = ${goalDrivenEstimatedVUsers[activeGroupIndex]} seed VUsers` : 'Seed sizing unavailable — set ART'}</strong><span>{goalSizingIncomplete ? 'Complete response-time inputs for every group to estimate total seed VUsers.' : `${totalGoalDrivenEstimatedVUsers} total estimated seed VUsers · planning metadata, not a promised runtime curve`}</span></div>
-									<label className="stepped-ramp-toggle" data-scenario-field="run.goal_calibration"><input type="checkbox" checked={goalCalibrationEnabled(form.goal_config)} onChange={event => { const enabled = event.target.checked; setForm(previous => ({ ...previous, goal_config: withGoalCalibration(previous.goal_config, enabled) })) }} /><span><strong>Calibrate scripts before load starts</strong><small>Sends real traffic to the system under test before the load clock starts: each group&apos;s script runs about a minute (up to 90 seconds for a slow script) at roughly 5%, then 18%, of its peak target (at most 25 VUsers, held by the throughput cap). The measured cycle becomes the group&apos;s pacing where pacing is unset. Runs on the controller, also for distributed runs.</small></span></label>
-									<GoalCalibrationProbePanel
+									<GoalCalibrationSettings
+										goalConfig={form.goal_config}
+										onChange={updateCalibrationGoalConfig}
 										groups={goalCalibrationGroups}
-										maxVUsers={form.goal_config?.max_vusers}
 										calibrate={calibrateGoalScript}
-										onReceipt={(group, receipt) => setForm(previous => ({ ...previous, goal_config: withGoalCalibrationReceipt(previous.goal_config, group, receipt) }))}
+										identity={calibrationIdentity}
+										isCurrentIdentity={isCurrentCalibrationIdentity}
+										onApplyBounds={(min, max) => { updateGoalDrivenGuardrail('min_vusers', min); updateGoalDrivenGuardrail('max_vusers', max) }}
 									/>
 								</div>
 							</section>
@@ -7356,6 +7371,18 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               protocols={groupProtocols}
               onGoalConfigChange={(field, value) => setForm(previous => scenarioFormWithGoalField(previous, field, value))}
               onChangeProfile={() => setWizardStepAndRoute('source')}
+              calibration={form.scenario_mode === 'goal_oriented' && form.traffic_profile.runtime_target === 'tps' ? (
+                <GoalCalibrationSettings
+                  goalConfig={form.goal_config}
+                  onChange={updateCalibrationGoalConfig}
+                  groups={goalCalibrationGroups}
+                  calibrate={calibrateGoalScript}
+                  identity={calibrationIdentity}
+                  isCurrentIdentity={isCurrentCalibrationIdentity}
+                  onApplyBounds={(min, max) => { updateGoalDrivenGuardrail('min_vusers', min); updateGoalDrivenGuardrail('max_vusers', max) }}
+                  peakLabel="profile peak"
+                />
+              ) : undefined}
             />
           ) : form.scenario_mode === 'goal_oriented' && (
             <div className="scenario-subpanel">

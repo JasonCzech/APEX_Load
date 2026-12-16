@@ -49,8 +49,10 @@ func TestCalibrateGoalScriptDryRunNamesHostsWithoutTraffic(t *testing.T) {
 	if strings.Join(got.TargetHosts, ",") != "pay.example.test,shop.example.test" {
 		t.Fatalf("target hosts = %v, want both hosts sorted", got.TargetHosts)
 	}
-	if len(got.Steps) != 2 || got.Steps[0].TPS != 5 || got.Steps[1].TPS != 18 || got.Steps[0].Seconds < 4 || got.Steps[1].Seconds != 5 {
-		t.Fatalf("steps = %+v, want 5 TPS then 18 TPS, about 4 s and 5 s", got.Steps)
+	// Step 0 is the single warm-up iteration, at most step 1's longest.
+	if len(got.Steps) != 3 || got.Steps[0].Step != 0 || got.Steps[0].TPS != 5 || got.Steps[0].Seconds != 10 ||
+		got.Steps[1].TPS != 5 || got.Steps[2].TPS != 18 || got.Steps[1].Seconds < 4 || got.Steps[2].Seconds != 5 {
+		t.Fatalf("steps = %+v, want a warm-up, then 5 TPS then 18 TPS, about 4 s and 5 s", got.Steps)
 	}
 }
 

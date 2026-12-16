@@ -1,6 +1,6 @@
 import type { RunArchiveReport } from '../../../types'
 import { finishSnapshot, snapshotFact, snapshotTable, truncationNote } from './stageCapture'
-import { unfilteredNote } from './filterScope'
+import { reportScope, scopeLead, selectionNoun } from './filterScope'
 import type { BlockContext, BlockSnapshot, ReportBlock, ReportBlockView } from './types'
 import { pickWindowView, windowFromDefinition, windowToDefinition, type WindowView } from './verdictPerformanceWindow'
 
@@ -51,12 +51,17 @@ export async function snapshotGoalAttainment(ctx: BlockContext): Promise<Omit<Bl
     ]),
     { caption: 'Target vs. achieved throughput by group' },
   )
+  // The interval scope the report really covers (a window, VUsers range or
+  // groups the server sliced), not "whole run" whatever the filters say.
+  const filtered = reportScope(ctx, { slice: true, items: false })
+  const selected = ctx.filters?.selected ?? []
   return finishSnapshot({
-    scope: `Goal attainment · ${attainment.window_seconds}-second windows · ±${tolerance}% · whole run`,
+    scope: `Goal attainment · ${attainment.window_seconds}-second windows · ±${tolerance}% · ${scopeLead(filtered.parts).replace(/^Whole run$/, 'whole run')}`,
     facts,
     tables: [table],
     notes: [
-      unfilteredNote(ctx, 'the goal attainment') ?? '',
+      ...filtered.notes,
+      selected.length ? `The selected ${selectionNoun(ctx)} do not narrow the goal attainment: it counts every passed business transaction.` : '',
       `Judged on passed business transactions over ${attainment.window_seconds}-second windows against each window's own target.`,
       truncated ? truncationNote(table?.rows.length ?? 0, truncated) : '',
     ],

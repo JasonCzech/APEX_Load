@@ -156,7 +156,7 @@ func TestRunPreRunGoalCalibrationAppliesCostAndPacing(t *testing.T) {
 	}
 	runner := NewTestRunner(1, NewHub(), nil)
 	runner.tests[test.ID] = test
-	if err := runner.runPreRunGoalCalibration(context.Background(), test); err != nil {
+	if err := runner.runPreRunGoalCalibration(context.Background(), test, false); err != nil {
 		t.Fatal(err)
 	}
 	receipts := test.GoalConfig.Calibration.Groups
@@ -192,7 +192,7 @@ func TestRunPreRunGoalCalibrationAppliesCostAndPacing(t *testing.T) {
 	goalCalibrationStep1Duration = time.Hour // a probe now would hang the test
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := runner.runPreRunGoalCalibration(ctx, test); err != nil {
+	if err := runner.runPreRunGoalCalibration(ctx, test, false); err != nil {
 		t.Fatalf("second calibration probed again: %v", err)
 	}
 	if test.GoalConfig.Calibration.Groups["Unpaced"].CalibratedAt != before {
@@ -270,13 +270,13 @@ func TestPreRunGoalCalibrationBroadcastsProgress(t *testing.T) {
 	}
 	runner := NewTestRunner(1, hub, nil)
 	runner.tests[test.ID] = test
-	if err := runner.runPreRunGoalCalibration(context.Background(), test); err != nil {
+	if err := runner.runPreRunGoalCalibration(context.Background(), test, false); err != nil {
 		t.Fatal(err)
 	}
 
 	var states []string
 	deadline := time.After(2 * time.Second)
-	for len(states) < 3 {
+	for len(states) < 4 {
 		select {
 		case message := <-viewer.send:
 			var payload struct {
@@ -299,11 +299,11 @@ func TestPreRunGoalCalibrationBroadcastsProgress(t *testing.T) {
 			}
 			states = append(states, state)
 		case <-deadline:
-			t.Fatalf("progress states = %v, want both steps then calibrated", states)
+			t.Fatalf("progress states = %v, want the warm-up, both steps, then calibrated", states)
 		}
 	}
-	if strings.Join(states, ", ") != "probing 1, probing 2, calibrated" {
-		t.Fatalf("progress states = %v, want both steps then calibrated", states)
+	if strings.Join(states, ", ") != "warming, probing 1, probing 2, calibrated" {
+		t.Fatalf("progress states = %v, want the warm-up, both steps, then calibrated", states)
 	}
 }
 
@@ -331,7 +331,7 @@ func TestPreRunGoalCalibrationReusesAWorksheetReceipt(t *testing.T) {
 	runner.tests[test.ID] = test
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := runner.runPreRunGoalCalibration(ctx, test); err != nil {
+	if err := runner.runPreRunGoalCalibration(ctx, test, false); err != nil {
 		t.Fatalf("the worksheet receipt was not reused: %v", err)
 	}
 	if got := test.GoalConfig.Calibration.Groups["Shop"]; got.CalibratedAt != worksheet.CalibratedAt || !got.PacingApplied {
@@ -348,7 +348,7 @@ func TestPreRunGoalCalibrationReusesAWorksheetReceipt(t *testing.T) {
 	test.Groups[0].baseScript = &older
 	short, cancelShort := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancelShort()
-	if err := runner.runPreRunGoalCalibration(short, test); err == nil {
+	if err := runner.runPreRunGoalCalibration(short, test, false); err == nil {
 		t.Fatal("a worksheet receipt was reused for a revision running an older script")
 	}
 	// A run that overrides the group's settings changes the script the
@@ -358,7 +358,7 @@ func TestPreRunGoalCalibrationReusesAWorksheetReceipt(t *testing.T) {
 	test.Groups[0].RuntimeSettings = &RuntimeSettingsOverride{}
 	short2, cancelShort2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancelShort2()
-	if err := runner.runPreRunGoalCalibration(short2, test); err == nil {
+	if err := runner.runPreRunGoalCalibration(short2, test, false); err == nil {
 		t.Fatal("a worksheet receipt was reused for a group the run overrides")
 	}
 }

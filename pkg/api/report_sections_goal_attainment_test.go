@@ -200,8 +200,13 @@ func TestGoalAttainmentChartSpec(t *testing.T) {
 	if !slices.Equal(spec.Series[0].Values, []float64{100, 100, 200}) || !slices.Equal(spec.Series[1].Values, []float64{90, 104, 180}) {
 		t.Fatalf("values = %v %v", spec.Series[0].Values, spec.Series[1].Values)
 	}
-	if len(spec.Ranges) != 1 || !spec.Ranges[0].Step || !slices.Equal(spec.Ranges[0].Lower, []float64{90, 90, 180}) || !slices.Equal(spec.Ranges[0].Upper, []float64{110, 110, 220}) {
+	// The first and last windows sit 10 % under target, on the tolerance's
+	// edge, so they are shaded behind the band, up to the chart's top.
+	if len(spec.Ranges) != 2 || !spec.Ranges[1].Step || !slices.Equal(spec.Ranges[1].Lower, []float64{90, 90, 180}) || !slices.Equal(spec.Ranges[1].Upper, []float64{110, 110, 220}) {
 		t.Fatalf("ranges = %+v", spec.Ranges)
+	}
+	if shade := spec.Ranges[0]; shade.Label != "Off target" || !shade.Step || !slices.Equal(shade.Lower, []float64{0, 0, 0}) || !slices.Equal(shade.Upper, []float64{220, 0, 220}) {
+		t.Fatalf("off-target shading = %+v", shade)
 	}
 	// An interval that attempted more than it passed adds the attempted
 	// series, at the passed TPS where nothing failed.
@@ -210,8 +215,8 @@ func TestGoalAttainmentChartSpec(t *testing.T) {
 	if len(spec.Series) != 3 || spec.Series[2].Label != "Attempted TPS" || !slices.Equal(spec.Series[2].Values, []float64{90, 104, 195}) {
 		t.Fatalf("attempted series = %+v", spec.Series)
 	}
-	if spec.Ranges[0].Label != "±10.0% band" {
-		t.Fatalf("default tolerance band = %q", spec.Ranges[0].Label)
+	if spec.Ranges[1].Label != "±10.0% band" {
+		t.Fatalf("default tolerance band = %q", spec.Ranges[1].Label)
 	}
 	// Fewer than two points, or no target, draw nothing.
 	if _, ok := reportGoalAttainmentChartSpec(points[:1], 10); ok {

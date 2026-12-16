@@ -1315,7 +1315,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	// in the captured configuration and every shard's assignment. It runs
 	// under the execution lease: a stop or a lost leadership interrupts it.
 	calibrationCtx, releaseCalibration := tr.executionOperationContext(calibrationParent)
-	calibrationErr := tr.runPreRunGoalCalibration(calibrationCtx, test)
+	calibrationErr := tr.runPreRunGoalCalibration(calibrationCtx, test, true)
 	releaseCalibration()
 	if calibrationErr != nil {
 		tr.failTestBeforeRunAndLog(test, fmt.Sprintf("goal calibration: %v", calibrationErr))

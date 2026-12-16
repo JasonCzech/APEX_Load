@@ -345,6 +345,21 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
       'One bar per SLA criterion: the measured value as a percentage of its limit, worst first, with the limit at 100% and the scale capped at 200%.',
     points: ['Transactions without a rule are listed beneath as No SLA; a run with no rules says no acceptance criteria were configured.'],
   },
+  'goal-attainment': {
+    id: 'goal-attainment',
+    eyebrow: 'Verdict · Performance',
+    title: 'Target vs. achieved throughput',
+    summary:
+      'For a goal or traffic-profile run: the TPS the run was asked for against the TPS it delivered, judged in 10-second windows.',
+    points: [
+      'Target is the throughput in force at each moment: the goal, or the traffic profile\u2019s staircase. A stage with a target of 0 (a pause) draws at 0 and is not judged.',
+      'Achieved counts passed transactions per second. Attempted counts passed and failed transactions, and appears only when the run recorded failures.',
+      'The shaded band is the tolerance around the target (±10% in the report). A window whose average lands inside it counts as on target; windows over the band are shaded amber and windows under it red.',
+      'Windows on target counts the 10-second windows inside the band, out of every window that had a target. The figures cover the Filters rail\u2019s time window and VUsers range when one is set.',
+      'The calibration chip says whether the load was calibrated before the run: the cycle time each iteration was paced to, Calibration skipped when the probe could not run, or Uncalibrated.',
+      'Drag across the chart to select that time window for the whole report; Show table lists the same values with each row\u2019s window standing.',
+    ],
+  },
   'run-shape': {
     id: 'run-shape',
     eyebrow: 'Verdict',

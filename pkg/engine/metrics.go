@@ -14,29 +14,35 @@ import (
 )
 
 type MetricsCollector struct {
-	browserDocuments                     engineBrowserDocuments
-	messagingProgress                    engineMessagingProgress
-	timingObserver                       func(ResultTiming)
-	initializationObserver               func(int)
-	ch                                   chan *protocol.Result
-	snapshots                            []MetricsSnapshot
-	snapshotSizes                        []int
-	snapshotBytes                        int
-	maxSnapshots                         int
-	snapshotsMu                          sync.RWMutex
-	targetsMu                            sync.RWMutex
-	current                              *liveCounters
-	resCollector                         *ResourceCollector
-	emitIdleSnapshots                    atomic.Bool
-	activeGaugeDirty                     atomic.Bool
-	done                                 chan struct{}
-	aggregateDone                        chan struct{}
-	startOnce                            sync.Once
-	stopOnce                             sync.Once
-	startedAt                            time.Time
-	targetTPS                            float64
-	groupTargetTPS                       map[string]float64
-	groupActiveFn                        func() map[string]int
+	browserDocuments       engineBrowserDocuments
+	messagingProgress      engineMessagingProgress
+	timingObserver         func(ResultTiming)
+	initializationObserver func(int)
+	ch                     chan *protocol.Result
+	snapshots              []MetricsSnapshot
+	snapshotSizes          []int
+	snapshotBytes          int
+	maxSnapshots           int
+	snapshotsMu            sync.RWMutex
+	targetsMu              sync.RWMutex
+	current                *liveCounters
+	resCollector           *ResourceCollector
+	emitIdleSnapshots      atomic.Bool
+	activeGaugeDirty       atomic.Bool
+	done                   chan struct{}
+	aggregateDone          chan struct{}
+	startOnce              sync.Once
+	stopOnce               sync.Once
+	startedAt              time.Time
+	targetTPS              float64
+	groupTargetTPS         map[string]float64
+	groupActiveFn          func() map[string]int
+	// groupCapWaitFn reads each capped group's cumulative VUser-seconds spent
+	// waiting for a throughput cap slot; capWaitPrev holds the reading the
+	// previous snapshot took, so each snapshot reports its own window's mean.
+	groupCapWaitFn                       func() map[string]throughputCapWaitReading
+	capWaitMu                            sync.Mutex
+	capWaitPrev                          map[string]throughputCapWaitReading
 	transactionResponseTimeSLAJudges     map[string]*dsl.TransactionSLAJudge
 	transactionResponseTimeSLACumulative map[string]*TransactionResponseTimeSLACompliance
 	groupRunTotals                       sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
@@ -372,13 +378,22 @@ type GroupMetrics struct {
 	// false for a group the collector does not count.
 	CompletedIterations         int64 `json:"completed_iterations,omitempty"`
 	CompletedIterationsReported bool  `json:"completed_iterations_reported,omitempty"`
-	AvgDuration                 time.Duration
-	P50                         time.Duration
-	P90                         time.Duration
-	P95                         time.Duration
-	P99                         time.Duration
-	DurationDigest              *TDigestSnapshot        `json:"-"`
-	DurationSketch              *DurationSketchSnapshot `json:"-"`
+	// ThroughputCapWaiting is the mean number of the group's VUsers waiting
+	// for a throughput cap slot over the snapshot's window: VUsers ready to
+	// start an iteration that the cap is holding back. A group with VUsers
+	// waiting is cap-limited (more VUsers cannot raise its rate); one with
+	// none is held by its VUsers. A wait for a pause or a zero target is not
+	// counted. ThroughputCapWaitingReported is true for a group whose cap is
+	// enabled.
+	ThroughputCapWaiting         float64 `json:"throughput_cap_waiting,omitempty"`
+	ThroughputCapWaitingReported bool    `json:"throughput_cap_waiting_reported,omitempty"`
+	AvgDuration                  time.Duration
+	P50                          time.Duration
+	P90                          time.Duration
+	P95                          time.Duration
+	P99                          time.Duration
+	DurationDigest               *TDigestSnapshot        `json:"-"`
+	DurationSketch               *DurationSketchSnapshot `json:"-"`
 }
 
 type ActionMetrics struct {
@@ -534,6 +549,57 @@ func (mc *MetricsCollector) SetGroupActiveVUsersProvider(fn func() map[string]in
 	mc.targetsMu.Lock()
 	mc.groupActiveFn = fn
 	mc.targetsMu.Unlock()
+}
+
+// throughputCapWaitReading is a group's cumulative VUser-seconds spent
+// waiting for a throughput cap slot, counted from since up to at.
+type throughputCapWaitReading struct {
+	vuserSeconds float64
+	since, at    time.Time
+	enabled      bool
+}
+
+// setGroupThroughputCapWaitProvider registers the callback each snapshot
+// reads its groups' cap waiting from.
+func (mc *MetricsCollector) setGroupThroughputCapWaitProvider(fn func() map[string]throughputCapWaitReading) {
+	mc.targetsMu.Lock()
+	mc.groupCapWaitFn = fn
+	mc.targetsMu.Unlock()
+}
+
+// applyThroughputCapWaiting fills each capped group's mean VUsers waiting for
+// a slot since the previous snapshot. The mean is taken over the cap's own
+// clock between the two readings, so a window the aggregator skipped (no
+// results) is folded into the next one rather than lost.
+func (mc *MetricsCollector) applyThroughputCapWaiting(byGroup map[string]*GroupMetrics, readings map[string]throughputCapWaitReading) {
+	mc.capWaitMu.Lock()
+	defer mc.capWaitMu.Unlock()
+	if mc.capWaitPrev == nil {
+		mc.capWaitPrev = make(map[string]throughputCapWaitReading, len(readings))
+	}
+	for name, reading := range readings {
+		prev, seen := mc.capWaitPrev[name]
+		mc.capWaitPrev[name] = reading
+		if !reading.enabled {
+			continue
+		}
+		if !seen {
+			// The first snapshot covers the time since the cap began counting.
+			prev = throughputCapWaitReading{at: reading.since}
+		}
+		mean := 0.0
+		if span := reading.at.Sub(prev.at).Seconds(); span > 0 {
+			mean = math.Max(0, (reading.vuserSeconds-prev.vuserSeconds)/span)
+		}
+		key := boundedDimensionKey(name, byGroup)
+		gm, ok := byGroup[key]
+		if !ok {
+			gm = &GroupMetrics{Name: key}
+			byGroup[key] = gm
+		}
+		gm.ThroughputCapWaiting = mean
+		gm.ThroughputCapWaitingReported = true
+	}
 }
 
 func (mc *MetricsCollector) Start(interval time.Duration) {
@@ -844,6 +910,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 		groupTargets[name] = target
 	}
 	groupActiveFn := mc.groupActiveFn
+	groupCapWaitFn := mc.groupCapWaitFn
 	slaJudges := make(map[string]*dsl.TransactionSLAJudge, len(mc.transactionResponseTimeSLAJudges))
 	for group, judge := range mc.transactionResponseTimeSLAJudges {
 		slaJudges[group] = judge
@@ -1314,6 +1381,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 		// global gauge from that same sample so a ramp transition cannot publish
 		// internally inconsistent global and group counts.
 		snap.ActiveVUsers = totalActive
+	}
+	if groupCapWaitFn != nil {
+		mc.applyThroughputCapWaiting(snap.ByGroup, groupCapWaitFn())
 	}
 	for name, gm := range snap.ByGroup {
 		gm.TargetTPS = groupTargets[name]

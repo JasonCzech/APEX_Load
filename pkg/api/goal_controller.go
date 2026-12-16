@@ -831,6 +831,9 @@ type goalThroughputSample struct {
 	groupAttempted       map[string]float64
 	groupVUsers          map[string]float64
 	groupAttemptsUnknown map[string]bool
+	// groupWaiting is each goal group's VUsers waiting on its throughput cap,
+	// for the groups whose sources all report it.
+	groupWaiting map[string]float64
 }
 
 // goalThroughputSampleOf is one metrics sample's goal throughput. The run's
@@ -848,6 +851,7 @@ func goalThroughputSampleOf(test *ManagedTest, live *LiveMetrics, targets map[st
 		groupAttempted:       make(map[string]float64, len(targets)),
 		groupVUsers:          make(map[string]float64, len(targets)),
 		groupAttemptsUnknown: make(map[string]bool),
+		groupWaiting:         make(map[string]float64),
 	}
 	for name, metrics := range live.GroupMetrics {
 		if _, goal := targets[name]; !goal && metrics != nil {
@@ -860,6 +864,9 @@ func goalThroughputSampleOf(test *ManagedTest, live *LiveMetrics, targets map[st
 		tps, transactions, errors, vusers, reported := 0.0, int64(0), int64(0), int64(0), false
 		if metrics := live.GroupMetrics[name]; metrics != nil && !metrics.goalPlaceholder {
 			tps, transactions, errors, vusers, reported = metrics.TPS, metrics.Transactions, metrics.Errors, int64(metrics.VUsers), true
+			if metrics.CapWaitingVUsers != nil && *metrics.CapWaitingVUsers >= 0 {
+				sample.groupWaiting[name] = *metrics.CapWaitingVUsers
+			}
 		} else if metrics == nil && test != nil && len(test.Groups) == 1 {
 			tps, transactions, errors, vusers, reported = live.TPS, live.TotalTx, live.TotalErrors, live.ActiveVUsers, true
 		}

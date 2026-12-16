@@ -51,6 +51,8 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 	// summed, unknown when one of the group's generators does not count them.
 	groupIterationsByName := make(map[string]int64)
 	groupIterationsUnknown := make(map[string]bool)
+	groupWaitingByName := make(map[string]float64)
+	groupWaitingUnknown := make(map[string]bool)
 	// A fleet's request counts are only whole when every generator counts
 	// them; otherwise the sample carries none rather than part of the fleet's.
 	requestCountsVersion := uint32(generatorrpc.CurrentRequestCountsVersion)
@@ -270,6 +272,13 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 			} else {
 				groupIterationsUnknown[name] = true
 			}
+			// A group's waiting VUsers add up across generators; one
+			// generator that does not report them leaves the sum unknown.
+			if group.ThroughputCapWaiting != nil {
+				groupWaitingByName[name] += max(*group.ThroughputCapWaiting, 0)
+			} else {
+				groupWaitingUnknown[name] = true
+			}
 			if requests, requestErrors := distributedGroupRequestCounts(group); requests > 0 {
 				merged := groupRequestsByName[name]
 				merged.Requests += requests
@@ -384,15 +393,20 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 		if total, counted := groupIterationsByName[name]; counted && !groupIterationsUnknown[name] {
 			iterations = &total
 		}
+		var waiting *float64
+		if total, counted := groupWaitingByName[name]; counted && !groupWaitingUnknown[name] {
+			waiting = &total
+		}
 		combined.Groups = append(combined.Groups, generatorrpc.GroupMetric{
-			Name:                name,
-			ActiveVUsers:        groupsByName[name],
-			Metrics:             mergeGeneratorMetricAggregates(groupMetricsByName[name]),
-			Requests:            requests.Requests,
-			RequestErrors:       requests.RequestErrors,
-			RequestRate:         requests.RequestRate,
-			CompletedIterations: iterations,
-			TransactionMetrics:  mergeGeneratorMetricAggregateSeries(groupTransactionsByName[name]),
+			Name:                 name,
+			ActiveVUsers:         groupsByName[name],
+			Metrics:              mergeGeneratorMetricAggregates(groupMetricsByName[name]),
+			Requests:             requests.Requests,
+			RequestErrors:        requests.RequestErrors,
+			RequestRate:          requests.RequestRate,
+			CompletedIterations:  iterations,
+			ThroughputCapWaiting: waiting,
+			TransactionMetrics:   mergeGeneratorMetricAggregateSeries(groupTransactionsByName[name]),
 		})
 	}
 	combined.RequestCountsVersion = requestCountsVersion
@@ -533,12 +547,17 @@ func carryGroupCompletedIterations(groups, prior []generatorrpc.GroupMetric) []g
 // without one.
 func applyDistributedGroupIterations(live *LiveMetrics, batch generatorrpc.MetricsBatch) {
 	for _, group := range batch.Groups {
-		if group.CompletedIterations == nil {
+		groupLive := live.GroupMetrics[strings.TrimSpace(group.Name)]
+		if groupLive == nil {
 			continue
 		}
-		if groupLive := live.GroupMetrics[strings.TrimSpace(group.Name)]; groupLive != nil {
+		if group.CompletedIterations != nil {
 			iterations := *group.CompletedIterations
 			groupLive.CompletedIterations = &iterations
+		}
+		if group.ThroughputCapWaiting != nil {
+			waiting := *group.ThroughputCapWaiting
+			groupLive.CapWaitingVUsers = &waiting
 		}
 	}
 }

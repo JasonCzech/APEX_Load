@@ -226,6 +226,10 @@ func (run *vuserRun) runIterations() {
 	run.iteration = 0
 	run.previousIterStart = time.Time{}
 	run.iterationGoalEntitled = false
+	if run.vu.capTally == nil {
+		run.vu.capTally = &capIterationTally{}
+	}
+	run.vu.capTally.active.Store(true)
 	for run.runIteration() {
 	}
 	run.endIterations()
@@ -238,8 +242,17 @@ func (run *vuserRun) runIteration() bool {
 		return false
 	}
 	// However the admitted iteration ends, the throughput cap stops counting
-	// it in flight.
-	defer run.vu.ThroughputCap.IterationDone()
+	// it in flight, and learns what it recorded and how long it ran:
+	// everything the VUser recorded while it ran, its parallel branches, its
+	// callbacks and an init re-run after a session renewal included, as all
+	// of it is load the iteration sent. The count is taken and cleared as the
+	// iteration ends, so a transaction recorded between iterations (an async
+	// or WebSocket callback) joins the next report rather than being lost from
+	// the cap's count of what is in flight.
+	admittedAt := time.Now()
+	defer func() {
+		run.vu.ThroughputCap.iterationEnded(run.vu.capTally.take(), time.Since(admittedAt))
+	}()
 	ready, skipped := run.prepareIteration()
 	if skipped {
 		run.iteration++
@@ -375,7 +388,10 @@ func (run *vuserRun) claimIteration() bool {
 		return false
 	}
 	if run.iterationBoundaryCtx.Err() != nil || run.iterCtx.Err() != nil {
-		run.vu.ThroughputCap.IterationDone()
+		// Never started: it reports only what was recorded since the last
+		// iteration ended (an async callback), which the cap still counts in
+		// flight.
+		run.vu.ThroughputCap.iterationEnded(run.vu.capTally.take(), 0)
 		run.releasePreIterationReservations()
 		return false
 	}
@@ -615,6 +631,12 @@ func (run *vuserRun) endIterations() {
 	run.iterTransactionSource = nil
 	run.vu.iterationTemperature = ""
 	run.vu.stopAllAsyncConversations(run.iterCtx, "virtual user end")
+	// Teardown is not iteration load. What callbacks recorded after the
+	// last iteration ended is released from the cap's in-flight count.
+	if tally := run.vu.capTally; tally != nil {
+		tally.active.Store(false)
+		run.vu.ThroughputCap.releaseLanded(tally.take())
+	}
 	run.vu.currentIteration.Store(0)
 	run.releasePreIterationReservations()
 	run.runTeardown()
@@ -1073,6 +1095,14 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 		run.iterSuccess = false
 		if run.actionTxMode {
 			run.vu.recordTransaction(action.Name, max(0, time.Since(actionTxStart)-quotaWait), false, nil)
+			run.restoreIterationBoundary()
+		} else if erroredTransaction := (*erroredBusinessTransaction)(nil); errors.As(err, &erroredTransaction) && run.claimActionTransaction() {
+			// The protocol attempted a business transaction and failed it with
+			// an error. Unrecorded, the failure vanished from the group's
+			// attempts: its throughput cap read the failing target's lower
+			// count per iteration as cheaper iterations and admitted more of
+			// them, sending more requests to a target that was failing.
+			run.vu.recordTransaction(action.Name, max(0, time.Since(execStart)-quotaWait), false, nil)
 			run.restoreIterationBoundary()
 		}
 		if !run.continueOnError {

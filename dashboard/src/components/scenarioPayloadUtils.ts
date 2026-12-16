@@ -1,4 +1,6 @@
 import { normalizeMetricSlaConfig } from './metricSlaModel'
+import { normalizeGoalCalibrationHeadroom } from './goalCalibrationModel'
+import type { GoalCalibrationConfig } from '../types/goals'
 import type { JointEvidenceProjection } from '../types/jointEvidence'
 import type { RunAnalysisPolicySelections } from './analysisPolicies/runPolicySelection'
 import type { MonitorBinding } from '../types/runMonitoring'
@@ -301,6 +303,18 @@ function normalizeSelectedTargets(targets?: string[]) {
 }
 
 
+// The calibration a scenario saves: its receipts as stored, a headroom the
+// controller accepts (0-200%; dropped when not a number) and a mode it
+// validates ("" and "auto" both mean auto).
+function goalCalibrationPayload(calibration: GoalCalibrationConfig): GoalCalibrationConfig {
+  const payload = structuredClone(calibration)
+  const headroom = normalizeGoalCalibrationHeadroom(payload.headroom_pct)
+  if (headroom === undefined) delete payload.headroom_pct
+  else payload.headroom_pct = headroom
+  if (payload.pre_run_mode !== undefined && !['', 'auto', 'always', 'disabled'].includes(payload.pre_run_mode)) payload.pre_run_mode = 'auto'
+  return payload
+}
+
 export function buildGoalConfigPayload(scenarioMode: ScenarioMode, goalConfig: GoalConfig = {}): GoalConfig | undefined {
   const hasValue = (value: number | undefined) => value !== undefined && value !== null
   // Guardrails are authored configuration in both modes. Runtime mode decides
@@ -333,7 +347,7 @@ export function buildGoalConfigPayload(scenarioMode: ScenarioMode, goalConfig: G
     ...(hasValue(goalConfig.llm_slo_e2e_ms) ? { llm_slo_e2e_ms: goalConfig.llm_slo_e2e_ms } : {}),
     ...(goalConfig.transaction_rules !== undefined ? { transaction_rules: structuredClone(goalConfig.transaction_rules) } : {}),
     ...(goalConfig.early_stop !== undefined ? { early_stop: structuredClone(goalConfig.early_stop) } : {}),
-    ...(scenarioMode === 'goal_oriented' && goalConfig.calibration !== undefined ? { calibration: structuredClone(goalConfig.calibration) } : {}),
+    ...(scenarioMode === 'goal_oriented' && goalConfig.calibration !== undefined ? { calibration: goalCalibrationPayload(goalConfig.calibration) } : {}),
     ...(goalConfig.workload_shape_config !== undefined ? { workload_shape_config: structuredClone(goalConfig.workload_shape_config) } : {}),
     ...(goalConfig.stop_on_sla_breach !== undefined ? { stop_on_sla_breach: goalConfig.stop_on_sla_breach } : {}),
     ...(goalConfig.stop_on_max_errors !== undefined ? { stop_on_max_errors: goalConfig.stop_on_max_errors } : {}),

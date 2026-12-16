@@ -828,6 +828,10 @@ message GroupMetric {
   // controller can say which groups ran each transaction (see
   // MetricsBatch.group_transactions_version). Sent without duration digests.
   repeated MetricAggregate transaction_metrics = 7;
+  // throughput_cap_waiting is the mean number of the group's VUsers that
+  // waited on its throughput cap over the window. Unset for a group without
+  // a cap and from a generator that predates it, which is not zero.
+  optional double throughput_cap_waiting = 8;
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,

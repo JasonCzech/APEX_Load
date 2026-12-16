@@ -240,7 +240,7 @@ func (tr *TestRunner) applyTrafficProfileTPSTarget(testID, groupName string, tar
 	if currentVUsers == 0 {
 		// Wake at the VUsers the group's last measured rate needs for the
 		// target, else one; the goal controller sizes it from there.
-		return tr.scaleVUsersNow(testID, groupName, max(1, desired), true)
+		return tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, max(1, desired), true, goalMaxVUsersGuard(groupName, max(1, desired)))
 	}
 	if hadPrevious && targetTPS < previous && desired > 0 && desired < currentVUsers {
 		// A step down: the cap already holds the group to the lower target;
@@ -269,8 +269,41 @@ func (tr *TestRunner) prewarmTrafficProfileGroup(testID, groupName string, curre
 	if !found || desired <= currentVUsers {
 		return
 	}
-	if err := tr.scaleVUsersNow(testID, groupName, desired, true); err != nil {
+	if err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, desired, true, goalMaxVUsersGuard(groupName, desired)); err != nil {
 		slog.Warn("traffic profile pre-warm failed", "test_id", testID, "group", groupName, "target_vusers", desired, "error", err)
+	}
+}
+
+// errGoalMaxVUsers refuses a scale-up that would take a goal run past its
+// max_vusers.
+var errGoalMaxVUsers = errors.New("the scale-up would exceed the run's max_vusers")
+
+// goalMaxVUsersGuard re-checks a scale-up against max_vusers under tr.mu,
+// just before its VUsers are reserved. Each caller sizes a group against
+// the others' VUsers under a read lock and scales after releasing it, so
+// two groups stepping up at once (a profile step that moves both) could
+// each fit alone and together exceed the limit. Reservations of one run are
+// serialized, so the second sees the first's VUsers here, and is refused;
+// the goal controller sizes it again within the room left.
+func goalMaxVUsersGuard(groupName string, target int) vuserScaleAdmissionGuard {
+	return func(test *ManagedTest) error {
+		if test == nil || test.GoalConfig == nil || test.GoalConfig.MaxVUsers == nil {
+			return nil
+		}
+		others, current := 0, 0
+		for _, group := range test.Groups {
+			if group.Name == groupName {
+				current = groupCurrentVUsers(group)
+				continue
+			}
+			if group.Role != GroupRoleObserver {
+				others += groupCurrentVUsers(group)
+			}
+		}
+		if target > current && others+target > *test.GoalConfig.MaxVUsers {
+			return fmt.Errorf("%w: %s would reach %d beside %d (limit %d)", errGoalMaxVUsers, groupName, target, others, *test.GoalConfig.MaxVUsers)
+		}
+		return nil
 	}
 }
 
@@ -283,7 +316,7 @@ func trafficProfileGroupVUsers(test *ManagedTest, groupName string, currentVUser
 	if test == nil || targetTPS <= 0 {
 		return 0
 	}
-	desired := goalVUsersForTPS(targetTPS, goalRememberedRate(test.goalControl, groupName))
+	desired := goalVUsersForTPS(targetTPS, goalRememberedRate(test, test.goalControl, groupName))
 	if desired == 0 && previousTPS > 0 && currentVUsers > 0 {
 		desired = int(math.Ceil(float64(currentVUsers) * targetTPS / previousTPS))
 	}

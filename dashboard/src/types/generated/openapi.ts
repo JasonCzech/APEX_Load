@@ -35583,93 +35583,15 @@ export interface operations {
         "id": string;
       };
     };
-    requestBody: {
-      content: {
-        "application/json": {
-          "dry_run"?: boolean;
-          "expected_content_revision"?: (string) | null;
-          "expected_target_hosts"?: Array<string>;
-          "group"?: string;
-          "max_vusers"?: number;
-          "peak_tps"?: number;
-        };
-      };
-    };
+    requestBody?: never;
     responses: {
-      "200": {
-        content: {
-          "application/json": {
-            "content_revision": string;
-            "deferred_reason"?: string;
-            "dry_run"?: boolean;
-            "hosts_incomplete"?: boolean;
-            "receipt"?: ({
-              "applied_cycle_ms"?: number;
-              "baseline_think_cushion_ms": number;
-              "calibrated_at"?: string;
-              "calibrated_cycle_ms": number;
-              "capacity_limited"?: boolean;
-              "deferred"?: boolean;
-              "deferred_reason"?: string;
-              "group": string;
-              "latency_slope_ms_per_tps"?: number;
-              "max_vusers"?: number;
-              "pacing_applied"?: boolean;
-              "pacing_note"?: string;
-              "pacing_skipped_reason"?: string;
-              "peak_tps"?: number;
-              "projected_peak_iter_ms": number;
-              "recommended_peak_vusers": number;
-              "script_fingerprint"?: string;
-              "step1_art_ms": number;
-              "step1_iter_ms": number;
-              "step1_tps": number;
-              "step2_art_ms"?: number;
-              "step2_iter_ms"?: number;
-              "step2_tps"?: number;
-              "transactions_per_iter": number;
-            }) | null;
-            "script_id": string;
-            "steps"?: Array<{
-              "seconds": number;
-              "step": number;
-              "tps": number;
-            }>;
-            "target_hosts": Array<string>;
-          };
-        };
+      "2XX": {
+        content?: never;
       };
-      "400": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
+      "4XX": {
+        content?: never;
       };
-      "401": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "403": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "409": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "413": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "503": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "default": {
+      "5XX": {
         content?: never;
       };
     };
@@ -49126,6 +49048,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -50304,6 +50249,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -60068,6 +60014,29 @@ export interface operations {
               "vuser_id_offset"?: number;
               "vusers": number;
             }>;
+            "goal_attainment"?: ({
+              "achieved_average_tps": number;
+              "attempted_average_tps"?: number;
+              "over_windows": number;
+              "target_average_tps": number;
+              "tolerance_pct": number;
+              "under_windows": number;
+              "window_seconds": number;
+              "windows": number;
+              "within_windows": number;
+            }) | null;
+            "goal_calibration_progress"?: ({
+              "detail"?: string;
+              "group": string;
+              "groups": number;
+              "index": number;
+              "state": string;
+              "step"?: number;
+              "step_seconds"?: number;
+              "step_tps"?: number;
+              "step_vusers"?: number;
+              "updated_at": string;
+            }) | null;
             "goal_config"?: ({
               "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
@@ -60920,6 +60889,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -62955,6 +62925,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -88172,6 +88143,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -90187,6 +90159,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -95746,6 +95719,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -96924,6 +96920,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -120580,6 +120577,29 @@ export interface operations {
               "vuser_id_offset"?: number;
               "vusers": number;
             }>;
+            "goal_attainment"?: ({
+              "achieved_average_tps": number;
+              "attempted_average_tps"?: number;
+              "over_windows": number;
+              "target_average_tps": number;
+              "tolerance_pct": number;
+              "under_windows": number;
+              "window_seconds": number;
+              "windows": number;
+              "within_windows": number;
+            }) | null;
+            "goal_calibration_progress"?: ({
+              "detail"?: string;
+              "group": string;
+              "groups": number;
+              "index": number;
+              "state": string;
+              "step"?: number;
+              "step_seconds"?: number;
+              "step_tps"?: number;
+              "step_vusers"?: number;
+              "updated_at": string;
+            }) | null;
             "goal_config"?: ({
               "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
@@ -121432,6 +121452,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -123467,6 +123488,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -134302,6 +134324,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -135480,6 +135525,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -139374,6 +139420,8 @@ export interface operations {
                   "execution_slot"?: (number) | null;
                   "folder_id"?: (string) | null;
                   "generator_shards"?: Array<Record<string, unknown>>;
+                  "goal_attainment"?: (Record<string, unknown>) | null;
+                  "goal_calibration_progress"?: (Record<string, unknown>) | null;
                   "goal_config"?: (Record<string, unknown>) | null;
                   "goal_targets"?: Record<string, Record<string, unknown>>;
                   "groups": Array<Record<string, unknown>>;
@@ -154074,6 +154122,29 @@ export interface operations {
               "vuser_id_offset"?: number;
               "vusers": number;
             }>;
+            "goal_attainment"?: ({
+              "achieved_average_tps": number;
+              "attempted_average_tps"?: number;
+              "over_windows": number;
+              "target_average_tps": number;
+              "tolerance_pct": number;
+              "under_windows": number;
+              "window_seconds": number;
+              "windows": number;
+              "within_windows": number;
+            }) | null;
+            "goal_calibration_progress"?: ({
+              "detail"?: string;
+              "group": string;
+              "groups": number;
+              "index": number;
+              "state": string;
+              "step"?: number;
+              "step_seconds"?: number;
+              "step_tps"?: number;
+              "step_vusers"?: number;
+              "updated_at": string;
+            }) | null;
             "goal_config"?: ({
               "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
@@ -154926,6 +154997,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -156961,6 +157033,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -176856,6 +176929,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -178034,6 +178130,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -179836,6 +179933,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -181014,6 +181134,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -182816,6 +182937,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -183994,6 +184138,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -185796,6 +185941,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -186974,6 +187142,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -188776,6 +188945,29 @@ export interface operations {
                 "vuser_id_offset"?: number;
                 "vusers": number;
               }>;
+              "goal_attainment"?: ({
+                "achieved_average_tps": number;
+                "attempted_average_tps"?: number;
+                "over_windows": number;
+                "target_average_tps": number;
+                "tolerance_pct": number;
+                "under_windows": number;
+                "window_seconds": number;
+                "windows": number;
+                "within_windows": number;
+              }) | null;
+              "goal_calibration_progress"?: ({
+                "detail"?: string;
+                "group": string;
+                "groups": number;
+                "index": number;
+                "state": string;
+                "step"?: number;
+                "step_seconds"?: number;
+                "step_tps"?: number;
+                "step_vusers"?: number;
+                "updated_at": string;
+              }) | null;
               "goal_config"?: ({
                 "calibration"?: (Record<string, unknown>) | null;
                 "early_stop"?: ({
@@ -189954,6 +190146,7 @@ export interface operations {
                 "groups"?: Record<string, ({
                   "attempted_tps"?: number;
                   "avg_response_ms": number;
+                  "cap_waiting_vusers"?: (number) | null;
                   "completed_iterations"?: (number) | null;
                   "errors": number;
                   "goal_gap_pct"?: (number) | null;
@@ -195558,6 +195751,29 @@ export interface operations {
               "vuser_id_offset"?: number;
               "vusers": number;
             }>;
+            "goal_attainment"?: ({
+              "achieved_average_tps": number;
+              "attempted_average_tps"?: number;
+              "over_windows": number;
+              "target_average_tps": number;
+              "tolerance_pct": number;
+              "under_windows": number;
+              "window_seconds": number;
+              "windows": number;
+              "within_windows": number;
+            }) | null;
+            "goal_calibration_progress"?: ({
+              "detail"?: string;
+              "group": string;
+              "groups": number;
+              "index": number;
+              "state": string;
+              "step"?: number;
+              "step_seconds"?: number;
+              "step_tps"?: number;
+              "step_vusers"?: number;
+              "updated_at": string;
+            }) | null;
             "goal_config"?: ({
               "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
@@ -196410,6 +196626,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -198445,6 +198662,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -237371,6 +237589,29 @@ export interface operations {
               "vuser_id_offset"?: number;
               "vusers": number;
             }>;
+            "goal_attainment"?: ({
+              "achieved_average_tps": number;
+              "attempted_average_tps"?: number;
+              "over_windows": number;
+              "target_average_tps": number;
+              "tolerance_pct": number;
+              "under_windows": number;
+              "window_seconds": number;
+              "windows": number;
+              "within_windows": number;
+            }) | null;
+            "goal_calibration_progress"?: ({
+              "detail"?: string;
+              "group": string;
+              "groups": number;
+              "index": number;
+              "state": string;
+              "step"?: number;
+              "step_seconds"?: number;
+              "step_tps"?: number;
+              "step_vusers"?: number;
+              "updated_at": string;
+            }) | null;
             "goal_config"?: ({
               "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
@@ -238223,6 +238464,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;
@@ -240258,6 +240500,7 @@ export interface operations {
               "groups"?: Record<string, ({
                 "attempted_tps"?: number;
                 "avg_response_ms": number;
+                "cap_waiting_vusers"?: (number) | null;
                 "completed_iterations"?: (number) | null;
                 "errors": number;
                 "goal_gap_pct"?: (number) | null;

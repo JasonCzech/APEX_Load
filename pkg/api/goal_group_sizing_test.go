@@ -13,6 +13,8 @@ type goalGroupSample struct {
 	transactions int64
 	errors       int64
 	vusers       int
+	// waiting, when set, is the VUsers waiting on the group's cap.
+	waiting *float64
 }
 
 // newGoalSizingTest is a goal run with one group per target, each at the
@@ -39,7 +41,7 @@ func goalSizingLive(at time.Time, groups map[string]goalGroupSample) *LiveMetric
 		live.TPS += sample.tps
 		live.TotalTx += sample.transactions
 		live.TotalErrors += sample.errors
-		live.GroupMetrics[name] = &GroupLiveMetrics{Name: name, TPS: sample.tps, Transactions: sample.transactions, Errors: sample.errors, VUsers: sample.vusers}
+		live.GroupMetrics[name] = &GroupLiveMetrics{Name: name, TPS: sample.tps, Transactions: sample.transactions, Errors: sample.errors, VUsers: sample.vusers, CapWaitingVUsers: sample.waiting}
 	}
 	return live
 }
@@ -128,17 +130,19 @@ func TestPlanGoalGroupScaleUpHoldsAGroupRecordingOnlyFailures(t *testing.T) {
 // and no pass. They are attempts like any other, not an unknown rate.
 func TestPlanGoalGroupScaleUpCountsSporadicFailureOnlySamples(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
-	test := newGoalSizingTest(map[string]float64{"checkout": 2}, map[string]int{"checkout": 2})
+	// At 4 TPS over a 7 s window, half the target is short by more than
+	// counting noise (14 of 28 transactions, against 2√28 ≈ 10.6).
+	test := newGoalSizingTest(map[string]float64{"checkout": 4}, map[string]int{"checkout": 2})
 	for i := 6; i > 0; i-- {
-		sample := goalGroupSample{tps: 1, transactions: 1, vusers: 2}
+		sample := goalGroupSample{tps: 2, transactions: 2, vusers: 2}
 		if i%3 == 0 {
-			sample = goalGroupSample{errors: 1, vusers: 2}
+			sample = goalGroupSample{errors: 2, vusers: 2}
 		}
 		recordPublishedGoalThroughput(test, goalSizingLive(now.Add(-time.Duration(i)*time.Second), map[string]goalGroupSample{"checkout": sample}))
 	}
-	live := goalSizingLive(now, map[string]goalGroupSample{"checkout": {tps: 1, transactions: 1, vusers: 2}})
+	live := goalSizingLive(now, map[string]goalGroupSample{"checkout": {tps: 2, transactions: 2, vusers: 2}})
 	plan := planGoalGroupScaleUp(test, now, live)
-	// 1 attempt/s from 2 VUsers against 2 TPS: 2 / 0.5 × 1.12 = 5.
+	// 2 attempts/s from 2 VUsers against 4 TPS: 4 / 1 × 1.12 = 5.
 	if plan.holding || plan.targets["checkout"] != 5 {
 		t.Fatalf("plan = %#v, want checkout scaled to 5 and not holding", plan)
 	}
@@ -438,6 +442,28 @@ func TestApplyGoalControllerUpdateAppliesPerGroupTargetsAsFloors(t *testing.T) {
 	}
 }
 
+// A scale-down planned before a traffic-profile step down trimmed the group
+// further must not raise it back: the plan is a ceiling.
+func TestApplyGoalControllerUpdateAppliesScaleDownsAsCeilings(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	test := newGoalSizingTest(map[string]float64{"a": 30, "b": 50}, map[string]int{"a": 5, "b": 20})
+	update := goalControllerUpdate{
+		Status:         &GoalStatus{},
+		ShouldScale:    true,
+		ScaleDirection: "down",
+		TargetTotal:    32,
+		GroupTargets:   map[string]int{"a": 14, "b": 18},
+	}
+	scaled := map[string]int{}
+	applyGoalControllerUpdate(&TestRunner{}, test, &LiveMetrics{Timestamp: now}, map[string]int{"a": 15, "b": 20}, update, func(group string, target int) error {
+		scaled[group] = target
+		return nil
+	})
+	if len(scaled) != 1 || scaled["b"] != 18 {
+		t.Fatalf("scaled = %#v, want only b to 18 (a was trimmed to 5 since the plan)", scaled)
+	}
+}
+
 func TestMergeAttemptedTPS(t *testing.T) {
 	tests := []struct{ tps, attempted, inTPS, inAttempted, want float64 }{
 		{10, 0, 10, 0, 0},   // no failures anywhere: omitted
@@ -511,5 +537,80 @@ func TestPlanGoalGroupScaleUpLeavesAZeroAttemptGroupToTheAggregate(t *testing.T)
 	applyGoalGroupScalePlan(&update, plan, 1, nil)
 	if !update.ShouldScale {
 		t.Fatalf("update = %#v, want the aggregate scale-up kept", update)
+	}
+}
+
+// A group whose VUsers wait on its cap is held back by the cap, not short of
+// VUsers: a shortfall then (a seed fading, a step down settling) adds none.
+func TestPlanGoalGroupScaleUpSkipsAGroupWaitingOnItsCap(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	waiting := 6.0
+	test := newGoalSizingTest(map[string]float64{"checkout": 100}, map[string]int{"checkout": 20})
+	live := recordGoalSizingWindow(test, now, 5, map[string]goalGroupSample{"checkout": {tps: 70, transactions: 70, vusers: 20, waiting: &waiting}})
+	if plan := planGoalGroupScaleUp(test, now, live); len(plan.targets) != 0 || !plan.sized {
+		t.Fatalf("plan = %#v, want no scale-up and the aggregate held", plan)
+	}
+	// Busy VUsers set the rate: 70 TPS from 14 busy VUsers is 5 each, not
+	// the 3.5 the 20 active would read as.
+	if rate := test.goalControl.groupRates["checkout"]; math.Abs(rate-5) > 1e-9 {
+		t.Fatalf("rate = %v, want 5 per busy VUser", rate)
+	}
+}
+
+// A shortfall within counting noise is acted on once it has lasted.
+func TestPlanGoalGroupScaleUpAnswersAPersistentLowRateShortfall(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	short := map[string]goalGroupSample{"checkout": {tps: 1.6, transactions: 2, vusers: 2}}
+	test := newGoalSizingTest(map[string]float64{"checkout": 2}, map[string]int{"checkout": 2})
+	live := recordGoalSizingWindow(test, now, 5, short)
+	if plan := planGoalGroupScaleUp(test, now, live); len(plan.targets) != 0 {
+		t.Fatalf("plan after 5 s = %#v, want a 20%% shortfall at 2 TPS taken as noise", plan)
+	}
+	later := now.Add(goalPersistentShortfall + time.Second)
+	for at := now; !at.After(later); at = at.Add(time.Second) {
+		recordPublishedGoalThroughput(test, goalSizingLive(at, short))
+	}
+	plan := planGoalGroupScaleUp(test, later.Add(time.Second), goalSizingLive(later.Add(time.Second), short))
+	// 1.6 TPS from 2 VUsers against 2: 2 / 0.8 × 1.12 = 2.8 → 3.
+	if plan.targets["checkout"] != 3 {
+		t.Fatalf("plan after %v short = %#v, want checkout scaled to 3", goalPersistentShortfall, plan)
+	}
+}
+
+// A scale-up that added VUsers without adding attempts is not repeated for
+// the same target: whatever limits the group, it is not its VUsers.
+func TestPlanGoalGroupScaleUpHoldsAfterAnIneffectiveScaleUp(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	test := newGoalSizingTest(map[string]float64{"checkout": 100}, map[string]int{"checkout": 20})
+	live := recordGoalSizingWindow(test, now, 5, map[string]goalGroupSample{"checkout": {tps: 50, transactions: 50, vusers: 20}})
+	plan := planGoalGroupScaleUp(test, now, live)
+	// 2.5 TPS per VUser against 100: 100 / 2.5 × 1.12 = 44.8 → 45.
+	if plan.targets["checkout"] != 45 {
+		t.Fatalf("first plan = %#v, want checkout scaled to 45", plan)
+	}
+	update := goalControllerUpdate{ScaleDirection: "up", GroupTargets: plan.targets, GroupTargetTPS: plan.targetTPS, GroupAttempted: plan.attempted}
+	recordGoalGroupScaleUps(test.goalControl, update, map[string]int{"checkout": 20}, plan.targets, now)
+	test.Groups[0].VUsers = 45
+	test.goalControl.lastScaleAt = &now
+
+	// Settled at 45 VUsers and still at 52 TPS: the 25 VUsers added about
+	// nothing of the 50 they should have.
+	// Judged only once the new VUsers have had time to start iterating.
+	early := now.Add(10 * time.Second)
+	live = recordGoalSizingWindow(test, early, 5, map[string]goalGroupSample{"checkout": {tps: 52, transactions: 52, vusers: 45}})
+	if plan = planGoalGroupScaleUp(test, early, live); plan.holding {
+		t.Fatalf("plan %v after the scale-up = %#v, want no hold yet", early.Sub(now), plan)
+	}
+	later := now.Add(goalScaleUpJudgeDelay + 5*time.Second)
+	live = recordGoalSizingWindow(test, later, 5, map[string]goalGroupSample{"checkout": {tps: 52, transactions: 52, vusers: 45}})
+	plan = planGoalGroupScaleUp(test, later, live)
+	if len(plan.targets) != 0 || !plan.holding {
+		t.Fatalf("plan after an ineffective scale-up = %#v, want a hold", plan)
+	}
+	// The hold lapses, so a recovered target system is tried again.
+	afterHold := now.Add(goalIneffectiveScaleHold + time.Second)
+	live = recordGoalSizingWindow(test, afterHold, 5, map[string]goalGroupSample{"checkout": {tps: 52, transactions: 52, vusers: 45}})
+	if plan = planGoalGroupScaleUp(test, afterHold, live); plan.targets["checkout"] <= 45 {
+		t.Fatalf("plan after the hold = %#v, want another scale-up", plan)
 	}
 }

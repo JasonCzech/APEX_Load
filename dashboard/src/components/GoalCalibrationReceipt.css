@@ -2,8 +2,22 @@
   margin-top: 1.25rem;
 }
 
-.goal-calibration-receipt h3 {
+.goal-calibration-receipt-worksheet {
+  margin-top: 0.75rem;
+}
+
+.goal-calibration-receipt h3,
+.goal-calibration-receipt h6 {
   margin: 0 0 0.35rem;
+}
+
+.goal-calibration-receipt-off {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.goal-calibration-receipt-table th[scope='row'] {
+  white-space: nowrap;
 }
 
 .goal-calibration-receipt-note {
