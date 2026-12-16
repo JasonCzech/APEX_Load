@@ -245,7 +245,13 @@ export function describeCapturedView(
   }
 
   // 3. Card-specific display modes
-  if (block === 'card.group_breakdown') {
+  if (block === 'card.kpi_scorecard') {
+    const mode = source.mode ?? source.kpiMode
+    items.push({
+      label: 'Breakdown',
+      value: mode === 'group' ? 'By group' : mode === 'transaction' ? 'By transaction' : 'Overall',
+    })
+  } else if (block === 'card.group_breakdown') {
     items.push({ label: 'Breakdown mode', value: isGroupStages ? 'By load stage' : 'By workload group' })
   } else if (block === 'card.latency_distribution') {
     const mode = typeof source.mode === 'string' ? LATENCY_MODE_LABELS[source.mode] : undefined

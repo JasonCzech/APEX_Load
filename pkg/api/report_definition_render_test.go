@@ -261,3 +261,90 @@ func TestRenderDefinitionAuditVerifiesIntegrity(t *testing.T) {
 		t.Fatalf("unknown definition: status %d", reply.Code)
 	}
 }
+
+func TestRenderDefinitionKPIScorecardBreakdownModes(t *testing.T) {
+	pinReportGeneratedAt(t)
+	report := consistencyMatrixReport()
+	report.MetricPopulations = map[string]ArchiveMetricPopulation{
+		"transaction": {
+			RunArchiveActionStats: RunArchiveActionStats{Transactions: 70, Errors: 1, ErrorPct: 1.4, AvgResponseMs: 120, P95Ms: 240, P99Ms: 310, PeakTPS: 14.5},
+		},
+	}
+	report.GroupBreakdown = map[string]map[string]RunArchiveGroupBreakdown{
+		"transaction": {
+			"Checkout": {Totals: ArchiveMetricPopulation{RunArchiveActionStats: RunArchiveActionStats{Transactions: 70, Errors: 1, ErrorPct: 1.4, AvgResponseMs: 120, P95Ms: 240, P99Ms: 310, PeakTPS: 14.5}}},
+		},
+	}
+	report.LoadLevelSummaries = []RunArchiveLoadLevelSummary{{Group: "Checkout", TargetVUsers: 25}}
+	report.ByTransaction = map[string]RunArchiveActionStats{
+		"SubmitOrder": {Transactions: 45, Errors: 0, ErrorPct: 0, AvgResponseMs: 95, P95Ms: 190, P99Ms: 260, PeakTPS: 9.2},
+	}
+	attachReportKPIs(report)
+	manifest := consistencyMatrixManifest()
+
+	for _, tc := range []struct {
+		name        string
+		baseProfile string
+		mode        string
+		wantHTML    []string
+		wantPDF     string
+		wantCSV     string
+	}{
+		{"executive group", "executive", "group", []string{"KPI scorecard breakdown by group", "Checkout", "Peak VUsers", "25"}, "peak VUsers 25", "kpi_breakdown_group,Checkout,"},
+		{"engineer transaction", "engineer", "transaction", []string{"KPI scorecard breakdown by transaction", "SubmitOrder", "9.2"}, "SubmitOrder: 45 tx", "kpi_breakdown_transaction,SubmitOrder,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := ReportDefinition{
+				ID:          "def-" + tc.mode,
+				Name:        tc.name,
+				BaseProfile: tc.baseProfile,
+				Blocks:      []ReportBlockRef{{ID: "kpi", Block: "card.kpi_scorecard", View: &ReportBlockView{Mode: tc.mode}}},
+			}
+			profile := profileForDefinitionForTest(t, def)
+			htmlBytes, err := renderRunArchiveHTMLReportForProfile(report, profile, nil, manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := string(htmlBytes)
+			for _, want := range tc.wantHTML {
+				if !strings.Contains(html, want) {
+					t.Errorf("HTML missing %q", want)
+				}
+			}
+			pdf := strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, manifest), "\n")
+			if !strings.Contains(pdf, tc.wantPDF) {
+				t.Errorf("PDF missing %q", tc.wantPDF)
+			}
+			var csvOut bytes.Buffer
+			if err := writeRunArchiveReportCSVForProfile(report, &csvOut, profile, nil, manifest); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(csvOut.String(), tc.wantCSV) {
+				t.Errorf("CSV missing %q", tc.wantCSV)
+			}
+		})
+	}
+
+	// Ungrouped fallback note when GroupBreakdown is absent.
+	ungrouped := consistencyMatrixReport()
+	ungrouped.GroupBreakdown = nil
+	groupDef := ReportDefinition{ID: "ungrouped", Name: "Ungrouped", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "kpi", Block: "card.kpi_scorecard", View: &ReportBlockView{Mode: "group"}}}}
+	ungroupedProfile := profileForDefinitionForTest(t, groupDef)
+	ungroupedHTML, err := renderRunArchiveHTMLReportForProfile(ungrouped, ungroupedProfile, nil, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ungroupedHTML), "No per-group breakdown was recorded for this population.") {
+		t.Fatal("HTML missing ungrouped breakdown fallback note")
+	}
+
+	// Overall mode produces no breakdown table.
+	overallDef := ReportDefinition{ID: "overall", Name: "Overall", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "kpi", Block: "card.kpi_scorecard", View: &ReportBlockView{Mode: "overall"}}}}
+	overallHTML, err := renderRunArchiveHTMLReportForProfile(report, profileForDefinitionForTest(t, overallDef), nil, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(overallHTML), "KPI scorecard breakdown") {
+		t.Fatal("overall mode unexpectedly rendered breakdown table")
+	}
+}

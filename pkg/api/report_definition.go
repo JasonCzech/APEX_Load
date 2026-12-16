@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -23,6 +24,8 @@ const (
 	maxReportDefinitionBlocks      = 40
 	maxReportDefinitionIDBytes     = 128
 	maxReportDefinitionNameBytes   = 512
+	maxReportHeaderUnitBytes       = 128
+	defaultReportHeaderUnit        = "Performance Engineering"
 	maxReportBlockRefIDBytes       = 64
 	maxReportDefinitionStoredBytes = 256 << 10
 	maxReportBlockTitleBytes       = 512
@@ -49,7 +52,10 @@ type ReportDefinition struct {
 	BaseProfile string `json:"base_profile"`
 	// Population is "" for the report default, or action, transaction or
 	// unknown.
-	Population string                `json:"population"`
+	Population string `json:"population"`
+	// HeaderUnit replaces the default "Performance Engineering" label in the
+	// report masthead ("APEX Load · <HeaderUnit>").
+	HeaderUnit string                `json:"header_unit,omitempty"`
 	Blocks     []ReportBlockRef      `json:"blocks"`
 	Auto       *ReportDefinitionAuto `json:"auto,omitempty"`
 }
@@ -242,6 +248,10 @@ func normalizeReportDefinitionShape(def ReportDefinition) (ReportDefinition, err
 	out.Population = strings.TrimSpace(def.Population)
 	if out.Population != "" && !validReportPopulation(out.Population) {
 		return ReportDefinition{}, fmt.Errorf("population %q is not action, transaction, script or unknown", def.Population)
+	}
+	out.HeaderUnit = strings.TrimSpace(def.HeaderUnit)
+	if err := reportCheckSingleLineText("header_unit", out.HeaderUnit, maxReportHeaderUnitBytes); err != nil {
+		return ReportDefinition{}, err
 	}
 	if len(def.Blocks) == 0 {
 		return ReportDefinition{}, fmt.Errorf("a definition needs at least one block")
@@ -444,6 +454,20 @@ func reportCheckText(field, value string, maxBytes int) error {
 	}
 	if !utf8.ValidString(value) {
 		return fmt.Errorf("%s is not valid UTF-8", field)
+	}
+	return nil
+}
+
+// reportCheckSingleLineText enforces reportCheckText and refuses control and
+// bidirectional-override runes on single-line header fields.
+func reportCheckSingleLineText(field, value string, maxBytes int) error {
+	if err := reportCheckText(field, value, maxBytes); err != nil {
+		return err
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) || composeBidiControl(r) {
+			return fmt.Errorf("%s contains a control character (U+%04X)", field, r)
+		}
 	}
 	return nil
 }

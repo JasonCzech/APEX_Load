@@ -1994,6 +1994,7 @@ export default function RunReportPage({
     'card.imported_dashboards': importedDashboardsPresent !== true,
   }
   const cardView: Partial<Record<CardBlockId, () => object | undefined>> = {
+    'card.kpi_scorecard': () => (viewStateRef.current.kpiMode ? { mode: viewStateRef.current.kpiMode } : {}),
     'card.timeline': () => viewStateRef.current,
     'card.sla_scoreboard': () => viewStateRef.current,
     'card.group_breakdown': () => viewStateRef.current,
@@ -2509,7 +2510,17 @@ export default function RunReportPage({
 
             {area === 'Performance' && hasArchive && (
               <>
-                {report && frameCard('card.kpi_scorecard', <RunReportKpiScorecard kpis={kpis} />)}
+                {report && frameCard('card.kpi_scorecard', (
+                  <RunReportKpiScorecard
+                    kpis={kpis}
+                    report={report}
+                    population={population}
+                    collapse={pageCollapse}
+                    history={timelineHistory}
+                    mode={viewState.kpiMode ?? 'overall'}
+                    onModeChange={next => changeViewState({ kpiMode: next === 'overall' ? undefined : next })}
+                  />
+                ))}
                 {frameCard('card.sla_scoreboard', (
                     <TransactionSlaScoreboard
                       rows={scoreboardRows}

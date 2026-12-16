@@ -44,6 +44,7 @@ export default function TimelineStage({ ctx, view }: { ctx: BlockContext; view: 
       filterIsSubset={filter?.filterIsSubset}
       timeAxis={ctx.timeAxis}
       syncId="report-block-stage"
+      hideDataTable
     />
   )
 }

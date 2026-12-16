@@ -25,7 +25,7 @@ export interface ReportBlockCatalogEntry {
   accepts: readonly ReportSnapshotPart[]
 }
 
-export const REPORT_BLOCK_CATALOG_VERSION = "01a35ab63278"
+export const REPORT_BLOCK_CATALOG_VERSION = "9f5c3d23452f"
 
 export const REPORT_BLOCK_CATALOG = [
   {"id":"section.actions","label":"Action summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -81,7 +81,7 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"section.time_anatomy","label":"Time anatomy","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.verdict","label":"Acceptance assessment","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.web2_migration","label":"Web 2.0 migration","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
-  {"id":"card.kpi_scorecard","label":"KPI scorecard","kind":"card","serverOnly":false,"sectionFallback":["technical_overview"],"fallbackByProfile":{"executive":["executive_overview"]},"viewKeys":[],"accepts":["facts","tables"]},
+  {"id":"card.kpi_scorecard","label":"KPI scorecard","kind":"card","serverOnly":false,"sectionFallback":["technical_overview"],"fallbackByProfile":{"executive":["executive_overview"]},"viewKeys":["mode"],"modes":["overall","group","transaction"],"accepts":["facts","tables"]},
   {"id":"card.timeline","label":"Synchronized timeline","kind":"card","serverOnly":false,"sectionFallback":["graphs"],"viewKeys":["window","transactions","graphs"],"accepts":["facts","tables","figures"]},
   {"id":"card.sla_scoreboard","label":"SLA scoreboard","kind":"card","serverOnly":false,"sectionFallback":["sla_detail"],"viewKeys":["sort","filter","transactions"],"accepts":["facts","tables"]},
   {"id":"card.group_breakdown","label":"Group breakdown","kind":"card","serverOnly":false,"sectionFallback":["actions"],"fallbackByMode":{"stages":[]},"viewKeys":["mode","sort"],"modes":["groups","stages"],"accepts":["facts","tables"]},

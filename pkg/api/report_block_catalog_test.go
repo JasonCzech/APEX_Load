@@ -270,3 +270,16 @@ func TestSLAStatusVocabularyIsShared(t *testing.T) {
 }
 
 func floatPtrForSLATest(value float64) *float64 { return &value }
+
+func TestReportBlockCatalogKPIScorecardModes(t *testing.T) {
+	spec, ok := lookupReportBlock("card.kpi_scorecard")
+	if !ok {
+		t.Fatal("card.kpi_scorecard is missing from catalog")
+	}
+	if !reflect.DeepEqual(spec.ViewKeys, []string{"mode"}) {
+		t.Fatalf("card.kpi_scorecard ViewKeys = %v, want [mode]", spec.ViewKeys)
+	}
+	if !reflect.DeepEqual(spec.Modes, []string{"overall", "group", "transaction"}) {
+		t.Fatalf("card.kpi_scorecard Modes = %v, want [overall group transaction]", spec.Modes)
+	}
+}

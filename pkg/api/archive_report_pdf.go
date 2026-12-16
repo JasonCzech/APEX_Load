@@ -51,7 +51,11 @@ func writeRunArchiveReportPDFForProfile(report *RunArchiveReport, writer io.Writ
 	if err != nil {
 		return err
 	}
-	_, err = writer.Write(renderTextPDF(lines, headings, profile.Label, charts))
+	footerLabel := profile.Label
+	if unit := profile.headerUnit(); unit != "" {
+		footerLabel = unit + "  /  " + footerLabel
+	}
+	_, err = writer.Write(renderTextPDF(lines, headings, footerLabel, charts))
 	return err
 }
 

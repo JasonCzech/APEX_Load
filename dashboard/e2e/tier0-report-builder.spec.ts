@@ -51,6 +51,24 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   const timeline = page.getByRole('region', { name: 'Synchronized run timeline' })
   await expect(timeline.locator('[data-lane]')).toHaveCount(2, { timeout: 30_000 })
 
+  // Each Synchronized Timeline lane displays its summary data table directly below its chart.
+  for (const laneId of ['vusers', 'throughput']) {
+    const laneEl = timeline.locator(`[data-lane="${laneId}"]`)
+    await expect(laneEl.locator('.run-report-timeline-data-table')).toBeVisible()
+  }
+
+  // KPI scorecard toggles breakdown mode (Overall / By group / By transaction) while preserving KPI tiles.
+  const scorecard = page.getByRole('region', { name: 'Run KPI scorecard' })
+  const kpiTileCount = await scorecard.locator('.run-report-kpi').count()
+  expect(kpiTileCount).toBeGreaterThan(0)
+  await scorecard.getByRole('button', { name: /^By (transaction|request|record)/i }).click()
+  await expect(scorecard.locator('.run-report-kpi')).toHaveCount(kpiTileCount)
+  await expect(scorecard.locator('.run-report-kpi-breakdown-table, .run-report-kpi-breakdown-note')).toBeVisible()
+  await scorecard.getByRole('button', { name: 'By group', exact: true }).click()
+  await expect(scorecard.locator('.run-report-kpi')).toHaveCount(kpiTileCount)
+  await expect(scorecard.locator('.run-report-kpi-breakdown-table, .run-report-kpi-breakdown-note')).toBeVisible()
+  await scorecard.getByRole('button', { name: 'Overall', exact: true }).click()
+
   await expect(page.getByRole('button', { name: 'Report draft', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Add Synchronized timeline to report', exact: true }).click()
   const addDialog = page.getByRole('dialog', { name: 'Add to report' })
@@ -73,19 +91,39 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   await expect(builder.getByLabel('Report draft name')).toHaveValue('Zoomed performance review')
   await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(1)
 
+  // Customize the report header label ("Performance Engineering" -> "Platform Engineering").
+  await builder.getByLabel('Report header label').fill('Platform Engineering')
+  await expect(builder.getByTestId('report-header-preview')).toContainText('APEX LOAD · PLATFORM ENGINEERING')
+
+  // Add a non-default block from the "+ Add block" catalog, remove it, and re-add it.
+  await builder.getByTestId('report-add-block-toggle').click()
+  const picker = builder.getByTestId('report-block-picker')
+  await expect(picker).toBeVisible()
+  await picker.getByRole('tab', { name: 'Sections', exact: true }).click()
+  await picker.getByLabel('Search report blocks').fill('Acceptance')
+  await picker.getByRole('button', { name: 'Add Acceptance assessment to report', exact: true }).click()
+  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(2)
+  await builder.getByRole('button', { name: 'Remove Acceptance assessment', exact: true }).click()
+  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(1)
+  await picker.getByRole('button', { name: 'Add Acceptance assessment to report', exact: true }).click()
+  await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem')).toHaveCount(2)
+
   const composed = page.waitForResponse(response => response.url().includes(`/tests/${run.testId}/report/compose`) && response.request().method() === 'POST')
   await builder.getByRole('button', { name: 'Preview', exact: true }).click()
   const response = await composed
   expect(response.status()).toBe(200)
-  const posted = response.request().postDataJSON() as { definition: { name: string; blocks: Array<{ block: string; title?: string; note?: string; view?: { graphs?: string[]; window?: { mode: string; from_ms?: number; to_ms?: number } } }> }; snapshots: Array<{ figures?: unknown[] }> }
+  const posted = response.request().postDataJSON() as { definition: { name: string; header_unit?: string; blocks: Array<{ block: string; title?: string; note?: string; view?: { graphs?: string[]; window?: { mode: string; from_ms?: number; to_ms?: number } } }> }; snapshots: Array<{ figures?: unknown[]; tables?: Array<{ figure_id?: string; caption?: string }> }> }
   expect(posted.definition.name).toBe('Zoomed performance review')
+  expect(posted.definition.header_unit).toBe('Platform Engineering')
   expect(posted.definition.blocks[0]).toMatchObject({
     block: 'card.timeline',
     title: 'Opening two-second ramp',
     note: 'Throughput tracked VUsers over the opening two-second window.',
     view: { graphs: ['vusers', 'throughput'], window: { mode: 'absolute', from_ms: 0, to_ms: 2000 } },
   })
+  expect(posted.definition.blocks[1]).toMatchObject({ block: 'section.verdict' })
   expect(posted.snapshots[0].figures).toHaveLength(2)
+  expect(posted.snapshots[0].tables?.map(table => table.figure_id)).toEqual(['vusers', 'throughput'])
 
   const previewFrame = builder.locator('iframe[title="Report preview"]')
   await expect(previewFrame).toBeVisible({ timeout: 30_000 })
@@ -93,11 +131,22 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   // The window starts at the first sample, which can be up to a second after the run start.
   const scope = /Window 0:00:0[01]–0:00:02 from run start/
   expect(html).toMatch(scope)
+  expect(html).toContain('APEX Load · Platform Engineering')
+  expect(html).not.toContain('APEX Load · Performance Engineering')
   expect(html).toContain('Opening two-second ramp')
   expect(html).toContain('Throughput tracked VUsers over the opening two-second window.')
-  // One captured figure per visible lane, embedded as the server's re-encoded PNGs.
+  // One captured figure per visible lane, embedded as the server's re-encoded PNGs, with its table directly below it.
   expect(html.match(/<img data-chart-id="captured-\d+-\d+"/g) ?? []).toHaveLength(2)
+  const fig1Pos = html.indexOf('data-chart-id="captured-1-1"')
+  const table1Pos = html.indexOf('VUsers data summary')
+  const fig2Pos = html.indexOf('data-chart-id="captured-1-2"')
+  const table2Pos = html.indexOf('Throughput data summary')
+  expect(fig1Pos).toBeGreaterThan(-1)
+  expect(table1Pos).toBeGreaterThan(fig1Pos)
+  expect(fig2Pos).toBeGreaterThan(table1Pos)
+  expect(table2Pos).toBeGreaterThan(fig2Pos)
   await expect(builder.frameLocator('iframe[title="Report preview"]').locator('.captured-scope', { hasText: scope })).toBeVisible()
   await expect(builder.frameLocator('iframe[title="Report preview"]').getByRole('heading', { name: 'Opening two-second ramp' })).toBeVisible()
   await expect(builder.frameLocator('iframe[title="Report preview"]').getByText('Throughput tracked VUsers over the opening two-second window.')).toBeVisible()
+  await expect(builder.frameLocator('iframe[title="Report preview"]').locator('.captured-table')).toHaveCount(2)
 })

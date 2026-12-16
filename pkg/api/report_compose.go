@@ -261,7 +261,11 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		if r.Context().Err() != nil {
 			return
 		}
-		if rendered, err := reportComposePDFRenderer(htmlReport, profile.Label+" Report"); err == nil {
+		pdfFooter := profile.Label + " Report"
+		if unit := profile.headerUnit(); unit != "" {
+			pdfFooter = unit + " · " + pdfFooter
+		}
+		if rendered, err := reportComposePDFRenderer(htmlReport, pdfFooter); err == nil {
 			_, writeErr = document.Write(rendered)
 		} else {
 			if r.Context().Err() != nil {

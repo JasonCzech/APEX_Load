@@ -58,8 +58,9 @@ type pptxCapturedContent struct {
 
 // pptxTable is one table of text cells.
 type pptxTable struct {
-	Caption string
-	Columns []string
+	FigureID string
+	Caption  string
+	Columns  []string
 	Numeric []bool
 	Rows    [][]string
 	// NumericCells, when a row has them, align that row's cells by their
@@ -106,9 +107,10 @@ type pptxBlock struct {
 	Subtitle string
 	// Scope is the provenance line at the foot of the slide.
 	Scope   string
-	Notes   []string
-	Figures []reportDocumentChart
-	Tables  []pptxTable
+	Notes     []string
+	Figures   []reportDocumentChart
+	FigureIDs []string
+	Tables    []pptxTable
 	Facts   []SnapshotFact
 	// FactsCaption says what the stat cards count ("Headline metrics:
 	// Transactions · whole run"); it is drawn above them.
@@ -243,7 +245,11 @@ func buildPPTXSlidesNotCaptured(report *RunArchiveReport, profile RunArchiveRepo
 	if note := data.TimeZoneNote(); note != "" {
 		lead = append(lead, note)
 	}
-	cover := pptxSlide{Kind: pptxKindCover, Eyebrow: "APEX LOAD · RUN REPORT", Title: reportTitle, Subtitle: runLine, Tagline: tagline, Lead: lead}
+	eyebrow := "APEX LOAD · RUN REPORT"
+	if unit := profile.headerUnit(); unit != "" {
+		eyebrow = "APEX LOAD · " + strings.ToUpper(unit)
+	}
+	cover := pptxSlide{Kind: pptxKindCover, Eyebrow: eyebrow, Title: reportTitle, Subtitle: runLine, Tagline: tagline, Lead: lead}
 	slides := []pptxSlide{cover}
 
 	var index []pptxIndexEntry
@@ -491,9 +497,10 @@ func pptxCapturedBlock(content pptxCapturedContent) pptxBlock {
 	block := pptxBlock{Title: content.Title, Eyebrow: "DASHBOARD VIEW", Subtitle: strings.TrimSpace(snap.Scope), Scope: content.Provenance, Notes: append([]string(nil), content.Notes...), Facts: snap.Facts}
 	for _, figure := range snap.Figures {
 		block.Figures = append(block.Figures, figure.Document)
+		block.FigureIDs = append(block.FigureIDs, figure.ID)
 	}
 	for _, table := range snap.Tables {
-		converted := pptxTable{Caption: table.Caption, Captured: true}
+		converted := pptxTable{FigureID: table.FigureID, Caption: table.Caption, Captured: true, Pack: table.FigureID != ""}
 		for _, column := range table.Columns {
 			converted.Columns = append(converted.Columns, column.Label)
 			converted.Numeric = append(converted.Numeric, column.Numeric)
@@ -598,43 +605,14 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		slide.FactsCaption = block.FactsCaption
 		slides = append(slides, slide)
 	}
-	for index := 0; index < len(block.Figures); index++ {
-		slide := next()
-		slide.Figure = &block.Figures[index]
-		if block.Server && index+1 < len(block.Figures) {
-			index++
-			slide.Figure2 = &block.Figures[index]
-		}
-		slides = append(slides, slide)
-	}
-	start := 0
-	if len(slides) == 1 && slides[0].Figure == nil && len(block.Findings) > 0 {
-		// One row of findings fits under one row of stat cards (a figure
-		// slide has no room for them).
-		width := contentWidth()
-		if panel {
-			width = pptxMainW
-		}
-		if len(slides[0].Facts) <= pptxStatColumns(len(slides[0].Facts), width) {
-			start = min(len(block.Findings), pptxFindingColumns(width))
-			slides[0].Findings = block.Findings[:start]
-		}
-	}
-	for start < len(block.Findings) {
-		perSlide := 2 * pptxFindingColumns(contentWidth())
-		slide := next()
-		slide.Findings = block.Findings[start:min(start+perSlide, len(block.Findings))]
-		slides = append(slides, slide)
-		start += perSlide
-	}
-	for _, table := range block.Tables {
+	emitTable := func(table pptxTable) {
 		var dropped string
 		if extra := len(table.Columns) - pptxMaxTableColumns; extra > 0 {
 			table.Columns, table.Numeric = table.Columns[:pptxMaxTableColumns], table.Numeric[:min(len(table.Numeric), pptxMaxTableColumns)]
 			dropped = fmt.Sprintf(" %s beyond the first %d %s not shown.", pptxCount(extra, "column", "columns"), pptxMaxTableColumns, pptxIsAre(extra))
 		}
 		rows := table.Rows
-		// A short server table shares the previous slide when it fits
+		// A short table shares the previous slide when it fits
 		// under that slide's cards, tables or single figure.
 		if table.Pack && len(rows) <= pptxTableRowsPerSlide && len(slides) > 0 {
 			last := &slides[len(slides)-1]
@@ -657,7 +635,7 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 				if dropped != "" {
 					last.Scope = strings.TrimSpace(last.Scope + dropped)
 				}
-				continue
+				return
 			}
 		}
 		// A table cut over several slides shares its rows evenly (15 rows
@@ -696,6 +674,51 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 				break
 			}
 		}
+	}
+	pairedTables := make([]bool, len(block.Tables))
+	for index := 0; index < len(block.Figures); index++ {
+		slide := next()
+		slide.Figure = &block.Figures[index]
+		if block.Server && index+1 < len(block.Figures) {
+			index++
+			slide.Figure2 = &block.Figures[index]
+		}
+		slides = append(slides, slide)
+		if !block.Server && index < len(block.FigureIDs) && block.FigureIDs[index] != "" {
+			figID := block.FigureIDs[index]
+			for tIdx, table := range block.Tables {
+				if !pairedTables[tIdx] && table.FigureID == figID {
+					pairedTables[tIdx] = true
+					emitTable(table)
+				}
+			}
+		}
+	}
+	start := 0
+	if len(slides) == 1 && slides[0].Figure == nil && len(block.Findings) > 0 {
+		// One row of findings fits under one row of stat cards (a figure
+		// slide has no room for them).
+		width := contentWidth()
+		if panel {
+			width = pptxMainW
+		}
+		if len(slides[0].Facts) <= pptxStatColumns(len(slides[0].Facts), width) {
+			start = min(len(block.Findings), pptxFindingColumns(width))
+			slides[0].Findings = block.Findings[:start]
+		}
+	}
+	for start < len(block.Findings) {
+		perSlide := 2 * pptxFindingColumns(contentWidth())
+		slide := next()
+		slide.Findings = block.Findings[start:min(start+perSlide, len(block.Findings))]
+		slides = append(slides, slide)
+		start += perSlide
+	}
+	for tIdx, table := range block.Tables {
+		if pairedTables[tIdx] {
+			continue
+		}
+		emitTable(table)
 	}
 	if len(slides) == 0 {
 		switch {

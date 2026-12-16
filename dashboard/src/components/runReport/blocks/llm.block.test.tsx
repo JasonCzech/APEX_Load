@@ -78,7 +78,7 @@ describe('LLM block', () => {
     container.remove()
   })
 
-  it('captures the summary as facts, four tables, and the capacity sweep chart', async () => {
+  it('captures the summary as facts, five tables, and the capacity sweep chart', async () => {
     const ctx = context({ llm } as unknown as RunArchiveReport)
     await act(async () => root.render(<LlmStage ctx={ctx} view={{}} />))
     const snapshot = await snapshotLlm(ctx, container, { capture: fakeCapture })
@@ -89,10 +89,9 @@ describe('LLM block', () => {
     expect(facts['Cache hit ratio']).toBe('25.0%')
     expect(facts['Total E2E (ms)']).toBe('1,422.0')
     expect(snapshot.facts?.length).toBeLessThanOrEqual(24)
-    // Model, band, sweep and action tables; the golden prompts are named as left on the page.
-    expect(snapshot.tables?.map(table => table.caption)).toEqual(['Breakdown by model', 'Latency by prompt length band', 'Capacity sweep load levels', 'Breakdown by action'])
+    // Model, band, sweep, action, and golden prompt tables fit within the six-table block limit.
+    expect(snapshot.tables?.map(table => table.caption)).toEqual(['Breakdown by model', 'Latency by prompt length band', 'Capacity sweep load levels', 'Breakdown by action', 'Golden prompt output variance'])
     expect(snapshot.tables?.[2].rows[1]).toEqual(['L2', '8.0', '6.10', '80.0%', '0.0', '300.0 / 900.0', '30.0 / 45.0', '4.0%', '—', '—', 'Breached'])
-    expect(snapshot.notes?.some(note => note.includes('Golden prompt output variance is on the page'))).toBe(true)
     expect(snapshot.notes?.some(note => note.startsWith('Detected latency knee at load 6.0'))).toBe(true)
     expect(snapshot.figures).toHaveLength(1)
     expect(snapshot.figures?.[0].alt).toMatch(/2 load levels; 1 within SLO, 1 breached\. Latency knee at load 6\.0\./)

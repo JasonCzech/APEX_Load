@@ -163,7 +163,11 @@ func buildDOCXDocumentRelationshipsXML(charts []reportDocumentChart) string {
 // PDF masthead show it) and the report's audience.
 func buildDOCXHeaderXML(profile RunArchiveReportProfile, withLogo bool) string {
 	var label bytes.Buffer
-	writeDOCXEscaped(&label, "APEX Load  /  "+profile.Label+" report")
+	headerTitle := "APEX Load"
+	if unit := profile.headerUnit(); unit != "" {
+		headerTitle += " · " + unit
+	}
+	writeDOCXEscaped(&label, headerTitle+"  /  "+profile.Label+" report")
 	logo := ""
 	if withLogo {
 		// 0.3-inch square, inline before the label.

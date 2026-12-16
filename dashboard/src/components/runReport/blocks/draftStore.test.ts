@@ -7,12 +7,14 @@ import {
   MAX_BLOCK_TITLE_BYTES,
   MAX_DRAFT_BLOCKS,
   MAX_DRAFT_NAME_BYTES,
+  MAX_HEADER_UNIT_BYTES,
   moveDraftBlock,
   nextDraftBlockId,
   readReportDraft,
   removeDraftBlock,
   resetReportDraft,
   saveDraftBlock,
+  setDraftHeaderUnit,
   setDraftName,
   updateDraftBlock,
 } from './draftStore'
@@ -145,5 +147,15 @@ describe('report draft store', () => {
   it('numbers ids past the highest one', () => {
     expect(nextDraftBlockId([])).toBe('b1')
     expect(nextDraftBlockId([{ id: 'b2' }, { id: 'custom' }, { id: 'b9' }])).toBe('b10')
+  })
+
+  it('stores and clips header_unit to the 128-byte limit', () => {
+    addDraftBlock('run-1', 'card.kpi_scorecard', undefined)
+    setDraftHeaderUnit('run-1', 'Platform Engineering')
+    expect(readReportDraft('run-1')?.header_unit).toBe('Platform Engineering')
+    setDraftHeaderUnit('run-1', '🔧'.repeat(80))
+    expect(utf8Bytes(readReportDraft('run-1')?.header_unit ?? '')).toBeLessThanOrEqual(MAX_HEADER_UNIT_BYTES)
+    setDraftHeaderUnit('run-1', '')
+    expect(readReportDraft('run-1')?.header_unit).toBeUndefined()
   })
 })

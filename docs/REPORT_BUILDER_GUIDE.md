@@ -113,10 +113,13 @@ report** › **Build a report**, or, as someone
 who may edit the run's commentary, from the review drawer (**Review & sign-off**)
 › **Edit {Audience} commentary & findings** (for example **Edit Executive commentary &
 findings**). The left
-side is the report outline (the tray): name the working draft, drag a block to
-reorder it, show or hide
+side is the report outline (the tray): name the working draft, customize the report
+header label (replacing the default "Performance Engineering" text in the
+masthead), add any dashboard card or server section from the block catalog
+(**+ Add block**), drag a block to reorder it, show or hide
 it, give a card a title and a note (printed under the block, up to 4 KiB), or
-remove it. The right side is the preview.
+remove it. The **KPI scorecard** block can also be switched between overall,
+by-group, and by-transaction breakdown views. The right side is the preview.
 
 **Start from** replaces the outline with:
 
@@ -483,7 +486,7 @@ A compose request is checked before anything renders:
 | Figures | 24 per request, 6 per block |
 | PNG figure | 1 MiB, at most 2000 × 2000 px; 16,000,000 decoded pixels per request |
 | Client SVG | ignored; at most 512 KiB accepted |
-| Tables | 4 per block, each 200 rows × 24 columns, cells up to 512 bytes; 20,000 cells per request |
+| Tables | 6 per block, each 200 rows × 24 columns, cells up to 512 bytes; 20,000 cells per request |
 | Facts | 24 per block; label 128 bytes, value 256 bytes |
 | Capture notes | 8 per block, 1 KiB each; scope line 512 bytes |
 | Capture text | 1 MiB per request, every string summed |

@@ -212,7 +212,7 @@ func TestComposeRejectsMalformedOrOversizedFigures(t *testing.T) {
 		{"fact value over 256", []BlockSnapshot{{Ref: "b2", Facts: []SnapshotFact{{Label: "a", Value: strings.Repeat("a", 257)}}}}, "value is 257 bytes"},
 		{"fact label empty", []BlockSnapshot{{Ref: "b2", Facts: []SnapshotFact{{Label: " ", Value: "1"}}}}, "label is required"},
 		{"fact unknown tone", []BlockSnapshot{{Ref: "b2", Facts: []SnapshotFact{{Label: "a", Value: "1", Tone: "red"}}}}, "tone"},
-		{"tables over 4", []BlockSnapshot{{Ref: "b2", Tables: []SnapshotTable{table(1, 1), table(1, 1), table(1, 1), table(1, 1), table(1, 1)}}}, "at most 4 tables"},
+		{"tables over 6", []BlockSnapshot{{Ref: "b2", Tables: []SnapshotTable{table(1, 1), table(1, 1), table(1, 1), table(1, 1), table(1, 1), table(1, 1), table(1, 1)}}}, "at most 6 tables"},
 		{"rows over 200", []BlockSnapshot{{Ref: "b2", Tables: []SnapshotTable{table(1, 201)}}}, "at most 200 rows"},
 		{"columns over 24", []BlockSnapshot{{Ref: "b2", Tables: []SnapshotTable{table(25, 1)}}}, "at most 24 columns"},
 		{"no columns", []BlockSnapshot{{Ref: "b2", Tables: []SnapshotTable{{}}}}, "at least one column"},
@@ -1291,5 +1291,178 @@ func TestComposeRouteStopsForAGoneClient(t *testing.T) {
 	reportComposeActors.Unlock()
 	if busy != 0 {
 		t.Fatal("the actor slot was not freed")
+	}
+}
+
+func TestComposeCustomHeaderUnitAcrossFormats(t *testing.T) {
+	pinReportGeneratedAt(t)
+	report := consistencyMatrixReport()
+	manifest := consistencyMatrixManifest()
+
+	for _, tc := range []struct {
+		name            string
+		headerUnit      string
+		wantHTMLUnit    string
+		wantDOCXHeader  string
+		wantPPTXEyebrow string
+		wantPDFFooter   string
+	}{
+		{
+			name:            "custom header unit",
+			headerUnit:      "Platform Reliability",
+			wantHTMLUnit:    "APEX Load · Platform Reliability",
+			wantDOCXHeader:  "APEX Load · Platform Reliability  /  Header check report",
+			wantPPTXEyebrow: "APEX LOAD · PLATFORM RELIABILITY",
+			wantPDFFooter:   "APEX Load  /  Platform Reliability  /  Header check",
+		},
+		{
+			name:            "default header unit",
+			headerUnit:      "",
+			wantHTMLUnit:    "APEX Load · Performance Engineering",
+			wantDOCXHeader:  "APEX Load  /  Header check report",
+			wantPPTXEyebrow: "APEX LOAD · RUN REPORT",
+			wantPDFFooter:   "APEX Load  /  Header check",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def, err := resolveComposeDefinition(ReportDefinition{
+				Name:        "Header check",
+				BaseProfile: "engineer",
+				HeaderUnit:  tc.headerUnit,
+				Blocks:      []ReportBlockRef{{ID: "b1", Block: "card.kpi_scorecard"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			snaps := []BlockSnapshot{{Ref: "b1", Scope: "whole run", Facts: []SnapshotFact{{Label: "Transactions", Value: "100"}}}}
+			profile := composeProfileForTest(t, def, snaps, testComposeProvenance())
+
+			htmlBytes, err := renderRunArchiveHTMLReportForProfile(report, profile, nil, manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(htmlBytes), tc.wantHTMLUnit) {
+				t.Errorf("HTML header missing %q", tc.wantHTMLUnit)
+			}
+
+			var docxBuf bytes.Buffer
+			if err := writeRunArchiveReportDOCXForProfile(report, &docxBuf, profile, nil, manifest); err != nil {
+				t.Fatal(err)
+			}
+			headerXML := string(docxPart(t, docxBuf.Bytes(), "word/header1.xml"))
+			if !strings.Contains(headerXML, tc.wantDOCXHeader) {
+				t.Errorf("DOCX header1.xml missing %q: %s", tc.wantDOCXHeader, headerXML)
+			}
+
+			var pptxBuf bytes.Buffer
+			if err := writeReportPPTX(report, &pptxBuf, profile, nil, manifest); err != nil {
+				t.Fatal(err)
+			}
+			slide1 := string(docxPart(t, pptxBuf.Bytes(), "ppt/slides/slide1.xml"))
+			if !strings.Contains(slide1, tc.wantPPTXEyebrow) {
+				t.Errorf("PPTX cover slide missing %q: %s", tc.wantPPTXEyebrow, slide1)
+			}
+
+			var pdfBuf bytes.Buffer
+			if err := writeRunArchiveReportPDFForProfile(report, &pdfBuf, profile, nil, manifest); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(pdfBuf.String(), tc.wantPDFFooter) {
+				t.Errorf("Text PDF footer missing %q", tc.wantPDFFooter)
+			}
+		})
+	}
+}
+
+func TestComposePairedFigureTablesOrder(t *testing.T) {
+	pinReportGeneratedAt(t)
+	report := consistencyMatrixReport()
+	manifest := consistencyMatrixManifest()
+
+	// Six tables on one block are now accepted (up from 4).
+	def := normalizedComposeTestDefinition(t)
+	sixTables := make([]SnapshotTable, 6)
+	for i := range sixTables {
+		sixTables[i] = SnapshotTable{
+			Caption: "Table " + string(rune('A'+i)),
+			Columns: []SnapshotColumn{{Label: "Name"}, {Label: "Val", Numeric: true}},
+			Rows:    [][]string{{"row", "1"}},
+		}
+	}
+	if _, err := validateBlockSnapshots(def, []BlockSnapshot{{Ref: "b8", Tables: sixTables}}); err != nil {
+		t.Fatalf("6 tables rejected: %v", err)
+	}
+
+	fig1 := composeTestFigure(t)
+	fig1.ID = "vusers"
+	fig1.Title = "Active VUsers"
+	fig2 := composeTestFigure(t)
+	fig2.ID = "p95"
+	fig2.Title = "P95 response time"
+
+	timelineDef, err := resolveComposeDefinition(ReportDefinition{
+		Name:        "Paired timeline",
+		BaseProfile: "engineer",
+		Blocks:      []ReportBlockRef{{ID: "b1", Block: "card.timeline", Title: "Timeline"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := []BlockSnapshot{{
+		Ref:     "b1",
+		Scope:   "whole run",
+		Figures: []SnapshotFigure{fig1, fig2},
+		Tables: []SnapshotTable{
+			{FigureID: "vusers", Caption: "VUsers table", Columns: []SnapshotColumn{{Label: "Series"}, {Label: "Mean", Numeric: true}}, Rows: [][]string{{"Active VUsers", "10"}}},
+			{FigureID: "p95", Caption: "P95 table", Columns: []SnapshotColumn{{Label: "Series"}, {Label: "Mean", Numeric: true}}, Rows: [][]string{{"P95", "180"}}},
+		},
+	}}
+	profile := composeProfileForTest(t, timelineDef, snaps, testComposeProvenance())
+
+	htmlBytes, err := renderRunArchiveHTMLReportForProfile(report, profile, nil, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(htmlBytes)
+	orderHTML := []int{
+		strings.Index(html, `data-chart-id="captured-1-1"`),
+		strings.Index(html, "VUsers table"),
+		strings.Index(html, `data-chart-id="captured-1-2"`),
+		strings.Index(html, "P95 table"),
+	}
+	for i, pos := range orderHTML {
+		if pos < 0 || (i > 0 && pos <= orderHTML[i-1]) {
+			t.Fatalf("HTML paired figure/table order broken: %v", orderHTML)
+		}
+	}
+
+	pdfLines := strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, manifest), "\n")
+	orderPDF := []int{
+		strings.Index(pdfLines, reportDocumentChartMarker+"captured-1-1"),
+		strings.Index(pdfLines, "VUsers table"),
+		strings.Index(pdfLines, reportDocumentChartMarker+"captured-1-2"),
+		strings.Index(pdfLines, "P95 table"),
+	}
+	for i, pos := range orderPDF {
+		if pos < 0 || (i > 0 && pos <= orderPDF[i-1]) {
+			t.Fatalf("PDF paired figure/table order broken: %v", orderPDF)
+		}
+	}
+
+	var docxBuf bytes.Buffer
+	if err := writeRunArchiveReportDOCXForProfile(report, &docxBuf, profile, nil, manifest); err != nil {
+		t.Fatal(err)
+	}
+	docXML := string(docxPart(t, docxBuf.Bytes(), "word/document.xml"))
+	firstDrawing := strings.Index(docXML, "<w:drawing>")
+	firstTable := strings.Index(docXML, "VUsers table")
+	restAfterFirstTable := ""
+	if firstTable >= 0 {
+		restAfterFirstTable = docXML[firstTable:]
+	}
+	secondDrawingOffset := strings.Index(restAfterFirstTable, "<w:drawing>")
+	secondTable := strings.Index(docXML, "P95 table")
+	if firstDrawing < 0 || firstTable <= firstDrawing || secondDrawingOffset < 0 || secondTable <= firstTable+secondDrawingOffset {
+		t.Fatalf("DOCX paired figure/table order broken: firstDrawing=%d firstTable=%d secondDrawingOffset=%d secondTable=%d", firstDrawing, firstTable, secondDrawingOffset, secondTable)
 	}
 }

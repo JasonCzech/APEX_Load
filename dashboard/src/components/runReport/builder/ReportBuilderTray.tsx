@@ -85,7 +85,7 @@ export default function ReportBuilderTray({ blocks, flags, unavailable, audit, d
     <div ref={rootRef}>
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
       {blocks.length === 0 ? (
-        <p className="rb-tray-empty" tabIndex={-1}>No blocks yet. Use “Add to report” on a card, or choose where to start from.</p>
+        <p className="rb-tray-empty" tabIndex={-1}>No blocks yet. Use “+ Add block” above, “Add to report” on a card, or choose where to start from.</p>
       ) : (
     <ol className="rb-tray" aria-label="Report blocks">
       {blocks.map((block, index) => {
@@ -140,6 +140,27 @@ export default function ReportBuilderTray({ blocks, flags, unavailable, audit, d
             </div>
             {noData && <p className="rb-tray-flag" role="note">No data in this run. The report uses the block's server section, or names it under “Not captured”.</p>}
             {flag && !noData && <p className="rb-tray-flag" role="note">Not captured: {flag}. The report uses its server section.</p>}
+            {block.block === 'card.kpi_scorecard' && (
+              <label className="rb-tray-mode">
+                Breakdown
+                <select
+                  aria-label={`${name} breakdown`}
+                  value={(() => {
+                    const mode = (block.view as { mode?: string } | undefined)?.mode
+                    return mode === 'group' || mode === 'transaction' ? mode : 'overall'
+                  })()}
+                  disabled={disabled}
+                  onChange={event => {
+                    const next = event.currentTarget.value
+                    onUpdate(block.id, { view: next === 'group' || next === 'transaction' ? { mode: next } : undefined })
+                  }}
+                >
+                  <option value="overall">Overall</option>
+                  <option value="group">By group</option>
+                  <option value="transaction">By transaction</option>
+                </select>
+              </label>
+            )}
             {takesText ? (
               <details className="rb-tray-text">
                 <summary>Title and note</summary>

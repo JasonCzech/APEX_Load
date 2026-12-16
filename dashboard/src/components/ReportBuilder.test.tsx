@@ -488,6 +488,56 @@ describe('ReportBuilder', () => {
     await act(async () => buttonNamed('Print').click())
     expect(print).toHaveBeenCalledOnce()
   })
+
+  it('customizes the report header label, updates the live preview, and sends header_unit in draft and compose', async () => {
+    await open()
+    expect(dialog().querySelector('[data-testid="report-header-preview"]')?.textContent).toBe('Header: APEX LOAD · PERFORMANCE ENGINEERING')
+
+    const input = [...dialog().querySelectorAll('label')].find(item => item.textContent?.includes('Report header label'))!.querySelector('input')!
+    await act(async () => setValue(input, 'Platform Reliability'))
+    expect(dialog().querySelector('[data-testid="report-header-preview"]')?.textContent).toBe('Header: APEX LOAD · PLATFORM RELIABILITY')
+
+    await tick(DRAFT_SAVE_DELAY_MS + 50)
+    expect(server.draft.definition?.header_unit).toBe('Platform Reliability')
+
+    await preview()
+    expect(lastCompose().body.definition.header_unit).toBe('Platform Reliability')
+  })
+
+  it('adds non-default and removed blocks from the catalog picker and sets KPI breakdown mode', async () => {
+    await open()
+    expect(trayNames()).toEqual(['KPI scorecard', 'SLA scoreboard'])
+
+    // Switch KPI scorecard breakdown mode in tray to "group".
+    const kpiSelect = dialog().querySelector<HTMLSelectElement>('li[data-block-id="b1"] select')!
+    await act(async () => setValue(kpiSelect, 'group'))
+
+    // Open "+ Add block" catalog, filter to server sections, search, and add a non-default block.
+    await act(async () => dialog().querySelector<HTMLButtonElement>('[data-testid="report-add-block-toggle"]')!.click())
+    const picker = dialog().querySelector<HTMLElement>('[data-testid="report-block-picker"]')!
+    expect(picker).toBeTruthy()
+    const pickerTab = (label: string) => [...picker.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(btn => btn.textContent === label)!
+    await act(async () => pickerTab('Sections').click())
+    const search = picker.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => setValue(search, 'Acceptance'))
+    await act(async () => picker.querySelector<HTMLButtonElement>('button[aria-label="Add Acceptance assessment to report"]')!.click())
+    expect(trayNames()).toEqual(['KPI scorecard', 'SLA scoreboard', 'Acceptance assessment'])
+
+    // Remove SLA scoreboard and re-add it via the Cards tab in the picker.
+    await act(async () => buttonNamed('Remove SLA scoreboard').click())
+    expect(trayNames()).toEqual(['KPI scorecard', 'Acceptance assessment'])
+    await act(async () => pickerTab('Cards').click())
+    await act(async () => setValue(search, 'SLA'))
+    await act(async () => picker.querySelector<HTMLButtonElement>('button[aria-label="Add SLA scoreboard to report"]')!.click())
+    expect(trayNames()).toEqual(['KPI scorecard', 'Acceptance assessment', 'SLA scoreboard'])
+
+    await preview()
+    expect(lastCompose().body.definition.blocks.map(item => ({ block: item.block, view: item.view }))).toEqual([
+      { block: 'card.kpi_scorecard', view: { mode: 'group' } },
+      { block: 'section.verdict', view: undefined },
+      { block: 'card.sla_scoreboard', view: { filter: 'fail', sort: { dir: 'asc', key: 'p95' } } },
+    ])
+  })
 })
 
 /** The stored annotations of an audience, as the annotations route answers. */

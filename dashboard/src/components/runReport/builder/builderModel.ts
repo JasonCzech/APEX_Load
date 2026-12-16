@@ -1,4 +1,4 @@
-import type { DraftBaseProfile, DraftBlock, ReportDraft } from '../blocks/draftStore'
+import { MAX_HEADER_UNIT_BYTES, type DraftBaseProfile, type DraftBlock, type ReportDraft } from '../blocks/draftStore'
 import { blockLabel, catalogEntry, registeredBlock } from '../blocks/registry'
 import { clipNote, clipText, utf8Bytes } from '../blocks/snapshotText'
 import { REPORT_LIMITS, type BlockContext, type BlockSnapshot, type ReportBlockRef, type ReportDefinition } from '../blocks/types'
@@ -40,6 +40,7 @@ export function draftToDefinition(draft: ReportDraft, ctx: Pick<BlockContext, 'p
     }
     return ref
   })
+  const headerUnit = draft.header_unit?.trim()
   return {
     // Version 2: population "transaction" is every row as recorded; collapsed Transactions are "script" (EX5).
     schema_version: 2,
@@ -47,15 +48,18 @@ export function draftToDefinition(draft: ReportDraft, ctx: Pick<BlockContext, 'p
     name: draft.name.trim() || BASE_PROFILE_LABELS[draft.base_profile],
     base_profile: draft.base_profile,
     population: ctx.exportPopulation ?? ctx.population,
+    ...(headerUnit ? { header_unit: clipText(headerUnit, MAX_HEADER_UNIT_BYTES) } : {}),
     blocks,
   }
 }
 
 /** A definition (a built-in template) as draft blocks, each card's view as the page holds it. */
-export function definitionToDraft(definition: ReportDefinition): Pick<ReportDraft, 'name' | 'base_profile' | 'blocks'> {
+export function definitionToDraft(definition: ReportDefinition): Pick<ReportDraft, 'name' | 'base_profile' | 'header_unit' | 'blocks'> {
+  const headerUnit = definition.header_unit?.trim()
   return {
     name: definition.name,
     base_profile: definition.base_profile,
+    ...(headerUnit ? { header_unit: headerUnit } : {}),
     blocks: definition.blocks.map(ref => {
       const block: DraftBlock = { id: ref.id, block: ref.block }
       if (ref.title) block.title = ref.title

@@ -27,6 +27,7 @@ export const MAX_DRAFT_BLOCKS = 40
 
 /** Byte caps enforced by pkg/api report_definition.go on draft and block text. */
 export const MAX_DRAFT_NAME_BYTES = 512
+export const MAX_HEADER_UNIT_BYTES = 128
 export const MAX_BLOCK_TITLE_BYTES = 512
 export const MAX_BLOCK_NOTE_BYTES = 4096
 
@@ -69,6 +70,7 @@ export interface DraftBlock {
 export interface ReportDraft {
   name: string
   base_profile: DraftBaseProfile
+  header_unit?: string
   blocks: DraftBlock[]
 }
 
@@ -94,6 +96,7 @@ const MEMORY: DraftSyncState = Object.freeze({ kind: 'memory' })
 interface PreLoadEdits {
   nameEdited: boolean
   baseEdited: boolean
+  headerUnitEdited: boolean
   prependedIds: Set<string>
 }
 
@@ -156,7 +159,7 @@ const persistence = new Map<string, Persistence>()
 const listeners = new Map<string, Set<() => void>>()
 
 function emptyPreLoadEdits(): PreLoadEdits {
-  return { nameEdited: false, baseEdited: false, prependedIds: new Set() }
+  return { nameEdited: false, baseEdited: false, headerUnitEdited: false, prependedIds: new Set() }
 }
 
 const preLoadBuffer = new Map<string, PreLoadEdits>()
@@ -361,9 +364,16 @@ export function resetReportDraft(testId: string, next?: Partial<ReportDraft>) {
     pre.prependedIds.clear()
     pre.nameEdited = next?.name !== undefined
     pre.baseEdited = next?.base_profile !== undefined
+    pre.headerUnitEdited = next?.header_unit !== undefined
   }
   const blocks = (next?.blocks ?? []).slice(0, MAX_DRAFT_BLOCKS).map(block => ({ ...block, view: copyView(block.view) }))
-  write(testId, { ...emptyDraft(next?.base_profile ?? drafts.get(testId)?.base_profile), name: next?.name ?? '', blocks })
+  const headerUnit = next?.header_unit ? clipText(next.header_unit, MAX_HEADER_UNIT_BYTES) : undefined
+  write(testId, {
+    ...emptyDraft(next?.base_profile ?? drafts.get(testId)?.base_profile),
+    name: next?.name ?? '',
+    ...(headerUnit ? { header_unit: headerUnit } : {}),
+    blocks,
+  })
 }
 
 export function setDraftBase(testId: string, base: DraftBaseProfile) {
@@ -383,15 +393,30 @@ export function setDraftName(testId: string, name: string, base?: DraftBaseProfi
   write(testId, { ...current, name: clipped })
 }
 
+export function setDraftHeaderUnit(testId: string, headerUnit: string, base?: DraftBaseProfile) {
+  const current = drafts.get(testId) ?? emptyDraft(base)
+  const clipped = clipText(headerUnit, MAX_HEADER_UNIT_BYTES)
+  const nextValue = clipped || undefined
+  if ((current.header_unit || undefined) === nextValue && drafts.has(testId)) return
+  const persisted = persistence.get(testId)
+  if (!persisted || !persisted.loaded) getPreLoadEdits(testId).headerUnitEdited = true
+  const next: ReportDraft = { ...current }
+  if (nextValue) next.header_unit = nextValue
+  else delete next.header_unit
+  write(testId, next)
+}
+
 const BASES: readonly DraftBaseProfile[] = ['executive', 'engineer', 'audit']
 
 /** A stored draft as the store holds it, or undefined when it is not one. */
 function fromStored(stored: StoredReportDraft | undefined): ReportDraft | undefined {
   const definition = stored?.definition
   if (!definition || !Array.isArray(definition.blocks) || !BASES.includes(definition.base_profile)) return undefined
+  const headerUnit = typeof definition.header_unit === 'string' && definition.header_unit.trim() ? definition.header_unit : undefined
   return {
     name: typeof definition.name === 'string' ? definition.name : '',
     base_profile: definition.base_profile,
+    ...(headerUnit ? { header_unit: headerUnit } : {}),
     blocks: definition.blocks
       .filter(block => block && typeof block.id === 'string' && typeof block.block === 'string')
       .slice(0, MAX_DRAFT_BLOCKS)
@@ -436,10 +461,12 @@ function rebase(stored: ReportDraft, local: ReportDraft, edits: PreLoadEdits, ba
     if (edits.prependedIds.has(block.id)) prepended.push(assigned)
     else appended.push(assigned)
   }
+  const headerUnit = edits.headerUnitEdited ? local.header_unit : stored.header_unit
   return {
     ...stored,
     name: edits.nameEdited ? local.name : stored.name,
     base_profile: edits.baseEdited ? local.base_profile : stored.base_profile,
+    ...(headerUnit ? { header_unit: headerUnit } : {}),
     blocks: [...prepended, ...stored.blocks.map(block => replaced.get(block.id) ?? block), ...appended],
   }
 }
@@ -480,6 +507,7 @@ function canonicalDraft(draft: ReportDraft | null | undefined): string {
   return stableStringify({
     name: (draft.name ?? '').trim(),
     base: String(draft.base_profile ?? '').trim().toLowerCase(),
+    header_unit: (draft.header_unit ?? '').trim() || undefined,
     blocks: (draft.blocks ?? []).map(block => ({
       id: block.id.trim(),
       block: block.block.trim(),
@@ -909,6 +937,7 @@ export interface UseReportDraft {
   reset: (next?: Partial<ReportDraft>) => void
   setBase: (base: DraftBaseProfile) => void
   setName: (name: string) => void
+  setHeaderUnit: (headerUnit: string) => void
   reload: () => Promise<void>
   overwrite: () => Promise<void>
 }
@@ -935,6 +964,7 @@ export function useReportDraft(testId: string, initialBase: DraftBaseProfile = '
     reset: (next?: Partial<ReportDraft>) => resetReportDraft(testId, { ...next, base_profile: next?.base_profile ?? drafts.get(testId)?.base_profile ?? initialBase }),
     setBase: (base: DraftBaseProfile) => setDraftBase(testId, base),
     setName: (name: string) => setDraftName(testId, name, initialBase),
+    setHeaderUnit: (headerUnit: string) => setDraftHeaderUnit(testId, headerUnit, initialBase),
     reload: () => reloadReportDraft(testId),
     overwrite: () => overwriteReportDraft(testId),
   }), [definition, initialBase, loaded, sync, testId])

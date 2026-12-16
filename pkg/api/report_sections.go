@@ -769,6 +769,35 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if report.Overview.PeakTargetTPS > 0 {
 				*lines = append(*lines, "Peak throughput target: "+formatReportMetric("/s", report.Overview.PeakTargetTPS, true))
 			}
+			if breakdown := reportKPIBreakdownData(d); breakdown != nil {
+				*lines = append(*lines, "", breakdown.Caption)
+				if len(breakdown.Rows) == 0 && breakdown.UngroupedNote != "" {
+					*lines = append(*lines, breakdown.UngroupedNote)
+				}
+				for _, row := range breakdown.Rows {
+					rateText := reportMissingValue
+					if row.Throughput != nil {
+						rateText = formatReportMetric("/s", *row.Throughput, true)
+					}
+					vusersPart := ""
+					if row.PeakVUsers != nil {
+						vusersPart = fmt.Sprintf(", peak VUsers %s", formatPDFInt(*row.PeakVUsers))
+					}
+					*lines = append(*lines, fmt.Sprintf("- %s: %s tx, %s errors (%s), avg %.1f ms, p95 %.1f ms%s, p99 %.1f ms%s, throughput %s%s",
+						row.Name,
+						formatPDFInt(row.Count),
+						formatPDFInt(row.Errors),
+						formatReportPercentage(row.ErrorPct),
+						row.AvgMs,
+						row.P95Ms,
+						reportPercentileQualitySuffix(row.PercentileQuality),
+						row.P99Ms,
+						reportPercentileQualitySuffix(row.PercentileQuality),
+						rateText,
+						vusersPart,
+					))
+				}
+			}
 			*lines = append(*lines, "")
 		}
 	}
@@ -805,7 +834,40 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					return err
 				}
 			}
-			return csvKPIRows(write, report)
+			if err := csvKPIRows(write, report); err != nil {
+				return err
+			}
+			if breakdown := reportKPIBreakdownData(d); breakdown != nil {
+				groupName := "kpi_breakdown_" + breakdown.Mode
+				if len(breakdown.Rows) == 0 && breakdown.UngroupedNote != "" {
+					return csvNote(write, groupName, breakdown.UngroupedNote)
+				}
+				for _, row := range breakdown.Rows {
+					rateText := ""
+					if row.Throughput != nil {
+						rateText = formatCSVFloat(*row.Throughput)
+					}
+					items := [][2]string{
+						{"count", formatCSVInt(row.Count)},
+						{"errors", formatCSVInt(row.Errors)},
+						{"error_pct", formatCSVFloat(row.ErrorPct)},
+						{"avg_response_ms", formatCSVFloat(row.AvgMs)},
+						{"p95_ms", formatCSVFloat(row.P95Ms)},
+						{"p99_ms", formatCSVFloat(row.P99Ms)},
+						{"percentile_quality", reportCSVPercentileQuality(row.PercentileQuality)},
+						{"throughput_per_s", rateText},
+					}
+					if row.PeakVUsers != nil {
+						items = append(items, [2]string{"peak_active_vusers", formatCSVInt(*row.PeakVUsers)})
+					}
+					for _, item := range items {
+						if err := write(groupName, row.Name, item[0], item[1]); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			return nil
 		}
 	}
 	add(reportSectionRenderer{ID: "executive_overview", Label: "Executive Overview",

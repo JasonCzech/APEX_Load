@@ -49,6 +49,7 @@ import {
 } from './timelineGraphModel'
 
 import { nearestTimelineTick, sampleTimeline, timelineTimeBounds, timelineTimeWindow } from './timelineSampling'
+import { computeLaneSummaryRows } from './timelineSummaryModel'
 import TimelineTimeRange from './TimelineTimeRange'
 
 /** An operator note placed on the run timeline. */
@@ -142,6 +143,8 @@ interface Props {
   /** Shared report time axis format when controlled by the page. */
   timeAxis?: 'elapsed' | 'clock'
   onTimeAxisChange?: (axis: 'elapsed' | 'clock') => void
+  /** Hides the per-chart summary table (used on off-screen capture stages where tables travel structurally). */
+  hideDataTable?: boolean
 }
 
 /** What elapsed time on the axis counts from. */
@@ -181,9 +184,11 @@ const LaneChart = memo(function LaneChart({
   slaResults,
   syncId,
   countBasis,
+  hideDataTable = false,
 }: {
   syncId: string
   countBasis?: TimelineCountBasis
+  hideDataTable?: boolean
   lane: TimelineGraph
   annotations?: TimelineAnnotation[]
   overlayBands?: TimelineOverlayBand<string | number>[]
@@ -290,6 +295,10 @@ const LaneChart = memo(function LaneChart({
       return [key, values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined] as const
     }))
   }, [data, keySignature, stacked])
+  const summaryRows = useMemo(
+    () => (hideDataTable ? [] : computeLaneSummaryRows(series, perEntityScoped, data)),
+    [data, hideDataTable, perEntityScoped, series],
+  )
   const wholeRunScope = filterMode ? !filterIsSubset : !transactionScoped
   const unsplitNote = wholeRunScope && !hasPerTxSeries && countBasis === 'script' && timelineLaneCounts(lane) && historyHasUnsplitIntervals(data)
   const singlePoints = new Set(series.filter(item => chartRows.filter(point => Number.isFinite(point[item.key])).length === 1).map(item => item.key))
@@ -556,6 +565,41 @@ const LaneChart = memo(function LaneChart({
               ))}
             </div>
             {unsplitNote && <p className="run-report-muted run-report-timeline-note" data-testid="timeline-unsplit-note">{UNSPLIT_INTERVALS_NOTE}</p>}
+            {!hideDataTable && summaryRows.length > 0 && (
+              <div className="run-report-table-wrap run-report-timeline-table-wrap">
+                <table
+                  data-table-pagination="off"
+                  className="run-report-table run-report-timeline-data-table"
+                  aria-label={`${lane.title} data table`}
+                >
+                  <thead>
+                    <tr>
+                      <th scope="col">Series</th>
+                      <th scope="col" className="num">{lane.unit ? `Min (${lane.unit})` : 'Min'}</th>
+                      <th scope="col" className="num">{lane.unit ? `Mean (${lane.unit})` : 'Mean'}</th>
+                      <th scope="col" className="num">{lane.unit ? `Max (${lane.unit})` : 'Max'}</th>
+                      <th scope="col" className="num">Samples</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summaryRows.map(row => (
+                      <tr key={row.key}>
+                        <th scope="row">
+                          <span className="run-report-timeline-table-series">
+                            <i style={{ borderColor: row.color, borderTopStyle: row.dash ? 'dashed' : 'solid' }} aria-hidden="true" />
+                            <span>{row.name}</span>
+                          </span>
+                        </th>
+                        <td className="num">{row.minText}</td>
+                        <td className="num">{row.meanText}</td>
+                        <td className="num">{row.maxText}</td>
+                        <td className="num">{row.samplesText}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -643,6 +687,7 @@ export default function SynchronizedTimeline({
   slaRows,
   timeAxis: controlledTimeAxis,
   onTimeAxisChange,
+  hideDataTable = false,
 }: Props) {
   const filterMode = filterTransactions !== undefined || filterGroups !== undefined
   const cappedFilterTransactions = useMemo(
@@ -1180,6 +1225,7 @@ export default function SynchronizedTimeline({
             slaResults={slaResults}
             syncId={syncId}
             countBasis={countBasis}
+            hideDataTable={hideDataTable}
           />
         ))}
         {visibleLanes.size === 0 && (

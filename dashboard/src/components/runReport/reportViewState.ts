@@ -40,6 +40,8 @@ export interface ReportViewState {
   result?: ReportScoreboardResult
   /** Results by load stage rather than by group. */
   stage?: boolean
+  /** KPI scorecard breakdown mode ('overall' when omitted). */
+  kpiMode?: 'group' | 'transaction'
 }
 
 /** The SLA scoreboard's sortable columns and result filters (TransactionSlaScoreboard). */
@@ -134,6 +136,8 @@ export function parseReportViewState(query: string | undefined | null): ReportVi
   const result = params.get('result') === 'na' ? 'no_sla' : params.get('result')
   if (REPORT_SCOREBOARD_RESULTS.includes(result as ReportScoreboardResult)) state.result = result as ReportScoreboardResult
   if (params.get('stage') === '1') state.stage = true
+  const kpiMode = params.get('kpimode')
+  if (kpiMode === 'group' || kpiMode === 'transaction') state.kpiMode = kpiMode
   return state
 }
 
@@ -158,6 +162,7 @@ export function reportViewQuery(state: ReportViewState | undefined | null): stri
   if (state.sort && !(state.sort.key === 'result' && state.sort.dir === 'desc')) params.set('sort', `${state.sort.key}:${state.sort.dir}`)
   if (state.result) params.set('result', state.result)
   if (state.stage) params.set('stage', '1')
+  if (state.kpiMode === 'group' || state.kpiMode === 'transaction') params.set('kpimode', state.kpiMode)
   return params.toString()
 }
 

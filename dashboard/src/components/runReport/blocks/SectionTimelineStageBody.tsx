@@ -31,6 +31,7 @@ export default function SectionTimelineStageBody({ ctx, view, section }: { ctx: 
         filterGroups={filter?.filterGroups}
         filterIsSubset={filter?.filterIsSubset}
         syncId={`report-block-stage-${section}`}
+        hideDataTable
       />
     </div>
   )
