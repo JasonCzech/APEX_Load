@@ -161,7 +161,7 @@ func CanonicalConfluenceSiteURL(deploymentType, rawURL string) (string, error) {
 	}
 	if port := u.Port(); port != "" {
 		parsedPort, perr := strconv.ParseUint(port, 10, 16)
-		if perr != nil || parsedPort == 0 {
+		if perr != nil || parsedPort == 0 || strings.HasPrefix(port, "0") {
 			return "", errors.New("Confluence site URL contains an invalid port")
 		}
 	}

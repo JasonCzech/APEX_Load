@@ -165,5 +165,20 @@ describe('ConfluenceSystemSettingsCard', () => {
         .filter(issue => issue.field === 'confluence.allowed_hosts')
       expect(errs, `expected ${badHost} to fail allowed_hosts validation`).toHaveLength(1)
     }
+
+    const withCIDRs = (approved_private_cidrs: string[]): DashboardSystemSettings => ({
+      ...DEFAULT_SETTINGS,
+      confluence: {
+        ...baseSettings(),
+        approved_private_cidrs,
+      },
+    })
+    expect(validateSettingsDetailed(withCIDRs(['fd12:3456::/48'])).filter(i => i.field === 'confluence.approved_private_cidrs')).toHaveLength(0)
+    for (const badCIDR of ['fc00::/7', 'fd00::/8', 'fd00:ec2::/64']) {
+      expect(
+        validateSettingsDetailed(withCIDRs([badCIDR])).filter(i => i.field === 'confluence.approved_private_cidrs'),
+        `expected ${badCIDR} to fail approved_private_cidrs validation`,
+      ).toHaveLength(1)
+    }
   })
 })

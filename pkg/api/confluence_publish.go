@@ -62,6 +62,13 @@ func confluencePublishTotalTimeout(cfg ConfluenceSystemSettings) time.Duration {
 	return time.Duration(min(max(perReq*3, 60), 300)) * time.Second
 }
 
+func extendConfluencePublishWriteDeadline(w http.ResponseWriter, timeout time.Duration) {
+	if timeout <= 0 {
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 15*time.Second))
+}
+
 var errConfluenceGovernanceDisabled = errors.New("Confluence governance policy blocks this connection")
 
 func (s *Server) confluenceConnectionGovernanceError(c *storage.ConfluenceConnection) error {
@@ -211,7 +218,9 @@ func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Req
 	}
 	lease.Release()
 	_, actor, _ := s.resolveAuditActor(r)
-	ctx, cancel := context.WithTimeout(r.Context(), confluencePublishTotalTimeout(s.effectiveConfluenceSettings()))
+	pubTimeout := confluencePublishTotalTimeout(s.effectiveConfluenceSettings())
+	extendConfluencePublishWriteDeadline(w, pubTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), pubTimeout)
 	defer cancel()
 	result, err := s.publishRunConfluence(ctx, r.PathValue("id"), body.ConnectionID, actor, false, includeCharts, r)
 	if err != nil {
@@ -257,6 +266,7 @@ func decodeConfluenceComposedPublishRequest(raw []byte, dst *ConfluenceComposedP
 }
 
 func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, r *http.Request) {
+	extendArtifactWriteDeadline(w)
 	if r.Body == nil {
 		writeError(w, http.StatusBadRequest, "invalid request body: empty body")
 		return
@@ -421,6 +431,10 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 				writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to render HTML report: %w", hErr).Error())
 				return hErr
 			}
+			if len(htmlReport) > reportComposeMaxHTMLBytes {
+				writeError(w, http.StatusRequestEntityTooLarge, "composed report exceeds maximum HTML size")
+				return errors.New("composed report exceeds maximum HTML size")
+			}
 			var chartFilenames map[string]string
 			if includeCharts {
 				charts, chartErr := buildReportDocumentChartsForProfile(report, profile)
@@ -442,6 +456,7 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 			return
 		}
 	default:
+		w.Header().Set("Retry-After", strconv.Itoa(reportComposeRetryAfterSeconds))
 		writeError(w, http.StatusTooManyRequests, "the controller is composing other reports; retry shortly")
 		return
 	}
@@ -465,7 +480,9 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	}
 
 	cfg := s.effectiveConfluenceSettings()
-	pubCtx, cancel := context.WithTimeout(r.Context(), confluencePublishTotalTimeout(cfg))
+	pubTimeout := confluencePublishTotalTimeout(cfg)
+	extendConfluencePublishWriteDeadline(w, pubTimeout)
+	pubCtx, cancel := context.WithTimeout(r.Context(), pubTimeout)
 	defer cancel()
 
 	reusablePageID := confluenceReusablePageID(c, previous)

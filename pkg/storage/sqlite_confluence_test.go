@@ -421,4 +421,7 @@ func TestConfluenceDataCenterValidationAndRoundTrip(t *testing.T) {
 	if personalSpace.SpaceKey != "~jSmith" {
 		t.Fatalf("expected personal space ~jSmith to preserve case, got %q", personalSpace.SpaceKey)
 	}
+	if _, err := CanonicalConfluenceSiteURL(ConfluenceDeploymentDataCenter, "https://wiki.azure.corp.internal:0443/confluence"); err == nil {
+		t.Fatal("expected CanonicalConfluenceSiteURL to reject leading-zero port :0443")
+	}
 }

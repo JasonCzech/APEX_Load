@@ -1041,7 +1041,18 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
           inRange(((100 << 24) | (64 << 16)) >>> 0, 10)
         )
       }
-      if (/^(fc|fd)[0-9a-f:]*\/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$/i.test(raw) && !/^fd00:ec2::254(\/128)?$/i.test(raw)) {
+      const v6Match = /^((?:fc|fd)[0-9a-f]{2}):([0-9a-f:]*)\/(\d{1,3})$/i.exec(raw)
+      if (v6Match) {
+        const bits = Number(v6Match[3])
+        if (bits < 9 || bits > 128) return false
+        const firstHextet = v6Match[1].toLowerCase()
+        const rest = v6Match[2].toLowerCase()
+        if (firstHextet === 'fd00') {
+          if (bits <= 16) return false
+          if (/^0*ec2(?::|$)/.test(rest) && (bits <= 32 || !rest.includes('::') || /^0*ec2::(?:0*254)?$/.test(rest))) {
+            if (bits < 128 || /^0*ec2::0*254$/.test(rest)) return false
+          }
+        }
         return true
       }
       return false

@@ -1287,3 +1287,61 @@ func TestConfluenceRound3QueueAbandonmentCIDRPinningSpaceCaseAndTestGate(t *test
 		t.Fatalf("expected abandoned publication failed at attempts=3 with governance reason, got %+v (err=%v)", abandoned, err)
 	}
 }
+
+func TestConfluenceRound4WriteDeadlineRetryAfterAndFailClosedEnvCIDR(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "r4-run", 100, 100)
+
+	// 1. Leading-zero port in AllowedHosts is rejected consistently with UI validator.
+	badPortCfg := defaultConfluenceSystemSettings()
+	badPortCfg.AllowedHosts = []string{"confluence.corp.internal:08443"}
+	if err := validateConfluenceSystemSettings(badPortCfg); err == nil {
+		t.Fatal("expected validateConfluenceSystemSettings to reject leading-zero port :08443")
+	}
+
+	// 2. Malformed APEXLOAD_CONFLUENCE_APPROVED_CIDRS fails closed rather than collapsing to open private CIDR access.
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	c := &storage.ConfluenceConnection{
+		ID: "r4-dc", ProjectID: storage.DefaultProjectID, Name: "DC", Enabled: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://wiki.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100",
+		TokenSecretName: "pat-r4", CAPEM: tlsServerCertPEM(t, srv),
+	}
+	if err := store.CreateConfluenceConnection(c); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(confluenceApprovedCIDRsEnv, "not-a-valid-cidr")
+	if _, err := server.confluenceHTTPClient(c); err == nil || !strings.Contains(err.Error(), "CIDR policy") {
+		t.Fatalf("expected malformed APEXLOAD_CONFLUENCE_APPROVED_CIDRS to fail closed, got %v", err)
+	}
+	t.Setenv(confluenceApprovedCIDRsEnv, "")
+
+	// 3. handlePublishComposedReportToConfluence sets Retry-After on 429 when reportComposeSlots is full.
+	for i := 0; i < cap(reportComposeSlots); i++ {
+		reportComposeSlots <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < cap(reportComposeSlots); i++ {
+			<-reportComposeSlots
+		}
+	}()
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-r4"}
+	busyRec := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/r4-run/report/publish/confluence", map[string]any{
+		"connection_id": c.ID,
+		"definition": ReportDefinition{
+			SchemaVersion: reportDefinitionSchemaVersion,
+			Name:          "R4",
+			BaseProfile:   "executive",
+			Blocks:        []ReportBlockRef{{ID: "b1", Block: "section.verdict"}},
+		},
+	})
+	if busyRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when reportComposeSlots full, got %d %s", busyRec.Code, busyRec.Body.String())
+	}
+	if busyRec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429 composed publish response")
+	}
+}

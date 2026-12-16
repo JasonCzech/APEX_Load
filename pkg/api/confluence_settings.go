@@ -167,7 +167,7 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 		host := rawEntry
 		if h, p, splitErr := net.SplitHostPort(rawEntry); splitErr == nil {
 			parsedPort, perr := strconv.ParseUint(p, 10, 16)
-			if perr != nil || parsedPort == 0 || h == "" {
+			if perr != nil || parsedPort == 0 || h == "" || strings.HasPrefix(p, "0") {
 				return fmt.Errorf("confluence.allowed_hosts entry %q has an invalid host or port", rawEntry)
 			}
 			host = h
@@ -494,19 +494,35 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 
 	var globalPrefixes, connPrefixes []netip.Prefix
 	for _, raw := range cfg.ApprovedPrivateCIDRs {
-		if prefix, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
-			if norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix); ok {
-				globalPrefixes = append(globalPrefixes, norm)
-			}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
 		}
+		prefix, perr := netip.ParsePrefix(trimmed)
+		if perr != nil {
+			return nil, errors.New("invalid Confluence approved private CIDR policy")
+		}
+		norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix)
+		if !ok {
+			return nil, errors.New("invalid Confluence approved private CIDR policy")
+		}
+		globalPrefixes = append(globalPrefixes, norm)
 	}
 	if deployment == storage.ConfluenceDeploymentDataCenter {
 		for _, raw := range c.ApprovedCIDRs {
-			if prefix, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
-				if norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix); ok {
-					connPrefixes = append(connPrefixes, norm)
-				}
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
 			}
+			prefix, perr := netip.ParsePrefix(trimmed)
+			if perr != nil {
+				return nil, errors.New("invalid Confluence approved private CIDR policy")
+			}
+			norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix)
+			if !ok {
+				return nil, errors.New("invalid Confluence approved private CIDR policy")
+			}
+			connPrefixes = append(connPrefixes, norm)
 		}
 	}
 

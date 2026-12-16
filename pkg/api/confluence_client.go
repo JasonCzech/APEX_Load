@@ -644,7 +644,7 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 			page = updated
 		}
 	} else {
-		if existing.Title != title || !strings.EqualFold(existing.Space.Key, c.SpaceKey) || confluenceDCImmediateParentID(*existing) != c.ParentPageID {
+		if existing.Title != title || existing.Space.Key != expectedSpace || confluenceDCImmediateParentID(*existing) != c.ParentPageID {
 			return "", "", errors.New("existing Confluence page has a different destination")
 		}
 		existingURL := confluenceCanonicalPageURL(c, existing.ID, existing.Links.Base, existing.Links.WebUI)
