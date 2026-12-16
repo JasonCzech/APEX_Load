@@ -10,6 +10,7 @@
     "card.exemplar_scatter",
     "card.exemplars",
     "card.findings",
+    "card.goal_attainment",
     "card.group_breakdown",
     "card.imported_dashboards",
     "card.infrastructure_timeline",

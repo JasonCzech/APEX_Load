@@ -52,8 +52,8 @@ the cross-run sections (baseline comparison, release trend), the evidence
 sections (telemetry acceptance, completeness, schema compatibility, change
 attribution, controller failover), every remaining Audit section (audit
 identity, authorization, governance, provenance, evidence tiers, artifact
-integrity, report authorship) and the server-computed insights, scalability and
-targets. They print the archive as recorded, so they take no custom title or
+integrity, report authorship) and the server-computed insights, scalability,
+targets and goal attainment. They print the archive as recorded, so they take no custom title or
 note either. Other server sections take no capture but do take a title and a
 note.
 
@@ -329,6 +329,7 @@ Without a browser there are no captures. A report rendered from a definition by
 | Load impact | `load_impact` |
 | Latency distribution | `latency_distribution` |
 | Scalability curve | `scalability` |
+| Target vs. achieved throughput | `goal_attainment` (only for a run with a TPS target) |
 | Resource peaks | `resources` |
 | Error patterns, Errors | `errors` |
 | Findings | `insights` then `root_cause` (`insights` then `risk_summary` on the Executive base) |
@@ -351,6 +352,18 @@ and written to the CSV as `note` rows. A series the controller could not read
 is stated in its section ("could not be read"), not listed as not captured. An
 absolute window that touches a single recorded interval shows that moment; one
 that falls between recorded intervals is kept and says it holds none.
+
+The goal attainment section (`goal_attainment`, also in the Engineer report)
+renders only for a goal or traffic-profile run with a TPS target. It states the
+achieved average against the target average (and the attempted average, failed
+transactions included, when the run recorded failures), the windows on target
+within the tolerance, over and under it, the peak overshoot and worst shortfall,
+a table per group that carried its own target, and a chart of the target (a step
+line inside its tolerance band), the achieved TPS and, when some interval
+attempted more than it passed, the attempted TPS. The chart honours the block's
+time window and draws the run's total TPS; the summary and group figures cover
+the whole run (or the report's interval scope) and leave groups without a target
+out.
 
 Responses rendered from a definition carry an `X-Report-Not-Captured` header:
 the not-captured block names, comma-separated, each percent-encoded as a URL

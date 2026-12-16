@@ -241,6 +241,7 @@ var reportSectionsHonouringViews = map[string]bool{
 	reportSectionInfrastructure:      true,
 	reportSectionLoadImpact:          true,
 	reportSectionLatencyDistribution: true,
+	reportSectionGoalAttainment:      true,
 }
 
 // sectionView is the view the section renders with: the view of the first

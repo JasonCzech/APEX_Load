@@ -54,6 +54,10 @@ var reportParityAllowList = map[string]string{
 	"card.system_under_test":       "coarser fallback: the card states the system-under-test band (observed or why not, monitor evidence counts by source, monitor pack states with reasons); the dashboard_panels CSV writes only the imported Grafana panels' values",
 	"card.setup":                   "coarser fallback: the test_setup CSV writes the environment, scenario revision and name, script and generator versions and live tables; the card's facts (configured duration, elapsed, VUsers, observed peak, provenance) and its per-group script, VUser, ramp and continue-on-error tables come from the test and its manifest",
 	"card.planned_observed_load":   "coarser fallback: the test_setup CSV has no load plan; the card compares the scheduled VUser plan phase by phase with the observed VUsers (planned and observed peaks, per-phase observed min and max)",
+	// The parity fixtures have no goal run, so the golden carries no
+	// snapshot of this card to compare; both sides read the same archive
+	// figures (overview.goal_attainment).
+	"card.goal_attainment": "coarser fallback: the card's snapshot is the archive's goal attainment (run facts and the per-group table); the goal_attainment CSV writes the same figures plus the per-interval target, achieved and attempted TPS. No parity fixture is a goal run, so there is no snapshot to compare yet",
 }
 
 // reportParityColumnAllowList names the parts of a compared card's snapshot

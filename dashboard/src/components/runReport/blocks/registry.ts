@@ -24,6 +24,7 @@ import { resourcePeaksBlock } from './resourcePeaks'
 import { rootCauseBlock } from './rootCause'
 import { runShapeBlock } from './runShape'
 import { scalabilityBlock } from './scalability'
+import { goalAttainmentBlock } from './goalAttainment'
 import { errorsTimelineBlock, infrastructureTimelineBlock, phasesTimelineBlock } from './sectionTimelines'
 import { setupBlock } from './setup'
 import { slaMarginBlock } from './slaMargin'
@@ -51,6 +52,7 @@ const BLOCKS = [
   groupBreakdownBlock,
   latencyDistributionBlock,
   scalabilityBlock,
+  goalAttainmentBlock,
   loadImpactBlock,
   anatomyStackBlock,
   timeAnatomyBlock,
