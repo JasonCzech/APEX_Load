@@ -223,3 +223,40 @@ export interface GoalGroupCalibration {
   deferred_reason?: string
   calibrated_at?: string
 }
+
+/** One goal_calibration_progress message's data: pre-run calibration of one group. */
+export interface GoalCalibrationProgress {
+  group: string
+  index: number
+  groups: number
+  state: 'probing' | 'reused' | 'calibrated' | 'deferred'
+  step?: number
+  step_tps?: number
+  step_vusers?: number
+  step_seconds?: number
+  detail?: string
+}
+
+/** POST /scripts/{id}/calibrate-goal: probe one stored script for a goal group. */
+export interface GoalCalibrationProbeRequest {
+  group?: string
+  peak_tps: number
+  max_vusers?: number
+  dry_run?: boolean
+  /** The content_revision a dry run returned; required for a probe. */
+  expected_content_revision?: string
+  /** The target_hosts a dry run returned and the author confirmed. */
+  expected_target_hosts?: string[]
+}
+
+export interface GoalCalibrationProbeResponse {
+  script_id: string
+  dry_run?: boolean
+  /** The stored script revision planned and probed. */
+  content_revision?: string
+  target_hosts: string[]
+  hosts_incomplete?: boolean
+  steps?: Array<{ step: number; tps: number; seconds: number }>
+  deferred_reason?: string
+  receipt?: GoalGroupCalibration
+}

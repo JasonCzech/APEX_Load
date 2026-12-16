@@ -330,6 +330,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/scripts/replay":                           {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/replay/sessions":                  {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/{id}/browser-replay/sessions":     {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/scripts/{id}/calibrate-goal":              {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/{id}/debug/concurrency/preflight": {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/{id}/debug/sessions":              {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/{id}/replay":                      {Class: routeClassSessionCreate, AuthProfile: routeAuthGeneric},

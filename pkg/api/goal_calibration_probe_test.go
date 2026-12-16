@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -68,7 +69,7 @@ func TestCalibrateGoalGroupProbesWithinItsCaps(t *testing.T) {
 	}
 	script.Config.RunLogic.AutoTransactions = "per_action"
 	// A 200 TPS peak probes at 10 TPS (step 1) and 36 TPS (step 2).
-	receipt, err := calibrateGoalGroup(context.Background(), engine.GroupConfig{Name: "Shop", Script: script}, "probe-test", 200, 0, time.Now)
+	receipt, err := calibrateGoalGroup(context.Background(), engine.GroupConfig{Name: "Shop", Script: script}, "probe-test", 200, 0, time.Now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestGoalCalibrationFingerprintIgnoresPacing(t *testing.T) {
 func TestGoalCalibrationDefersOpenWorkloads(t *testing.T) {
 	script := &dsl.Script{ID: "s", Actions: []dsl.Action{{Name: "a", Type: "request"}}}
 	script.Config.RunLogic.WorkloadModel = "open"
-	receipt, err := calibrateGoalGroup(context.Background(), engine.GroupConfig{Name: "Open", Script: script}, "r", 10, 0, time.Now)
+	receipt, err := calibrateGoalGroup(context.Background(), engine.GroupConfig{Name: "Open", Script: script}, "r", 10, 0, time.Now, nil)
 	if err != nil || !receipt.Deferred {
 		t.Fatalf("receipt = %+v, err %v; want deferred", receipt, err)
 	}
@@ -176,6 +177,14 @@ func TestRunPreRunGoalCalibrationAppliesCostAndPacing(t *testing.T) {
 	if receipts["Paced"].PacingApplied || paced.Script.Config.Pacing.Type != authored.Type || paced.Script.Config.Pacing.DelayMs != authored.DelayMs {
 		t.Fatalf("paced group: receipt %+v, pacing %+v; want the author's pacing kept", receipts["Paced"], paced.Script.Config.Pacing)
 	}
+	// A distributed run stages from test.Groups: each carries the same paced
+	// script and cost.
+	for index, group := range test.Groups {
+		spec := test.groupSpecs[index]
+		if group.script != spec.Script || group.throughputCapInitialCost != spec.ThroughputCapInitialCost {
+			t.Fatalf("group %s: script %p cost %v, want the spec's %p and %v", group.Name, group.script, group.throughputCapInitialCost, spec.Script, spec.ThroughputCapInitialCost)
+		}
+	}
 
 	// Auto mode reuses a receipt whose script is unchanged.
 	before := receipts["Unpaced"].CalibratedAt
@@ -228,5 +237,128 @@ func TestGoalCalibrationFailureIsScrubbedAndBounded(t *testing.T) {
 	}
 	if len(text) > 310 {
 		t.Fatalf("length %d, want bounded", len(text))
+	}
+}
+
+func TestPreRunGoalCalibrationBroadcastsProgress(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs timed probe steps")
+	}
+	defer func(d1, d2 time.Duration) {
+		goalCalibrationStep1Duration, goalCalibrationStep2Duration = d1, d2
+	}(goalCalibrationStep1Duration, goalCalibrationStep2Duration)
+	goalCalibrationStep1Duration = time.Second
+	goalCalibrationStep2Duration = time.Second
+
+	hub := NewHub()
+	go hub.Run()
+	defer hub.Stop()
+	viewer := &Client{hub: hub, send: make(chan hubBroadcast, 64), projectID: normalizeProjectID("")}
+	hub.register <- viewer
+	waitForHubClientCount(t, hub, 1)
+
+	script := &dsl.Script{ID: "shop", Name: "shop", Protocol: goalCalibrationProbeProtocolName, Actions: []dsl.Action{{Name: "buy", Type: "request", Target: "/"}}}
+	script.Config.RunLogic.AutoTransactions = "per_action"
+	target := 20.0
+	test := &ManagedTest{
+		ID:           "calibration-progress",
+		Status:       "INITIALIZING",
+		ScenarioMode: "goal_oriented",
+		GoalConfig:   &GoalConfig{TargetAverageTPS: &target, Calibration: &runcontract.GoalCalibrationConfig{}},
+		Groups:       []TestGroup{{Name: "Shop", VUsers: 20}},
+		groupSpecs:   []engine.GroupConfig{{Name: "Shop", Script: script, VUsers: 20}},
+	}
+	runner := NewTestRunner(1, hub, nil)
+	runner.tests[test.ID] = test
+	if err := runner.runPreRunGoalCalibration(context.Background(), test); err != nil {
+		t.Fatal(err)
+	}
+
+	var states []string
+	deadline := time.After(2 * time.Second)
+	for len(states) < 3 {
+		select {
+		case message := <-viewer.send:
+			var payload struct {
+				Type   string                  `json:"type"`
+				TestID string                  `json:"test_id"`
+				Data   goalCalibrationProgress `json:"data"`
+			}
+			if err := json.Unmarshal(message.payload, &payload); err != nil || payload.Type != "goal_calibration_progress" {
+				continue
+			}
+			if payload.TestID != test.ID || payload.Data.Group != "Shop" || payload.Data.Index != 1 || payload.Data.Groups != 1 {
+				t.Fatalf("progress %+v for %s, want Shop 1 of 1 for %s", payload.Data, payload.TestID, test.ID)
+			}
+			state := payload.Data.State
+			if state == "probing" {
+				if payload.Data.StepTPS <= 0 || payload.Data.StepVUsers <= 0 || payload.Data.StepSeconds <= 0 {
+					t.Fatalf("probing progress %+v lacks its step's rate, VUsers or length", payload.Data)
+				}
+				state = fmt.Sprintf("probing %d", payload.Data.Step)
+			}
+			states = append(states, state)
+		case <-deadline:
+			t.Fatalf("progress states = %v, want both steps then calibrated", states)
+		}
+	}
+	if strings.Join(states, ", ") != "probing 1, probing 2, calibrated" {
+		t.Fatalf("progress states = %v, want both steps then calibrated", states)
+	}
+}
+
+// A receipt measured from the goal worksheet carries the library script's
+// fingerprint: a run reuses it although its own copy of the script differs.
+func TestPreRunGoalCalibrationReusesAWorksheetReceipt(t *testing.T) {
+	defer func(d time.Duration) { goalCalibrationStep1Duration = d }(goalCalibrationStep1Duration)
+	goalCalibrationStep1Duration = time.Hour // a probe would hang the test
+
+	runner := NewTestRunner(1, NewHub(), nil)
+	library := runner.StoreScript(&dsl.Script{Name: "shop", Protocol: goalCalibrationProbeProtocolName, Actions: []dsl.Action{{Name: "buy", Type: "request", Target: "/"}}})
+	runCopy := *library.Script
+	runCopy.Config.RunLogic.AutoTransactions = "per_action" // the run's prepared copy differs
+	target := 20.0
+	worksheet := runcontract.GoalGroupCalibration{Group: "Shop", ScriptFingerprint: goalCalibrationScriptFingerprint(library.Script), PeakTPS: 20, TransactionsPerIter: 1, Step1IterMs: 100, CalibratedCycleMs: 400, CalibratedAt: time.Now().UTC().Format(time.RFC3339)}
+	if goalCalibrationScriptFingerprint(&runCopy) == worksheet.ScriptFingerprint {
+		t.Fatal("setup: the run's copy must differ from the library script")
+	}
+	test := &ManagedTest{
+		ID: "worksheet-reuse", Status: "INITIALIZING", ScenarioMode: "goal_oriented",
+		GoalConfig: &GoalConfig{TargetAverageTPS: &target, Calibration: &runcontract.GoalCalibrationConfig{PreRunMode: runcontract.GoalCalibrationAuto, Groups: map[string]runcontract.GoalGroupCalibration{"Shop": worksheet}}},
+		Groups:     []TestGroup{{Name: "Shop", VUsers: 20, baseScript: library.Script}},
+		groupSpecs: []engine.GroupConfig{{Name: "Shop", Script: &runCopy, VUsers: 20}},
+	}
+	runner.tests[test.ID] = test
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := runner.runPreRunGoalCalibration(ctx, test); err != nil {
+		t.Fatalf("the worksheet receipt was not reused: %v", err)
+	}
+	if got := test.GoalConfig.Calibration.Groups["Shop"]; got.CalibratedAt != worksheet.CalibratedAt || !got.PacingApplied {
+		t.Fatalf("receipt = %+v, want the worksheet's, applied", got)
+	}
+	if test.groupSpecs[0].ThroughputCapInitialCost != 1 {
+		t.Fatalf("initial cost = %v, want the receipt's 1", test.groupSpecs[0].ThroughputCapInitialCost)
+	}
+	// A revision runs its own snapshot of the script: a receipt for the
+	// current library copy does not fit it, and the group is probed.
+	older := *library.Script
+	older.Actions = []dsl.Action{{Name: "buy", Type: "request", Target: "/v1"}}
+	test.GoalConfig.Calibration.Groups["Shop"] = worksheet
+	test.Groups[0].baseScript = &older
+	short, cancelShort := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelShort()
+	if err := runner.runPreRunGoalCalibration(short, test); err == nil {
+		t.Fatal("a worksheet receipt was reused for a revision running an older script")
+	}
+	// A run that overrides the group's settings changes the script the
+	// worksheet measured: its receipt no longer fits, and the group is probed.
+	test.GoalConfig.Calibration.Groups["Shop"] = worksheet
+	test.Groups[0].baseScript = library.Script
+	test.Groups[0].RuntimeSettings = &RuntimeSettingsOverride{}
+	short2, cancelShort2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelShort2()
+	if err := runner.runPreRunGoalCalibration(short2, test); err == nil {
+		t.Fatal("a worksheet receipt was reused for a group the run overrides")
 	}
 }

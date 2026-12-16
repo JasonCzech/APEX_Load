@@ -1642,6 +1642,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.registerAPIRouteCatalog(scriptLoadRunsAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(scriptDebugConcurrencyAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(scriptDebugSavedRunsAPIRouteCatalog, standardRouteMiddleware)
+	s.registerAPIRouteCatalog(goalCalibrationAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(runMonitoringAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(prometheusAPIRouteCatalog, standardRouteMiddleware)
 	s.registerAPIRouteCatalog(dynatraceNativeAPIRouteCatalog, standardRouteMiddleware)

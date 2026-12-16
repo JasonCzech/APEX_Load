@@ -26,7 +26,7 @@ vi.mock('../hooks/api/useTestApi', () => ({
 }))
 
 function MetricsStreamHarness({ status = 'RUNNING', testId = 'test-1' }: { status?: TestStatus; testId?: string }) {
-  const { localMetricsHistory, latestMetrics, liveRetention } = useExecutionMetricsStream(testId, status)
+  const { localMetricsHistory, latestMetrics, liveRetention, calibrationProgress } = useExecutionMetricsStream(testId, status)
   const latest = localMetricsHistory[localMetricsHistory.length - 1]
 
   return (
@@ -51,6 +51,7 @@ function MetricsStreamHarness({ status = 'RUNNING', testId = 'test-1' }: { statu
       <span data-testid="received-at">{String(latestMetrics?.telemetry?.client_received_at ?? '')}</span>
       <span data-testid="exemplar-windows">{String(liveRetention.exemplars.length)}</span>
       <span data-testid="stable-phase">{liveRetention.stable.phase}</span>
+      <span data-testid="calibration">{calibrationProgress ? `${calibrationProgress.group}:${calibrationProgress.state}:${calibrationProgress.step ?? 0}` : ''}</span>
     </div>
   )
 }
@@ -216,6 +217,21 @@ describe('useExecutionMetricsStream', () => {
     expect(readTestId('count')).toBe('1')
     expect(readTestId('route-latency')).toBe('31.4')
     expect(readTestId('latest-route-latency')).toBe('27.44')
+  })
+
+  it('keeps the latest goal calibration progress and clears it for another run', async () => {
+    await act(async () => {
+      root.render(<MetricsStreamHarness status="INITIALIZING" />)
+    })
+    await act(async () => {
+      onMessage?.({ type: 'goal_calibration_progress', test_id: 'test-1', data: { group: 'Shop', index: 1, groups: 1, state: 'probing', step: 2, step_tps: 18, step_vusers: 6, step_seconds: 30 } } as unknown as WSMessage)
+    })
+    expect(container.querySelector('[data-testid="calibration"]')?.textContent).toBe('Shop:probing:2')
+    expect(container.querySelector('[data-testid="count"]')?.textContent).toBe('0')
+    await act(async () => {
+      root.render(<MetricsStreamHarness status="INITIALIZING" testId="test-2" />)
+    })
+    expect(container.querySelector('[data-testid="calibration"]')?.textContent).toBe('')
   })
 
   it('disables the test websocket stream for completed runs', async () => {

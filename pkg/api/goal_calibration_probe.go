@@ -279,13 +279,25 @@ func goalCalibrationMeanART(mge *engine.MultiGroupEngine, group string) float64 
 // slow script.
 var goalCalibrationStepMaxDuration = 60 * time.Second
 
+// goalCalibrationTiming is how long a calibration's probe steps run: step 1
+// at least Step1 (lengthened for slow scripts up to Step1Max), step 2 Step2.
+type goalCalibrationTiming struct {
+	Step1, Step1Max, Step2 time.Duration
+}
+
+// goalCalibrationPreRunTiming is the timing of a run's pre-run calibration.
+func goalCalibrationPreRunTiming() goalCalibrationTiming {
+	return goalCalibrationTiming{Step1: goalCalibrationStep1Duration, Step1Max: goalCalibrationStepMaxDuration, Step2: goalCalibrationStep2Duration}
+}
+
 // goalCalibrationStep1Length is step 1's length: long enough for about four
-// iterations at its rate (one per VUser is warm-up), within a minute.
-func goalCalibrationStep1Length(script *dsl.Script, step1TPS float64) time.Duration {
-	length := goalCalibrationStep1Duration
+// iterations at its rate (one per VUser is warm-up), within the timing's
+// bound.
+func goalCalibrationStep1Length(script *dsl.Script, step1TPS float64, timing goalCalibrationTiming) time.Duration {
+	length := timing.Step1
 	if cost := engine.EstimateScriptTransactionsPerIteration(script); cost > 0 && step1TPS > 0 {
 		needed := time.Duration(4 * cost / step1TPS * float64(time.Second))
-		length = max(length, min(needed, goalCalibrationStepMaxDuration))
+		length = max(length, min(needed, max(timing.Step1Max, timing.Step1)))
 	}
 	return length
 }
@@ -303,7 +315,20 @@ func goalCalibrationFailure(step string, err error) string {
 // calibrateGoalGroup runs both probe steps of a group against its peak target
 // and fits its receipt. maxVUsers is the group's share of the run's VUser
 // limit at the peak (0: none).
-func calibrateGoalGroup(ctx context.Context, group engine.GroupConfig, runID string, peakTPS float64, maxVUsers int, now func() time.Time) (runcontract.GoalGroupCalibration, error) {
+// goalCalibrationStepStarted reports that a probe step began: its number
+// (1 or 2), its rate and VUsers, and how long it runs.
+type goalCalibrationStepStarted func(step int, tps float64, vusers int, length time.Duration)
+
+func calibrateGoalGroup(ctx context.Context, group engine.GroupConfig, runID string, peakTPS float64, maxVUsers int, now func() time.Time, started goalCalibrationStepStarted) (runcontract.GoalGroupCalibration, error) {
+	return calibrateGoalGroupWithTiming(ctx, group, runID, peakTPS, maxVUsers, now, started, goalCalibrationPreRunTiming())
+}
+
+// calibrateGoalGroupWithTiming is calibrateGoalGroup with the given step
+// lengths.
+func calibrateGoalGroupWithTiming(ctx context.Context, group engine.GroupConfig, runID string, peakTPS float64, maxVUsers int, now func() time.Time, started goalCalibrationStepStarted, timing goalCalibrationTiming) (runcontract.GoalGroupCalibration, error) {
+	if started == nil {
+		started = func(int, float64, int, time.Duration) {}
+	}
 	stamp := func(receipt runcontract.GoalGroupCalibration) runcontract.GoalGroupCalibration {
 		receipt.Group = group.Name
 		receipt.PeakTPS = peakTPS
@@ -324,7 +349,9 @@ func calibrateGoalGroup(ctx context.Context, group engine.GroupConfig, runID str
 		return deferred("the group has no throughput target"), nil
 	}
 	step1TPS, step2TPS := goalCalibrationStepRates(peakTPS)
-	step1, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-1", min(2, max(1, int(math.Ceil(step1TPS)))), step1TPS, 0, goalCalibrationStep1Length(group.Script, step1TPS))
+	step1VUsers, step1Length := min(2, max(1, int(math.Ceil(step1TPS)))), goalCalibrationStep1Length(group.Script, step1TPS, timing)
+	started(1, step1TPS, step1VUsers, step1Length)
+	step1, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-1", step1VUsers, step1TPS, 0, step1Length)
 	if err != nil {
 		if ctx.Err() != nil {
 			return runcontract.GoalGroupCalibration{}, ctx.Err()
@@ -338,7 +365,8 @@ func calibrateGoalGroup(ctx context.Context, group engine.GroupConfig, runID str
 	// time with a margin, at most 25.
 	perVUser := step1.transactionsPerIteration() * 1000 / step1.IterMs
 	vusers := min(goalCalibrationStep2MaxVU, max(2, int(math.Ceil(step2TPS/perVUser*1.5))))
-	step2, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-2", vusers, step2TPS, step1.transactionsPerIteration(), goalCalibrationStep2Duration)
+	started(2, step2TPS, vusers, timing.Step2)
+	step2, err := runGoalCalibrationStep(ctx, group, runID+"/calibration-2", vusers, step2TPS, step1.transactionsPerIteration(), timing.Step2)
 	if err != nil {
 		if ctx.Err() != nil {
 			return runcontract.GoalGroupCalibration{}, ctx.Err()

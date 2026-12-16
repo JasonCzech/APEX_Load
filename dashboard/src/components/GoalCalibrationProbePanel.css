@@ -1,0 +1,44 @@
+.goal-calibration-probe-panel {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.goal-calibration-probe-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.goal-calibration-probe-row small,
+.goal-calibration-probe-status {
+  color: var(--text-secondary);
+}
+
+.goal-calibration-probe-modal {
+  max-width: 560px;
+}
+
+.goal-calibration-probe-hosts {
+  margin: 12px 0;
+}
+
+.goal-calibration-probe-hosts ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.goal-calibration-probe-plan {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.goal-calibration-probe-plan th,
+.goal-calibration-probe-plan td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
