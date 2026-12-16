@@ -620,4 +620,18 @@ func TestPPTXPairedFigureTablesAndHeaderUnit(t *testing.T) {
 	if slides[2].Table == nil || slides[2].Table.Caption != "P95 summary" {
 		t.Fatalf("slide[2] should hold P95 summary immediately after p95 figure, got table=%+v", slides[2].Table)
 	}
+
+	// An orphan figure_id with Pack=true must not pack beneath an unrelated figure slide.
+	orphanSlides := pptxSlidesForBlock(pptxBlock{
+		Title:     "Orphan table",
+		Eyebrow:   "DASHBOARD VIEW",
+		Figures:   charts[:1],
+		FigureIDs: []string{"vusers"},
+		Tables: []pptxTable{
+			{FigureID: "missing-lane", Caption: "Orphan summary", Captured: true, Pack: true, Columns: []string{"Series", "Mean"}, Numeric: []bool{false, true}, Rows: [][]string{{"Latency", "12"}}},
+		},
+	})
+	if len(orphanSlides) != 2 || orphanSlides[0].Table != nil || orphanSlides[1].Table == nil || orphanSlides[1].Table.Caption != "Orphan summary" {
+		t.Fatalf("orphan figure_id packed onto figure slide: %+v", orphanSlides)
+	}
 }

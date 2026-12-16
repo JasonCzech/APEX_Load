@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html/template"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -715,6 +716,9 @@ func formatReportCount(value int64) string {
 }
 
 func formatReportPercentage(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return reportMissingValue
+	}
 	if value > 0 && value < 0.01 {
 		return "<0.01%"
 	}

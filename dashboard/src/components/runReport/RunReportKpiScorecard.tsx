@@ -102,7 +102,7 @@ export default function RunReportKpiScorecard({
       {tiles}
       {breakdown && (
         breakdown.rows.length > 0 ? (
-          <div className="run-report-table-wrap run-report-kpi-breakdown-wrap">
+          <div className="run-report-table-wrap run-report-kpi-breakdown-wrap" tabIndex={0}>
             <table
               data-table-pagination="off"
               className="run-report-table run-report-kpi-breakdown-table"
@@ -125,9 +125,9 @@ export default function RunReportKpiScorecard({
                   <tr key={row.key}>
                     <th scope="row">{row.name}</th>
                     <td className="num">{formatMetric('count', row.count)}</td>
-                    <td className="num">{formatMsValue(row.avgMs)}</td>
-                    <td className="num"><PercentileQualityMark quality={row.percentileQuality} />{formatMsValue(row.p95Ms)}</td>
-                    <td className="num"><PercentileQualityMark quality={row.percentileQuality} />{formatMsValue(row.p99Ms)}</td>
+                    <td className="num">{row.count > 0 ? formatMsValue(row.avgMs) : '—'}</td>
+                    <td className="num"><PercentileQualityMark quality={typeof row.p95Ms === 'number' ? row.percentileQuality : undefined} />{formatMsValue(row.p95Ms)}</td>
+                    <td className="num"><PercentileQualityMark quality={typeof row.p99Ms === 'number' ? row.percentileQuality : undefined} />{formatMsValue(row.p99Ms)}</td>
                     <td className="num">{formatMetric('errorRate', row.errorPct)}</td>
                     <td className="num">{formatKpiBreakdownThroughput(row.throughput)}</td>
                     {breakdown.hasPeakVusers && <td className="num">{formatNumber(row.peakVusers, 0)}</td>}

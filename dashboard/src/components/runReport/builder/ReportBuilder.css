@@ -42,7 +42,8 @@
   background: var(--bg-secondary);
 }
 
-.rb-start {
+.rb-start,
+.rb-start label {
   display: flex;
   flex-direction: column;
   gap: 4px;

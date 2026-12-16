@@ -516,14 +516,16 @@ describe('ReportBuilder', () => {
     await act(async () => dialog().querySelector<HTMLButtonElement>('[data-testid="report-add-block-toggle"]')!.click())
     const picker = dialog().querySelector<HTMLElement>('[data-testid="report-block-picker"]')!
     expect(picker).toBeTruthy()
-    const pickerTab = (label: string) => [...picker.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(btn => btn.textContent === label)!
+    const pickerTab = (label: string) => [...picker.querySelectorAll<HTMLButtonElement>('[aria-pressed]')].find(btn => btn.textContent === label)!
     await act(async () => pickerTab('Sections').click())
     const search = picker.querySelector<HTMLInputElement>('input[type="search"]')!
     await act(async () => setValue(search, 'Acceptance'))
     await act(async () => picker.querySelector<HTMLButtonElement>('button[aria-label="Add Acceptance assessment to report"]')!.click())
     expect(trayNames()).toEqual(['KPI scorecard', 'SLA scoreboard', 'Acceptance assessment'])
+    // Server sections are single-instance in a report: once added, duplicate add is blocked.
+    expect(picker.querySelector<HTMLButtonElement>('button[aria-label="Acceptance assessment is already in report"]')?.disabled).toBe(true)
 
-    // Remove SLA scoreboard and re-add it via the Cards tab in the picker.
+    // Remove SLA scoreboard and re-add it via the Cards filter in the picker.
     await act(async () => buttonNamed('Remove SLA scoreboard').click())
     expect(trayNames()).toEqual(['KPI scorecard', 'Acceptance assessment'])
     await act(async () => pickerTab('Cards').click())

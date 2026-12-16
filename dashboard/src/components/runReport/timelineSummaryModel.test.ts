@@ -74,4 +74,18 @@ describe('timelineSummaryModel', () => {
     expect(formatTimelineStat(100.4)).toBe('100')
     expect(formatTimelineStat(177.5)).toBe('178')
   })
+
+  it('ignores synthetic isGapBoundary marker rows when computing VUsers stats', () => {
+    const rows = computeLaneSummaryRows(
+      [{ key: 'vusers', name: 'Active VUsers', color: '#0f766e' }],
+      false,
+      [
+        point(1, { vusers: 10 }),
+        { ...point(2, { vusers: 0 }), isGapBoundary: 1 },
+        point(3, { vusers: 20 }),
+      ],
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ min: 10, mean: 15, max: 20, samples: 2 })
+  })
 })

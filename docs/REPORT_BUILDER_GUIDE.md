@@ -488,6 +488,7 @@ A compose request is checked before anything renders:
 | Client SVG | ignored; at most 512 KiB accepted |
 | Tables | 6 per block, each 200 rows × 24 columns, cells up to 512 bytes; 20,000 cells per request |
 | Facts | 24 per block; label 128 bytes, value 256 bytes |
+| Header label, figure link (`figure_id`) | 128 bytes |
 | Capture notes | 8 per block, 1 KiB each; scope line 512 bytes |
 | Capture text | 1 MiB per request, every string summed |
 | Block title, block note | 512 bytes, 4 KiB |

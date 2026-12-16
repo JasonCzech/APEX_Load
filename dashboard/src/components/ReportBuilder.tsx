@@ -699,20 +699,23 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
                 onChange={event => draft.setName(event.currentTarget.value)}
               />
             </label>
-            <label className="rb-start">
-              Report header label
-              <input
-                type="text"
-                value={draft.definition.header_unit ?? ''}
-                maxLength={MAX_HEADER_UNIT_BYTES}
-                placeholder="Performance Engineering"
-                disabled={Boolean(busy)}
-                onChange={event => draft.setHeaderUnit(event.currentTarget.value)}
-              />
-              <span className="rb-header-preview" data-testid="report-header-preview">
+            <div className="rb-start">
+              <label>
+                Report header label
+                <input
+                  type="text"
+                  value={draft.definition.header_unit ?? ''}
+                  maxLength={MAX_HEADER_UNIT_BYTES}
+                  placeholder="Performance Engineering"
+                  aria-describedby="report-header-preview"
+                  disabled={Boolean(busy)}
+                  onChange={event => draft.setHeaderUnit(event.currentTarget.value)}
+                />
+              </label>
+              <span id="report-header-preview" className="rb-header-preview" data-testid="report-header-preview">
                 Header: APEX LOAD · {(draft.definition.header_unit?.trim() || 'Performance Engineering').toUpperCase()}
               </span>
-            </label>
+            </div>
             <p className="rb-muted">
               {draft.definition.name.trim() ? <><strong>{draft.definition.name.trim()}</strong> · </> : null}
               {BASE_PROFILE_LABELS[draft.definition.base_profile]} base · {blocks.length} of {REPORT_LIMITS.blocks} blocks
@@ -723,6 +726,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
               blocks={blocks}
               blockLimit={REPORT_LIMITS.blocks}
               disabled={Boolean(busy)}
+              audit={audit}
               getContext={getContext}
               onAdd={addBlockFromCatalog}
             />

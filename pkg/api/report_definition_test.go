@@ -248,6 +248,8 @@ func TestReportDefinitionHeaderUnitAndKPIMode(t *testing.T) {
 	}{
 		{"over 128 bytes", func(d *ReportDefinition) { d.HeaderUnit = strings.Repeat("a", 129) }, "128"},
 		{"control character", func(d *ReportDefinition) { d.HeaderUnit = "Platform\x00Eng" }, "control"},
+		{"line separator", func(d *ReportDefinition) { d.HeaderUnit = "Platform\u2028Eng" }, "control"},
+		{"non-character FFFE", func(d *ReportDefinition) { d.HeaderUnit = "Platform\ufffeEng" }, "control"},
 		{"invalid utf8", func(d *ReportDefinition) { d.HeaderUnit = string([]byte{0xff, 0xfe}) }, "UTF-8"},
 		{"invalid kpi mode", func(d *ReportDefinition) {
 			d.Blocks = []ReportBlockRef{{ID: "k1", Block: "card.kpi_scorecard", View: &ReportBlockView{Mode: "region"}}}

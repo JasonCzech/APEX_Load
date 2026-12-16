@@ -84,4 +84,22 @@ describe('KPI scorecard block', () => {
     expect(kpiScorecardBlock.toDefinitionView({ mode: 'group' })).toEqual({ mode: 'group' })
     expect(kpiScorecardBlock.fromDefinitionView({ mode: 'transaction' })).toEqual({ mode: 'transaction' })
   })
+
+  it('states the kept row count (200) rather than the dropped count when over REPORT_LIMITS.tableRows', async () => {
+    const byTx: Record<string, { transactions: number; errors: number; error_pct: number; avg_response_ms: number; p95_ms: number; p99_ms: number; peak_tps: number }> = {}
+    for (let i = 0; i < 205; i += 1) {
+      byTx[`Tx-${String(i).padStart(3, '0')}`] = {
+        transactions: 10,
+        errors: 0,
+        error_pct: 0,
+        avg_response_ms: 50,
+        p95_ms: 80,
+        p99_ms: 100,
+        peak_tps: 5,
+      }
+    }
+    const snap = await snapshotKpiScorecard(context({ report: { by_transaction: byTx } as unknown as RunArchiveReport }), { mode: 'transaction' })
+    expect(snap.tables?.[0].rows).toHaveLength(200)
+    expect(snap.notes).toContain('Showing the first 200 of 205 transaction rows.')
+  })
 })

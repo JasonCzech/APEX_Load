@@ -34,9 +34,10 @@ export function computeLaneSummaryRows(
   perEntity: boolean,
   points: readonly MetricsHistoryPoint[],
 ): TimelineLaneSummaryRow[] {
+  const samplePoints = points.filter(point => point.isGapBoundary !== 1)
   const rows: TimelineLaneSummaryRow[] = []
   for (const item of series) {
-    const values = points
+    const values = samplePoints
       .map(point => (perEntity && isTransactionChartSeriesKey(item.key) ? scopedTransactionValue(point, item.key) : point[item.key]))
       .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
     if (!values.length) continue

@@ -11,11 +11,12 @@ interface Props {
   blocks: readonly DraftBlock[]
   blockLimit: number
   disabled?: boolean
+  audit?: boolean
   getContext: () => BlockContext
   onAdd: (blockId: string) => { ok: boolean; reason?: string }
 }
 
-export default function ReportBlockPicker({ blocks, blockLimit, disabled, getContext, onAdd }: Props) {
+export default function ReportBlockPicker({ blocks, blockLimit, disabled, audit, getContext, onAdd }: Props) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
@@ -96,7 +97,7 @@ export default function ReportBlockPicker({ blocks, blockLimit, disabled, getCon
               value={search}
               onChange={event => setSearch(event.currentTarget.value)}
             />
-            <div className="rb-block-picker-tabs" role="tablist" aria-label="Filter block kinds">
+            <div className="rb-block-picker-tabs" role="group" aria-label="Filter block kinds">
               {([
                 { id: 'all', label: 'All' },
                 { id: 'card', label: 'Cards' },
@@ -105,8 +106,7 @@ export default function ReportBlockPicker({ blocks, blockLimit, disabled, getCon
                 <button
                   key={tab.id}
                   type="button"
-                  role="tab"
-                  aria-selected={kindFilter === tab.id}
+                  aria-pressed={kindFilter === tab.id}
                   className={`btn btn-sm ${kindFilter === tab.id ? 'btn-secondary' : 'btn-ghost'}`}
                   onClick={() => setKindFilter(tab.id)}
                 >
@@ -121,6 +121,7 @@ export default function ReportBlockPicker({ blocks, blockLimit, disabled, getCon
             ) : filtered.map(entry => {
               const count = counts.get(entry.id) ?? 0
               const noData = unavailableIds.has(entry.id)
+              const singleInstanceBlocked = count > 0 && (entry.kind === 'section' || Boolean(audit) || noData)
               return (
                 <li key={entry.id} className="rb-block-picker-item" data-block-id={entry.id}>
                   <div className="rb-block-picker-info">
@@ -134,11 +135,11 @@ export default function ReportBlockPicker({ blocks, blockLimit, disabled, getCon
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    aria-label={`Add ${entry.label} to report`}
-                    disabled={disabled || atLimit}
+                    aria-label={singleInstanceBlocked ? `${entry.label} is already in report` : `Add ${entry.label} to report`}
+                    disabled={disabled || atLimit || singleInstanceBlocked}
                     onClick={() => handleAdd(entry)}
                   >
-                    Add
+                    {singleInstanceBlocked ? 'Added' : 'Add'}
                   </button>
                 </li>
               )

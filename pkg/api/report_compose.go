@@ -383,6 +383,9 @@ func composeCheckDefinitionText(def ReportDefinition) error {
 	if err := composeCheckText("name", def.Name, maxReportDefinitionNameBytes, false); err != nil {
 		return err
 	}
+	if err := composeCheckText("header_unit", def.HeaderUnit, maxReportHeaderUnitBytes, false); err != nil {
+		return err
+	}
 	for index, block := range def.Blocks {
 		field := fmt.Sprintf("blocks[%d]", index)
 		for _, check := range []struct {

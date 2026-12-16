@@ -25,14 +25,14 @@ export interface ReportBlockCatalogEntry {
   accepts: readonly ReportSnapshotPart[]
 }
 
-export const REPORT_BLOCK_CATALOG_VERSION = "9f5c3d23452f"
+export const REPORT_BLOCK_CATALOG_VERSION = "4bd4905f3bec"
 
 export const REPORT_BLOCK_CATALOG = [
   {"id":"section.actions","label":"Action summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.artifact_integrity","label":"Artifact integrity","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.audit_identity","label":"Run identity","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.authorization","label":"Authorization and sign-off","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
-  {"id":"section.baseline_comparison","label":"baseline_comparison","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.baseline_comparison","label":"Baseline comparison","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.browser","label":"Browser metrics","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.browser_findings","label":"Browser findings","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.change_attribution","label":"Change attribution","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},

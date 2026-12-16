@@ -5,6 +5,7 @@ import { reportTimeZone, type TimelineCountBasis } from '../metricVocabulary'
 import { graphSupportsTransactions, MAX_TIMELINE_TRANSACTIONS, TIMELINE_GRAPHS, timelineLaneCounts, timelineMetricKeys, type TimelineGraph } from '../timelineGraphModel'
 import { resolveLaneSeries, type ResolvedLaneSeries } from '../timelineLaneSeries'
 import { historyHasUnsplitIntervals, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
+import { timelineTimeBounds, timelineTimeWindow } from '../timelineSampling'
 import { computeLaneSummaryRows } from '../timelineSummaryModel'
 import { captureFigure, FigureCaptureError, figureFrameLayout, type CaptureFigureOptions, type FigureLegendItem } from './captureFigure'
 import { historyScope, scopeOrigin, selectionPhrase, timelineFilterProps, windowLead, type TimelineFilterProps } from './filterScope'
@@ -76,8 +77,12 @@ function laneSeries(lane: TimelineGraph, view: ReportViewState, metricKeys: Set<
 
 function windowPoints(history: readonly MetricsHistoryPoint[], view: ReportViewState, origin: number | undefined): MetricsHistoryPoint[] {
   if (origin === undefined || (view.from === undefined && view.to === undefined)) return [...history]
-  const from = origin + (view.from ?? Number.NEGATIVE_INFINITY)
-  const to = origin + (view.to ?? Number.POSITIVE_INFINITY)
+  const bounds = timelineTimeBounds(history)
+  if (!bounds) return []
+  const from = view.from !== undefined ? origin + view.from : bounds[0]
+  const to = view.to !== undefined ? origin + view.to : bounds[1]
+  const slice = timelineTimeWindow(history, from, to, origin)
+  if (slice) return history.slice(slice[0], slice[1] + 1)
   return history.filter(point => typeof point.timestampMs === 'number' && point.timestampMs >= from && point.timestampMs <= to)
 }
 

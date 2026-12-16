@@ -540,11 +540,11 @@ func reportKPIBreakdownForMode(report *RunArchiveReport, mode string) *reportKPI
 		groupPeakVUsers := map[string]int64{}
 		for _, level := range report.LoadLevelSummaries {
 			name := strings.TrimSpace(level.Group)
-			if name == "" || name == "__total__" {
+			if name == "" || name == "__total__" || level.TargetVUsers < 0 {
 				continue
 			}
 			vusers := int64(level.TargetVUsers)
-			if vusers > groupPeakVUsers[name] {
+			if prev, exists := groupPeakVUsers[name]; !exists || vusers > prev {
 				groupPeakVUsers[name] = vusers
 			}
 		}
@@ -574,7 +574,7 @@ func reportKPIBreakdownForMode(report *RunArchiveReport, mode string) *reportKPI
 				throughput = reportKPIFloat(*group.Totals.AverageRate)
 			}
 			var peakVUsers *int64
-			if v, ok := groupPeakVUsers[name]; ok {
+			if v, ok := groupPeakVUsers[strings.TrimSpace(name)]; ok {
 				val := v
 				peakVUsers = &val
 				out.HasPeakVUsers = true

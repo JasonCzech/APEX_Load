@@ -161,6 +161,17 @@ describe('timeline block', () => {
     expect(fakeCapture).toHaveBeenCalledTimes(2)
   })
 
+  it('includes bracketing intervals in the paired summary table for narrow zoom windows matching the stage', async () => {
+    const ctx = context()
+    const view: TimelineBlockView = { graphs: ['p95'], from: 2200, to: 2800 }
+    await stage(ctx, view)
+    const snapshot = await snapshotTimeline(ctx, view, container, { capture: fakeCapture })
+    expect(snapshot.figures).toHaveLength(1)
+    expect(snapshot.tables).toHaveLength(1)
+    expect(snapshot.tables?.[0].figure_id).toBe('p95')
+    expect(snapshot.tables?.[0].rows[0][4]).toBe('2')
+  })
+
   it('draws the page\'s clock axis and says so in its scope and alt text', async () => {
     const ctx = context({ timeAxis: 'clock', runStartMs: Date.parse('2026-05-12T20:00:00Z') })
     const view: TimelineBlockView = { graphs: ['p95'] }

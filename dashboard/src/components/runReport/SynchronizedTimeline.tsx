@@ -566,7 +566,7 @@ const LaneChart = memo(function LaneChart({
             </div>
             {unsplitNote && <p className="run-report-muted run-report-timeline-note" data-testid="timeline-unsplit-note">{UNSPLIT_INTERVALS_NOTE}</p>}
             {!hideDataTable && summaryRows.length > 0 && (
-              <div className="run-report-table-wrap run-report-timeline-table-wrap">
+              <div className="run-report-table-wrap run-report-timeline-table-wrap" tabIndex={0}>
                 <table
                   data-table-pagination="off"
                   className="run-report-table run-report-timeline-data-table"

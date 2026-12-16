@@ -462,8 +462,10 @@ function rebase(stored: ReportDraft, local: ReportDraft, edits: PreLoadEdits, ba
     else appended.push(assigned)
   }
   const headerUnit = edits.headerUnitEdited ? local.header_unit : stored.header_unit
+  const { header_unit: _storedHeaderUnit, ...storedWithoutHeader } = stored
+  void _storedHeaderUnit
   return {
-    ...stored,
+    ...storedWithoutHeader,
     name: edits.nameEdited ? local.name : stored.name,
     base_profile: edits.baseEdited ? local.base_profile : stored.base_profile,
     ...(headerUnit ? { header_unit: headerUnit } : {}),

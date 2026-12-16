@@ -429,8 +429,11 @@ var pptxMeasureWords = map[string]string{"avg": "average", "tps": "TPS", "vusers
 // The release trend's trajectory runs from the release's first run to its
 // last, so its labels say so beside the vs-prior-run Change column.
 var pptxMeasureLabels = map[string]string{
-	"avg_response_trend_pct": "Average response trend across the release (%)",
-	"error_pct_trend":        "Error rate trend across the release (pts)",
+	"avg_response_trend_pct":    "Average response trend across the release (%)",
+	"error_pct_trend":           "Error rate trend across the release (pts)",
+	"kpi_breakdown_group":       "KPI scorecard breakdown by group",
+	"kpi_breakdown_transaction": "KPI scorecard breakdown by transaction",
+	"throughput_per_s":          "Throughput (/s)",
 }
 
 // pptxMeasureLabel is a CSV measure key as a label: "avg_ms" reads
@@ -717,6 +720,9 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 	for tIdx, table := range block.Tables {
 		if pairedTables[tIdx] {
 			continue
+		}
+		if table.FigureID != "" {
+			table.Pack = false
 		}
 		emitTable(table)
 	}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -346,5 +347,50 @@ func TestRenderDefinitionKPIScorecardBreakdownModes(t *testing.T) {
 	}
 	if strings.Contains(string(overallHTML), "KPI scorecard breakdown") {
 		t.Fatal("overall mode unexpectedly rendered breakdown table")
+	}
+
+	// PPTX breakdown (1-row preserves group name; 2-row formats headings cleanly), TargetVUsers=0, NaN guard.
+	pptxRows := []pptxCSVRow{
+		{Group: "kpi_breakdown_group", Key: "Checkout", Metric: "count", Value: "70"},
+		{Group: "kpi_breakdown_group", Key: "Checkout", Metric: "throughput_per_s", Value: "14.5"},
+	}
+	var oneRowBlock pptxBlock
+	pptxShapeServerRows(&oneRowBlock, pptxRows, nil)
+	joinedPoints := ""
+	for _, pt := range oneRowBlock.Points {
+		joinedPoints += pptxPointText(pt) + "\n"
+	}
+	if !strings.Contains(joinedPoints, "Checkout") && !strings.Contains(oneRowBlock.FactsCaption, "Checkout") {
+		t.Fatalf("1-row PPTX breakdown dropped group name: caption=%q points=%q", oneRowBlock.FactsCaption, joinedPoints)
+	}
+	twoRowRows := append(append([]pptxCSVRow(nil), pptxRows...),
+		pptxCSVRow{Group: "kpi_breakdown_group", Key: "Browse", Metric: "count", Value: "30"},
+		pptxCSVRow{Group: "kpi_breakdown_group", Key: "Browse", Metric: "throughput_per_s", Value: "6.0"},
+	)
+	var twoRowBlock pptxBlock
+	pptxShapeServerRows(&twoRowBlock, twoRowRows, nil)
+	if got := pptxMeasureLabel("kpi_breakdown_group"); got != "KPI scorecard breakdown by group" {
+		t.Fatalf("pptxMeasureLabel(kpi_breakdown_group) = %q", got)
+	}
+	if len(twoRowBlock.Tables) != 1 || twoRowBlock.Tables[0].Columns[0] != "Group" || twoRowBlock.Tables[0].Columns[2] != "Throughput (/s)" {
+		t.Fatalf("2-row PPTX breakdown headers = %+v", twoRowBlock.Tables)
+	}
+
+	zeroReport := consistencyMatrixReport()
+	zeroReport.MetricPopulations = map[string]ArchiveMetricPopulation{"transaction": {RunArchiveActionStats: RunArchiveActionStats{Transactions: 10}}}
+	zeroReport.GroupBreakdown = map[string]map[string]RunArchiveGroupBreakdown{
+		"transaction": {"Idle": {Totals: ArchiveMetricPopulation{RunArchiveActionStats: RunArchiveActionStats{Transactions: 10, AvgResponseMs: math.NaN(), ErrorPct: math.NaN()}}}},
+	}
+	zeroReport.LoadLevelSummaries = []RunArchiveLoadLevelSummary{{Group: "Idle", TargetVUsers: 0}}
+	attachReportKPIs(zeroReport)
+	bd := reportKPIBreakdownForMode(zeroReport, "group")
+	if bd == nil || !bd.HasPeakVUsers || bd.Rows[0].PeakVUsers == nil || *bd.Rows[0].PeakVUsers != 0 {
+		t.Fatalf("zero TargetVUsers lost: %+v", bd)
+	}
+	if got := formatReportMs(math.NaN()); got != "—" {
+		t.Fatalf("formatReportMs(NaN) = %q, want —", got)
+	}
+	if got := formatReportPercentage(math.NaN()); got != "—" {
+		t.Fatalf("formatReportPercentage(NaN) = %q, want —", got)
 	}
 }

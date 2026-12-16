@@ -167,7 +167,7 @@ func buildDOCXHeaderXML(profile RunArchiveReportProfile, withLogo bool) string {
 	if unit := profile.headerUnit(); unit != "" {
 		headerTitle += " · " + unit
 	}
-	writeDOCXEscaped(&label, headerTitle+"  /  "+profile.Label+" report")
+	writeDOCXEscaped(&label, sanitizeDOCXText(headerTitle+"  /  "+profile.Label+" report"))
 	logo := ""
 	if withLogo {
 		// 0.3-inch square, inline before the label.
@@ -182,7 +182,7 @@ const docxHeaderRelationshipsXML = `<?xml version="1.0" encoding="UTF-8" standal
 
 func buildDOCXCoreProperties(reportTitle string) string {
 	var title bytes.Buffer
-	writeDOCXEscaped(&title, reportTitle)
+	writeDOCXEscaped(&title, sanitizeDOCXText(reportTitle))
 	generated := reportGeneratedAt().UTC().Format(time.RFC3339)
 	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 		`<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +

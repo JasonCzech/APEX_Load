@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -553,6 +554,7 @@ var reportSectionLabels = map[string]string{
 	"root_cause":           "Findings",
 	"recommendations":      "Recommendations",
 	"signoff":              "Sign-off",
+	"baseline_comparison":  "Baseline comparison",
 	"release_trend":        "Release trend",
 	"run_context":          "Run context and confidence",
 	"telemetry_acceptance": "Telemetry acceptance",
@@ -783,16 +785,20 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					if row.PeakVUsers != nil {
 						vusersPart = fmt.Sprintf(", peak VUsers %s", formatPDFInt(*row.PeakVUsers))
 					}
-					*lines = append(*lines, fmt.Sprintf("- %s: %s tx, %s errors (%s), avg %.1f ms, p95 %.1f ms%s, p99 %.1f ms%s, throughput %s%s",
+					pdfMs := func(value float64, quality string) string {
+						if math.IsNaN(value) || math.IsInf(value, 0) {
+							return reportMissingValue
+						}
+						return fmt.Sprintf("%.1f ms%s", value, reportPercentileQualitySuffix(quality))
+					}
+					*lines = append(*lines, fmt.Sprintf("- %s: %s tx, %s errors (%s), avg %s, p95 %s, p99 %s, throughput %s%s",
 						row.Name,
 						formatPDFInt(row.Count),
 						formatPDFInt(row.Errors),
 						formatReportPercentage(row.ErrorPct),
-						row.AvgMs,
-						row.P95Ms,
-						reportPercentileQualitySuffix(row.PercentileQuality),
-						row.P99Ms,
-						reportPercentileQualitySuffix(row.PercentileQuality),
+						pdfMs(row.AvgMs, ""),
+						pdfMs(row.P95Ms, row.PercentileQuality),
+						pdfMs(row.P99Ms, row.PercentileQuality),
 						rateText,
 						vusersPart,
 					))
@@ -847,13 +853,19 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					if row.Throughput != nil {
 						rateText = formatCSVFloat(*row.Throughput)
 					}
+					csvFloat := func(value float64) string {
+						if math.IsNaN(value) || math.IsInf(value, 0) {
+							return ""
+						}
+						return formatCSVFloat(value)
+					}
 					items := [][2]string{
 						{"count", formatCSVInt(row.Count)},
 						{"errors", formatCSVInt(row.Errors)},
-						{"error_pct", formatCSVFloat(row.ErrorPct)},
-						{"avg_response_ms", formatCSVFloat(row.AvgMs)},
-						{"p95_ms", formatCSVFloat(row.P95Ms)},
-						{"p99_ms", formatCSVFloat(row.P99Ms)},
+						{"error_pct", csvFloat(row.ErrorPct)},
+						{"avg_response_ms", csvFloat(row.AvgMs)},
+						{"p95_ms", csvFloat(row.P95Ms)},
+						{"p99_ms", csvFloat(row.P99Ms)},
 						{"percentile_quality", reportCSVPercentileQuality(row.PercentileQuality)},
 						{"throughput_per_s", rateText},
 					}

@@ -458,14 +458,14 @@ func reportCheckText(field, value string, maxBytes int) error {
 	return nil
 }
 
-// reportCheckSingleLineText enforces reportCheckText and refuses control and
-// bidirectional-override runes on single-line header fields.
+// reportCheckSingleLineText enforces reportCheckText and refuses control,
+// line/paragraph separator, non-character, surrogate, and bidi-override runes.
 func reportCheckSingleLineText(field, value string, maxBytes int) error {
 	if err := reportCheckText(field, value, maxBytes); err != nil {
 		return err
 	}
 	for _, r := range value {
-		if unicode.IsControl(r) || composeBidiControl(r) {
+		if unicode.IsControl(r) || composeBidiControl(r) || r == 0xFEFF || r == 0x2028 || r == 0x2029 || r == 0xFFFE || r == 0xFFFF || (r >= 0xD800 && r <= 0xDFFF) {
 			return fmt.Errorf("%s contains a control character (U+%04X)", field, r)
 		}
 	}

@@ -80,7 +80,7 @@ export async function snapshotKpiScorecard(ctx: BlockContext, view: KpiScorecard
         const { table, truncated } = snapshotTable(columns, rows, { caption: `KPI scorecard breakdown by ${entityLower}` })
         if (table) {
           tables.push(table)
-          if (truncated) notes.push(`Showing the first ${truncated} of ${rows.length.toLocaleString('en-US')} ${entityLower} rows.`)
+          if (truncated) notes.push(`Showing the first ${table.rows.length.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} ${entityLower} rows.`)
         }
       } else if (breakdown.ungroupedNote) {
         notes.push(breakdown.ungroupedNote)

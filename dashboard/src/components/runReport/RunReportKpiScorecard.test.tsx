@@ -87,4 +87,28 @@ describe('RunReportKpiScorecard', () => {
    container.remove()
   }
  })
+
+ it('omits approximate marker when P95/P99 are undefined and shows dash for zero-count Avg (ms)', async () => {
+  const report = {
+   overview: { peak_active_vusers: 1 },
+   metric_populations: { transaction: { transactions: 0, errors: 0, error_pct: 0, avg_response_ms: 0 } },
+   by_transaction: {
+    Idle: { transactions: 0, errors: 0, error_pct: 0, avg_response_ms: 0, percentile_quality: 'approximate' },
+   },
+  } as unknown as RunArchiveReport
+  const kpis = buildReportKpis(report, [], {}, 'transaction')
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  try {
+   await act(async () => root.render(<RunReportKpiScorecard kpis={kpis} report={report} population="transaction" mode="transaction" />))
+   const table = container.querySelector('table[aria-label="KPI scorecard breakdown by transaction"]')!
+   expect(table.querySelector('.percentile-quality-mark')).toBeNull()
+   expect(table.querySelector('tbody td')?.textContent).toBe('0')
+   expect(table.querySelectorAll('tbody td')[1]?.textContent).toBe('—')
+  } finally {
+   await act(async () => root.unmount())
+   container.remove()
+  }
+ })
 })

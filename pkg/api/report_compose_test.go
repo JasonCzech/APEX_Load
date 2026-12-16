@@ -1372,6 +1372,14 @@ func TestComposeCustomHeaderUnitAcrossFormats(t *testing.T) {
 			}
 		})
 	}
+
+	if err := composeCheckDefinitionText(ReportDefinition{Name: "Ok", HeaderUnit: "Bad\u2028Line"}); err == nil {
+		t.Fatal("expected composeCheckDefinitionText to reject line separator in HeaderUnit")
+	}
+	sanitized := buildDOCXHeaderXML(RunArchiveReportProfile{Label: "Eng", definition: &reportDefinitionPlan{HeaderUnit: "Unit\ufffeX"}}, false)
+	if err := xml.Unmarshal([]byte(sanitized), new(any)); err != nil {
+		t.Fatalf("DOCX header with U+FFFE is invalid XML: %v", err)
+	}
 }
 
 func TestComposePairedFigureTablesOrder(t *testing.T) {
