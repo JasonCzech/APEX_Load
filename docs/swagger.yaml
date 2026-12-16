@@ -21589,9 +21589,21 @@ paths:
                             achieved_average_tps:
                               type: number
                               format: double
+                            attempted_average_tps:
+                              type: number
+                              format: double
+                            by_group:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                description: 'Go type: RunArchiveGroupGoalAttainment'
+                                additionalProperties: true
                             over_windows:
                               type: integer
                               format: int64
+                            peak_overshoot_pct:
+                              type: number
+                              format: double
                             target_average_tps:
                               type: number
                               format: double
@@ -21610,6 +21622,9 @@ paths:
                             within_windows:
                               type: integer
                               format: int64
+                            worst_shortfall_pct:
+                              type: number
+                              format: double
                           nullable: true
                         goal_completion:
                           type: object
@@ -22718,6 +22733,9 @@ paths:
                           active_vusers:
                             type: integer
                             format: int64
+                          attempted_tps:
+                            type: number
+                            format: double
                           browser_documents:
                             type: object
                             properties:
@@ -575208,9 +575226,54 @@ paths:
                           achieved_average_tps:
                             type: number
                             format: double
+                          attempted_average_tps:
+                            type: number
+                            format: double
+                          by_group:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                achieved_average_tps:
+                                  type: number
+                                  format: double
+                                attempted_average_tps:
+                                  type: number
+                                  format: double
+                                over_windows:
+                                  type: integer
+                                  format: int64
+                                peak_overshoot_pct:
+                                  type: number
+                                  format: double
+                                target_average_tps:
+                                  type: number
+                                  format: double
+                                under_windows:
+                                  type: integer
+                                  format: int64
+                                windows:
+                                  type: integer
+                                  format: int64
+                                within_windows:
+                                  type: integer
+                                  format: int64
+                                worst_shortfall_pct:
+                                  type: number
+                                  format: double
+                              required:
+                                - achieved_average_tps
+                                - over_windows
+                                - target_average_tps
+                                - under_windows
+                                - windows
+                                - within_windows
                           over_windows:
                             type: integer
                             format: int64
+                          peak_overshoot_pct:
+                            type: number
+                            format: double
                           target_average_tps:
                             type: number
                             format: double
@@ -575229,6 +575292,9 @@ paths:
                           within_windows:
                             type: integer
                             format: int64
+                          worst_shortfall_pct:
+                            type: number
+                            format: double
                         required:
                           - achieved_average_tps
                           - over_windows
@@ -576882,6 +576948,9 @@ paths:
                         active_vusers:
                           type: integer
                           format: int64
+                        attempted_tps:
+                          type: number
+                          format: double
                         browser_documents:
                           type: object
                           properties:

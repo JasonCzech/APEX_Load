@@ -29,7 +29,24 @@ type reportChartSeries struct {
 	Label  string
 	Color  string
 	Values []float64
+	// Step draws the series as a step line: each value holds until the next
+	// point, where the line rises or falls straight to the next value (a
+	// target that changes by stage).
+	Step bool
 }
+
+// reportChartRange is a shaded span of a line chart's y axis between two
+// series (a tolerance band around a target), drawn behind the lines and
+// named in the legend. Lower and Upper share the chart's x axis.
+type reportChartRange struct {
+	Label        string
+	Color        string
+	Lower, Upper []float64
+	Step         bool
+}
+
+// reportChartRangeFill is a range's tint when it names no colour.
+const reportChartRangeFill = "#cce7e4"
 
 type reportChartBar struct {
 	Label string
@@ -207,6 +224,57 @@ func svgLineChart(title, unit, startLabel, endLabel string, series []reportChart
 
 // svgLineChartWithBands is svgLineChart with shaded bands behind the series.
 func svgLineChartWithBands(title, unit, startLabel, endLabel string, series []reportChartSeries, bands []reportChartBand) template.HTML {
+	return svgLineChartWithRanges(title, unit, startLabel, endLabel, series, bands, nil)
+}
+
+// reportChartLegendSeries are the legend's entries: the ranges first (as
+// they are drawn first), then the series.
+func reportChartLegendSeries(series []reportChartSeries, ranges []reportChartRange) []reportChartSeries {
+	if len(ranges) == 0 {
+		return series
+	}
+	out := make([]reportChartSeries, 0, len(ranges)+len(series))
+	for _, r := range ranges {
+		out = append(out, reportChartSeries{Label: r.Label, Color: reportChartRangeColor(r)})
+	}
+	return append(out, series...)
+}
+
+func reportChartRangeColor(r reportChartRange) string {
+	if strings.TrimSpace(r.Color) == "" {
+		return reportChartRangeFill
+	}
+	return r.Color
+}
+
+// reportChartFinite is a value a chart can place: not NaN or infinite.
+func reportChartFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+// svgChartPathPoints are a series' points as SVG coordinates, with the
+// corner points of a step line, from left to right.
+func svgChartPathPoints(values []float64, step bool, x func(int) float64, y func(float64) float64) []string {
+	pts := make([]string, 0, len(values)*2)
+	for i, v := range values {
+		if !reportChartFinite(v) {
+			v = 0
+		}
+		if step && i > 0 {
+			previous := values[i-1]
+			if !reportChartFinite(previous) {
+				previous = 0
+			}
+			pts = append(pts, fmt.Sprintf("%.1f,%.1f", x(i), y(previous)))
+		}
+		pts = append(pts, fmt.Sprintf("%.1f,%.1f", x(i), y(v)))
+	}
+	return pts
+}
+
+// svgLineChartWithRanges is svgLineChartWithBands with shaded y ranges
+// (tolerance bands) behind the series.
+func svgLineChartWithRanges(title, unit, startLabel, endLabel string, series []reportChartSeries, bands []reportChartBand, ranges []reportChartRange) template.HTML {
 	plotW := reportChartWidth - reportChartPadL - reportChartPadR
 	plotH := reportChartHeight - reportChartPadT - reportChartPadB
 	baseY := reportChartPadT + plotH
@@ -219,6 +287,13 @@ func svgLineChartWithBands(title, unit, startLabel, endLabel string, series []re
 		}
 		for _, v := range s.Values {
 			if v > maxVal {
+				maxVal = v
+			}
+		}
+	}
+	for _, r := range ranges {
+		for _, v := range r.Upper {
+			if reportChartFinite(v) && v > maxVal {
 				maxVal = v
 			}
 		}
@@ -257,15 +332,28 @@ func svgLineChartWithBands(title, unit, startLabel, endLabel string, series []re
 		b.WriteString(`</g>`)
 	}
 
+	xAt := func(i int) float64 { return float64(reportChartPadL) + float64(i)*float64(plotW)/float64(count-1) }
+	yAt := func(v float64) float64 { return float64(baseY) - (v/maxVal)*float64(plotH) }
+
+	// Ranges (tolerance bands), behind the series: the upper edge left to
+	// right, then the lower edge back.
+	for _, r := range ranges {
+		n := min(len(r.Lower), len(r.Upper))
+		if n < 2 {
+			continue
+		}
+		upper := svgChartPathPoints(r.Upper[:n], r.Step, xAt, yAt)
+		lower := svgChartPathPoints(r.Lower[:n], r.Step, xAt, yAt)
+		for i, j := 0, len(lower)-1; i < j; i, j = i+1, j-1 {
+			lower[i], lower[j] = lower[j], lower[i]
+		}
+		fmt.Fprintf(&b, `<polygon data-chart-range="%s" fill="%s" fill-opacity="0.7" stroke="none" points="%s"/>`,
+			svgAttr(r.Label), svgAttr(reportChartRangeColor(r)), strings.Join(append(upper, lower...), " "))
+	}
+
 	// Series polylines.
 	for _, s := range series {
-		pts := make([]string, 0, len(s.Values))
-		step := float64(plotW) / float64(count-1)
-		for i, v := range s.Values {
-			x := float64(reportChartPadL) + float64(i)*step
-			y := float64(baseY) - (v/maxVal)*float64(plotH)
-			pts = append(pts, fmt.Sprintf("%.1f,%.1f", x, y))
-		}
+		pts := svgChartPathPoints(s.Values, s.Step, xAt, yAt)
 		fmt.Fprintf(&b, `<polyline fill="none" stroke="%s" stroke-width="2" stroke-linejoin="round" points="%s"/>`,
 			svgAttr(s.Color), strings.Join(pts, " "))
 	}
@@ -277,10 +365,10 @@ func svgLineChartWithBands(title, unit, startLabel, endLabel string, series []re
 		reportChartPadL+plotW, baseY+20, reportChartMuted, svgText(endLabel))
 
 	// Legend (top-right) for multi-series.
-	if len(series) > 1 {
+	if legend := reportChartLegendSeries(series, ranges); len(legend) > 1 {
 		lx := reportChartPadL + plotW
-		for i := len(series) - 1; i >= 0; i-- {
-			s := series[i]
+		for i := len(legend) - 1; i >= 0; i-- {
+			s := legend[i]
 			fmt.Fprintf(&b, `<rect x="%d" y="14" width="10" height="10" fill="%s"/>`, lx-12, svgAttr(s.Color))
 			fmt.Fprintf(&b, `<text x="%d" y="23" fill="%s" font-family="Avenir Next, Segoe UI, sans-serif" font-size="11" text-anchor="end">%s</text>`,
 				lx-16, reportChartMuted, svgText(s.Label))

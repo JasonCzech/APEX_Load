@@ -25,7 +25,7 @@ export interface ReportBlockCatalogEntry {
   accepts: readonly ReportSnapshotPart[]
 }
 
-export const REPORT_BLOCK_CATALOG_VERSION = "199ac9eb5cee"
+export const REPORT_BLOCK_CATALOG_VERSION = "01a35ab63278"
 
 export const REPORT_BLOCK_CATALOG = [
   {"id":"section.actions","label":"Action summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -43,6 +43,7 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"section.evidence_tiers","label":"Evidence tiers","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.executive_overview","label":"Executive summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.generator_manifest","label":"Generator assignment manifest","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.goal_attainment","label":"Target vs. achieved throughput","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.governance","label":"Governance and provenance","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.graphs","label":"Performance analysis","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.infrastructure_timeline","label":"Infrastructure over time","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -100,6 +101,7 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"card.planned_observed_load","label":"Planned and observed load","kind":"card","serverOnly":false,"sectionFallback":["test_setup"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.setup","label":"Test setup","kind":"card","serverOnly":false,"sectionFallback":["test_setup"],"viewKeys":[],"accepts":["facts","tables"]},
   {"id":"card.load_impact","label":"Load impact","kind":"card","serverOnly":false,"sectionFallback":["load_impact"],"viewKeys":["window"],"accepts":["facts","tables","figures"]},
+  {"id":"card.goal_attainment","label":"Target vs. achieved throughput","kind":"card","serverOnly":false,"sectionFallback":["goal_attainment"],"viewKeys":["window"],"accepts":["facts","tables","figures"]},
   {"id":"card.exemplars","label":"Trace exemplars","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":["filter","transactions"],"accepts":["facts","tables"]},
   {"id":"card.iteration_replay","label":"Iteration replay","kind":"card","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.sla_margin","label":"SLA margin","kind":"card","serverOnly":false,"sectionFallback":["sla_detail"],"viewKeys":["transactions","sort"],"accepts":["facts","tables","figures"]},

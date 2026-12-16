@@ -352,6 +352,7 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		if view, ok := reportSeriesSectionViewFor(section.ID, data, plan); ok {
 			block.Scope += " " + view.Window
 			block.Subtitle = view.Window
+			block.Lines = append(block.Lines, view.Summary...)
 			block.Lines = append(block.Lines, view.Notes...)
 			if view.Absent != "" {
 				block.Lines = append(block.Lines, view.Absent)
