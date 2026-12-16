@@ -1352,6 +1352,7 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 			TransactionResponseTimeSLAMs:      request.GetTransactionResponseTimeSlaMs(),
 			ThroughputCapTPS:                  request.GetThroughputCapTps(),
 			ThroughputCapEnabled:              request.GetThroughputCapEnabled(),
+			ThroughputCapInitialCost:          throughputCapInitialCostFromWire(request),
 			DataShard: engine.DataShardConfig{
 				Ordinal: request.GetShardOrdinal(),
 				Count:   plan.validated.shardCount,

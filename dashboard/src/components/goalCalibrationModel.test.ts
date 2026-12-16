@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { goalCalibrationEnabled, goalCalibrationRows, withGoalCalibration } from './goalCalibrationModel'
+import { goalCalibrationEnabled, goalCalibrationProbeShares, goalCalibrationProgressFromMessage, goalCalibrationProgressLabel, goalCalibrationRows, withGoalCalibration, withGoalCalibrationReceipt, goalCalibrationGroupName } from './goalCalibrationModel'
 
 describe('goal calibration model', () => {
   it('turns calibration on and off, keeping receipts when off', () => {
@@ -30,5 +30,50 @@ describe('goal calibration model', () => {
     expect(rows[1].note).toBe('Cycle shortened from 2327 ms so the starting VUsers hold the starting target.')
     expect(rows[0].note).toMatch(/Max VUsers/)
     expect(rows[2]).toMatchObject({ status: 'deferred', note: 'open-workload groups set their own arrival rate' })
+  })
+})
+
+describe('goal calibration progress', () => {
+  it('reads only well-formed progress messages', () => {
+    const data = { group: 'Shop', index: 1, groups: 2, state: 'probing', step: 2, step_tps: 18, step_vusers: 6, step_seconds: 30 }
+    expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data })).toEqual(data)
+    expect(goalCalibrationProgressFromMessage({ type: 'metrics_update', data })).toBeUndefined()
+    expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data: { ...data, state: 'exploded' } })).toBeUndefined()
+    expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data: { state: 'probing' } })).toBeUndefined()
+  })
+
+  it('describes each state', () => {
+    expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 2, state: 'probing', step: 2, step_tps: 18, step_vusers: 6, step_seconds: 30 }))
+      .toBe('Calibrating Shop (group 1 of 2): step 2 of 2 at 18.0 TPS with 6 VUsers for about 30 s. Load starts when calibration finishes.')
+    expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 1, state: 'probing', step: 1, step_tps: 5, step_vusers: 1, step_seconds: 20 }))
+      .toBe('Calibrating Shop: step 1 of 2 at 5.0 TPS with 1 VUser for about 20 s. Load starts when calibration finishes.')
+    expect(goalCalibrationProgressLabel({ group: 'Shop', index: 2, groups: 2, state: 'deferred', detail: 'open-workload groups set their own arrival rate' }))
+      .toBe('Calibration skipped Shop (group 2 of 2): open-workload groups set their own arrival rate. It runs uncalibrated.')
+    expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 1, state: 'reused' })).toBe("Calibration: reusing Shop's earlier receipt.")
+    expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 1, state: 'calibrated' })).toBe('Calibrated Shop.')
+  })
+})
+
+describe('worksheet calibration receipts', () => {
+  it('splits max VUsers by peak like the controller', () => {
+    expect(goalCalibrationProbeShares([100, 300], 200)).toEqual([50, 150])
+    expect(goalCalibrationProbeShares([1, 999], 10)).toEqual([1, 9])
+    expect(goalCalibrationProbeShares([100, 300])).toEqual([undefined, undefined])
+  })
+
+  it('stores a receipt and turns calibration on unless it was turned off', () => {
+    const receipt = { group: 'Shop', transactions_per_iter: 2, step1_tps: 5, step1_iter_ms: 400, step1_art_ms: 180, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1200, baseline_think_cushion_ms: 800, recommended_peak_vusers: 60 }
+    expect(withGoalCalibrationReceipt({ target_average_tps: 10 }, 'Shop', receipt).calibration).toEqual({ pre_run_mode: 'auto', groups: { Shop: receipt } })
+    const off = withGoalCalibrationReceipt({ calibration: { pre_run_mode: 'disabled', groups: { Other: receipt } } }, 'Shop', receipt).calibration
+    expect(off?.pre_run_mode).toBe('disabled')
+    expect(Object.keys(off?.groups ?? {})).toEqual(['Other', 'Shop'])
+  })
+})
+
+describe('goalCalibrationGroupName', () => {
+  it('names groups the way a run does', () => {
+    expect(goalCalibrationGroupName(' Checkout ', 'Shop', 0, 2)).toBe('Checkout')
+    expect(goalCalibrationGroupName('', 'Shop', 0, 1)).toBe('Shop')
+    expect(goalCalibrationGroupName('', 'Shop', 1, 3)).toBe('Shop (#2)')
   })
 })

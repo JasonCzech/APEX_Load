@@ -179,3 +179,23 @@ func (c *Client) SetThroughputCap(ctx context.Context, request ThroughputCap) er
 	}
 	return nil
 }
+
+// throughputCapInitialCostForWire is the calibrated cost an assignment sends:
+// only with its cap, and only a usable value.
+func throughputCapInitialCostForWire(assignment Assignment) float64 {
+	cost := assignment.ThroughputCapInitialCost
+	if !assignment.ThroughputCapEnabled || !(cost > 0) || math.IsInf(cost, 0) {
+		return 0
+	}
+	return cost
+}
+
+// throughputCapInitialCostFromWire is the calibrated cost a generator applies
+// from an assignment: zero for an uncapped group or an unusable value.
+func throughputCapInitialCostFromWire(request *pb.WorkAssignment) float64 {
+	cost := request.GetThroughputCapInitialCost()
+	if !request.GetThroughputCapEnabled() || !(cost > 0) || math.IsInf(cost, 0) || math.IsNaN(cost) {
+		return 0
+	}
+	return cost
+}

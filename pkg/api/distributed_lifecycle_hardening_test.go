@@ -22,6 +22,7 @@ type startupLifecycleFakeClient struct {
 	heartbeatClient generatorClient
 	assigned        int
 	scenarioIDs     []string
+	initialCosts    []float64
 	active          int
 	stopped         int
 	closed          int
@@ -64,6 +65,7 @@ func (c *startupLifecycleFakeClient) AssignWork(_ context.Context, assignment ge
 	defer c.mu.Unlock()
 	c.assigned++
 	c.scenarioIDs = append(c.scenarioIDs, assignment.ScenarioID)
+	c.initialCosts = append(c.initialCosts, assignment.ThroughputCapInitialCost)
 	if !c.accept {
 		return generatorrpc.AssignmentResult{Accepted: false, ErrorMessage: "rejected for test"}, nil
 	}
@@ -429,7 +431,7 @@ func TestDistributedStartupRollsBackEveryAttemptedShard(t *testing.T) {
 		executionCtx: runCtx,
 		cancel:       cancel,
 		Groups: []TestGroup{
-			{Name: "group-a", ScriptID: script.ID, ScriptName: script.Name, Protocol: "http", VUsers: 1, script: script, Assignment: &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, SelectedTargets: []string{"gen-a"}}},
+			{Name: "group-a", ScriptID: script.ID, ScriptName: script.Name, Protocol: "http", VUsers: 1, script: script, throughputCapInitialCost: 2.5, Assignment: &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, SelectedTargets: []string{"gen-a"}}},
 			{Name: "group-b", ScriptID: script.ID, ScriptName: script.Name, Protocol: "http", VUsers: 1, script: script, Assignment: &GeneratorAssignmentSettings{Mode: generatorAssignmentModeSpecificHosts, SelectedTargets: []string{"gen-b"}}},
 		},
 	}
@@ -452,6 +454,13 @@ func TestDistributedStartupRollsBackEveryAttemptedShard(t *testing.T) {
 	clientA.mu.Unlock()
 	if len(scenariosA) != 1 || scenariosA[0] != test.ScenarioID || len(scenariosB) != 1 || scenariosB[0] != test.ScenarioID {
 		t.Fatalf("assignment scenario identities = A:%v B:%v, want %q", scenariosA, scenariosB, test.ScenarioID)
+	}
+	// A group's calibrated cost per iteration goes out with its assignment.
+	clientA.mu.Lock()
+	costsA := append([]float64(nil), clientA.initialCosts...)
+	clientA.mu.Unlock()
+	if len(costsA) != 1 || costsA[0] != 2.5 {
+		t.Fatalf("group-a assignment initial costs = %v, want [2.5]", costsA)
 	}
 	if stoppedA != 1 {
 		t.Fatalf("accepted shard stop count = %d, want 1", stoppedA)

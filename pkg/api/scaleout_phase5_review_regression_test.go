@@ -8824,6 +8824,7 @@ func TestPhase5Round22ReviewRegressions(t *testing.T) {
 			"/api/v1/scripts/sc-1/replay/sessions",
 			"/api/v1/scripts/sc-1/browser-replay/sessions",
 			"/api/v1/scripts/sc-1/debug/concurrency/preflight",
+			"/api/v1/scripts/sc-1/calibrate-goal",
 		}
 		for _, route := range sessionCreateRoutes {
 			if !isLongForwardedSyncRouteForMethod(http.MethodPost, route) {
