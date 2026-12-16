@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { REPORT_LIMITS, type BlockSnapshot } from '../blocks/types'
 import { cleanSnapshotText } from '../blocks/snapshotText'
-import { blocksWithoutData, definitionProblem, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, snapshotCacheKey, withoutEmptyViewEntries } from './builderModel'
+import { blocksWithoutData, definitionProblem, definitionToDraft, draftToDefinition, fitSnapshotsToRequest, liveDraft, pngPixels, relativeWindowsOnly, snapshotCacheKey, withoutEmptyViewEntries } from './builderModel'
 import type { BlockContext } from '../blocks/types'
 
 /** A base64 PNG header claiming width x height. */
@@ -131,5 +131,25 @@ describe('report builder model', () => {
     expect(snapshotCacheKey(block, { ...base, sustainedBreachWindows: [] })).not.toBe(key)
     expect(snapshotCacheKey(block, { ...base, slaPoliciesByGroup: {} as BlockContext['slaPoliciesByGroup'] })).not.toBe(key)
     expect(snapshotCacheKey(block, { ...base, goalConfig: {} as BlockContext['goalConfig'] })).not.toBe(key)
+  })
+
+  it('propagates header_unit and KPI scorecard mode between draft and definition', () => {
+    const def = draftToDefinition({
+      name: 'Q4 Signoff',
+      header_unit: '  Site Reliability  ',
+      base_profile: 'engineer',
+      blocks: [{ id: 'b1', block: 'card.kpi_scorecard', view: { mode: 'group' } }],
+    }, { population: 'transaction', history: [] })
+    expect(def.header_unit).toBe('Site Reliability')
+    expect(def.blocks[0].view).toEqual({ mode: 'group' })
+
+    const backToDraft = definitionToDraft(def)
+    expect(backToDraft.header_unit).toBe('Site Reliability')
+    expect(backToDraft.blocks[0].view).toEqual({ mode: 'group' })
+
+    const baseCtx = { testId: 'run-1', population: 'transaction', history: [], kpis: [] } as unknown as BlockContext
+    const kpiOverallKey = snapshotCacheKey({ id: 'b1', block: 'card.kpi_scorecard', view: { mode: 'overall' } }, baseCtx)
+    const kpiGroupKey = snapshotCacheKey({ id: 'b1', block: 'card.kpi_scorecard', view: { mode: 'group' } }, baseCtx)
+    expect(kpiGroupKey).not.toBe(kpiOverallKey)
   })
 })

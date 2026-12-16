@@ -57,6 +57,8 @@ export interface ReportDefinition {
   base_profile: ReportBaseProfile
   /** 'script' is collapsed Transactions; 'transaction' every named-transaction row as recorded (EX5). */
   population: '' | MetricPopulation | 'script'
+  /** Custom masthead unit replacing "Performance Engineering" in exports. */
+  header_unit?: string
   blocks: ReportBlockRef[]
 }
 
@@ -82,7 +84,7 @@ export interface ReportDefinitionsResponse {
 
 export interface SnapshotFact { label: string; value: string; tone?: 'neutral' | 'good' | 'warn' | 'bad' }
 export interface SnapshotColumn { label: string; numeric?: boolean }
-export interface SnapshotTable { caption?: string; columns: SnapshotColumn[]; rows: string[][] }
+export interface SnapshotTable { figure_id?: string; caption?: string; columns: SnapshotColumn[]; rows: string[][] }
 
 /** One captured chart. The controller uses only the PNG; alt text is required. */
 export interface SnapshotFigure {
@@ -120,7 +122,7 @@ export const REPORT_LIMITS = Object.freeze({
   pngSide: 2000,
   pngBytes: 1 << 20,
   svgBytes: 512 << 10,
-  tablesPerBlock: 4,
+  tablesPerBlock: 6,
   tableRows: 200,
   tableColumns: 24,
   cellBytes: 512,

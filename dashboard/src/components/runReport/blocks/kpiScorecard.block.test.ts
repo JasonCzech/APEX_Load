@@ -44,4 +44,62 @@ describe('KPI scorecard block', () => {
     expect(kpiScorecardBlock.available(context({ kpis: [] }))).toBe(false)
     expect(kpiScorecardBlock.available(context())).toBe(true)
   })
+
+  it('captures a group or transaction breakdown table when mode is set', async () => {
+    const report = {
+      group_breakdown: {
+        transaction: {
+          Checkout: {
+            totals: { transactions: 80, errors: 2, error_pct: 2.5, avg_response_ms: 210, p95_ms: 480, p99_ms: 610, peak_tps: 14.5 },
+            items: {},
+          },
+        },
+      },
+      load_level_summaries: [{ group: 'Checkout', target_vusers: 25 }],
+      by_transaction: {
+        PlaceOrder: { transactions: 80, errors: 2, error_pct: 2.5, avg_response_ms: 210, p95_ms: 480, p99_ms: 610, peak_tps: 14.5 },
+      },
+    } as unknown as RunArchiveReport
+    const ctx = context({ report })
+
+    const groupSnap = await snapshotKpiScorecard(ctx, { mode: 'group' })
+    expect(groupSnap.scope).toBe('Transactions · whole run · by group')
+    expect(groupSnap.tables?.[0]).toMatchObject({
+      caption: 'KPI scorecard breakdown by group',
+      columns: expect.arrayContaining([{ label: 'Group' }, { label: 'Peak VUsers', numeric: true }]),
+    })
+    const firstGroupRow = groupSnap.tables?.[0].rows[0]
+    expect(firstGroupRow?.[0]).toBe('Checkout')
+    expect(firstGroupRow?.[firstGroupRow.length - 1]).toBe('25')
+
+    const txSnap = await snapshotKpiScorecard(ctx, { mode: 'transaction' })
+    expect(txSnap.scope).toBe('Transactions · whole run · by transaction')
+    expect(txSnap.tables?.[0].caption).toBe('KPI scorecard breakdown by transaction')
+    expect(txSnap.tables?.[0].rows[0][0]).toBe('PlaceOrder')
+
+    const ungroupedSnap = await snapshotKpiScorecard(context({ report: {} as RunArchiveReport }), { mode: 'group' })
+    expect(ungroupedSnap.tables).toBeUndefined()
+    expect(ungroupedSnap.notes).toContain('No per-group breakdown was recorded for this population.')
+
+    expect(kpiScorecardBlock.toDefinitionView({ mode: 'group' })).toEqual({ mode: 'group' })
+    expect(kpiScorecardBlock.fromDefinitionView({ mode: 'transaction' })).toEqual({ mode: 'transaction' })
+  })
+
+  it('states the kept row count (200) rather than the dropped count when over REPORT_LIMITS.tableRows', async () => {
+    const byTx: Record<string, { transactions: number; errors: number; error_pct: number; avg_response_ms: number; p95_ms: number; p99_ms: number; peak_tps: number }> = {}
+    for (let i = 0; i < 205; i += 1) {
+      byTx[`Tx-${String(i).padStart(3, '0')}`] = {
+        transactions: 10,
+        errors: 0,
+        error_pct: 0,
+        avg_response_ms: 50,
+        p95_ms: 80,
+        p99_ms: 100,
+        peak_tps: 5,
+      }
+    }
+    const snap = await snapshotKpiScorecard(context({ report: { by_transaction: byTx } as unknown as RunArchiveReport }), { mode: 'transaction' })
+    expect(snap.tables?.[0].rows).toHaveLength(200)
+    expect(snap.notes).toContain('Showing the first 200 of 205 transaction rows.')
+  })
 })

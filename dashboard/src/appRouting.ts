@@ -146,7 +146,7 @@ export const RESULTS_QUERY_KEYS = ['q', 'from', 'to', 'releaseFilter', 'status',
 // The report's view state. None of these is a report route key already
 // (section, lens, compare, comparison_id, transaction, population, focus, the
 // root-cause analysis/rev/hypothesis/window, or the workspace scope).
-export const REPORT_VIEW_QUERY_KEYS = ['graphs', 'tx', 'txonly', 'from', 'to', 'vmin', 'vmax', 'sort', 'result', 'stage'] as const
+export const REPORT_VIEW_QUERY_KEYS = ['graphs', 'tx', 'txonly', 'from', 'to', 'vmin', 'vmax', 'sort', 'result', 'stage', 'kpimode'] as const
 
 function filterQueryFromParams(params: URLSearchParams, keys: readonly string[], limit = 240): string {
   const query = new URLSearchParams()

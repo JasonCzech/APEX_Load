@@ -38,7 +38,7 @@ import (
 //	decoded figure pixels          16,000,000 per request (each PNG <= 2000 x 2000)
 //	SVG (svg_b64)                  ignored; at most 512 KiB of base64 accepted
 //	PNG                            1 MiB per figure
-//	table cells                    20,000 per request; per block 4 tables of
+//	table cells                    20,000 per request; per block 6 tables of
 //	                               200 rows x 24 columns; cell <= 512 bytes
 //	snapshot text                  1 MiB per request (every string summed)
 //	facts                          24 per block; label <= 128, value <= 256 bytes
@@ -55,7 +55,7 @@ const (
 	maxComposeSVGBytes               = 512 << 10
 	maxComposePNGBytes               = 1 << 20
 	maxComposePNGSide                = 2000
-	maxComposeTablesPerBlock         = 4
+	maxComposeTablesPerBlock         = 6
 	maxComposeTableRows              = 200
 	maxComposeTableColumns           = 24
 	maxComposeCellBytes              = 512
@@ -119,9 +119,10 @@ type SnapshotFact struct {
 
 // SnapshotTable is one captured table of text cells.
 type SnapshotTable struct {
-	Caption string           `json:"caption,omitempty"`
-	Columns []SnapshotColumn `json:"columns"`
-	Rows    [][]string       `json:"rows"`
+	FigureID string           `json:"figure_id,omitempty"`
+	Caption  string           `json:"caption,omitempty"`
+	Columns  []SnapshotColumn `json:"columns"`
+	Rows     [][]string       `json:"rows"`
 }
 
 // SnapshotColumn is a table column header.
@@ -279,7 +280,7 @@ func checkComposeRequestBudget(snaps []BlockSnapshot) error {
 			text += len(fact.Label) + len(fact.Value) + len(fact.Tone)
 		}
 		for _, table := range snap.Tables {
-			text += len(table.Caption)
+			text += len(table.FigureID) + len(table.Caption)
 			for _, column := range table.Columns {
 				text += len(column.Label)
 			}
@@ -400,6 +401,9 @@ func validateBlockSnapshot(field string, snap BlockSnapshot, spec reportBlockSpe
 }
 
 func validateSnapshotTable(field string, table SnapshotTable) (SnapshotTable, error) {
+	if err := composeCheckText(field+".figure_id", table.FigureID, maxComposeFigureIDBytes, false); err != nil {
+		return SnapshotTable{}, err
+	}
 	if err := composeCheckText(field+".caption", table.Caption, maxComposeCellBytes, false); err != nil {
 		return SnapshotTable{}, err
 	}
@@ -412,7 +416,7 @@ func validateSnapshotTable(field string, table SnapshotTable) (SnapshotTable, er
 	if len(table.Rows) > maxComposeTableRows {
 		return SnapshotTable{}, composeErrorf("%s holds at most %d rows", field, maxComposeTableRows)
 	}
-	out := SnapshotTable{Caption: strings.TrimSpace(table.Caption), Columns: make([]SnapshotColumn, 0, len(table.Columns)), Rows: make([][]string, 0, len(table.Rows))}
+	out := SnapshotTable{FigureID: strings.TrimSpace(table.FigureID), Caption: strings.TrimSpace(table.Caption), Columns: make([]SnapshotColumn, 0, len(table.Columns)), Rows: make([][]string, 0, len(table.Rows))}
 	for index, column := range table.Columns {
 		if err := composeCheckText(fmt.Sprintf("%s.columns[%d].label", field, index), column.Label, maxComposeCellBytes, false); err != nil {
 			return SnapshotTable{}, err

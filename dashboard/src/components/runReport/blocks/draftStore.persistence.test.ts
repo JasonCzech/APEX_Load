@@ -15,6 +15,7 @@ import {
   reloadReportDraft,
   removeDraftBlock,
   saveDraftBlock,
+  setDraftHeaderUnit,
   subscribeReportDraft,
   type ReportDraft,
 } from './draftStore'
@@ -656,5 +657,24 @@ describe('report draft persistence', () => {
     await settle()
     expect(routes.saves).toHaveLength(2)
     expect(readReportDraftSync('run-1')).toEqual({ kind: 'conflict' })
+  })
+
+  it('clearing header_unit before initial server draft load finishes does not resurrect stored header_unit on rebase', async () => {
+    let resolveLoad!: (stored: StoredReportDraft) => void
+    vi.mocked(getReportDraft).mockImplementationOnce(
+      () => new Promise<StoredReportDraft>(resolve => { resolveLoad = resolve }),
+    )
+    enableReportDraftPersistence('run-1', true)
+
+    // User clears header_unit before initial GET completes.
+    setDraftHeaderUnit('run-1', '')
+
+    // Server resolves with an older draft holding a non-empty header_unit.
+    resolveLoad({
+      definition: { name: 'Server', base_profile: 'engineer', header_unit: 'Legacy Unit', blocks: [] },
+      revision: 1,
+    })
+    await settle()
+    expect(readReportDraft('run-1')?.header_unit).toBeUndefined()
   })
 })

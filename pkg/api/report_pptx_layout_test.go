@@ -583,3 +583,55 @@ func TestChartLegendStaysClearOfTheTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPPTXPairedFigureTablesAndHeaderUnit(t *testing.T) {
+	charts, err := rasterizeReportCharts([]reportDocumentChartSpec{
+		{ID: "vusers", Title: "Active VUsers", Unit: "vusers", StartLabel: "0:00", EndLabel: "0:10", Height: reportChartHeight, Series: []reportChartSeries{{Label: "VUsers", Color: reportChartAccent, Values: []float64{1, 5, 10}}}},
+		{ID: "p95", Title: "P95 response time", Unit: "ms", StartLabel: "0:00", EndLabel: "0:10", Height: reportChartHeight, Series: []reportChartSeries{{Label: "P95", Color: reportChartAccent, Values: []float64{100, 120, 140}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tallRows := make([][]string, 20)
+	for i := range tallRows {
+		tallRows[i] = []string{"Series " + strconv.Itoa(i), "100"}
+	}
+	block := pptxBlock{
+		Title:     "Synchronized timeline",
+		Eyebrow:   "DASHBOARD VIEW",
+		Scope:     "Whole run",
+		Figures:   charts,
+		FigureIDs: []string{"vusers", "p95"},
+		Tables: []pptxTable{
+			{FigureID: "vusers", Caption: "VUsers summary", Captured: true, Pack: true, Columns: []string{"Series", "Mean"}, Numeric: []bool{false, true}, Rows: [][]string{{"VUsers", "5.3"}}},
+			{FigureID: "p95", Caption: "P95 summary", Captured: true, Pack: true, Columns: []string{"Series", "Mean"}, Numeric: []bool{false, true}, Rows: tallRows},
+		},
+	}
+	slides := pptxSlidesForBlock(block)
+	if len(slides) < 3 {
+		t.Fatalf("expected at least 3 slides (fig1+packed table, fig2, fig2 spilled table), got %d", len(slides))
+	}
+	if slides[0].Figure == nil || slides[0].Figure.ID != "vusers" || slides[0].Table == nil || slides[0].Table.Caption != "VUsers summary" {
+		t.Fatalf("slide[0] should pair vusers figure with its short table, got fig=%+v table=%+v", slides[0].Figure, slides[0].Table)
+	}
+	if slides[1].Figure == nil || slides[1].Figure.ID != "p95" || slides[1].Table != nil {
+		t.Fatalf("slide[1] should hold p95 figure without tall table, got fig=%+v table=%+v", slides[1].Figure, slides[1].Table)
+	}
+	if slides[2].Table == nil || slides[2].Table.Caption != "P95 summary" {
+		t.Fatalf("slide[2] should hold P95 summary immediately after p95 figure, got table=%+v", slides[2].Table)
+	}
+
+	// An orphan figure_id with Pack=true must not pack beneath an unrelated figure slide.
+	orphanSlides := pptxSlidesForBlock(pptxBlock{
+		Title:     "Orphan table",
+		Eyebrow:   "DASHBOARD VIEW",
+		Figures:   charts[:1],
+		FigureIDs: []string{"vusers"},
+		Tables: []pptxTable{
+			{FigureID: "missing-lane", Caption: "Orphan summary", Captured: true, Pack: true, Columns: []string{"Series", "Mean"}, Numeric: []bool{false, true}, Rows: [][]string{{"Latency", "12"}}},
+		},
+	})
+	if len(orphanSlides) != 2 || orphanSlides[0].Table != nil || orphanSlides[1].Table == nil || orphanSlides[1].Table.Caption != "Orphan summary" {
+		t.Fatalf("orphan figure_id packed onto figure slide: %+v", orphanSlides)
+	}
+}

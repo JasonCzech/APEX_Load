@@ -35,6 +35,17 @@ type reportDefinitionPlan struct {
 	// Notice is a line stated on the text PDF's first page (a composed PDF
 	// printed without Chromium).
 	Notice string
+	// HeaderUnit overrides the default "Performance Engineering" masthead text.
+	HeaderUnit string
+}
+
+// headerUnit returns the custom header unit set on the profile's definition,
+// or "" when the default applies.
+func (profile RunArchiveReportProfile) headerUnit() string {
+	if profile.definition == nil {
+		return ""
+	}
+	return strings.TrimSpace(profile.definition.HeaderUnit)
 }
 
 // capturedSection is the captured block rendered under id, if any.
@@ -113,7 +124,10 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 		return RunArchiveReportProfile{}, fmt.Errorf("report definition %q has an unknown base_profile %q", def.ID, def.BaseProfile)
 	}
 	base, _ := lookupRunArchiveReportProfile(baseID)
-	plan := &reportDefinitionPlan{Overrides: map[string]reportSectionOverride{}}
+	plan := &reportDefinitionPlan{
+		Overrides:  map[string]reportSectionOverride{},
+		HeaderUnit: strings.TrimSpace(def.HeaderUnit),
+	}
 	order := make([]string, 0, len(def.Blocks))
 	placed := make(map[string]struct{}, len(def.Blocks))
 	notCaptured := map[string]struct{}{}
@@ -217,7 +231,7 @@ func reportProfileForComposition(def ReportDefinition, captured map[string]captu
 	if name := strings.TrimSpace(def.Name); name != "" {
 		profile.Label = name
 	}
-	if len(plan.Overrides) > 0 || len(plan.NotCaptured) > 0 || len(plan.Caveats) > 0 || len(plan.Captured) > 0 || len(plan.Views) > 0 {
+	if len(plan.Overrides) > 0 || len(plan.NotCaptured) > 0 || len(plan.Caveats) > 0 || len(plan.Captured) > 0 || len(plan.Views) > 0 || plan.HeaderUnit != "" {
 		profile.definition = plan
 	}
 	return profile, nil

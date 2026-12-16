@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html/template"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -83,6 +84,17 @@ type runArchiveHTMLReportData struct {
 	blockWindow *reportResolvedWindow
 }
 
+// HeaderUnit returns the custom masthead unit text, defaulting to
+// "Performance Engineering" when unset.
+func (d *runArchiveHTMLReportData) HeaderUnit() string {
+	if d != nil {
+		if unit := d.Profile.headerUnit(); unit != "" {
+			return unit
+		}
+	}
+	return defaultReportHeaderUnit
+}
+
 // reportTokenLabel turns a stored status token ("needs_review") into reader
 // text ("Needs review"), so exports never show snake_case enums.
 func reportTokenLabel(value string) string {
@@ -118,6 +130,7 @@ var profileHTMLFuncMap = template.FuncMap{
 	},
 	"headline":        reportHeadline,
 	"kpis":            reportExportKPISet,
+	"kpiBreakdown":    reportKPIBreakdownData,
 	"fms":             formatReportMs,
 	"executionLabel":  reportExecutionLabel,
 	"elapsedDuration": reportElapsedDuration,
@@ -148,6 +161,18 @@ var profileHTMLFuncMap = template.FuncMap{
 		return strconv.FormatFloat(*value, 'f', -1, 64)
 	},
 	"formatPercent": formatReportPercentage,
+	"optRate": func(rate *float64) string {
+		if rate == nil {
+			return reportMissingValue
+		}
+		return formatReportMetric("/s", *rate, false)
+	},
+	"optInt": func(value *int64) string {
+		if value == nil {
+			return reportMissingValue
+		}
+		return formatReportCount(*value)
+	},
 	"formatScore": func(value float64) string {
 		return fmt.Sprintf("%.3f", value)
 	},
@@ -691,6 +716,9 @@ func formatReportCount(value int64) string {
 }
 
 func formatReportPercentage(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return reportMissingValue
+	}
 	if value > 0 && value < 0.01 {
 		return "<0.01%"
 	}

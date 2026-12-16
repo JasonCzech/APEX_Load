@@ -192,7 +192,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
   <div class="masthead-brand">
     {{if .Data.LogoDataURI}}<img class="brand-logo" src="{{.Data.LogoDataURI}}" alt="APEX Load">{{end}}
     <div class="brand-lockup">
-      <div class="brand-unit">APEX Load · Performance Engineering</div>
+      <div class="brand-unit">APEX Load · {{.Data.HeaderUnit}}</div>
       <div class="brand-sub">Performance Test Results Analysis</div>
     </div>
   </div>
@@ -295,6 +295,11 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   {{with .Tile "errorRate"}}<div class="kpi {{if .Warn}}warn{{end}}"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
   {{with .Tile "vusersPeak"}}<div class="kpi"><b>{{.Label}}</b><div class="v">{{.Value}}</div></div>{{end}}
 </div>{{end}}
+{{with kpiBreakdown .}}{{$bd := .}}{{if .Rows}}<table>
+<caption>{{.Caption}}</caption>
+<thead><tr><th>{{.EntityLabel}}</th><th class="num">Count</th><th class="num">Avg (ms)</th><th class="num">P95 (ms)</th><th class="num">P99 (ms)</th><th class="num">Error rate</th><th class="num">{{.ThroughputLabel}}</th>{{if .HasPeakVUsers}}<th class="num">Peak VUsers</th>{{end}}</tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{hint .Count}}</td><td class="num">{{msValue .AvgMs}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P95Ms}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P99Ms}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{optRate .Throughput}}</td>{{if $bd.HasPeakVUsers}}<td class="num">{{optInt .PeakVUsers}}</td>{{end}}</tr>{{end}}</tbody>
+</table>{{else if .UngroupedNote}}<p class="muted">{{.UngroupedNote}}</p>{{end}}{{end}}
 <div class="analyst">
   {{if .Annotations.ExecutiveNarrative}}<p>{{.Annotations.ExecutiveNarrative}}</p>{{end}}
   {{with index .Annotations.SectionComments "decision"}}<p>{{.}}</p>{{end}}
@@ -323,6 +328,11 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <tr><td>Response range (ms)</td><td class="num">{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}}</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
 <tr><td>Interval summaries</td><td class="num">{{hint $.Report.Overview.IntervalSummaries}}</td><td>Archive records</td><td class="num">{{hint $.Report.Overview.Transactions}}</td></tr>
 </tbody></table>{{end}}{{end}}
+{{with kpiBreakdown .}}{{$bd := .}}{{if .Rows}}<table>
+<caption>{{.Caption}}</caption>
+<thead><tr><th>{{.EntityLabel}}</th><th class="num">Count</th><th class="num">Avg (ms)</th><th class="num">P95 (ms)</th><th class="num">P99 (ms)</th><th class="num">Error rate</th><th class="num">{{.ThroughputLabel}}</th>{{if .HasPeakVUsers}}<th class="num">Peak VUsers</th>{{end}}</tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{hint .Count}}</td><td class="num">{{msValue .AvgMs}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P95Ms}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P99Ms}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{optRate .Throughput}}</td>{{if $bd.HasPeakVUsers}}<td class="num">{{optInt .PeakVUsers}}</td>{{end}}</tr>{{end}}</tbody>
+</table>{{else if .UngroupedNote}}<p class="muted">{{.UngroupedNote}}</p>{{end}}{{end}}
 {{end}}
 
 {{define "sla_rollup"}}
@@ -1281,7 +1291,9 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{if .Facts}}<div class="kpis captured-facts">{{range .Facts}}<div class="kpi{{if or (eq .Tone "warn") (eq .Tone "bad")}} warn{{end}}"><b>{{.Label}}</b><div class="v" style="font-size:18px;overflow-wrap:anywhere">{{.Value}}</div></div>{{end}}</div>{{end}}
 {{range .Tables}}<table class="captured-table">{{with .Caption}}<caption>{{.}}</caption>{{end}}<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="num"{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td{{if .Numeric}} class="num"{{end}}>{{.Text}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{len .Columns}}" class="muted">No rows were captured.</td></tr>{{end}}</tbody></table>
 {{end}}
-{{if .Figures}}<div class="charts">{{range .Figures}}<img data-chart-id="{{.ChartID}}" alt="{{.Alt}}"{{with .Title}} title="{{.}}"{{end}} src="{{.Source}}" style="max-width:100%;height:auto">{{end}}</div>{{end}}
+{{if .Figures}}{{if .PairedFigures}}{{range .Figures}}<div class="charts"><img data-chart-id="{{.ChartID}}" alt="{{.Alt}}"{{with .Title}} title="{{.}}"{{end}} src="{{.Source}}" style="max-width:100%;height:auto"></div>
+{{range .Tables}}<table class="captured-table">{{with .Caption}}<caption>{{.}}</caption>{{end}}<thead><tr>{{range .Columns}}<th{{if .Numeric}} class="num"{{end}}>{{.Label}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td{{if .Numeric}} class="num"{{end}}>{{.Text}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{len .Columns}}" class="muted">No rows were captured.</td></tr>{{end}}</tbody></table>
+{{end}}{{end}}{{else}}<div class="charts">{{range .Figures}}<img data-chart-id="{{.ChartID}}" alt="{{.Alt}}"{{with .Title}} title="{{.}}"{{end}} src="{{.Source}}" style="max-width:100%;height:auto">{{end}}</div>{{end}}{{end}}
 {{if .Notes}}<ul class="captured-notes">{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
 <p class="muted captured-provenance">{{.Provenance}}</p>
 {{end}}

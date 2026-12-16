@@ -121,10 +121,11 @@ describe('timeline block', () => {
     const drawn = [...container.querySelectorAll('[data-lane="p95"] path[data-key]')].map(path => path.getAttribute('data-key'))
     expect(drawn).toEqual([keyA, keyB])
     const snapshot = await snapshotTimeline(ctx, view, container, { capture: fakeCapture })
-    // The table reads the lines drawn: one per selected item, no whole-run line.
+    // The table paired with the p95 figure reads the lines drawn: one per selected item, no whole-run line.
     const [table] = snapshot.tables ?? []
-    expect(table.rows.map(row => row[1])).toEqual([expect.stringMatching(/^Checkout · /), expect.stringMatching(/^Login · /)])
-    expect(table.rows[0].slice(2, 5)).toEqual(['200', '203', '206'])
+    expect(table.figure_id).toBe('p95')
+    expect(table.rows.map(row => row[0])).toEqual([expect.stringMatching(/^Checkout · /), expect.stringMatching(/^Login · /)])
+    expect(table.rows[0].slice(1, 4)).toEqual(['200', '203', '206'])
     expect(snapshot.scope).toBe('VUsers 5–10 · Selected transactions: Checkout page, Login')
     expect(timelineViewToDefinition(view)).toEqual({ graphs: ['p95'], transactions: ['Checkout', 'Login'] })
 
@@ -132,7 +133,8 @@ describe('timeline block', () => {
     const all = context({ history: data, filters: { ...filters, selected: [] } })
     await stage(all, { graphs: ['p95'] })
     const whole = await snapshotTimeline(all, { graphs: ['p95'] }, container, { capture: fakeCapture })
-    expect(whole.tables?.[0].rows.map(row => row[1])).toEqual([expect.stringMatching(/^Checkout · /), expect.stringMatching(/^Login · /)])
+    expect(whole.tables?.[0].figure_id).toBe('p95')
+    expect(whole.tables?.[0].rows.map(row => row[0])).toEqual([expect.stringMatching(/^Checkout · /), expect.stringMatching(/^Login · /)])
     expect(whole.scope).toBe('VUsers 5–10')
   })
 
@@ -150,11 +152,24 @@ describe('timeline block', () => {
     expect(meta?.heading).toBe('P95 response time (ms)')
     expect(meta?.legend?.map(item => item.label)).toEqual(['P95 response time'])
     expect(snapshot.figures?.[1].alt).toContain('Series: P95 response time')
-    // The summary table covers the window only: P95 over 0:02–0:05 is 120–300
+    // Each lane emits a paired summary table directly after its figure: P95 over 0:02–0:05 is 120–300
     // (mean 177.5, whole from 100 like the page's milliseconds).
-    const p95 = snapshot.tables?.[0].rows.find(row => row[0].startsWith('P95'))
-    expect(p95?.slice(2, 5)).toEqual(['120', '178', '300'])
+    expect(snapshot.tables?.map(table => table.figure_id)).toEqual(['vusers', 'p95'])
+    const p95Table = snapshot.tables?.find(table => table.figure_id === 'p95')
+    const p95Row = p95Table?.rows.find(row => row[0].startsWith('P95'))
+    expect(p95Row?.slice(1, 4)).toEqual(['120', '178', '300'])
     expect(fakeCapture).toHaveBeenCalledTimes(2)
+  })
+
+  it('includes bracketing intervals in the paired summary table for narrow zoom windows matching the stage', async () => {
+    const ctx = context()
+    const view: TimelineBlockView = { graphs: ['p95'], from: 2200, to: 2800 }
+    await stage(ctx, view)
+    const snapshot = await snapshotTimeline(ctx, view, container, { capture: fakeCapture })
+    expect(snapshot.figures).toHaveLength(1)
+    expect(snapshot.tables).toHaveLength(1)
+    expect(snapshot.tables?.[0].figure_id).toBe('p95')
+    expect(snapshot.tables?.[0].rows[0][4]).toBe('2')
   })
 
   it('draws the page\'s clock axis and says so in its scope and alt text', async () => {

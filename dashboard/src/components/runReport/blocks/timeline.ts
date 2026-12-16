@@ -1,10 +1,12 @@
 import type { MetricsHistoryPoint } from '../../../types'
-import { isTransactionChartSeriesKey, transactionChartSeriesNames } from '../../transactionChartSeries'
+import { transactionChartSeriesNames } from '../../transactionChartSeries'
 import type { ReportViewState } from '../reportViewState'
 import { reportTimeZone, type TimelineCountBasis } from '../metricVocabulary'
 import { graphSupportsTransactions, MAX_TIMELINE_TRANSACTIONS, TIMELINE_GRAPHS, timelineLaneCounts, timelineMetricKeys, type TimelineGraph } from '../timelineGraphModel'
 import { resolveLaneSeries, type ResolvedLaneSeries } from '../timelineLaneSeries'
-import { historyHasUnsplitIntervals, scopedTransactionValue, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
+import { historyHasUnsplitIntervals, UNSPLIT_INTERVALS_NOTE } from '../timelinePopulationModel'
+import { timelineTimeBounds, timelineTimeWindow } from '../timelineSampling'
+import { computeLaneSummaryRows } from '../timelineSummaryModel'
 import { captureFigure, FigureCaptureError, figureFrameLayout, type CaptureFigureOptions, type FigureLegendItem } from './captureFigure'
 import { historyScope, scopeOrigin, selectionPhrase, timelineFilterProps, windowLead, type TimelineFilterProps } from './filterScope'
 import { throwIfAborted, waitForStableStage } from './stageWait'
@@ -75,13 +77,13 @@ function laneSeries(lane: TimelineGraph, view: ReportViewState, metricKeys: Set<
 
 function windowPoints(history: readonly MetricsHistoryPoint[], view: ReportViewState, origin: number | undefined): MetricsHistoryPoint[] {
   if (origin === undefined || (view.from === undefined && view.to === undefined)) return [...history]
-  const from = origin + (view.from ?? Number.NEGATIVE_INFINITY)
-  const to = origin + (view.to ?? Number.POSITIVE_INFINITY)
+  const bounds = timelineTimeBounds(history)
+  if (!bounds) return []
+  const from = view.from !== undefined ? origin + view.from : bounds[0]
+  const to = view.to !== undefined ? origin + view.to : bounds[1]
+  const slice = timelineTimeWindow(history, from, to, origin)
+  if (slice) return history.slice(slice[0], slice[1] + 1)
   return history.filter(point => typeof point.timestampMs === 'number' && point.timestampMs >= from && point.timestampMs <= to)
-}
-
-function formatStat(value: number): string {
-  return Math.abs(value) >= 100 ? Math.round(value).toLocaleString('en-US') : Number(value.toFixed(2)).toLocaleString('en-US')
 }
 
 /**
@@ -96,13 +98,8 @@ export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: Repo
   const metricKeys = timelineMetricKeys([...points])
   for (const lane of lanes) {
     const { series, perEntity } = laneSeries(lane, view, metricKeys, scope, basis)
-    for (const item of series) {
-      // A selected transaction is read as the scoped lane draws it: 0 where an
-      // observed interval had no attempts of it.
-      const values = points.map(point => perEntity && isTransactionChartSeriesKey(item.key) ? scopedTransactionValue(point, item.key) : point[item.key]).filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
-      if (!values.length) continue
-      const mean = values.reduce((sum, value) => sum + value, 0) / values.length
-      rows.push([laneHeading(lane), item.name, formatStat(Math.min(...values)), formatStat(mean), formatStat(Math.max(...values)), values.length.toLocaleString('en-US')].map(cell => clipText(cell, REPORT_LIMITS.cellBytes)))
+    for (const row of computeLaneSummaryRows(series, perEntity, points)) {
+      rows.push([laneHeading(lane), row.name, row.minText, row.meanText, row.maxText, row.samplesText].map(cell => clipText(cell, REPORT_LIMITS.cellBytes)))
       if (rows.length >= REPORT_LIMITS.tableRows) break
     }
     if (rows.length >= REPORT_LIMITS.tableRows) break
@@ -113,6 +110,36 @@ export function timelineSummaryTable(lanes: readonly TimelineGraph[], view: Repo
     columns: [{ label: 'Graph' }, { label: 'Series' }, { label: 'Min', numeric: true }, { label: 'Mean', numeric: true }, { label: 'Max', numeric: true }, { label: 'Samples', numeric: true }],
     rows,
   }
+}
+
+/**
+ * Builds one summary table per drawn lane, linked by `figure_id` so reports
+ * render each chart's data table directly beneath its figure.
+ */
+export function timelineLaneTables(lanes: readonly TimelineGraph[], view: ReportViewState, points: readonly MetricsHistoryPoint[], basis?: TimelineCountBasis, scope: TimelineLaneScope = {}): SnapshotTable[] {
+  const tables: SnapshotTable[] = []
+  const metricKeys = timelineMetricKeys([...points])
+  for (const lane of lanes) {
+    if (tables.length >= REPORT_LIMITS.tablesPerBlock) break
+    const { series, perEntity } = laneSeries(lane, view, metricKeys, scope, basis)
+    const rows = computeLaneSummaryRows(series, perEntity, points)
+      .slice(0, REPORT_LIMITS.tableRows)
+      .map(row => [row.name, row.minText, row.meanText, row.maxText, row.samplesText].map(cell => clipText(cell, REPORT_LIMITS.cellBytes)))
+    if (!rows.length) continue
+    tables.push({
+      figure_id: lane.id,
+      caption: clipText(`${laneHeading(lane)} — Window summary`, REPORT_LIMITS.cellBytes),
+      columns: [
+        { label: 'Series' },
+        { label: lane.unit ? `Min (${lane.unit})` : 'Min', numeric: true },
+        { label: lane.unit ? `Mean (${lane.unit})` : 'Mean', numeric: true },
+        { label: lane.unit ? `Max (${lane.unit})` : 'Max', numeric: true },
+        { label: 'Samples', numeric: true },
+      ],
+      rows,
+    })
+  }
+  return tables
 }
 
 /** The stage's lanes once every one has drawn its chart (or said it has no data); null while drawing. */
@@ -230,7 +257,7 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
     }
   }
   const points = windowPoints(ctx.history, resolved, timelineOrigin(ctx.history, ctx.startedAt))
-  const table = timelineSummaryTable(drawn, resolved, points, ctx.timelineBasis, laneScope)
+  const tables = timelineLaneTables(drawn, resolved, points, ctx.timelineBasis, laneScope)
   // As each lane says it: a whole-run count line over intervals that did not split their rows.
   if (ctx.timelineBasis === 'script' && historyHasUnsplitIntervals(points)) {
     const keys = timelineMetricKeys(points)
@@ -239,7 +266,7 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
       return series.wholeRun && !series.hasPerTxSeries && timelineLaneCounts(lane)
     })) notes.push(UNSPLIT_INTERVALS_NOTE)
   }
-  if (!figures.length && !table) {
+  if (!figures.length && !tables.length) {
     throw new Error(notes.length ? `nothing could be captured (${notes[0].replace(/\.$/, '')})` : 'the timeline had nothing to draw in this window')
   }
   return {
@@ -247,7 +274,7 @@ export async function snapshotTimeline(ctx: BlockContext, view: TimelineBlockVie
     scope: clipText([windowLead(windowLabel, Boolean(filterParts.length || selection)), ...filterParts, selection, axis].filter(Boolean).join(' · '), REPORT_LIMITS.scopeBytes),
     captured_at: new Date().toISOString(),
     figures,
-    tables: table ? [table] : [],
+    tables,
     notes: orderNotes(notes).slice(0, REPORT_LIMITS.notesPerBlock).map(note => clipText(note, REPORT_LIMITS.noteBytes)),
   }
 }

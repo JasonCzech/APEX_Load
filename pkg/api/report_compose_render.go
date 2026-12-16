@@ -67,14 +67,15 @@ type capturedBlock struct {
 
 // capturedBlockView is the captured_block template's data.
 type capturedBlockView struct {
-	Title      string
-	BlockNotes []string
-	Scope      string
-	Facts      []SnapshotFact
-	Tables     []capturedTableView
-	Figures    []capturedFigureView
-	Notes      []string
-	Provenance string
+	Title         string
+	BlockNotes    []string
+	Scope         string
+	Facts         []SnapshotFact
+	Tables        []capturedTableView
+	Figures       []capturedFigureView
+	PairedFigures bool
+	Notes         []string
+	Provenance    string
 }
 
 type capturedTableView struct {
@@ -89,8 +90,9 @@ type capturedCellView struct {
 }
 
 type capturedFigureView struct {
-	ChartID, Alt, Title string
-	Source              template.URL
+	ID, ChartID, Alt, Title string
+	Source                  template.URL
+	Tables                  []capturedTableView
 }
 
 // buildCapturedBlocks turns validated snapshots into captured blocks keyed by
@@ -125,6 +127,22 @@ func buildCapturedBlocks(def ReportDefinition, snaps []validatedSnapshot, proven
 func capturedBlockRenderer(snap validatedSnapshot, title string, blockNotes []string, provenance string) reportSectionRenderer {
 	id := capturedSectionID(snap.BlockIndex)
 	view := capturedBlockView{Title: title, BlockNotes: blockNotes, Scope: snap.Scope, Facts: snap.Facts, Notes: snap.Notes, Provenance: provenance}
+	figureIndexByID := make(map[string]int, len(snap.Figures))
+	for _, figure := range snap.Figures {
+		// Always the server's re-encoded PNG, in every output.
+		source := "data:image/png;base64," + base64.StdEncoding.EncodeToString(figure.PNG)
+		if figure.ID != "" {
+			if _, exists := figureIndexByID[figure.ID]; !exists {
+				figureIndexByID[figure.ID] = len(view.Figures)
+			}
+		}
+		view.Figures = append(view.Figures, capturedFigureView{
+			ID: figure.ID, ChartID: figure.ChartID, Alt: figure.Alt, Title: figure.Title,
+			// The URI is built here from validated bytes in a fixed scheme
+			// and the base64 alphabet only, so it is safe to mark trusted.
+			Source: template.URL(source),
+		})
+	}
 	for _, table := range snap.Tables {
 		tableView := capturedTableView{Caption: table.Caption, Columns: table.Columns}
 		for _, row := range table.Rows {
@@ -134,17 +152,14 @@ func capturedBlockRenderer(snap validatedSnapshot, title string, blockNotes []st
 			}
 			tableView.Rows = append(tableView.Rows, cells)
 		}
+		if table.FigureID != "" {
+			if figIdx, ok := figureIndexByID[table.FigureID]; ok {
+				view.Figures[figIdx].Tables = append(view.Figures[figIdx].Tables, tableView)
+				view.PairedFigures = true
+				continue
+			}
+		}
 		view.Tables = append(view.Tables, tableView)
-	}
-	for _, figure := range snap.Figures {
-		// Always the server's re-encoded PNG, in every output.
-		source := "data:image/png;base64," + base64.StdEncoding.EncodeToString(figure.PNG)
-		view.Figures = append(view.Figures, capturedFigureView{
-			ChartID: figure.ChartID, Alt: figure.Alt, Title: figure.Title,
-			// The URI is built here from validated bytes in a fixed scheme
-			// and the base64 alphabet only, so it is safe to mark trusted.
-			Source: template.URL(source),
-		})
 	}
 	return reportSectionRenderer{
 		ID:    id,
@@ -180,7 +195,7 @@ func capturedBlockPDFLines(snap validatedSnapshot, title string, blockNotes []st
 	for _, fact := range snap.Facts {
 		lines = append(lines, pdfClientLine(fact.Label+": "+fact.Value))
 	}
-	for _, table := range snap.Tables {
+	appendTable := func(table SnapshotTable) {
 		if table.Caption != "" {
 			lines = append(lines, pdfClientLine(table.Caption))
 		}
@@ -193,11 +208,31 @@ func capturedBlockPDFLines(snap validatedSnapshot, title string, blockNotes []st
 			lines = append(lines, pdfClientLine(strings.Join(row, " · ")))
 		}
 	}
+	figureIDs := make(map[string]bool, len(snap.Figures))
+	for _, figure := range snap.Figures {
+		if figure.ID != "" {
+			figureIDs[figure.ID] = true
+		}
+	}
+	pairedByFigure := make(map[string][]SnapshotTable)
+	for _, table := range snap.Tables {
+		if table.FigureID != "" && figureIDs[table.FigureID] {
+			pairedByFigure[table.FigureID] = append(pairedByFigure[table.FigureID], table)
+			continue
+		}
+		appendTable(table)
+	}
 	for _, figure := range snap.Figures {
 		lines = append(lines, reportDocumentChartMarker+figure.ChartID)
 		lines = append(lines, pdfClientLine("Figure: "+firstNonEmptyReportText(figure.Title, figure.Alt)))
 		if figure.Title != "" && figure.Alt != figure.Title {
 			lines = append(lines, pdfClientLine(figure.Alt))
+		}
+		if figure.ID != "" {
+			for _, table := range pairedByFigure[figure.ID] {
+				appendTable(table)
+			}
+			delete(pairedByFigure, figure.ID)
 		}
 	}
 	for _, note := range snap.Notes {

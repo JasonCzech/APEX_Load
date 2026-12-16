@@ -122,8 +122,9 @@ func reportCardBlocks() []reportBlockSpec {
 	sections := func(ids ...string) []string { return ids }
 	timeline := []string{reportViewWindow, reportViewTransactions, reportViewGraphs}
 
-	kpi := card("kpi_scorecard", "KPI scorecard", sections("technical_overview"), nil, tabular)
+	kpi := card("kpi_scorecard", "KPI scorecard", sections("technical_overview"), []string{reportViewMode}, tabular)
 	kpi.FallbackByProfile = map[string][]string{"executive": sections("executive_overview")}
+	kpi.Modes = []string{"overall", "group", "transaction"}
 	groups := card("group_breakdown", "Group breakdown", sections("actions"), []string{reportViewMode, reportViewSort}, tabular)
 	groups.FallbackByMode = map[string][]string{"stages": nil}
 	groups.Modes = []string{"groups", "stages"}

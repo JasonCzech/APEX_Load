@@ -39048,6 +39048,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }) | null;
             }>;
+            "header_unit"?: string;
             "id"?: string;
             "name"?: string;
             "population"?: string;
@@ -39075,6 +39076,7 @@ export interface operations {
             "tables"?: Array<{
               "caption"?: string;
               "columns"?: Array<Record<string, unknown>>;
+              "figure_id"?: string;
               "rows"?: Array<Array<string>>;
             }>;
           }>;
@@ -51692,6 +51694,7 @@ export interface operations {
               }) | null;
             }) | null;
           }>;
+          "header_unit"?: string;
           "id"?: string;
           "name"?: string;
           "population"?: string;
@@ -51726,6 +51729,7 @@ export interface operations {
                   "window"?: (Record<string, unknown>) | null;
                 }) | null;
               }>;
+              "header_unit"?: string;
               "id": string;
               "name": string;
               "population": string;
@@ -98360,6 +98364,7 @@ export interface operations {
                 "title"?: string;
                 "view"?: unknown;
               }>;
+              "header_unit"?: string;
               "name": string;
             }) | null;
             "revision": number;
@@ -143074,6 +143079,7 @@ export interface operations {
                 "title"?: string;
                 "view"?: (Record<string, unknown>) | null;
               }>;
+              "header_unit"?: string;
               "id": string;
               "name": string;
               "population": string;
@@ -143090,6 +143096,7 @@ export interface operations {
                 }) | null;
                 "base_profile": string;
                 "blocks": Array<Record<string, unknown>>;
+                "header_unit"?: string;
                 "id": string;
                 "name": string;
                 "population": string;
@@ -210472,6 +210479,7 @@ export interface operations {
               "title"?: string;
               "view"?: unknown;
             }>;
+            "header_unit"?: string;
             "name"?: string;
           };
           "expected_revision"?: number;
@@ -210492,6 +210500,7 @@ export interface operations {
                 "title"?: string;
                 "view"?: unknown;
               }>;
+              "header_unit"?: string;
               "name": string;
             }) | null;
             "revision": number;
@@ -248944,6 +248953,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }) | null;
             }>;
+            "header_unit"?: string;
             "id"?: string;
             "name"?: string;
             "population"?: string;
@@ -248980,6 +248990,7 @@ export interface operations {
                   "window"?: (Record<string, unknown>) | null;
                 }) | null;
               }>;
+              "header_unit"?: string;
               "id": string;
               "name": string;
               "population": string;
