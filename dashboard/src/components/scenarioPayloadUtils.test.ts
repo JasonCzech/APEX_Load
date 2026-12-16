@@ -1763,3 +1763,13 @@ describe('group parameter_overrides in scenario payloads', () => {
     expect(groups[1]).not.toHaveProperty('parameter_overrides')
   })
 })
+
+describe('goal calibration payload', () => {
+  it('keeps a goal run\'s calibration and drops it outside goal mode', () => {
+    const calibration = { pre_run_mode: 'auto' as const, groups: { Shop: { group: 'Shop', transactions_per_iter: 2, step1_tps: 5, step1_iter_ms: 400, step1_art_ms: 180, projected_peak_iter_ms: 1861, calibrated_cycle_ms: 2327, baseline_think_cushion_ms: 1927, recommended_peak_vusers: 131 } } }
+    const payload = buildGoalConfigPayload('goal_oriented', { target_average_tps: 100, calibration })
+    expect(payload?.calibration).toEqual(calibration)
+    expect(payload?.calibration).not.toBe(calibration)
+    expect(buildGoalConfigPayload('vuser_driven', { p95_latency_ms: 500, calibration })?.calibration).toBeUndefined()
+  })
+})

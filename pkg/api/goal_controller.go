@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"github.com/jasonczech/apexload/pkg/runcontract"
 	"math"
 	"reflect"
 	"strings"
@@ -72,6 +73,7 @@ func cloneGoalConfig(config *GoalConfig) *GoalConfig {
 		value := *config.EarlyStop
 		clone.EarlyStop = &value
 	}
+	clone.Calibration = cloneGoalCalibrationConfig(config.Calibration)
 	if config.WorkloadShapeConfig != nil {
 		shape := *config.WorkloadShapeConfig
 		clone.WorkloadShapeConfig = &shape
@@ -1358,4 +1360,22 @@ func distributeTargetVUsersByWeights(groups []TestGroup, desiredTotal int, goalT
 		targets[allocation.name] = allocation.base
 	}
 	return targets
+}
+
+func cloneGoalCalibrationConfig(config *runcontract.GoalCalibrationConfig) *runcontract.GoalCalibrationConfig {
+	if config == nil {
+		return nil
+	}
+	clone := *config
+	if config.ApplyCyclePacing != nil {
+		value := *config.ApplyCyclePacing
+		clone.ApplyCyclePacing = &value
+	}
+	if config.Groups != nil {
+		clone.Groups = make(map[string]runcontract.GoalGroupCalibration, len(config.Groups))
+		for name, receipt := range config.Groups {
+			clone.Groups[name] = receipt
+		}
+	}
+	return &clone
 }

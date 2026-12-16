@@ -585,6 +585,23 @@ func (mc *MetricsCollector) Stop() {
 	})
 }
 
+// GroupWindowResponseTimes returns, for each retained interval snapshot, the
+// group's attempted transactions (passed and failed) and mean response time
+// in that window, oldest first. Windows without transactions are left out.
+func (mc *MetricsCollector) GroupWindowResponseTimes(group string) (counts []int64, means []time.Duration) {
+	mc.snapshotsMu.RLock()
+	defer mc.snapshotsMu.RUnlock()
+	for _, snapshot := range mc.snapshots {
+		metrics := snapshot.ByGroup[group]
+		if metrics == nil || metrics.AvgDuration <= 0 || metrics.Transactions+metrics.Errors <= 0 {
+			continue
+		}
+		counts = append(counts, metrics.Transactions+metrics.Errors)
+		means = append(means, metrics.AvgDuration)
+	}
+	return counts, means
+}
+
 func (mc *MetricsCollector) LatestSnapshot() (MetricsSnapshot, bool) {
 	mc.snapshotsMu.RLock()
 	defer mc.snapshotsMu.RUnlock()

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import GoalCalibrationReceipt from '../GoalCalibrationReceipt'
 import TelemetryPolicy from '../TelemetryPolicy'
 import RunInputsSummary from '../RunInputsSummary'
 import TelemetryAcceptanceVerdict from '../TelemetryAcceptanceVerdict'
@@ -278,6 +279,7 @@ export default function RunExecutionDetails({
             </td>
           </tr>)}</tbody>
         </table></div> : <EmptyState compact title="No group configuration was retained." />}
+        <GoalCalibrationReceipt goalConfig={test.goal_config?.calibration ? test.goal_config : manifest?.current_configuration?.goal_config} />
       </section>, false)}
       <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} currentHash={currentHash} />
       {manifest?.continue_on_error && (
