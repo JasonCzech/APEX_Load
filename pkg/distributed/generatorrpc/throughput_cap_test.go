@@ -12,6 +12,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/engine"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func throughputCapTestEngine(t *testing.T) *engine.MultiGroupEngine {
@@ -351,5 +352,48 @@ func TestThroughputCapLockIsPerRunAndHonorsTheCallersDeadline(t *testing.T) {
 	service.throughputCapLocks.mu.Unlock()
 	if left != 0 {
 		t.Fatalf("%d run locks left after every cap returned, want none", left)
+	}
+}
+
+// A calibrated cost per iteration joins the fingerprint only with a set cap
+// and a usable value, so assignments without one keep older fingerprints.
+func TestAssignmentFingerprintCoversInitialCostOnlyWhenSet(t *testing.T) {
+	capped := &pb.WorkAssignment{TestId: "run", GroupName: "group", ScriptId: "script", VuserCount: 2, ThroughputCapEnabled: true, ThroughputCapTps: 4}
+	base := workAssignmentFingerprint(capped)
+	costed := proto.Clone(capped).(*pb.WorkAssignment)
+	costed.ThroughputCapInitialCost = 3
+	if workAssignmentFingerprint(costed) == base {
+		t.Fatal("a calibrated cost did not change a capped assignment's fingerprint")
+	}
+	uncapped := &pb.WorkAssignment{TestId: "run", GroupName: "group", ScriptId: "script", VuserCount: 2, ThroughputCapInitialCost: 3}
+	if workAssignmentFingerprint(uncapped) != workAssignmentFingerprint(&pb.WorkAssignment{TestId: "run", GroupName: "group", ScriptId: "script", VuserCount: 2}) {
+		t.Fatal("a cost without a cap changed the fingerprint")
+	}
+}
+
+func TestThroughputCapInitialCostTravelsOnlyWithTheCap(t *testing.T) {
+	if got := throughputCapInitialCostForWire(Assignment{ThroughputCapEnabled: true, ThroughputCapTPS: 4, ThroughputCapInitialCost: 2.5}); got != 2.5 {
+		t.Fatalf("capped cost on the wire = %v, want 2.5", got)
+	}
+	for _, assignment := range []Assignment{
+		{ThroughputCapInitialCost: 2.5},
+		{ThroughputCapEnabled: true, ThroughputCapInitialCost: -1},
+		{ThroughputCapEnabled: true, ThroughputCapInitialCost: math.Inf(1)},
+	} {
+		if got := throughputCapInitialCostForWire(assignment); got != 0 {
+			t.Fatalf("%+v sent cost %v, want none", assignment, got)
+		}
+	}
+	if got := throughputCapInitialCostFromWire(&pb.WorkAssignment{ThroughputCapEnabled: true, ThroughputCapInitialCost: 2.5}); got != 2.5 {
+		t.Fatalf("generator cost = %v, want 2.5", got)
+	}
+	for _, request := range []*pb.WorkAssignment{
+		{ThroughputCapInitialCost: 2.5},
+		{ThroughputCapEnabled: true, ThroughputCapInitialCost: math.NaN()},
+		{ThroughputCapEnabled: true, ThroughputCapInitialCost: -3},
+	} {
+		if got := throughputCapInitialCostFromWire(request); got != 0 {
+			t.Fatalf("generator applied cost %v from %v, want none", got, request)
+		}
 	}
 }

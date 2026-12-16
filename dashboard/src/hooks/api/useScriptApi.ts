@@ -1,5 +1,6 @@
 import type { EnterpriseArchiveFidelityReport, ExcludeImportDraftActionsRequest, ExcludeImportDraftActionsResponse, JMeterBatchRepairRequest, JMeterBatchRepairResponse, SecretBindingRequirement } from '../../types/scriptImports'
 import { useCallback, useMemo } from 'react'
+import type { GoalCalibrationProbeRequest, GoalCalibrationProbeResponse } from '../../types/goals'
 
 import {
   AuthoringComponent,
@@ -854,6 +855,15 @@ export function useScriptApi() {
   const preflightScriptDebugConcurrency = useCallback(
     (id: string, payload: ScriptDebugConcurrencyPreflightStoredBody) =>
       request<ScriptDebugConcurrencyPreflightResponse>(`/scripts/${id}/debug/concurrency/preflight`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [],
+  )
+
+  const calibrateGoalScript = useCallback(
+    (id: string, payload: GoalCalibrationProbeRequest) =>
+      request<GoalCalibrationProbeResponse>(`/scripts/${encodeURIComponent(id)}/calibrate-goal`, {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
@@ -2012,6 +2022,7 @@ export function useScriptApi() {
       startDraftScriptDebugSession,
       preflightScriptDebugConcurrency,
       preflightDraftScriptDebugConcurrency,
+      calibrateGoalScript,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,
@@ -2151,6 +2162,7 @@ export function useScriptApi() {
       startDraftScriptDebugSession,
       preflightScriptDebugConcurrency,
       preflightDraftScriptDebugConcurrency,
+      calibrateGoalScript,
       previewBrowserToHTTP,
       getBrowserReplaySession,
       stopBrowserReplaySession,

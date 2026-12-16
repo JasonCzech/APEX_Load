@@ -58,6 +58,7 @@ import GroupRuntimeSettingsDialog from './GroupRuntimeSettingsDialog'
 import RuntimeAdjustmentDialog from './RuntimeAdjustmentDialog'
 import { CommandGroupActionsMenu, type GroupActionsMenuRequest, type GroupSettingsDialogKind } from './CommandGroupActionsMenu'
 import RunEventStreamPanel from './RunEventStreamPanel'
+import { goalCalibrationProgressLabel } from './goalCalibrationModel'
 import {
   advanceRunEventStreamAccumulator,
   appendOptimisticRunChange,
@@ -1120,7 +1121,7 @@ export default function CommandCenterPrototype({
       activeLiveTest.status,
     )
     : undefined
-  const { localMetricsHistory, latestMetrics } = useExecutionMetricsStream(testId || '', streamStatus)
+  const { localMetricsHistory, latestMetrics, calibrationProgress } = useExecutionMetricsStream(testId || '', streamStatus)
   const liveMetrics = latestMetrics || activeLiveTest?.live_metrics
   const hasLiveRoute = Boolean(testId)
   const liveMode = Boolean(testId && activeLiveTest)
@@ -1633,6 +1634,7 @@ export default function CommandCenterPrototype({
     || (hasLiveRoute && !activeLiveTest ? 'Loading live run data for the command center…' : '')
     || (emptyMode ? 'No active run is selected for the command center.' : '')
     || (historicalRun ? DEFAULT_HISTORICAL_FEEDBACK : '')
+    || (liveMode && activeLiveTest?.status === 'INITIALIZING' && calibrationProgress ? goalCalibrationProgressLabel(calibrationProgress) : '')
     || (liveMode && state.feedback === DEFAULT_PROTOTYPE_FEEDBACK ? DEFAULT_LIVE_FEEDBACK : state.feedback)
 
   const setRunStatus = (runStatus: TestStatus, feedback: string) => {

@@ -5,6 +5,8 @@ import { useResyncingWebSocket } from '../hooks/useResyncingWebSocket'
 import { LiveMetrics, MetricsHistoryPoint, NetworkLatency, TelemetryHealth, TestStatus, WSMessage } from '../types'
 import { isCompletedTestStatus } from '../utils/testStatusUtils'
 import { recordClientTelemetryReceipt } from './clientTelemetryReceipt'
+import { goalCalibrationProgressFromMessage } from './goalCalibrationModel'
+import type { GoalCalibrationProgress } from '../types/goals'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
 import { advanceLiveWindowRetention, emptyLiveWindowRetention, type LiveWindowRetention } from './liveWindowRetention'
 import { mapExecutionHistory, mapExecutionMetricToHistoryPoint, mergeMetricsHistory } from './testExecutionMetricsModel'
@@ -62,6 +64,7 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
   const { getTest } = useTestApi()
   const [localMetricsHistory, setLocalMetricsHistory] = useState<MetricsHistoryPoint[]>([])
   const [latestMetrics, setLatestMetrics] = useState<LiveMetrics>()
+  const [calibrationProgress, setCalibrationProgress] = useState<GoalCalibrationProgress>()
   // Per-window exemplars and the first stable minute's phase averages, which
   // history points do not keep. Bounded; reset on run change.
   const [liveRetention, setLiveRetention] = useState<LiveWindowRetention>(emptyLiveWindowRetention)
@@ -115,6 +118,7 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
   useEffect(() => {
     setLocalMetricsHistory([])
     setLatestMetrics(undefined)
+    setCalibrationProgress(undefined)
     setLiveRetention(emptyLiveWindowRetention())
     lastSeenTimestampRef.current = undefined
     hasConnectedRef.current = false
@@ -126,6 +130,11 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
   }, [testId])
 
   const handleTestWSMessage = useCallback((msg: WSMessage) => {
+    const progress = goalCalibrationProgressFromMessage(msg)
+    if (progress) {
+      setCalibrationProgress(progress)
+      return
+    }
     if (msg.type === 'latency_update' && msg.latency) {
       setLatestMetrics(prev => prev ? { ...prev, latency: msg.latency } : prev)
       setLocalMetricsHistory(prev => {
@@ -205,5 +214,5 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
     onResync: handleStreamResync,
   })
 
-  return { localMetricsHistory, latestMetrics, liveRetention }
+  return { localMetricsHistory, latestMetrics, liveRetention, calibrationProgress }
 }

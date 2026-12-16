@@ -308393,6 +308393,208 @@ paths:
       tags:
         - Scripts
       x-handler: handleGetImportSource
+  /api/v1/scripts/{id}/calibrate-goal:
+    post:
+      summary: Calibrate Goal Script
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleCalibrateGoalScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dry_run:
+                  type: boolean
+                expected_content_revision:
+                  type: string
+                  nullable: true
+                expected_target_hosts:
+                  type: array
+                  items:
+                    type: string
+                group:
+                  type: string
+                max_vusers:
+                  type: integer
+                  format: int64
+                peak_tps:
+                  type: number
+                  format: double
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content_revision:
+                    type: string
+                  deferred_reason:
+                    type: string
+                  dry_run:
+                    type: boolean
+                  hosts_incomplete:
+                    type: boolean
+                  receipt:
+                    type: object
+                    properties:
+                      applied_cycle_ms:
+                        type: integer
+                        format: int64
+                      baseline_think_cushion_ms:
+                        type: number
+                        format: double
+                      calibrated_at:
+                        type: string
+                      calibrated_cycle_ms:
+                        type: integer
+                        format: int64
+                      capacity_limited:
+                        type: boolean
+                      deferred:
+                        type: boolean
+                      deferred_reason:
+                        type: string
+                      group:
+                        type: string
+                      latency_slope_ms_per_tps:
+                        type: number
+                        format: double
+                      max_vusers:
+                        type: integer
+                        format: int64
+                      pacing_applied:
+                        type: boolean
+                      pacing_note:
+                        type: string
+                      pacing_skipped_reason:
+                        type: string
+                      peak_tps:
+                        type: number
+                        format: double
+                      projected_peak_iter_ms:
+                        type: number
+                        format: double
+                      recommended_peak_vusers:
+                        type: integer
+                        format: int64
+                      script_fingerprint:
+                        type: string
+                      step1_art_ms:
+                        type: number
+                        format: double
+                      step1_iter_ms:
+                        type: number
+                        format: double
+                      step1_tps:
+                        type: number
+                        format: double
+                      step2_art_ms:
+                        type: number
+                        format: double
+                      step2_iter_ms:
+                        type: number
+                        format: double
+                      step2_tps:
+                        type: number
+                        format: double
+                      transactions_per_iter:
+                        type: number
+                        format: double
+                    required:
+                      - baseline_think_cushion_ms
+                      - calibrated_cycle_ms
+                      - group
+                      - projected_peak_iter_ms
+                      - recommended_peak_vusers
+                      - step1_art_ms
+                      - step1_iter_ms
+                      - step1_tps
+                      - transactions_per_iter
+                    nullable: true
+                  script_id:
+                    type: string
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        seconds:
+                          type: integer
+                          format: int64
+                        step:
+                          type: integer
+                          format: int64
+                        tps:
+                          type: number
+                          format: double
+                      required:
+                        - seconds
+                        - step
+                        - tps
+                  target_hosts:
+                    type: array
+                    items:
+                      type: string
+                required:
+                  - content_revision
+                  - script_id
+                  - target_hosts
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleCalibrateGoalScript
   /api/v1/scripts/{id}/clone-draft:
     post:
       summary: Clone Script Draft

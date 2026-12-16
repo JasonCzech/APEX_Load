@@ -158,6 +158,11 @@ func workAssignmentFingerprint(assignment *pb.WorkAssignment) [sha256.Size]byte 
 	if assignment.GetThroughputCapEnabled() {
 		fingerprintWriteString(h, FeatureThroughputCapV1)
 		fingerprintWriteUint64(h, math.Float64bits(assignment.GetThroughputCapTps()))
+		// Also written only when set, for the same reason.
+		if cost := assignment.GetThroughputCapInitialCost(); cost > 0 {
+			fingerprintWriteString(h, "throughput_cap_initial_cost")
+			fingerprintWriteUint64(h, math.Float64bits(cost))
+		}
 	}
 	fingerprintWriteBool(h, assignment.GetRequireTestExecutionLease())
 	fingerprintWriteBytes(h, assignment.GetRunSupervisionToken())

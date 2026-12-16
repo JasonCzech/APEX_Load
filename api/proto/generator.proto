@@ -292,6 +292,11 @@ message WorkAssignment {
   // Separate receipt/proof sidecars; omitted requests preserve legacy output.
   // Version 1 requires capability negotiation, staging and exact acknowledgement.
   uint32 browser_document_proof_version = 54;
+  // Measured transactions per iteration from goal calibration, so the
+  // throughput cap spaces the shard's first iterations by them. Send only to
+  // throughput_cap_v1 peers with throughput_cap_enabled; zero or omission
+  // assumes one transaction per iteration.
+  double throughput_cap_initial_cost = 55;
 }
 
 message BrowserAuthoredDefinition {

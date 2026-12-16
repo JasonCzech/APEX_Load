@@ -1286,13 +1286,16 @@ type VUserRampStatus struct {
 type TestGroup struct {
 	// Original source proof is controller-owned, never decoded from a public group.
 	browserAuthoredDefinition protocol.BrowserAuthoredDefinition
-	Name                      string `json:"name"`
-	ScriptID                  string `json:"script_id"`
-	ScriptName                string `json:"script_name"`
-	Protocol                  string `json:"protocol"`
-	Role                      string `json:"role,omitempty"`
-	VUsers                    int    `json:"vusers"`
-	StartOffset               string `json:"start_offset,omitempty"`
+	// throughputCapInitialCost is goal calibration's measured transactions
+	// per iteration, sent with a distributed group's throughput cap (0: none).
+	throughputCapInitialCost float64
+	Name                     string `json:"name"`
+	ScriptID                 string `json:"script_id"`
+	ScriptName               string `json:"script_name"`
+	Protocol                 string `json:"protocol"`
+	Role                     string `json:"role,omitempty"`
+	VUsers                   int    `json:"vusers"`
+	StartOffset              string `json:"start_offset,omitempty"`
 	// TargetDuration is this group's operator-controlled active runtime. Empty
 	// legacy snapshots inherit the enclosing test duration.
 	TargetDuration string              `json:"target_duration,omitempty"`

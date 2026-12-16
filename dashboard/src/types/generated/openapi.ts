@@ -35577,6 +35577,103 @@ export interface operations {
       };
     };
   };
+  "handleCalibrateGoalScript": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "dry_run"?: boolean;
+          "expected_content_revision"?: (string) | null;
+          "expected_target_hosts"?: Array<string>;
+          "group"?: string;
+          "max_vusers"?: number;
+          "peak_tps"?: number;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "content_revision": string;
+            "deferred_reason"?: string;
+            "dry_run"?: boolean;
+            "hosts_incomplete"?: boolean;
+            "receipt"?: ({
+              "applied_cycle_ms"?: number;
+              "baseline_think_cushion_ms": number;
+              "calibrated_at"?: string;
+              "calibrated_cycle_ms": number;
+              "capacity_limited"?: boolean;
+              "deferred"?: boolean;
+              "deferred_reason"?: string;
+              "group": string;
+              "latency_slope_ms_per_tps"?: number;
+              "max_vusers"?: number;
+              "pacing_applied"?: boolean;
+              "pacing_note"?: string;
+              "pacing_skipped_reason"?: string;
+              "peak_tps"?: number;
+              "projected_peak_iter_ms": number;
+              "recommended_peak_vusers": number;
+              "script_fingerprint"?: string;
+              "step1_art_ms": number;
+              "step1_iter_ms": number;
+              "step1_tps": number;
+              "step2_art_ms"?: number;
+              "step2_iter_ms"?: number;
+              "step2_tps"?: number;
+              "transactions_per_iter": number;
+            }) | null;
+            "script_id": string;
+            "steps"?: Array<{
+              "seconds": number;
+              "step": number;
+              "tps": number;
+            }>;
+            "target_hosts": Array<string>;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleCalibrateLLMPromptDataset": {
     parameters?: never;
     requestBody: {
@@ -267024,6 +267121,9 @@ export interface paths {
   };
   "/api/v1/scripts/{id}/bruno-imports/source": {
     "get": operations["handleGetImportSource"];
+  };
+  "/api/v1/scripts/{id}/calibrate-goal": {
+    "post": operations["handleCalibrateGoalScript"];
   };
   "/api/v1/scripts/{id}/clone-draft": {
     "post": operations["handleCloneScriptDraft"];
