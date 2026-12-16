@@ -53,14 +53,29 @@ type confluenceDCContent struct {
 	} `json:"_links"`
 }
 
+func confluenceEscapeXML(value string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r == 0xFFFE || r == 0xFFFF {
+			return -1
+		}
+		return r
+	}, sanitizeDOCXText(value))
+	return html.EscapeString(cleaned)
+}
+
 func confluencePageTitle(report *RunArchiveReport, testID string) string {
 	name := "Run"
-	if report != nil && report.Manifest != nil && strings.TrimSpace(report.Manifest.TestName) != "" {
-		name = strings.TrimSpace(report.Manifest.TestName)
+	if report != nil && report.Manifest != nil {
+		if collapsed := strings.Join(strings.Fields(sanitizeDOCXText(report.Manifest.TestName)), " "); collapsed != "" {
+			name = collapsed
+		}
 	}
 	runes := []rune(name)
 	if len(runes) > 160 {
-		name = string(runes[:160])
+		name = strings.TrimSpace(string(runes[:160]))
+	}
+	if name == "" {
+		name = "Run"
 	}
 	return fmt.Sprintf("%s — APEX Load run %s", name, testID)
 }
@@ -69,7 +84,7 @@ func confluencePageTitle(report *RunArchiveReport, testID string) string {
 // the full Run Results view and (when attached) the interactive Light HTML export.
 func confluenceInfoBannerXHTML(reportURL, lightHTMLFilename string) string {
 	var parts []string
-	e := html.EscapeString
+	e := confluenceEscapeXML
 	if strings.TrimSpace(lightHTMLFilename) != "" {
 		parts = append(parts, fmt.Sprintf(`<ac:link><ri:attachment ri:filename="%s"/><ac:plain-text-link-body><![CDATA[Download Interactive Light HTML Dashboard]]></ac:plain-text-link-body></ac:link>`, e(lightHTMLFilename)))
 	}
@@ -86,7 +101,7 @@ func confluenceRunHeaderXHTML(report *RunArchiveReport) string {
 	if report == nil || report.Manifest == nil {
 		return ""
 	}
-	e := html.EscapeString
+	e := confluenceEscapeXML
 	m := report.Manifest
 	return fmt.Sprintf("<p><strong>Run:</strong> %s<br/><strong>Execution:</strong> %s<br/><strong>Completed:</strong> %s</p>", e(m.TestID), e(m.Status), e(m.CompletedAt.UTC().Format(time.RFC3339)))
 }
@@ -104,7 +119,7 @@ func confluencePageBodyWithCharts(report *RunArchiveReport, reportURL string, ch
 	if report == nil || report.Manifest == nil {
 		return "<p>Run evidence is unavailable.</p>"
 	}
-	e := html.EscapeString
+	e := confluenceEscapeXML
 	o := report.Overview
 	var b strings.Builder
 	b.WriteString(confluenceRunHeaderXHTML(report))
@@ -235,7 +250,7 @@ func confluenceRequest(ctx context.Context, client *http.Client, c *storage.Conf
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return errors.New("Confluence request failed")
+		return classifyConfluenceTransportError("Confluence request failed", err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, confluenceMaxResponseBytes+1))
@@ -260,7 +275,7 @@ func (s *Server) confluenceToken(ctx context.Context, c *storage.ConfluenceConne
 	if s.runner == nil {
 		return "", errors.New("project secret resolution is unavailable")
 	}
-	token, ok := engine.ResolveSecret(ctx, s.runner.secretResolverForProject(c.ProjectID), c.TokenSecretName)
+	token, ok := engine.ResolveSecret(ctx, s.runner.prometheusSecretResolverForProject(c.ProjectID), c.TokenSecretName)
 	if !ok || token == "" {
 		return "", errors.New("Confluence API token secret is unavailable")
 	}
@@ -322,6 +337,7 @@ func confluenceDCImmediateParentID(page confluenceDCContent) string {
 }
 
 func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, title string) (*confluencePage, error) {
+	trimmedTitle := strings.TrimSpace(title)
 	if c.DeploymentType == storage.ConfluenceDeploymentDataCenter {
 		query := url.Values{
 			"type":     {"page"},
@@ -336,17 +352,24 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 		if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/content?"+query.Encode(), nil, &result); err != nil {
 			return nil, err
 		}
+		var differentParent bool
 		for _, item := range result.Results {
-			if item.Title == title && strings.EqualFold(item.Space.Key, c.SpaceKey) && confluenceDCImmediateParentID(item) == c.ParentPageID {
-				return &confluencePage{
-					ID:       item.ID,
-					Title:    item.Title,
-					SpaceID:  item.Space.Key,
-					ParentID: c.ParentPageID,
-					Version:  item.Version,
-					Links:    item.Links,
-				}, nil
+			if strings.TrimSpace(item.Title) == trimmedTitle && strings.EqualFold(item.Space.Key, c.SpaceKey) {
+				if confluenceDCImmediateParentID(item) == c.ParentPageID {
+					return &confluencePage{
+						ID:       item.ID,
+						Title:    item.Title,
+						SpaceID:  item.Space.Key,
+						ParentID: c.ParentPageID,
+						Version:  item.Version,
+						Links:    item.Links,
+					}, nil
+				}
+				differentParent = true
 			}
+		}
+		if differentParent {
+			return nil, fmt.Errorf("a Confluence page titled %q already exists in space %s under a different parent page", title, c.SpaceKey)
 		}
 		return nil, nil
 	}
@@ -358,10 +381,17 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 	if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/pages?"+query.Encode(), nil, &result); err != nil {
 		return nil, err
 	}
+	var differentParent bool
 	for _, page := range result.Results {
-		if page.Title == title && page.SpaceID == c.SpaceID && page.ParentID == c.ParentPageID {
-			return &page, nil
+		if strings.TrimSpace(page.Title) == trimmedTitle && page.SpaceID == c.SpaceID {
+			if page.ParentID == c.ParentPageID {
+				return &page, nil
+			}
+			differentParent = true
 		}
+	}
+	if differentParent {
+		return nil, fmt.Errorf("a Confluence page titled %q already exists in this space under a different parent page", title)
 	}
 	return nil, nil
 }
@@ -386,17 +416,24 @@ func confluenceReusablePageID(c *storage.ConfluenceConnection, previous *storage
 // the connection's parent: the page pageID names when given, else the page
 // of that title found there, else a new page.
 func publishConfluencePageContent(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string) (string, string, error) {
-	return publishConfluencePageContentWithAttachments(ctx, client, c, token, pageID, title, value, nil, defaultConfluenceMaxAttachmentMB)
+	return publishConfluencePageContentWithPolicy(ctx, client, c, token, pageID, title, value, nil, defaultConfluenceMaxAttachmentMB, true)
 }
 
 func publishConfluencePageContentWithAttachments(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int) (string, string, error) {
-	if c.DeploymentType == storage.ConfluenceDeploymentDataCenter {
-		return publishConfluencePageContentDC(ctx, client, c, token, pageID, title, value, attachments, maxAttachmentMB)
-	}
-	return publishConfluencePageContentCloud(ctx, client, c, token, pageID, title, value, attachments, maxAttachmentMB)
+	return publishConfluencePageContentWithPolicy(ctx, client, c, token, pageID, title, value, attachments, maxAttachmentMB, true)
 }
 
-func publishConfluencePageContentCloud(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int) (string, string, error) {
+func publishConfluencePageContentWithPolicy(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) (string, string, error) {
+	if err := validateConfluenceAttachments(attachments, maxAttachmentMB, allowHTMLAttachments); err != nil {
+		return "", "", err
+	}
+	if c.DeploymentType == storage.ConfluenceDeploymentDataCenter {
+		return publishConfluencePageContentDC(ctx, client, c, token, pageID, title, value, attachments, maxAttachmentMB, allowHTMLAttachments)
+	}
+	return publishConfluencePageContentCloud(ctx, client, c, token, pageID, title, value, attachments, maxAttachmentMB, allowHTMLAttachments)
+}
+
+func publishConfluencePageContentCloud(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) (string, string, error) {
 	var existing *confluencePage
 	if pageID != "" {
 		existing = &confluencePage{ID: pageID}
@@ -415,6 +452,26 @@ func publishConfluencePageContentCloud(ctx context.Context, client *http.Client,
 		}
 		existing = found
 	}
+	putBodyWithRetry := func(targetID, targetTitle, bodyValue string, baseVersion int) (confluencePage, error) {
+		var updated confluencePage
+		payload := map[string]any{
+			"id":      targetID,
+			"status":  "current",
+			"title":   targetTitle,
+			"body":    map[string]any{"representation": "storage", "value": bodyValue},
+			"version": map[string]any{"number": baseVersion + 1},
+		}
+		err := confluenceRequest(ctx, client, c, token, http.MethodPut, "/pages/"+url.PathEscape(targetID), payload, &updated)
+		if err != nil && strings.Contains(err.Error(), "HTTP 409") {
+			var latest confluencePage
+			if getErr := confluenceRequest(ctx, client, c, token, http.MethodGet, "/pages/"+url.PathEscape(targetID), nil, &latest); getErr == nil && latest.Version.Number > 0 {
+				payload["version"] = map[string]any{"number": latest.Version.Number + 1}
+				err = confluenceRequest(ctx, client, c, token, http.MethodPut, "/pages/"+url.PathEscape(targetID), payload, &updated)
+			}
+		}
+		return updated, err
+	}
+
 	var page confluencePage
 	if existing == nil {
 		initialValue := value
@@ -434,40 +491,32 @@ func publishConfluencePageContentCloud(ctx context.Context, client *http.Client,
 		if page.ID == "" {
 			return "", "", errors.New("Confluence returned no page ID")
 		}
+		createdURL := confluenceCanonicalPageURL(c, page.ID, page.Links.Base, page.Links.WebUI)
 		if len(attachments) > 0 {
-			if err := uploadConfluenceAttachments(ctx, client, c, token, page.ID, attachments, maxAttachmentMB); err != nil {
-				return "", "", err
+			if err := uploadConfluenceAttachments(ctx, client, c, token, page.ID, attachments, maxAttachmentMB, allowHTMLAttachments); err != nil {
+				return page.ID, createdURL, err
 			}
-			updatePayload := map[string]any{
-				"id":      page.ID,
-				"status":  "current",
-				"title":   title,
-				"body":    map[string]any{"representation": "storage", "value": value},
-				"version": map[string]any{"number": max(page.Version.Number, 1) + 1},
+			updated, err := putBodyWithRetry(page.ID, title, value, max(page.Version.Number, 1))
+			if err != nil {
+				return page.ID, createdURL, err
 			}
-			if err := confluenceRequest(ctx, client, c, token, http.MethodPut, "/pages/"+url.PathEscape(page.ID), updatePayload, &page); err != nil {
-				return "", "", err
-			}
+			page = updated
 		}
 	} else {
 		if existing.Title != title || existing.SpaceID != c.SpaceID || existing.ParentID != c.ParentPageID {
 			return "", "", errors.New("existing Confluence page has a different destination")
 		}
+		existingURL := confluenceCanonicalPageURL(c, existing.ID, existing.Links.Base, existing.Links.WebUI)
 		if len(attachments) > 0 {
-			if err := uploadConfluenceAttachments(ctx, client, c, token, existing.ID, attachments, maxAttachmentMB); err != nil {
-				return "", "", err
+			if err := uploadConfluenceAttachments(ctx, client, c, token, existing.ID, attachments, maxAttachmentMB, allowHTMLAttachments); err != nil {
+				return existing.ID, existingURL, err
 			}
 		}
-		payload := map[string]any{
-			"id":      existing.ID,
-			"status":  "current",
-			"title":   title,
-			"body":    map[string]any{"representation": "storage", "value": value},
-			"version": map[string]any{"number": existing.Version.Number + 1},
+		updated, err := putBodyWithRetry(existing.ID, title, value, existing.Version.Number)
+		if err != nil {
+			return existing.ID, existingURL, err
 		}
-		if err := confluenceRequest(ctx, client, c, token, http.MethodPut, "/pages/"+url.PathEscape(existing.ID), payload, &page); err != nil {
-			return "", "", err
-		}
+		page = updated
 	}
 	if page.ID == "" {
 		return "", "", errors.New("Confluence returned no page ID")
@@ -475,7 +524,7 @@ func publishConfluencePageContentCloud(ctx context.Context, client *http.Client,
 	return page.ID, confluenceCanonicalPageURL(c, page.ID, page.Links.Base, page.Links.WebUI), nil
 }
 
-func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int) (string, string, error) {
+func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, title, value string, attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) (string, string, error) {
 	var existing *confluenceDCContent
 	if pageID != "" {
 		existing = &confluenceDCContent{ID: pageID}
@@ -503,6 +552,30 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 			existing.Space.Key = found.SpaceID
 		}
 	}
+	putBodyWithRetry := func(targetID, targetTitle, bodyValue string, baseVersion int) (confluenceDCContent, error) {
+		var updated confluenceDCContent
+		payload := map[string]any{
+			"id":        targetID,
+			"type":      "page",
+			"title":     targetTitle,
+			"space":     map[string]any{"key": c.SpaceKey},
+			"ancestors": []map[string]any{{"id": c.ParentPageID}},
+			"version":   map[string]any{"number": baseVersion + 1, "minorEdit": false},
+			"body": map[string]any{
+				"storage": map[string]any{"value": bodyValue, "representation": "storage"},
+			},
+		}
+		err := confluenceRequest(ctx, client, c, token, http.MethodPut, "/content/"+url.PathEscape(targetID), payload, &updated)
+		if err != nil && strings.Contains(err.Error(), "HTTP 409") {
+			var latest confluenceDCContent
+			if getErr := confluenceRequest(ctx, client, c, token, http.MethodGet, "/content/"+url.PathEscape(targetID)+"?expand=version", nil, &latest); getErr == nil && latest.Version.Number > 0 {
+				payload["version"] = map[string]any{"number": latest.Version.Number + 1, "minorEdit": false}
+				err = confluenceRequest(ctx, client, c, token, http.MethodPut, "/content/"+url.PathEscape(targetID), payload, &updated)
+			}
+		}
+		return updated, err
+	}
+
 	var page confluenceDCContent
 	if existing == nil {
 		initialValue := value
@@ -524,48 +597,32 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 		if page.ID == "" {
 			return "", "", errors.New("Confluence returned no page ID")
 		}
+		createdURL := confluenceCanonicalPageURL(c, page.ID, page.Links.Base, page.Links.WebUI)
 		if len(attachments) > 0 {
-			if err := uploadConfluenceAttachments(ctx, client, c, token, page.ID, attachments, maxAttachmentMB); err != nil {
-				return "", "", err
+			if err := uploadConfluenceAttachments(ctx, client, c, token, page.ID, attachments, maxAttachmentMB, allowHTMLAttachments); err != nil {
+				return page.ID, createdURL, err
 			}
-			updatePayload := map[string]any{
-				"id":        page.ID,
-				"type":      "page",
-				"title":     title,
-				"space":     map[string]any{"key": c.SpaceKey},
-				"ancestors": []map[string]any{{"id": c.ParentPageID}},
-				"version":   map[string]any{"number": max(page.Version.Number, 1) + 1, "minorEdit": false},
-				"body": map[string]any{
-					"storage": map[string]any{"value": value, "representation": "storage"},
-				},
+			updated, err := putBodyWithRetry(page.ID, title, value, max(page.Version.Number, 1))
+			if err != nil {
+				return page.ID, createdURL, err
 			}
-			if err := confluenceRequest(ctx, client, c, token, http.MethodPut, "/content/"+url.PathEscape(page.ID), updatePayload, &page); err != nil {
-				return "", "", err
-			}
+			page = updated
 		}
 	} else {
 		if existing.Title != title || !strings.EqualFold(existing.Space.Key, c.SpaceKey) || confluenceDCImmediateParentID(*existing) != c.ParentPageID {
 			return "", "", errors.New("existing Confluence page has a different destination")
 		}
+		existingURL := confluenceCanonicalPageURL(c, existing.ID, existing.Links.Base, existing.Links.WebUI)
 		if len(attachments) > 0 {
-			if err := uploadConfluenceAttachments(ctx, client, c, token, existing.ID, attachments, maxAttachmentMB); err != nil {
-				return "", "", err
+			if err := uploadConfluenceAttachments(ctx, client, c, token, existing.ID, attachments, maxAttachmentMB, allowHTMLAttachments); err != nil {
+				return existing.ID, existingURL, err
 			}
 		}
-		payload := map[string]any{
-			"id":        existing.ID,
-			"type":      "page",
-			"title":     title,
-			"space":     map[string]any{"key": c.SpaceKey},
-			"ancestors": []map[string]any{{"id": c.ParentPageID}},
-			"version":   map[string]any{"number": existing.Version.Number + 1, "minorEdit": false},
-			"body": map[string]any{
-				"storage": map[string]any{"value": value, "representation": "storage"},
-			},
+		updated, err := putBodyWithRetry(existing.ID, title, value, existing.Version.Number)
+		if err != nil {
+			return existing.ID, existingURL, err
 		}
-		if err := confluenceRequest(ctx, client, c, token, http.MethodPut, "/content/"+url.PathEscape(existing.ID), payload, &page); err != nil {
-			return "", "", err
-		}
+		page = updated
 	}
 	if page.ID == "" {
 		return "", "", errors.New("Confluence returned no page ID")

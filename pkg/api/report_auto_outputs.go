@@ -1168,17 +1168,34 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 		}
 	}
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
-	lease.Release()
 	if err != nil {
+		lease.Release()
 		return nil, title, fmt.Errorf("build archived report: %w", err)
 	}
+	reportCopy := *report
+	report = &reportCopy
+	report.SelectedPopulation = def.populationFor(report)
+	report.TimeLocation = time.UTC
 	var (
 		attachments    []confluenceAttachment
 		chartFilenames map[string]string
 	)
-	if profile, err := reportProfileForComposition(def, nil); err == nil {
-		if charts, err := buildReportDocumentChartsForProfile(report, profile); err == nil && len(charts) > 0 {
-			attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+	profile, profileErr := reportProfileForComposition(def, nil)
+	if profileErr == nil {
+		s.attachReportServerSeries(ctx, record, report, profile)
+	}
+	lease.Release()
+	if profileErr == nil {
+		s.enrichArchiveReportForResolvedProfile(ctx, report, profile)
+		select {
+		case reportComposeSlots <- struct{}{}:
+			charts, chartErr := buildReportDocumentChartsForProfile(report, profile)
+			<-reportComposeSlots
+			if chartErr == nil && len(charts) > 0 {
+				attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+			}
+		case <-ctx.Done():
+			return nil, title, ctx.Err()
 		}
 	}
 	blocks, err := confluenceStorageFromReportHTMLWithCharts(rendered, chartFilenames)
@@ -1189,7 +1206,9 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 	// is still published.
 	link, _ := s.confluenceReportURL(nil, testID)
 	body := confluencePageBody(report, link, blocks)
-	maxAttachMB := s.effectiveConfluenceSettings().MaxAttachmentMB
+	cfg := s.effectiveConfluenceSettings()
+	maxAttachMB := cfg.MaxAttachmentMB
+	allowHTMLAttach := cfg.AllowHTMLAttachments
 	var links []string
 	var failures []error
 	for _, c := range destinations {
@@ -1198,7 +1217,7 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 			var token string
 			if token, err = s.confluenceToken(ctx, c); err == nil {
 				var pageURL string
-				if _, pageURL, err = publishConfluencePageContentWithAttachments(ctx, client, c, token, "", title, body, attachments, maxAttachMB); err == nil {
+				if _, pageURL, err = publishConfluencePageContentWithPolicy(ctx, client, c, token, "", title, body, attachments, maxAttachMB, allowHTMLAttach); err == nil {
 					links = append(links, pageURL)
 					continue
 				}

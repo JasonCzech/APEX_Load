@@ -1001,6 +1001,46 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
         push('integrations', 'confluence', 'confluence.public_base_url', 'Confluence public base URL must be a valid http or https URL.')
       }
     }
+    const invalidHost = (conf.allowed_hosts || []).find(entry => {
+      const host = entry.trim().toLowerCase()
+      if (!host) return false
+      if (/[*/:@\s\\?]/.test(host) || host.startsWith('.') || host.endsWith('.') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+        return true
+      }
+      return false
+    })
+    if (invalidHost) {
+      push('integrations', 'confluence', 'confluence.allowed_hosts', `Allowed host "${invalidHost}" must be a plain hostname without scheme, port, wildcard, or IP literal.`)
+    }
+    const isPrivateOrCGNATCIDR = (raw: string): boolean => {
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(raw)
+      if (m) {
+        const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+        const bits = Number(m[5])
+        if (octets.some(o => o > 255) || bits < 8 || bits > 32) return false
+        const ip = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0
+        const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0
+        const net = (ip & mask) >>> 0
+        const inRange = (base: number, minBits: number) => {
+          const superMask = (~0 << (32 - minBits)) >>> 0
+          return bits >= minBits && (net & superMask) >>> 0 === base >>> 0
+        }
+        return (
+          inRange((10 << 24) >>> 0, 8) ||
+          inRange(((172 << 24) | (16 << 16)) >>> 0, 12) ||
+          inRange(((192 << 24) | (168 << 16)) >>> 0, 16) ||
+          inRange(((100 << 24) | (64 << 16)) >>> 0, 10)
+        )
+      }
+      if (/^(fc|fd)[0-9a-f:]*\/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$/i.test(raw) && !/^fd00:ec2::254(\/128)?$/i.test(raw)) {
+        return true
+      }
+      return false
+    }
+    const invalidCIDR = (conf.approved_private_cidrs || []).find(entry => !isPrivateOrCGNATCIDR(entry.trim()))
+    if (invalidCIDR) {
+      push('integrations', 'confluence', 'confluence.approved_private_cidrs', `Approved CIDR "${invalidCIDR}" must be a private RFC 1918, RFC 6598 (100.64.0.0/10), or RFC 4193 CIDR prefix.`)
+    }
   }
   if (settings.ai_agent) {
     const ai = settings.ai_agent
@@ -1260,8 +1300,8 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       allow_html_attachments: settings.confluence?.allow_html_attachments ?? true,
       allowed_hosts: settings.confluence?.allowed_hosts ? [...settings.confluence.allowed_hosts] : [],
       approved_private_cidrs: settings.confluence?.approved_private_cidrs ? [...settings.confluence.approved_private_cidrs] : [],
-      timeout_seconds: Number(settings.confluence?.timeout_seconds || DEFAULT_SETTINGS.confluence!.timeout_seconds),
-      max_attachment_mb: Number(settings.confluence?.max_attachment_mb || DEFAULT_SETTINGS.confluence!.max_attachment_mb),
+      timeout_seconds: Number(settings.confluence?.timeout_seconds ?? DEFAULT_SETTINGS.confluence!.timeout_seconds),
+      max_attachment_mb: Number(settings.confluence?.max_attachment_mb ?? DEFAULT_SETTINGS.confluence!.max_attachment_mb),
     },
     ai_agent: {
       ...DEFAULT_SETTINGS.ai_agent!,

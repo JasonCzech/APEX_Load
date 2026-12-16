@@ -3,10 +3,13 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -16,8 +19,9 @@ import (
 )
 
 const (
-	confluenceAttachmentListLimit = 200
-	confluenceMaxTotalAttachBytes = 64 << 20
+	confluenceAttachmentListLimit     = 200
+	confluenceAttachmentMaxListPages  = 10
+	confluenceMaxTotalAttachBytes     = 64 << 20
 )
 
 type confluenceAttachment struct {
@@ -85,6 +89,72 @@ func buildConfluenceChartAttachments(charts []reportDocumentChart) ([]confluence
 	return attachments, lookup
 }
 
+func confluenceAttachmentIsHTML(att confluenceAttachment) bool {
+	lowerName := strings.ToLower(strings.TrimSpace(att.Filename))
+	lowerCT := strings.ToLower(strings.TrimSpace(att.ContentType))
+	return strings.HasSuffix(lowerName, ".html") || strings.HasSuffix(lowerName, ".htm") || strings.HasPrefix(lowerCT, "text/html")
+}
+
+func validateConfluenceAttachments(attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) error {
+	if len(attachments) == 0 {
+		return nil
+	}
+	if maxAttachmentMB <= 0 {
+		maxAttachmentMB = defaultConfluenceMaxAttachmentMB
+	}
+	perFileMax := maxAttachmentMB << 20
+	totalBytes := 0
+	for _, att := range attachments {
+		if strings.TrimSpace(att.Filename) == "" {
+			return errors.New("Confluence attachment filename is required")
+		}
+		if !allowHTMLAttachments && confluenceAttachmentIsHTML(att) {
+			return errors.New("interactive HTML attachments are disabled by system administrator")
+		}
+		if len(att.Data) > perFileMax {
+			return fmt.Errorf("Confluence attachment %q (%d bytes) exceeds configured max_attachment_mb (%d MiB)", att.Filename, len(att.Data), maxAttachmentMB)
+		}
+		totalBytes += len(att.Data)
+		if totalBytes > confluenceMaxTotalAttachBytes {
+			return fmt.Errorf("total Confluence attachments (%d bytes) exceed 64 MiB limit", totalBytes)
+		}
+	}
+	return nil
+}
+
+func classifyConfluenceTransportError(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "outside approved network policy") {
+		return errors.New(prefix + ": destination is outside approved network policy")
+	}
+	if strings.Contains(msg, "could not be resolved") {
+		return errors.New(prefix + ": destination host could not be resolved")
+	}
+	if strings.Contains(msg, "context path") {
+		return errors.New(prefix + ": redirect leaves configured Confluence context path")
+	}
+	if strings.Contains(msg, "redirect") {
+		return errors.New(prefix + ": cross-origin redirect blocked")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New(prefix + ": request timed out")
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return errors.New(prefix + ": request timed out")
+	}
+	var certInvalid x509.CertificateInvalidError
+	var unknownAuth x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	if errors.As(err, &unknownAuth) || errors.As(err, &certInvalid) || errors.As(err, &hostErr) || strings.Contains(msg, "x509:") {
+		return errors.New(prefix + ": TLS certificate verification failed; configure the enterprise Root CA bundle in Confluence settings")
+	}
+	return errors.New(prefix)
+}
+
 func confluenceAttachmentBaseURL(c *storage.ConfluenceConnection, pageID string) string {
 	base := strings.TrimRight(c.SiteURL, "/")
 	if c.DeploymentType == storage.ConfluenceDeploymentDataCenter {
@@ -93,51 +163,123 @@ func confluenceAttachmentBaseURL(c *storage.ConfluenceConnection, pageID string)
 	return base + "/wiki/rest/api/content/" + url.PathEscape(pageID) + "/child/attachment"
 }
 
-func listConfluencePageAttachments(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, attBase string) (map[string]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s?limit=%d", attBase, confluenceAttachmentListLimit), nil)
+func fetchConfluenceAttachmentJSON(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, rawURL string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	applyConfluenceAuth(req, c, token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errorsWithConfluencePrefix("Confluence attachment lookup failed", err)
+		return 0, nil, classifyConfluenceTransportError("Confluence attachment lookup failed", err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, confluenceMaxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("Confluence attachment response could not be read")
+		return resp.StatusCode, nil, errors.New("Confluence attachment response could not be read")
 	}
 	if len(data) > confluenceMaxResponseBytes {
-		return nil, fmt.Errorf("Confluence attachment listing exceeded response limit")
+		return resp.StatusCode, nil, errors.New("Confluence attachment listing exceeded response limit")
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("Confluence attachment listing returned HTTP %d", resp.StatusCode)
+	return resp.StatusCode, data, nil
+}
+
+func listConfluencePageAttachmentsCloudV2(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID string) (map[string]string, bool, error) {
+	base := strings.TrimRight(c.SiteURL, "/")
+	siteParsed, _ := url.Parse(base)
+	nextURL := fmt.Sprintf("%s/wiki/api/v2/pages/%s/attachments?limit=%d", base, url.PathEscape(pageID), confluenceAttachmentListLimit)
+	out := make(map[string]string)
+	for page := 0; page < confluenceAttachmentMaxListPages && nextURL != ""; page++ {
+		status, data, err := fetchConfluenceAttachmentJSON(ctx, client, c, token, nextURL)
+		if err != nil {
+			return nil, false, err
+		}
+		if status == http.StatusNotFound && page == 0 {
+			return nil, false, nil
+		}
+		if status < 200 || status >= 300 {
+			return nil, true, fmt.Errorf("Confluence attachment listing returned HTTP %d", status)
+		}
+		var decoded struct {
+			Results []struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+			} `json:"results"`
+			Links struct {
+				Next string `json:"next"`
+			} `json:"_links"`
+		}
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			return nil, true, errors.New("Confluence attachment listing returned invalid JSON")
+		}
+		for _, item := range decoded.Results {
+			if strings.TrimSpace(item.Title) != "" && strings.TrimSpace(item.ID) != "" {
+				out[item.Title] = item.ID
+			}
+		}
+		next := strings.TrimSpace(decoded.Links.Next)
+		if next == "" {
+			break
+		}
+		if strings.HasPrefix(next, "http://") || strings.HasPrefix(next, "https://") {
+			if parsed, err := url.Parse(next); err != nil || siteParsed == nil || !strings.EqualFold(parsed.Scheme, siteParsed.Scheme) || !strings.EqualFold(parsed.Host, siteParsed.Host) {
+				break
+			}
+			nextURL = next
+		} else if siteParsed != nil {
+			origin := siteParsed.Scheme + "://" + siteParsed.Host
+			if strings.HasPrefix(next, "/") {
+				nextURL = origin + next
+			} else {
+				nextURL = base + "/wiki/api/v2/" + strings.TrimLeft(next, "/")
+			}
+		} else {
+			break
+		}
 	}
-	var decoded struct {
-		Results []struct {
-			ID    string `json:"id"`
-			Title string `json:"title"`
-		} `json:"results"`
+	return out, true, nil
+}
+
+func listConfluencePageAttachments(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, attBase string) (map[string]string, error) {
+	if c.DeploymentType != storage.ConfluenceDeploymentDataCenter {
+		if out, supported, err := listConfluencePageAttachmentsCloudV2(ctx, client, c, token, pageID); err != nil {
+			return nil, err
+		} else if supported {
+			return out, nil
+		}
 	}
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return nil, fmt.Errorf("Confluence attachment listing returned invalid JSON")
-	}
-	out := make(map[string]string, len(decoded.Results))
-	for _, item := range decoded.Results {
-		if strings.TrimSpace(item.Title) != "" && strings.TrimSpace(item.ID) != "" {
-			out[item.Title] = item.ID
+	out := make(map[string]string)
+	for page := 0; page < confluenceAttachmentMaxListPages; page++ {
+		start := page * confluenceAttachmentListLimit
+		pageURL := fmt.Sprintf("%s?limit=%d&start=%d", attBase, confluenceAttachmentListLimit, start)
+		status, data, err := fetchConfluenceAttachmentJSON(ctx, client, c, token, pageURL)
+		if err != nil {
+			return nil, err
+		}
+		if status < 200 || status >= 300 {
+			return nil, fmt.Errorf("Confluence attachment listing returned HTTP %d", status)
+		}
+		var decoded struct {
+			Results []struct {
+				ID    string `json:"id"`
+				Title string `json:"title"`
+			} `json:"results"`
+			Size int `json:"size"`
+		}
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			return nil, errors.New("Confluence attachment listing returned invalid JSON")
+		}
+		for _, item := range decoded.Results {
+			if strings.TrimSpace(item.Title) != "" && strings.TrimSpace(item.ID) != "" {
+				out[item.Title] = item.ID
+			}
+		}
+		if len(decoded.Results) < confluenceAttachmentListLimit {
+			break
 		}
 	}
 	return out, nil
-}
-
-func errorsWithConfluencePrefix(prefix string, err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("%s: %w", prefix, err)
 }
 
 func uploadSingleConfluenceAttachment(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, endpoint string, att confluenceAttachment) error {
@@ -183,7 +325,7 @@ func uploadSingleConfluenceAttachment(ctx context.Context, client *http.Client, 
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("Confluence attachment upload failed for %q: %w", att.Filename, err)
+		return classifyConfluenceTransportError(fmt.Sprintf("Confluence attachment upload failed for %q", att.Filename), err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, confluenceMaxResponseBytes))
@@ -198,30 +340,16 @@ func uploadSingleConfluenceAttachment(ctx context.Context, client *http.Client, 
 
 // uploadConfluenceAttachments uploads or updates each attachment sequentially so
 // reverse-proxy WAF per-request payload limits (e.g. Azure App Gateway) are respected.
-func uploadConfluenceAttachments(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID string, attachments []confluenceAttachment, maxAttachmentMB int) error {
+func uploadConfluenceAttachments(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID string, attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) error {
 	if len(attachments) == 0 {
 		return nil
 	}
-	if maxAttachmentMB <= 0 {
-		maxAttachmentMB = defaultConfluenceMaxAttachmentMB
-	}
-	perFileMax := maxAttachmentMB << 20
-	totalBytes := 0
-	for _, att := range attachments {
-		if strings.TrimSpace(att.Filename) == "" {
-			return fmt.Errorf("Confluence attachment filename is required")
-		}
-		if len(att.Data) > perFileMax {
-			return fmt.Errorf("Confluence attachment %q (%d bytes) exceeds configured max_attachment_mb (%d MiB)", att.Filename, len(att.Data), maxAttachmentMB)
-		}
-		totalBytes += len(att.Data)
-		if totalBytes > confluenceMaxTotalAttachBytes {
-			return fmt.Errorf("total Confluence attachments (%d bytes) exceed 64 MiB limit", totalBytes)
-		}
+	if err := validateConfluenceAttachments(attachments, maxAttachmentMB, allowHTMLAttachments); err != nil {
+		return err
 	}
 
 	attBase := confluenceAttachmentBaseURL(c, pageID)
-	existing, err := listConfluencePageAttachments(ctx, client, c, token, attBase)
+	existing, err := listConfluencePageAttachments(ctx, client, c, token, pageID, attBase)
 	if err != nil {
 		return err
 	}

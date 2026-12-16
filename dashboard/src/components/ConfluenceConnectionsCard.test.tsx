@@ -158,8 +158,23 @@ describe('ConfluenceConnectionsCard', () => {
     expect(container.textContent).toContain('Data Center (PAT Bearer)')
 
     await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')!.click())
+    const saveButton = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Save connection') as HTMLButtonElement
+    expect(saveButton().disabled).toBe(false)
+    expect(container.textContent).toContain('(leave blank to keep saved reference)')
+
+    // Changing Site URL or Deployment type requires re-entering token_secret_name and hides keep-saved hint.
     const deploySelect = container.querySelector<HTMLSelectElement>('select[aria-label="Confluence deployment type"]')!
     await act(async () => setInput(deploySelect, 'cloud'))
     expect(container.textContent).toContain('Switching deployment type preserves historical run records')
+    expect(container.textContent).not.toContain('(leave blank to keep saved reference)')
+    expect(saveButton().disabled).toBe(true)
+  })
+
+  it('reloads connection governance state when governanceKey changes', async () => {
+    api.listConfluenceConnections.mockResolvedValue({ connections: [], public_url_configured: false, allow_data_center: true, allow_cloud: true })
+    await act(async () => root.render(<ConfluenceConnectionsCard projectId="p1" canManage governanceKey="v1" />))
+    expect(api.listConfluenceConnections).toHaveBeenCalledTimes(1)
+    await act(async () => root.render(<ConfluenceConnectionsCard projectId="p1" canManage governanceKey="v2" />))
+    expect(api.listConfluenceConnections).toHaveBeenCalledTimes(2)
   })
 })

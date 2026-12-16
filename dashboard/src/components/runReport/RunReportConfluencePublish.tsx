@@ -14,21 +14,31 @@ export default function RunReportConfluencePublish({ testId, canPublish = false,
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (isCancelled?: () => boolean) => {
     try {
       const result = await api.getConfluencePublishStatus(testId)
-      setConnections(result.connections || [])
+      if (isCancelled?.()) return
+      const list = result.connections || []
+      setConnections(list)
       setPublications(result.publications || [])
-      setSelected(current => current || result.connections?.[0]?.id || '')
+      setSelected(current => (list.some(c => c.id === current) ? current : list[0]?.id || ''))
+      setError('')
     } catch (cause) {
+      if (isCancelled?.()) return
       setError(getErrorMessage(cause, 'Failed to load Confluence publishing'))
     } finally {
-      setLoading(false)
+      if (!isCancelled?.()) setLoading(false)
     }
   }, [api, testId])
 
   useEffect(() => {
-    void refresh()
+    let cancelled = false
+    setLoading(true)
+    setError('')
+    void refresh(() => cancelled)
+    return () => {
+      cancelled = true
+    }
   }, [refresh])
 
   if (loading) return <p role="status">Loading Confluence publishing…</p>

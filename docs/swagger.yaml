@@ -94922,6 +94922,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write'
@@ -94966,6 +94972,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -95144,6 +95156,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -706505,7 +706523,51 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: {}
+                properties:
+                  publication:
+                    type: object
+                    properties:
+                      attempts:
+                        type: integer
+                        format: int64
+                      automatic:
+                        type: boolean
+                      connection_id:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      error:
+                        type: string
+                      page_id:
+                        type: string
+                      page_url:
+                        type: string
+                      project_id:
+                        type: string
+                      requested_by:
+                        type: string
+                      status:
+                        type: string
+                      target_fingerprint:
+                        type: string
+                      test_id:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - attempts
+                      - automatic
+                      - connection_id
+                      - created_at
+                      - project_id
+                      - status
+                      - test_id
+                      - updated_at
+                    nullable: true
+                required:
+                  - publication
         "400":
           description: Bad Request
           content:
@@ -707849,10 +707911,156 @@ paths:
       requestBody:
         required: true
         content:
-          application/octet-stream:
+          application/json:
             schema:
-              type: string
-              format: binary
+              type: object
+              properties:
+                comparison_id:
+                  type: string
+                connection_id:
+                  type: string
+                definition:
+                  type: object
+                  properties:
+                    auto:
+                      type: object
+                      properties:
+                        confluence:
+                          type: boolean
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        on_run_end:
+                          type: boolean
+                      nullable: true
+                    base_profile:
+                      type: string
+                    blocks:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          block:
+                            type: string
+                          hidden:
+                            type: boolean
+                          id:
+                            type: string
+                          note:
+                            type: string
+                          title:
+                            type: string
+                          view:
+                            type: object
+                            properties:
+                              filter:
+                                type: string
+                              graphs:
+                                type: array
+                                items:
+                                  type: string
+                              mode:
+                                type: string
+                              sort:
+                                type: object
+                                description: 'Go type: ReportViewSort'
+                                additionalProperties: true
+                                nullable: true
+                              transactions:
+                                type: array
+                                items:
+                                  type: string
+                              window:
+                                type: object
+                                description: 'Go type: ReportViewWindow'
+                                additionalProperties: true
+                                nullable: true
+                            nullable: true
+                    header_unit:
+                      type: string
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    population:
+                      type: string
+                    schema_version:
+                      type: integer
+                      format: int64
+                include_charts:
+                  type: boolean
+                  nullable: true
+                snapshots:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      captured_at:
+                        type: string
+                      facts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            label:
+                              type: string
+                            tone:
+                              type: string
+                            value:
+                              type: string
+                      figures:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            alt:
+                              type: string
+                            height:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            png_b64:
+                              type: string
+                            svg_b64:
+                              type: string
+                            title:
+                              type: string
+                            width:
+                              type: integer
+                              format: int64
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                      ref:
+                        type: string
+                      scope:
+                        type: string
+                      tables:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            caption:
+                              type: string
+                            columns:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: SnapshotColumn'
+                                additionalProperties: true
+                            figure_id:
+                              type: string
+                            rows:
+                              type: array
+                              items:
+                                type: array
+                                items:
+                                  type: string
+                time_zone:
+                  type: string
       responses:
         "200":
           description: OK
@@ -707860,7 +708068,51 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: {}
+                properties:
+                  publication:
+                    type: object
+                    properties:
+                      attempts:
+                        type: integer
+                        format: int64
+                      automatic:
+                        type: boolean
+                      connection_id:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      error:
+                        type: string
+                      page_id:
+                        type: string
+                      page_url:
+                        type: string
+                      project_id:
+                        type: string
+                      requested_by:
+                        type: string
+                      status:
+                        type: string
+                      target_fingerprint:
+                        type: string
+                      test_id:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - attempts
+                      - automatic
+                      - connection_id
+                      - created_at
+                      - project_id
+                      - status
+                      - test_id
+                      - updated_at
+                    nullable: true
+                required:
+                  - publication
         "400":
           description: Bad Request
           content:

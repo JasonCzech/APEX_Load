@@ -21,24 +21,30 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
   const [publishing, setPublishing] = useState(false)
   const [error, setError] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isCancelled?: () => boolean) => {
     setLoading(true)
     try {
       const result = await api.getConfluencePublishStatus(testId)
+      if (isCancelled?.()) return
       const list = result.connections || []
       setConnections(list)
       setPublications(result.publications || [])
-      setSelected(current => current || list[0]?.id || '')
+      setSelected(current => (list.some(c => c.id === current) ? current : list[0]?.id || ''))
       setError('')
     } catch (cause) {
+      if (isCancelled?.()) return
       setError(getErrorMessage(cause, 'Failed to load Confluence destinations'))
     } finally {
-      setLoading(false)
+      if (!isCancelled?.()) setLoading(false)
     }
   }, [api, testId])
 
   useEffect(() => {
-    void load()
+    let cancelled = false
+    void load(() => cancelled)
+    return () => {
+      cancelled = true
+    }
   }, [load])
 
   const submit = async () => {

@@ -38,7 +38,7 @@ func (s *SQLiteStore) CreateConfluenceConnection(c *ConfluenceConnection) error 
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	c.CreatedAt, c.UpdatedAt = now, now
 	_, err := s.db.Exec(
 		`INSERT INTO confluence_connections (`+confluenceConnectionColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -101,7 +101,10 @@ func (s *SQLiteStore) UpdateConfluenceConnectionIfUnchanged(c *ConfluenceConnect
 	if err := c.Validate(); err != nil {
 		return false, err
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if !now.After(expected) {
+		now = expected.UTC().Truncate(time.Microsecond).Add(time.Microsecond)
+	}
 	result, err := s.db.Exec(
 		`UPDATE confluence_connections SET name=?,enabled=?,deployment_type=?,site_url=?,auth_mode=?,email=?,username=?,space_id=?,space_key=?,parent_page_id=?,token_secret_name=?,ca_pem=?,approved_cidrs_json=?,target_fingerprint=?,auto_publish=?,last_checked_at=?,last_check_status=?,last_check_message=?,updated_at=? WHERE id=? AND project_id=? AND updated_at=?`,
 		c.Name, c.Enabled, c.DeploymentType, c.SiteURL, c.AuthMode, c.Email, c.Username,

@@ -2618,7 +2618,6 @@
         {"name":"run_rows_pushed","type":"bigint","not_null":true,"default":"0"},
         {"name":"schema_version","type":"bigint","not_null":true,"default":"1"},
         {"name":"status","type":"text","not_null":true},
-        {"name":"target_fingerprint","type":"text","not_null":true,"default":"''::text"},
         {"name":"test_id","type":"text","not_null":true},
         {"name":"transaction_rows_pushed","type":"bigint","not_null":true,"default":"0"},
         {"name":"transaction_rows_total","type":"bigint","not_null":true,"default":"0"},

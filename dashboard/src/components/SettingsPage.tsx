@@ -6717,6 +6717,7 @@ export default function SettingsPage({
                   projectId={activeProject?.id}
                   canManage={canManageSystem || canManageProjects}
                   canApprovePrivateNetworks={canManageSystem}
+                  governanceKey={JSON.stringify(savedSettings.confluence ?? null)}
                 />
               </section>
             )}

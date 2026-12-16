@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -125,57 +125,80 @@ func confluenceSelectableView(c *storage.ConfluenceConnection) confluenceConnect
 	return view
 }
 
-func confluenceSiteOriginHost(rawURL string) string {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
+func canonicalConfluenceEndpoint(deploymentType, rawURL string) string {
+	canon, err := storage.CanonicalConfluenceSiteURL(deploymentType, rawURL)
 	if err != nil {
-		return ""
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(rawURL), "/"))
 	}
-	return strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return canon
+}
+
+func normalizedConfluenceAuthMode(deploymentType, authMode string) string {
+	mode := strings.ToLower(strings.TrimSpace(authMode))
+	if mode != "" {
+		return mode
+	}
+	if deploymentType == storage.ConfluenceDeploymentDataCenter {
+		return storage.ConfluenceAuthBearerPAT
+	}
+	return storage.ConfluenceAuthBasic
 }
 
 func applyConfluenceConnectionRequest(c *storage.ConfluenceConnection, req confluenceConnectionRequest) {
-	prevDeployment := c.DeploymentType
+	prevDeployment := strings.ToLower(strings.TrimSpace(c.DeploymentType))
 	if prevDeployment == "" {
 		prevDeployment = storage.ConfluenceDeploymentCloud
 	}
-	prevHost := confluenceSiteOriginHost(c.SiteURL)
-	prevCAPEM := c.CAPEM
-	prevCIDRs := slices.Clone(c.ApprovedCIDRs)
+	prevEndpoint := canonicalConfluenceEndpoint(prevDeployment, c.SiteURL)
+	prevAuthMode := normalizedConfluenceAuthMode(prevDeployment, c.AuthMode)
+	prevEmail := strings.TrimSpace(c.Email)
+	prevUsername := strings.TrimSpace(c.Username)
+	prevCAPEM := strings.TrimSpace(c.CAPEM)
+	prevCIDRs := normalizeConfluenceCIDRList(c.ApprovedCIDRs)
+	prevToken := strings.TrimSpace(c.TokenSecretName)
 
 	nextDeployment := strings.ToLower(strings.TrimSpace(req.DeploymentType))
 	if nextDeployment == "" {
 		nextDeployment = storage.ConfluenceDeploymentCloud
 	}
-	nextHost := confluenceSiteOriginHost(req.SiteURL)
-	sameHostAndDeployment := prevDeployment == nextDeployment && prevHost != "" && prevHost == nextHost
+	nextEndpoint := canonicalConfluenceEndpoint(nextDeployment, req.SiteURL)
+	nextAuthMode := normalizedConfluenceAuthMode(nextDeployment, req.AuthMode)
+	nextEmail := strings.TrimSpace(req.Email)
+	nextUsername := strings.TrimSpace(req.Username)
+	if nextDeployment == storage.ConfluenceDeploymentCloud {
+		nextUsername = ""
+	} else {
+		nextEmail = ""
+		if nextAuthMode == storage.ConfluenceAuthBearerPAT {
+			nextUsername = ""
+		}
+	}
+	sameEndpointAndDeployment := prevDeployment == nextDeployment && prevEndpoint != "" && prevEndpoint == nextEndpoint
 
 	c.Name = req.Name
 	c.Enabled = req.Enabled
 	c.DeploymentType = nextDeployment
 	c.SiteURL = req.SiteURL
-	c.AuthMode = req.AuthMode
-	c.Email = req.Email
-	c.Username = req.Username
+	c.AuthMode = nextAuthMode
+	c.Email = nextEmail
+	c.Username = nextUsername
 	c.SpaceID = req.SpaceID
 	c.SpaceKey = req.SpaceKey
 	c.ParentPageID = req.ParentPageID
 	c.AutoPublish = req.AutoPublish
-	if req.TokenSecretName != nil && strings.TrimSpace(*req.TokenSecretName) != "" {
-		c.TokenSecretName = *req.TokenSecretName
-	}
 
 	switch {
 	case req.ClearCustomCA:
 		c.CAPEM = ""
 	case req.CAPEM != nil:
 		if strings.TrimSpace(*req.CAPEM) != "" {
-			c.CAPEM = *req.CAPEM
-		} else if sameHostAndDeployment {
+			c.CAPEM = strings.TrimSpace(*req.CAPEM)
+		} else if sameEndpointAndDeployment {
 			c.CAPEM = prevCAPEM
 		} else {
 			c.CAPEM = ""
 		}
-	case sameHostAndDeployment:
+	case sameEndpointAndDeployment:
 		c.CAPEM = prevCAPEM
 	default:
 		c.CAPEM = ""
@@ -183,10 +206,27 @@ func applyConfluenceConnectionRequest(c *storage.ConfluenceConnection, req confl
 
 	if req.ApprovedCIDRs != nil {
 		c.ApprovedCIDRs = append([]string(nil), (*req.ApprovedCIDRs)...)
-	} else if sameHostAndDeployment {
-		c.ApprovedCIDRs = prevCIDRs
+	} else if sameEndpointAndDeployment {
+		c.ApprovedCIDRs = slices.Clone(prevCIDRs)
 	} else {
 		c.ApprovedCIDRs = nil
+	}
+
+	nextCIDRs := normalizeConfluenceCIDRList(c.ApprovedCIDRs)
+	sameCredentialIdentity := sameEndpointAndDeployment &&
+		prevAuthMode == nextAuthMode &&
+		strings.EqualFold(prevEmail, nextEmail) &&
+		prevUsername == nextUsername &&
+		prevCAPEM == strings.TrimSpace(c.CAPEM) &&
+		slices.Equal(prevCIDRs, nextCIDRs)
+
+	if sameCredentialIdentity {
+		c.TokenSecretName = prevToken
+	} else {
+		c.TokenSecretName = ""
+	}
+	if req.TokenSecretName != nil && strings.TrimSpace(*req.TokenSecretName) != "" {
+		c.TokenSecretName = strings.TrimSpace(*req.TokenSecretName)
 	}
 }
 
@@ -194,25 +234,34 @@ func (s *Server) confluenceCallerIsSystemAdmin(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	if s.authSettingsForRequest().Mode == authModeDev {
-		return true
+	user, hasUser := AuthenticatedUserFromContext(r.Context())
+	sa, hasSA := AuthenticatedServiceAccountFromContext(r.Context())
+	effectiveAuth := s.authSettingsForRequest()
+	if !hasUser && !hasSA {
+		return !productionMode() && isAuthBypassMode(effectiveAuth.Mode)
 	}
-	user, _ := AuthenticatedUserFromContext(r.Context())
-	return user != nil && user.hasGlobalRole(RoleSystemAdmin)
+	return hasUser && user != nil && user.hasGlobalRole(RoleSystemAdmin) && serviceAccountAllowsScopes(sa, []string{"settings:manage"})
 }
 
 func (s *Server) confluenceTrustDenial(r *http.Request, effective, existing *storage.ConfluenceConnection) string {
 	reason := ""
+	sameEndpoint := false
+	sameCAPEM := strings.TrimSpace(effective.CAPEM) == ""
+	if existing != nil {
+		sameEndpoint = canonicalConfluenceEndpoint(effective.DeploymentType, effective.SiteURL) == canonicalConfluenceEndpoint(existing.DeploymentType, existing.SiteURL)
+		sameCAPEM = strings.TrimSpace(effective.CAPEM) == strings.TrimSpace(existing.CAPEM)
+	}
 	approvedChanged := len(effective.ApprovedCIDRs) > 0 && (existing == nil ||
 		!slices.Equal(effective.ApprovedCIDRs, existing.ApprovedCIDRs) ||
-		!strings.EqualFold(confluenceSiteOriginHost(effective.SiteURL), confluenceSiteOriginHost(existing.SiteURL)) ||
-		effective.DeploymentType != existing.DeploymentType)
+		!sameEndpoint ||
+		effective.DeploymentType != existing.DeploymentType ||
+		!sameCAPEM)
 	if approvedChanged {
 		reason = "system administrator approval is required for Confluence private network CIDRs"
 	} else if effective.DeploymentType == storage.ConfluenceDeploymentDataCenter && strings.TrimSpace(effective.SiteURL) != "" {
 		cfg := s.effectiveConfluenceSettings()
 		if !s.confluenceIsHostExplicitlyAllowed(cfg, effective.SiteURL) &&
-			!(existing != nil && existing.DeploymentType == storage.ConfluenceDeploymentDataCenter && strings.EqualFold(confluenceSiteOriginHost(effective.SiteURL), confluenceSiteOriginHost(existing.SiteURL))) {
+			!(existing != nil && existing.DeploymentType == storage.ConfluenceDeploymentDataCenter && sameEndpoint && sameCAPEM) {
 			reason = "system administrator approval is required to configure an unallowlisted Confluence Data Center host"
 		}
 	}
@@ -220,6 +269,66 @@ func (s *Server) confluenceTrustDenial(r *http.Request, effective, existing *sto
 		return ""
 	}
 	return reason
+}
+
+func (s *Server) validateConfluenceConnectionSecretsAndPolicy(w http.ResponseWriter, c *storage.ConfluenceConnection) bool {
+	if c.TokenSecretName != "" {
+		normalized, err := normalizeProjectSecretName(c.TokenSecretName)
+		if err != nil {
+			writeError(w, 400, "Confluence credentials require a valid logical project secret name")
+			return false
+		}
+		c.TokenSecretName = normalized
+	}
+	if c.Enabled {
+		cfg := s.effectiveConfluenceSettings()
+		if !cfg.Enabled {
+			writeError(w, 409, "Confluence integration is disabled by system administrator")
+			return false
+		}
+		if c.DeploymentType == storage.ConfluenceDeploymentDataCenter && !cfg.AllowDataCenter {
+			writeError(w, 409, "self-managed Confluence Data Center connections are disabled by system administrator")
+			return false
+		}
+		if c.DeploymentType == storage.ConfluenceDeploymentCloud && !cfg.AllowCloud {
+			writeError(w, 409, "Confluence Cloud connections are disabled by system administrator")
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) appendConfluenceSecretUsage(usage projectSecretUsage) (projectSecretUsage, error) {
+	store, ok := s.store.(storage.ConfluenceStore)
+	if !ok {
+		return usage, nil
+	}
+	connections, err := store.ListConfluenceConnections(usage.ProjectID)
+	if err != nil {
+		return usage, err
+	}
+	for _, c := range connections {
+		if strings.TrimSpace(c.TokenSecretName) != usage.Name {
+			continue
+		}
+		usage.Consumers = append(usage.Consumers, projectSecretConsumer{
+			ScriptID:       "confluence_connection:" + c.ID,
+			ScriptName:     scrubELKText(c.Name),
+			ResourceType:   "confluence_connection",
+			ResourceID:     c.ID,
+			ReferenceCount: 1,
+		})
+		usage.ReferenceCount++
+	}
+	sort.Slice(usage.Consumers, func(i, j int) bool {
+		if usage.Consumers[i].ScriptName == usage.Consumers[j].ScriptName {
+			return usage.Consumers[i].ScriptID < usage.Consumers[j].ScriptID
+		}
+		return usage.Consumers[i].ScriptName < usage.Consumers[j].ScriptName
+	})
+	usage.ConsumerCount = len(usage.Consumers)
+	usage.UsageRevision = projectSecretUsageRevision(usage.ProjectID, usage.Name, usage.Consumers)
+	return usage, nil
 }
 
 func (s *Server) confluenceStore(w http.ResponseWriter) (storage.ConfluenceStore, bool) {
@@ -261,7 +370,7 @@ func (s *Server) handleListConfluenceConnections(w http.ResponseWriter, r *http.
 	projectID := r.PathValue("id")
 	user, _ := AuthenticatedUserFromContext(r.Context())
 	isSystemAdmin := s.confluenceCallerIsSystemAdmin(r)
-	canManage := isSystemAdmin || (user != nil && (user.hasGlobalRole(RoleProjectAdmin) || userHasProjectOrParentRole(s.store, user, projectID, RoleProjectAdmin)))
+	canManage := isSystemAdmin || (user != nil && (user.hasGlobalRole(RoleSystemAdmin, RoleProjectAdmin) || userHasProjectOrParentRole(s.store, user, projectID, RoleProjectAdmin)))
 	for _, c := range items {
 		if canManage {
 			views = append(views, confluenceConnectionViewForCaller(c, isSystemAdmin))
@@ -282,6 +391,12 @@ func (s *Server) handleListConfluenceConnections(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleCreateConfluenceConnection(w http.ResponseWriter, r *http.Request) {
+	release, err := s.acquireSecretReferenceMutation(r.PathValue("id"))
+	if err != nil {
+		writeError(w, 503, "project credential references are temporarily unavailable")
+		return
+	}
+	defer release()
 	store, ok := s.confluenceStore(w)
 	if !ok {
 		return
@@ -292,6 +407,9 @@ func (s *Server) handleCreateConfluenceConnection(w http.ResponseWriter, r *http
 	}
 	c := &storage.ConfluenceConnection{ID: uuid.NewString(), ProjectID: r.PathValue("id")}
 	applyConfluenceConnectionRequest(c, req)
+	if !s.validateConfluenceConnectionSecretsAndPolicy(w, c) {
+		return
+	}
 	if err := c.Validate(); err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -313,6 +431,12 @@ func (s *Server) handleCreateConfluenceConnection(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleUpdateConfluenceConnection(w http.ResponseWriter, r *http.Request) {
+	release, err := s.acquireSecretReferenceMutation(r.PathValue("id"))
+	if err != nil {
+		writeError(w, 503, "project credential references are temporarily unavailable")
+		return
+	}
+	defer release()
 	existing, store, ok := s.loadConfluenceConnection(w, r)
 	if !ok {
 		return
@@ -331,6 +455,9 @@ func (s *Server) handleUpdateConfluenceConnection(w http.ResponseWriter, r *http
 	next.LastCheckedAt = nil
 	next.LastCheckStatus = ""
 	next.LastCheckMessage = ""
+	if !s.validateConfluenceConnectionSecretsAndPolicy(w, &next) {
+		return
+	}
 	if err := next.Validate(); err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -357,6 +484,12 @@ func (s *Server) handleUpdateConfluenceConnection(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleDeleteConfluenceConnection(w http.ResponseWriter, r *http.Request) {
+	release, err := s.acquireSecretReferenceMutation(r.PathValue("id"))
+	if err != nil {
+		writeError(w, 503, "project credential references are temporarily unavailable")
+		return
+	}
+	defer release()
 	c, store, ok := s.loadConfluenceConnection(w, r)
 	if !ok {
 		return

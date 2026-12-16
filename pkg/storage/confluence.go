@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/netip"
 	"net/url"
 	"path"
@@ -27,7 +28,19 @@ const (
 	confluenceMaxContextBytes = 128
 )
 
-var confluenceSpaceKeyPattern = regexp.MustCompile(`^~?[A-Za-z0-9][A-Za-z0-9_-]{0,254}$`)
+var (
+	confluenceSpaceKeyPattern = regexp.MustCompile(`^~?[A-Za-z0-9][A-Za-z0-9_-]{0,254}$`)
+
+	confluenceApprovedPrivateSupernets = []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("172.16.0.0/12"),
+		netip.MustParsePrefix("192.168.0.0/16"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("fc00::/7"),
+	}
+	confluenceAzureWireserverIP = netip.MustParseAddr("168.63.129.16")
+	confluenceAWSIPv6IMDSIP     = netip.MustParseAddr("fd00:ec2::254")
+)
 
 // ConfluenceConnection is project scoped. API token/password values live only
 // in the project secret provider; TokenSecretName and CAPEM are never serialized
@@ -99,6 +112,87 @@ func validateConfluenceCAPEM(raw string) error {
 	return nil
 }
 
+// NormalizeConfluencePrivatePrefix validates that a CIDR prefix belongs solely
+// to RFC 1918, RFC 6598 (CGNAT, used by Azure AKS/VNet peering), or RFC 4193
+// private space while blocking loopback, link-local (IMDS), multicast,
+// unspecified, Azure wireserver, and AWS IPv6 IMDS addresses. IPv4-mapped IPv6
+// prefixes are unmapped to canonical IPv4 prefixes.
+func NormalizeConfluencePrivatePrefix(prefix netip.Prefix) (netip.Prefix, bool) {
+	if !prefix.IsValid() {
+		return netip.Prefix{}, false
+	}
+	if prefix.Addr().Is4In6() {
+		if prefix.Bits() < 96 {
+			return netip.Prefix{}, false
+		}
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	prefix = prefix.Masked()
+	addr := prefix.Addr()
+	if prefix.Bits() == 0 || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return netip.Prefix{}, false
+	}
+	if prefix.Contains(confluenceAzureWireserverIP) || prefix.Contains(confluenceAWSIPv6IMDSIP) {
+		return netip.Prefix{}, false
+	}
+	for _, supernet := range confluenceApprovedPrivateSupernets {
+		if supernet.Addr().Is4() == addr.Is4() && supernet.Contains(addr) && prefix.Bits() >= supernet.Bits() {
+			return prefix, true
+		}
+	}
+	return netip.Prefix{}, false
+}
+
+// CanonicalConfluenceSiteURL validates and normalizes a Confluence site/base
+// URL into canonical form (lowercase host, default :443 stripped, Cloud /wiki
+// suffix trimmed, DC context path path-cleaned and trailing-slash stripped).
+func CanonicalConfluenceSiteURL(deploymentType, rawURL string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") {
+		return "", errors.New("Confluence site URL contains invalid control characters")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("Confluence site URL must be an https URL without credentials, query or fragment")
+	}
+	lowerHost := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if port := u.Port(); port != "" && port != "443" {
+		u.Host = net.JoinHostPort(lowerHost, port)
+	} else {
+		u.Host = lowerHost
+	}
+	deployment := strings.ToLower(strings.TrimSpace(deploymentType))
+	if deployment == "" {
+		deployment = ConfluenceDeploymentCloud
+	}
+	if deployment == ConfluenceDeploymentCloud {
+		if u.Path != "" && u.Path != "/" && u.Path != "/wiki" {
+			return "", errors.New("Confluence site URL must be an https Cloud site URL without credentials, query or fragment")
+		}
+		u.Path = ""
+		u.RawPath = ""
+		return strings.TrimRight(u.String(), "/"), nil
+	}
+	if len(u.Path) > confluenceMaxContextBytes {
+		return "", errors.New("Confluence Data Center context path is too long")
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == ".." {
+			return "", errors.New("Confluence Data Center site URL path cannot contain '..'")
+		}
+	}
+	cleanPath := ""
+	if strings.TrimSpace(u.Path) != "" && u.Path != "/" {
+		cleanPath = strings.TrimRight(path.Clean(u.Path), "/")
+	}
+	u.Path = cleanPath
+	u.RawPath = ""
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
 func normalizeConfluenceApprovedCIDRs(cidrs []string) ([]string, error) {
 	if len(cidrs) == 0 {
 		return nil, nil
@@ -114,12 +208,11 @@ func normalizeConfluenceApprovedCIDRs(cidrs []string) ([]string, error) {
 		if err != nil {
 			return nil, errors.New("Confluence approved_cidrs contains an invalid CIDR prefix")
 		}
-		prefix = prefix.Masked()
-		addr := prefix.Addr().Unmap()
-		if prefix.Bits() == 0 || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
-			return nil, errors.New("Confluence approved_cidrs cannot include wildcard, loopback, link-local, or multicast ranges")
+		norm, ok := NormalizeConfluencePrivatePrefix(prefix)
+		if !ok {
+			return nil, errors.New("Confluence approved_cidrs must be within RFC 1918, RFC 6598, or RFC 4193 private ranges and cannot include loopback, link-local, multicast, or cloud metadata addresses")
 		}
-		canonical := prefix.String()
+		canonical := norm.String()
 		if _, ok := seen[canonical]; ok {
 			continue
 		}
@@ -144,17 +237,26 @@ func (c *ConfluenceConnection) ComputeTargetFingerprint() string {
 	if deployment == "" {
 		deployment = ConfluenceDeploymentCloud
 	}
-	if deployment == ConfluenceDeploymentCloud && c.SpaceID == "" {
-		return ""
+	site := strings.ToLower(strings.TrimRight(c.SiteURL, "/"))
+	if canon, err := CanonicalConfluenceSiteURL(deployment, c.SiteURL); err == nil && canon != "" {
+		site = canon
 	}
-	if deployment == ConfluenceDeploymentDataCenter && c.SpaceKey == "" {
-		return ""
+	var spaceCoord string
+	if deployment == ConfluenceDeploymentCloud {
+		if c.SpaceID == "" {
+			return ""
+		}
+		spaceCoord = c.SpaceID
+	} else {
+		if c.SpaceKey == "" {
+			return ""
+		}
+		spaceCoord = strings.ToUpper(c.SpaceKey)
 	}
 	raw := strings.Join([]string{
 		deployment,
-		strings.ToLower(strings.TrimRight(c.SiteURL, "/")),
-		strings.ToUpper(c.SpaceKey),
-		c.SpaceID,
+		site,
+		spaceCoord,
 		c.ParentPageID,
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))
@@ -197,44 +299,27 @@ func (c *ConfluenceConnection) Validate() error {
 		if c.AuthMode != ConfluenceAuthBasic {
 			return errors.New("Confluence Cloud connections require basic authentication")
 		}
+		c.SpaceKey = ""
+		c.Username = ""
 	case ConfluenceDeploymentDataCenter:
 		if c.AuthMode != ConfluenceAuthBearerPAT && c.AuthMode != ConfluenceAuthBasic {
 			return errors.New("Confluence Data Center auth_mode must be bearer_pat or basic")
+		}
+		c.SpaceID = ""
+		c.Email = ""
+		if c.AuthMode == ConfluenceAuthBearerPAT {
+			c.Username = ""
 		}
 	default:
 		return errors.New("Confluence deployment_type must be cloud or data_center")
 	}
 
 	if c.SiteURL != "" {
-		if strings.ContainsAny(c.SiteURL, "\x00\r\n") {
-			return errors.New("Confluence site URL contains invalid control characters")
+		canonicalURL, err := CanonicalConfluenceSiteURL(c.DeploymentType, c.SiteURL)
+		if err != nil {
+			return err
 		}
-		u, err := url.Parse(c.SiteURL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("Confluence site URL must be an https URL without credentials, query or fragment")
-		}
-		if c.DeploymentType == ConfluenceDeploymentCloud {
-			if u.Path != "" && u.Path != "/wiki" {
-				return errors.New("Confluence site URL must be an https Cloud site URL without credentials, query or fragment")
-			}
-			c.SiteURL = strings.TrimSuffix(c.SiteURL, "/wiki")
-		} else {
-			if len(u.Path) > confluenceMaxContextBytes {
-				return errors.New("Confluence Data Center context path is too long")
-			}
-			for _, seg := range strings.Split(u.Path, "/") {
-				if seg == ".." {
-					return errors.New("Confluence Data Center site URL path cannot contain '..'")
-				}
-			}
-			cleanPath := ""
-			if strings.TrimSpace(u.Path) != "" && u.Path != "/" {
-				cleanPath = strings.TrimRight(path.Clean(u.Path), "/")
-			}
-			u.Path = cleanPath
-			u.RawPath = ""
-			c.SiteURL = strings.TrimRight(u.String(), "/")
-		}
+		c.SiteURL = canonicalURL
 	}
 
 	if c.ParentPageID != "" && !confluenceDigitsOnly(c.ParentPageID) {

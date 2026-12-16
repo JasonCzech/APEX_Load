@@ -326,4 +326,44 @@ func TestConfluenceDataCenterValidationAndRoundTrip(t *testing.T) {
 	if loaded.TargetFingerprint == "" || loaded.TargetFingerprint == oldFP {
 		t.Fatalf("expected changed TargetFingerprint on DC->Cloud switch: old=%q new=%q", oldFP, loaded.TargetFingerprint)
 	}
+	if loaded.SpaceKey != "" || loaded.Username != "" {
+		t.Fatalf("expected unused DC fields cleared on Cloud validation: space_key=%q username=%q", loaded.SpaceKey, loaded.Username)
+	}
+
+	// Verify URL canonicalization (:443, case), CGNAT 100.64/10 acceptance, and public/wireserver CIDR rejections.
+	canonTest := ConfluenceConnection{
+		ID:              "dc-canon",
+		ProjectID:       "project-a",
+		Name:            "Canon DC",
+		Enabled:         true,
+		DeploymentType:  ConfluenceDeploymentDataCenter,
+		SiteURL:         "https://WIKI.AZURE.CORP.INTERNAL:443/confluence/",
+		AuthMode:        ConfluenceAuthBearerPAT,
+		Username:        "stale-user",
+		Email:           "stale@example.com",
+		SpaceID:         "999",
+		SpaceKey:        "PERF",
+		ParentPageID:    "100",
+		TokenSecretName: "dc-pat",
+		ApprovedCIDRs:   []string{"100.64.12.5/24", "::ffff:10.30.1.5/120"},
+	}
+	if err := canonTest.Validate(); err != nil {
+		t.Fatalf("valid CGNAT + :443 DC connection rejected: %v", err)
+	}
+	if canonTest.SiteURL != "https://wiki.azure.corp.internal/confluence" {
+		t.Fatalf("expected canonical SiteURL without :443, got %q", canonTest.SiteURL)
+	}
+	if canonTest.Username != "" || canonTest.Email != "" || canonTest.SpaceID != "" {
+		t.Fatalf("expected unused cross-mode fields cleared: %+v", canonTest)
+	}
+	if len(canonTest.ApprovedCIDRs) != 2 || canonTest.ApprovedCIDRs[0] != "10.30.1.0/24" || canonTest.ApprovedCIDRs[1] != "100.64.12.0/24" {
+		t.Fatalf("unexpected normalized CIDRs: %#v", canonTest.ApprovedCIDRs)
+	}
+	for _, disallowed := range []string{"128.0.0.0/1", "168.63.129.16/32", "169.254.0.0/16", "127.0.0.0/8", "fd00:ec2::254/128"} {
+		bad := canonTest
+		bad.ApprovedCIDRs = []string{disallowed}
+		if err := bad.Validate(); err == nil {
+			t.Fatalf("disallowed CIDR %q was accepted", disallowed)
+		}
+	}
 }

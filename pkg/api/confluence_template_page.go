@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,7 +22,7 @@ import (
 // again by its title on a retry, so the first attempt's title is kept on the
 // row and reused (a template renamed between attempts keeps its page).
 func confluenceTemplatePageTitle(report *RunArchiveReport, testID, templateName, templateID string) string {
-	name := strings.TrimSpace(templateName)
+	name := strings.Join(strings.Fields(sanitizeDOCXText(templateName)), " ")
 	if runes := []rune(name); len(runes) > 60 {
 		name = strings.TrimSpace(string(runes[:60]))
 	}
@@ -109,7 +108,7 @@ func confluenceStorageFromReportHTMLWithCharts(document []byte, chartFilenames m
 	walk = func(n *xhtml.Node) {
 		switch n.Type {
 		case xhtml.TextNode:
-			b.WriteString(html.EscapeString(n.Data))
+			b.WriteString(confluenceEscapeXML(n.Data))
 			return
 		case xhtml.CommentNode, xhtml.DoctypeNode:
 			return
@@ -124,7 +123,7 @@ func confluenceStorageFromReportHTMLWithCharts(document []byte, chartFilenames m
 				}
 				if filename := chartFilenames[chartKey]; filename != "" {
 					alt := firstNonEmptyReportText(strings.TrimSpace(attr(n, "aria-label")), strings.TrimSpace(attr(n, "alt")), strings.TrimSpace(attr(n, "title")), "Chart")
-					fmt.Fprintf(&b, `<p><ac:image ac:alt="%s"><ri:attachment ri:filename="%s"/></ac:image></p>`, html.EscapeString(alt), html.EscapeString(filename))
+					fmt.Fprintf(&b, `<p><ac:image ac:alt="%s"><ri:attachment ri:filename="%s"/></ac:image></p>`, confluenceEscapeXML(alt), confluenceEscapeXML(filename))
 					return
 				}
 			}
@@ -135,7 +134,7 @@ func confluenceStorageFromReportHTMLWithCharts(document []byte, chartFilenames m
 				for child := n.FirstChild; child != nil; child = child.NextSibling {
 					if child.Type == xhtml.ElementNode && strings.EqualFold(child.Data, "caption") {
 						if text := nodeText(child); text != "" {
-							b.WriteString("<p><strong>" + html.EscapeString(text) + "</strong></p>")
+							b.WriteString("<p><strong>" + confluenceEscapeXML(text) + "</strong></p>")
 						}
 					}
 				}

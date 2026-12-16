@@ -54,17 +54,33 @@ const fromSaved = (connection: ConfluenceConnection): ConfluenceConnectionInput 
   }
 }
 
+const canonicalEndpoint = (deployment: ConfluenceDeploymentType, rawUrl: string): string => {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '')
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    const port = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : ''
+    let path = parsed.pathname.replace(/\/+$/, '')
+    if (deployment === 'cloud' && (path === '' || path === '/wiki')) path = ''
+    return `${parsed.protocol}//${host}${port}${path}`
+  } catch {
+    return trimmed.toLowerCase()
+  }
+}
+
 interface Props {
   projectId?: string
   canManage?: boolean
   canApprovePrivateNetworks?: boolean
+  governanceKey?: string
 }
 
 export default function ConfluenceConnectionsCard(props: Props) {
   return <Editor key={props.projectId || 'none'} {...props} />
 }
 
-function Editor({ projectId, canManage = false, canApprovePrivateNetworks = false }: Props) {
+function Editor({ projectId, canManage = false, canApprovePrivateNetworks = false, governanceKey }: Props) {
   const api = useConfluenceApi()
   const [connections, setConnections] = useState<ConfluenceConnection[]>([])
   const [publicURL, setPublicURL] = useState(false)
@@ -103,8 +119,9 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
   }, [api, projectId])
 
   useEffect(() => {
+    void governanceKey
     void load()
-  }, [load])
+  }, [load, governanceKey])
 
   const reset = () => {
     setEditing(null)
@@ -167,10 +184,27 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
 
   const isDataCenter = draft.deployment_type === 'data_center'
   const effectiveAuthMode: ConfluenceAuthMode = isDataCenter ? (draft.auth_mode || 'bearer_pat') : 'basic'
+  const editingDeployment: ConfluenceDeploymentType = editing?.deployment_type === 'data_center' ? 'data_center' : 'cloud'
+  const editingAuthMode: ConfluenceAuthMode = editing?.auth_mode === 'bearer_pat' || (editingDeployment === 'data_center' && !editing?.auth_mode)
+    ? (editing?.auth_mode || 'bearer_pat')
+    : 'basic'
+  const canRetainSavedToken = Boolean(
+    editing?.has_token &&
+    (draft.deployment_type || 'cloud') === editingDeployment &&
+    effectiveAuthMode === editingAuthMode &&
+    canonicalEndpoint(draft.deployment_type || 'cloud', draft.site_url) === canonicalEndpoint(editingDeployment, editing.site_url) &&
+    ((draft.deployment_type || 'cloud') === 'cloud'
+      ? draft.email.trim().toLowerCase() === (editing.email || '').trim().toLowerCase()
+      : effectiveAuthMode === 'bearer_pat' || (draft.username || '').trim() === (editing.username || '').trim()) &&
+    !draft.ca_pem?.trim() &&
+    !draft.clear_custom_ca &&
+    JSON.stringify(draft.approved_cidrs ?? null) === JSON.stringify(editing.approved_cidrs ?? null),
+  )
+  const bothDeploymentsDisabled = !allowCloud && !allowDataCenter
   const missingEnabledRequired = draft.enabled && (
     !draft.site_url.trim() ||
     !draft.parent_page_id.trim() ||
-    (!draft.token_secret_name?.trim() && !editing?.has_token) ||
+    (!draft.token_secret_name?.trim() && !canRetainSavedToken) ||
     (isDataCenter
       ? (!draft.space_key?.trim() || (effectiveAuthMode === 'basic' && !draft.username?.trim()))
       : (!draft.email.trim() || !draft.space_id.trim()))
@@ -285,19 +319,27 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
       })}
 
       {canManage && !open && (
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => {
-            setEditing(null)
-            setDraft(blank(allowCloud ? 'cloud' : 'data_center'))
-            setCidrDraft(null)
-            setOpen(true)
-            setNotice('')
-          }}
-        >
-          Add Confluence connection
-        </button>
+        <>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={bothDeploymentsDisabled}
+            onClick={() => {
+              setEditing(null)
+              setDraft(blank(allowCloud ? 'cloud' : 'data_center'))
+              setCidrDraft(null)
+              setOpen(true)
+              setNotice('')
+            }}
+          >
+            Add Confluence connection
+          </button>
+          {bothDeploymentsDisabled && (
+            <p className="capture-help" role="status">
+              Confluence Cloud and Data Center targets are disabled by Confluence deployment governance above.
+            </p>
+          )}
+        </>
       )}
 
       {canManage && open && (
@@ -380,7 +422,7 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
                       {effectiveAuthMode === 'bearer_pat'
                         ? 'Personal Access Token project-secret reference'
                         : 'Password project-secret reference'}{' '}
-                      {editing?.has_token && '(leave blank to keep saved reference)'}
+                      {canRetainSavedToken && '(leave blank to keep saved reference)'}
                     </span>
                     <input
                       type="text"
@@ -415,7 +457,7 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
                     <input value={draft.parent_page_id} onChange={e => setDraft({ ...draft, parent_page_id: e.target.value })} />
                   </label>
                   <label>
-                    <span>API token project-secret reference {editing?.has_token && '(leave blank to keep saved reference)'}</span>
+                    <span>API token project-secret reference {canRetainSavedToken && '(leave blank to keep saved reference)'}</span>
                     <input
                       type="text"
                       autoComplete="off"

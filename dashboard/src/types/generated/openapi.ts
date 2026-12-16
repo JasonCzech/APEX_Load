@@ -44198,6 +44198,11 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
       "default": {
         content?: never;
       };
@@ -67112,6 +67117,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -173133,13 +173143,88 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/octet-stream": string;
+        "application/json": {
+          "comparison_id"?: string;
+          "connection_id"?: string;
+          "definition"?: {
+            "auto"?: ({
+              "confluence"?: boolean;
+              "formats"?: Array<string>;
+              "on_run_end"?: boolean;
+            }) | null;
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: ({
+                "filter"?: string;
+                "graphs"?: Array<string>;
+                "mode"?: string;
+                "sort"?: (Record<string, unknown>) | null;
+                "transactions"?: Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }) | null;
+            }>;
+            "header_unit"?: string;
+            "id"?: string;
+            "name"?: string;
+            "population"?: string;
+            "schema_version"?: number;
+          };
+          "include_charts"?: (boolean) | null;
+          "snapshots"?: Array<{
+            "captured_at"?: string;
+            "facts"?: Array<{
+              "label"?: string;
+              "tone"?: string;
+              "value"?: string;
+            }>;
+            "figures"?: Array<{
+              "alt"?: string;
+              "height"?: number;
+              "id"?: string;
+              "png_b64"?: string;
+              "svg_b64"?: string;
+              "title"?: string;
+              "width"?: number;
+            }>;
+            "notes"?: Array<string>;
+            "ref"?: string;
+            "scope"?: string;
+            "tables"?: Array<{
+              "caption"?: string;
+              "columns"?: Array<Record<string, unknown>>;
+              "figure_id"?: string;
+              "rows"?: Array<Array<string>>;
+            }>;
+          }>;
+          "time_zone"?: string;
+        };
       };
     };
     responses: {
       "200": {
         content: {
-          "application/json": Record<string, unknown>;
+          "application/json": {
+            "publication": ({
+              "attempts": number;
+              "automatic": boolean;
+              "connection_id": string;
+              "created_at": string;
+              "error"?: string;
+              "page_id"?: string;
+              "page_url"?: string;
+              "project_id": string;
+              "requested_by"?: string;
+              "status": string;
+              "target_fingerprint"?: string;
+              "test_id": string;
+              "updated_at": string;
+            }) | null;
+          };
         };
       };
       "400": {
@@ -173261,7 +173346,23 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": Record<string, unknown>;
+          "application/json": {
+            "publication": ({
+              "attempts": number;
+              "automatic": boolean;
+              "connection_id": string;
+              "created_at": string;
+              "error"?: string;
+              "page_id"?: string;
+              "page_url"?: string;
+              "project_id": string;
+              "requested_by"?: string;
+              "status": string;
+              "target_fingerprint"?: string;
+              "test_id": string;
+              "updated_at": string;
+            }) | null;
+          };
         };
       };
       "400": {
@@ -246201,6 +246302,11 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

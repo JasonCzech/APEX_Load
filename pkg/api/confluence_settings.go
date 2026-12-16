@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -38,6 +39,7 @@ const (
 var (
 	confluenceAzureWireserverAddr = netip.MustParseAddr("168.63.129.16")
 	confluenceAWSIPv6IMDSAddr     = netip.MustParseAddr("fd00:ec2::254")
+	confluenceCGNATPrefix         = netip.MustParsePrefix("100.64.0.0/10")
 )
 
 // ConfluenceSystemSettings holds deployment-wide System Administrator policy
@@ -112,7 +114,11 @@ func normalizeConfluenceCIDRList(cidrs []string) []string {
 			continue
 		}
 		if prefix, err := netip.ParsePrefix(trimmed); err == nil {
-			trimmed = prefix.Masked().String()
+			if norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix); ok {
+				trimmed = norm.String()
+			} else {
+				trimmed = prefix.Masked().String()
+			}
 		}
 		if _, ok := seen[trimmed]; ok {
 			continue
@@ -171,13 +177,21 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 		if err != nil {
 			return fmt.Errorf("confluence.approved_private_cidrs entry %q is not a valid CIDR prefix", raw)
 		}
-		addr := prefix.Masked().Addr().Unmap()
-		if prefix.Bits() == 0 || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || addr == confluenceAzureWireserverAddr || addr == confluenceAWSIPv6IMDSAddr {
+		if _, ok := storage.NormalizeConfluencePrivatePrefix(prefix); !ok {
 			return fmt.Errorf("confluence.approved_private_cidrs entry %q uses a disallowed address range", raw)
 		}
 	}
 	if len(settings.CACertFile) > 1024 || strings.ContainsAny(settings.CACertFile, "\r\n\x00") {
 		return fmt.Errorf("confluence.ca_cert_file is invalid")
+	}
+	if settings.CACertFile != "" {
+		pemData, err := readBoundedConfluenceCAFile(settings.CACertFile)
+		if err != nil {
+			return fmt.Errorf("confluence.ca_cert_file: %w", err)
+		}
+		if _, err := parseConfluenceCertPool(pemData, nil); err != nil {
+			return fmt.Errorf("confluence.ca_cert_file: %w", err)
+		}
 	}
 	if settings.CACertPEM != "" {
 		if _, err := parseConfluenceCertPool(settings.CACertPEM, nil); err != nil {
@@ -194,6 +208,34 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 		}
 	}
 	return nil
+}
+
+func readBoundedConfluenceCAFile(path string) (string, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || len(trimmed) > 1024 || strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", errors.New("system Confluence CA certificate path is invalid")
+	}
+	f, err := os.Open(trimmed)
+	if err != nil {
+		return "", errors.New("system Confluence CA certificate file could not be read")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("system Confluence CA certificate file must be a regular file")
+	}
+	const maxCAPEMBytes = 64 * 1024
+	if info.Size() > maxCAPEMBytes {
+		return "", errors.New("system Confluence CA certificate file exceeds 64 KiB")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxCAPEMBytes+1))
+	if err != nil {
+		return "", errors.New("system Confluence CA certificate file could not be read")
+	}
+	if len(data) > maxCAPEMBytes {
+		return "", errors.New("system Confluence CA certificate file exceeds 64 KiB")
+	}
+	return string(data), nil
 }
 
 func parseConfluenceCertPool(pemText string, base *x509.CertPool) (*x509.CertPool, error) {
@@ -217,7 +259,7 @@ func parseConfluenceCertPool(pemText string, base *x509.CertPool) (*x509.CertPoo
 			return nil, errors.New("must contain valid PEM-encoded CERTIFICATE blocks")
 		}
 		if block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("unsupported PEM block type %q; expected CERTIFICATE", block.Type)
+			return nil, errors.New("must contain only PEM-encoded CERTIFICATE blocks")
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
@@ -299,6 +341,10 @@ func (s *Server) confluenceIsHostExplicitlyAllowed(cfg ConfluenceSystemSettings,
 	return ok
 }
 
+func isConfluencePrivateOrCGNATAddr(addr netip.Addr) bool {
+	return addr.IsPrivate() || (addr.Is4() && confluenceCGNATPrefix.Contains(addr))
+}
+
 func confluenceAllowedAddr(addr netip.Addr, deploymentType string, hostExplicitlyAllowed bool, approvedPrefixes []netip.Prefix, allowLoopbackForTest bool) bool {
 	addr = addr.Unmap()
 	if !addr.IsValid() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr == confluenceAzureWireserverAddr || addr == confluenceAWSIPv6IMDSAddr {
@@ -308,12 +354,9 @@ func confluenceAllowedAddr(addr netip.Addr, deploymentType string, hostExplicitl
 		return allowLoopbackForTest
 	}
 	if netpolicy.IsPublicAddr(addr) {
-		if deploymentType == storage.ConfluenceDeploymentCloud {
-			return true
-		}
-		return hostExplicitlyAllowed
+		return true
 	}
-	if deploymentType != storage.ConfluenceDeploymentDataCenter || !addr.IsPrivate() {
+	if deploymentType != storage.ConfluenceDeploymentDataCenter || !isConfluencePrivateOrCGNATAddr(addr) {
 		return false
 	}
 	for _, prefix := range approvedPrefixes {
@@ -322,6 +365,26 @@ func confluenceAllowedAddr(addr netip.Addr, deploymentType string, hostExplicitl
 		}
 	}
 	return hostExplicitlyAllowed && len(approvedPrefixes) == 0
+}
+
+func confluenceRedirectPolicy(baseURL *url.URL, deployment string) func(*http.Request, []*http.Request) error {
+	basePath := strings.TrimRight(baseURL.Path, "/")
+	requiredPrefix := basePath
+	if deployment == storage.ConfluenceDeploymentCloud && requiredPrefix == "" {
+		requiredPrefix = "/wiki"
+	}
+	return func(req *http.Request, via []*http.Request) error {
+		if err := sameOriginRedirectPolicy(req, via); err != nil {
+			return err
+		}
+		if requiredPrefix != "" && req.URL != nil {
+			reqPath := req.URL.Path
+			if reqPath != requiredPrefix && !strings.HasPrefix(reqPath, requiredPrefix+"/") {
+				return errors.New("outbound redirect leaves configured Confluence context path")
+			}
+		}
+		return nil
+	}
 }
 
 func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Client, error) {
@@ -351,25 +414,27 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 	allowedHosts := s.confluenceAllowedHostSet(cfg)
 	_, hostAllowlisted := allowedHosts[host]
 	allowLoopbackForTest := s != nil && s.confluenceTestAllowLoopbackTLS
+	isLoopbackHost := host == "localhost"
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() {
+		isLoopbackHost = true
+	}
+	allowLoopbackHostForTest := allowLoopbackForTest && isLoopbackHost
 
 	var prefixes []netip.Prefix
 	for _, raw := range append(append([]string(nil), cfg.ApprovedPrivateCIDRs...), c.ApprovedCIDRs...) {
 		if prefix, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
-			prefixes = append(prefixes, prefix.Masked())
+			if norm, ok := storage.NormalizeConfluencePrivatePrefix(prefix); ok {
+				prefixes = append(prefixes, norm)
+			}
 		}
 	}
 
 	if deployment == storage.ConfluenceDeploymentCloud {
-		if !allowLoopbackForTest && !hostAllowlisted && !strings.HasSuffix(host, ".atlassian.net") && net.ParseIP(host) == nil {
-			// Still allow other valid public-IP domains for Cloud compatibility if they resolve publicly,
-			// while blocking internal hostnames without public resolution.
+		if !allowLoopbackHostForTest && !hostAllowlisted && !strings.HasSuffix(host, ".atlassian.net") && !strings.HasSuffix(host, ".atlassian.com") {
+			return nil, errors.New("Confluence Cloud site URL must use an .atlassian.net/.atlassian.com domain or an allowlisted host")
 		}
-		if err := validateOutboundURLAllowingHosts(c.SiteURL+"/wiki/api/v2/pages", allowedHosts); err != nil && !allowLoopbackForTest {
+		if err := validateOutboundURLAllowingHosts(c.SiteURL+"/wiki/api/v2/pages", allowedHosts); err != nil && !allowLoopbackHostForTest {
 			return nil, errors.New("Confluence site URL is not permitted")
-		}
-	} else {
-		if !allowLoopbackForTest && !hostAllowlisted && len(prefixes) == 0 {
-			return nil, errors.New("Confluence Data Center host requires system administrator approval (allowed_hosts or approved_private_cidrs)")
 		}
 	}
 
@@ -378,11 +443,11 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		pool = x509.NewCertPool()
 	}
 	if strings.TrimSpace(cfg.CACertFile) != "" {
-		data, err := os.ReadFile(strings.TrimSpace(cfg.CACertFile))
+		data, err := readBoundedConfluenceCAFile(cfg.CACertFile)
 		if err != nil {
-			return nil, fmt.Errorf("read system Confluence CA cert file: %w", err)
+			return nil, err
 		}
-		if _, err := parseConfluenceCertPool(string(data), pool); err != nil {
+		if _, err := parseConfluenceCertPool(data, pool); err != nil {
 			return nil, fmt.Errorf("system Confluence CA cert file: %w", err)
 		}
 	}
@@ -425,7 +490,7 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 			}
 			for _, ip := range resolved {
 				if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, prefixes, allowLoopbackForTest) {
-					return nil, fmt.Errorf("Confluence destination %s (%s) is outside approved network policy", dialHost, ip)
+					return nil, errors.New("Confluence destination is outside approved network policy")
 				}
 			}
 			var lastErr error
@@ -445,6 +510,6 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     transport,
-		CheckRedirect: sameOriginRedirectPolicy,
+		CheckRedirect: confluenceRedirectPolicy(u, deployment),
 	}, nil
 }

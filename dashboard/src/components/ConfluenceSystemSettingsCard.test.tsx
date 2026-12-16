@@ -89,4 +89,52 @@ describe('ConfluenceSystemSettingsCard', () => {
     })
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ clear_ca_cert_pem: true, ca_cert_pem: '' }))
   })
+
+  it('resets textarea draft when external props revert and displays host/CIDR issues', async () => {
+    const initial = baseSettings()
+    const onChange = vi.fn()
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={initial}
+          onChange={onChange}
+          canEdit
+          fieldIssues={field => (field === 'confluence.approved_private_cidrs' ? ['Invalid CIDR'] : [])}
+        />,
+      ),
+    )
+    const hostsArea = Array.from(container.querySelectorAll('label'))
+      .find(l => l.textContent?.includes('Allowed Confluence Data Center hostnames'))
+      ?.querySelector('textarea') as HTMLTextAreaElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(hostsArea, 'temporary-unsaved.example')
+      hostsArea.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(hostsArea.value).toBe('temporary-unsaved.example')
+
+    // Controlled parent receives the edit, then reverts back to initial on Cancel.
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={{ ...initial, allowed_hosts: ['temporary-unsaved.example'] }}
+          onChange={onChange}
+          canEdit
+          fieldIssues={field => (field === 'confluence.approved_private_cidrs' ? ['Invalid CIDR'] : [])}
+        />,
+      ),
+    )
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={{ ...initial, allowed_hosts: ['confluence.azure.contoso.com'] }}
+          onChange={onChange}
+          canEdit
+          fieldIssues={field => (field === 'confluence.approved_private_cidrs' ? ['Invalid CIDR'] : [])}
+        />,
+      ),
+    )
+    expect(hostsArea.value).toBe('confluence.azure.contoso.com')
+    expect(container.textContent).toContain('Invalid CIDR')
+  })
 })

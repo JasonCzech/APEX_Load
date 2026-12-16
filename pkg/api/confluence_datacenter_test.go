@@ -1,15 +1,20 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -344,8 +349,8 @@ func TestConfluenceDataCenterBasicAuthAndCloudCutover(t *testing.T) {
 		t.Fatalf("DC publish failed: %d %s user=%q", pubDC.Code, pubDC.Body.String(), dcBasicUser)
 	}
 
-	// Cut over the existing connection to Cloud.
-	updated := timeslotRequest(t, server, http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+conn.ID, confluenceConnectionRequest{
+	// Cut over the existing connection to Cloud: omitting token_secret_name across endpoint/deployment change clears the saved reference (400 when enabled).
+	rejectedCutover := timeslotRequest(t, server, http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+conn.ID, confluenceConnectionRequest{
 		Name:           "Confluence",
 		Enabled:        true,
 		DeploymentType: storage.ConfluenceDeploymentCloud,
@@ -356,6 +361,22 @@ func TestConfluenceDataCenterBasicAuthAndCloudCutover(t *testing.T) {
 		ParentPageID:   "800",
 		CAPEM:          confluenceTestStrPtr(tlsServerCertPEM(t, cloudServer)),
 		UpdatedAt:      conn.UpdatedAt,
+	})
+	if rejectedCutover.Code != http.StatusBadRequest {
+		t.Fatalf("expected DC->Cloud update without re-supplying token_secret_name to clear secret ref and return 400, got %d %s", rejectedCutover.Code, rejectedCutover.Body.String())
+	}
+	updated := timeslotRequest(t, server, http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+conn.ID, confluenceConnectionRequest{
+		Name:            "Confluence",
+		Enabled:         true,
+		DeploymentType:  storage.ConfluenceDeploymentCloud,
+		SiteURL:         cloudServer.URL,
+		AuthMode:        storage.ConfluenceAuthBasic,
+		Email:           "cloud@contoso.com",
+		SpaceID:         "4200",
+		ParentPageID:    "800",
+		TokenSecretName: confluenceTestStrPtr("secret-ref"),
+		CAPEM:           confluenceTestStrPtr(tlsServerCertPEM(t, cloudServer)),
+		UpdatedAt:       conn.UpdatedAt,
 	})
 	if updated.Code != http.StatusOK {
 		t.Fatalf("update DC->Cloud: %d %s", updated.Code, updated.Body.String())
@@ -473,7 +494,7 @@ func TestConfluenceComposedReportPublishAndWAFDiagnostics(t *testing.T) {
 			Rows:    [][]string{{"Throughput", "120"}},
 		}},
 	}
-	pubReq := confluenceComposedPublishRequest{
+	pubReq := ConfluenceComposedPublishRequest{
 		ConnectionID: conn.ID,
 		Definition:   def,
 		Snapshots:    []BlockSnapshot{snap},
@@ -609,14 +630,230 @@ func TestConfluenceSystemGovernanceAndAzureSSRF(t *testing.T) {
 		t.Fatalf("Project Admin with allowlisted host failed: %d %s", allowedCreate.Code, allowedCreate.Body.String())
 	}
 
-	// 3. Azure IMDS (169.254.169.254) and Azure wireserver (168.63.129.16) are strictly blocked even with VNet CIDRs approved.
-	vnetPrefix := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}
+	// 3. Azure IMDS (169.254.169.254) and Azure wireserver (168.63.129.16) are strictly blocked even with VNet CIDRs approved;
+	// approved RFC 6598 CGNAT (100.64.0.0/10) is permitted for Data Center when listed.
+	vnetPrefix := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("100.64.10.0/24")}
 	if !confluenceAllowedAddr(netip.MustParseAddr("10.20.5.42"), storage.ConfluenceDeploymentDataCenter, true, vnetPrefix, false) {
 		t.Fatal("approved Azure VNet private IP should be permitted for DC")
 	}
-	for _, blocked := range []string{"169.254.169.254", "168.63.129.16", "127.0.0.1", "10.99.1.5", "fe80::1", "fd00:ec2::254"} {
+	if !confluenceAllowedAddr(netip.MustParseAddr("100.64.10.12"), storage.ConfluenceDeploymentDataCenter, false, vnetPrefix, false) {
+		t.Fatal("approved CGNAT 100.64/10 IP should be permitted for DC")
+	}
+	for _, blocked := range []string{"169.254.169.254", "::ffff:169.254.169.254", "168.63.129.16", "::ffff:168.63.129.16", "127.0.0.1", "10.99.1.5", "100.65.0.1", "fe80::1", "fd00:ec2::254"} {
 		if confluenceAllowedAddr(netip.MustParseAddr(blocked), storage.ConfluenceDeploymentDataCenter, true, vnetPrefix, false) {
 			t.Fatalf("disallowed IP %s was permitted", blocked)
+		}
+	}
+}
+
+func TestConfluenceSecurityHardeningPartialPublishAndXMLEscaping(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "retry-run", 100, 100)
+	enableTrustedHeaderAuth(t, server)
+	server.confluenceTestAllowLoopbackTLS = true
+
+	// 1. Secret exfiltration protection: Project Admin cannot retain TokenSecretName when changing SiteURL/port/context/auth/CA.
+	dcCert := tlsServerCertPEM(t, httptest.NewTLSServer(http.NotFoundHandler()))
+	secretConn := &storage.ConfluenceConnection{
+		ID:              "sec-conn",
+		ProjectID:       storage.DefaultProjectID,
+		Name:            "Approved DC",
+		Enabled:         true,
+		DeploymentType:  storage.ConfluenceDeploymentDataCenter,
+		SiteURL:         "https://wiki.azure.internal:8443/confluence",
+		AuthMode:        storage.ConfluenceAuthBearerPAT,
+		SpaceKey:        "PERF",
+		ParentPageID:    "100",
+		TokenSecretName: "prod-pat",
+		CAPEM:           dcCert,
+		ApprovedCIDRs:   []string{"10.20.0.0/16"},
+	}
+	if err := store.CreateConfluenceConnection(secretConn); err != nil {
+		t.Fatal(err)
+	}
+
+	reqWithHeaders := func(method, path, role string, body any) *httptest.ResponseRecorder {
+		req := scopedLibraryRequest(t, method, path, body)
+		req.Header.Set("X-Auth-Request-User", "actor")
+		req.Header.Set("X-APEXLoad-Roles", role)
+		req.Header.Set("X-APEXLoad-Project-Roles", storage.DefaultProjectID+"="+role)
+		rec := httptest.NewRecorder()
+		server.mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Project Admin changing port (:6443 instead of :8443) or context path (/other) cannot keep ApprovedCIDRs without System Admin!
+	pivotPort := reqWithHeaders(http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+secretConn.ID, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Pivot", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: "https://wiki.azure.internal:6443/confluence", AuthMode: storage.ConfluenceAuthBearerPAT,
+		SpaceKey: "PERF", ParentPageID: "100", UpdatedAt: secretConn.UpdatedAt,
+	})
+	if pivotPort.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when pivoting port on approved CIDR connection, got %d %s", pivotPort.Code, pivotPort.Body.String())
+	}
+
+	// Project Admin switching to public Cloud host without supplying token_secret_name clears TokenSecretName!
+	cloudPivot := reqWithHeaders(http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+secretConn.ID, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Cloud", Enabled: false, DeploymentType: storage.ConfluenceDeploymentCloud,
+		SiteURL: "https://evil.example.com", AuthMode: storage.ConfluenceAuthBasic,
+		Email: "a@b.com", SpaceID: "42", ParentPageID: "100", UpdatedAt: secretConn.UpdatedAt,
+	})
+	if cloudPivot.Code != http.StatusOK {
+		t.Fatalf("disabled update: %d %s", cloudPivot.Code, cloudPivot.Body.String())
+	}
+	reloaded, err := store.GetConfluenceConnection(secretConn.ID)
+	if err != nil || reloaded.TokenSecretName != "" {
+		t.Fatalf("expected TokenSecretName cleared after endpoint/deployment change, got %q (err=%v)", reloaded.TokenSecretName, err)
+	}
+	// Attempting to connect Cloud client to non-atlassian host fails closed.
+	if _, err := server.confluenceHTTPClient(&storage.ConfluenceConnection{
+		ID: "bad-cloud", ProjectID: storage.DefaultProjectID, Enabled: true, DeploymentType: storage.ConfluenceDeploymentCloud,
+		SiteURL: "https://evil.example.com",
+	}); err == nil {
+		t.Fatal("expected non-allowlisted arbitrary Cloud host to be rejected")
+	}
+
+	// 2. Service account with RoleSystemAdmin lacking settings:manage scope cannot approve private CIDRs or read them.
+	saKey := "apexload-limited-sysadmin-sa-key"
+	saSum := sha256.Sum256([]byte(saKey))
+	now := time.Now().UTC()
+	if err := store.SaveServiceAccount(&storage.ServiceAccount{
+		ID:          "svc-limited-admin",
+		Name:        "Limited Admin SA",
+		KeyHash:     fmt.Sprintf("%x", saSum[:]),
+		Active:      true,
+		GlobalRoles: []string{RoleSystemAdmin},
+		Scopes:      []string{"read", "write"},
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateConfluenceConnection(&storage.ConfluenceConnection{
+		ID: "sa-cidr-check", ProjectID: storage.DefaultProjectID, Name: "SA CIDR Check", Enabled: false,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://wiki.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, ApprovedCIDRs: []string{"10.20.0.0/16"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	saPostReq := scopedLibraryRequest(t, http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections", confluenceConnectionRequest{
+		Name: "SA Test", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: "https://wiki.azure.internal/confluence", AuthMode: storage.ConfluenceAuthBearerPAT,
+		ApprovedCIDRs: &[]string{"10.20.0.0/16"},
+	})
+	saPostReq.Header.Set("X-APEXLoad-API-Key", saKey)
+	saDenied := httptest.NewRecorder()
+	server.mux.ServeHTTP(saDenied, saPostReq)
+	if saDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for service account lacking settings:manage scope, got %d %s", saDenied.Code, saDenied.Body.String())
+	}
+	saGetReq := scopedLibraryRequest(t, http.MethodGet, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections", nil)
+	saGetReq.Header.Set("X-APEXLoad-API-Key", saKey)
+	saGet := httptest.NewRecorder()
+	server.mux.ServeHTTP(saGet, saGetReq)
+	if saGet.Code != http.StatusOK || strings.Contains(saGet.Body.String(), "approved_cidrs") || !strings.Contains(saGet.Body.String(), `"has_approved_private_networks":true`) {
+		t.Fatalf("expected redacted approved_cidrs for service account lacking settings:manage: %d %s", saGet.Code, saGet.Body.String())
+	}
+
+	// 3. CACertFile error does not leak filesystem path when opening a missing/invalid file.
+	missingCA := filepath.Join(t.TempDir(), "secret-ca-location.pem")
+	_ = os.WriteFile(missingCA, []byte("not-a-cert"), 0o600)
+	if _, err := readBoundedConfluenceCAFile(filepath.Join(t.TempDir(), "missing-path.pem")); err == nil || strings.Contains(err.Error(), "missing-path.pem") {
+		t.Fatalf("expected sanitized missing CA file error without path leak, got: %v", err)
+	}
+	if _, err := parseConfluenceCertPool("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----", nil); err == nil || strings.Contains(err.Error(), "RSA PRIVATE KEY") {
+		t.Fatalf("expected sanitized PEM block error, got: %v", err)
+	}
+
+	// 4. Partial Step-2 attachment failure persists page_id so retry updates existing page without duplicate POST.
+	var mu sync.Mutex
+	var postCount, putCount int
+	var failAttachment bool = true
+	var storedRetryPage *confluenceDCContent
+	retrySrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content":
+			postCount++
+			var req struct {
+				Title     string `json:"title"`
+				Ancestors []struct{ ID string `json:"id"` } `json:"ancestors"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			p := confluenceDCContent{ID: "777", Type: "page", Title: req.Title, Ancestors: req.Ancestors}
+			p.Space.Key = "PERF"
+			p.Version.Number = 1
+			storedRetryPage = &p
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content/777":
+			if storedRetryPage == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, storedRetryPage)
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content/777/child/attachment":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content/777/child/attachment":
+			if failAttachment {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPut && r.URL.Path == "/rest/api/content/777":
+			putCount++
+			p := confluenceDCContent{ID: "777", Type: "page", Title: "Retry"}
+			p.Space.Key = "PERF"
+			p.Version.Number = 2
+			writeJSON(w, http.StatusOK, p)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer retrySrv.Close()
+
+	retryConn := &storage.ConfluenceConnection{
+		ID: "retry-conn", ProjectID: storage.DefaultProjectID, Name: "Retry DC", Enabled: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: retrySrv.URL,
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100",
+		TokenSecretName: "pat-retry", CAPEM: tlsServerCertPEM(t, retrySrv),
+	}
+	if err := store.CreateConfluenceConnection(retryConn); err != nil {
+		t.Fatal(err)
+	}
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-retry-val"}
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+
+	firstFail := reqWithHeaders(http.MethodPost, "/api/v1/tests/retry-run/publish/confluence", RoleSystemAdmin, map[string]any{"connection_id": retryConn.ID})
+	if firstFail.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on attachment failure, got %d %s", firstFail.Code, firstFail.Body.String())
+	}
+	storedPub, err := store.GetConfluencePublication("retry-run", retryConn.ID)
+	if err != nil || storedPub.Status != "failed" || storedPub.PageID != "777" {
+		t.Fatalf("expected failed publication to persist created PageID 777, got %+v (err=%v)", storedPub, err)
+	}
+	mu.Lock()
+	failAttachment = false
+	mu.Unlock()
+	retryOK := reqWithHeaders(http.MethodPost, "/api/v1/tests/retry-run/publish/confluence", RoleSystemAdmin, map[string]any{"connection_id": retryConn.ID})
+	if retryOK.Code != http.StatusOK {
+		t.Fatalf("expected immediate retry to succeed using saved PageID, got %d %s", retryOK.Code, retryOK.Body.String())
+	}
+	if postCount != 1 || putCount != 1 {
+		t.Fatalf("expected exactly 1 create POST and 1 update PUT, got posts=%d puts=%d", postCount, putCount)
+	}
+
+	// 5. XML 1.0 illegal control characters are stripped before Confluence storage XHTML output.
+	unsafeBody := confluencePageBody(&RunArchiveReport{
+		Manifest: &RunArchiveManifest{TestID: "xml-1", TestName: "Checkout\x00\x1b\uffffRun", Status: "COMPLETE"},
+		Verdict:  &ReportVerdict{Status: "pass", Explanation: "Clean\x07verdict"},
+	}, "https://apexload.example.com/#/report/xml-1")
+	for _, badRune := range []rune{0x00, 0x07, 0x1b, 0xFFFF} {
+		if strings.ContainsRune(unsafeBody, badRune) {
+			t.Fatalf("illegal XML 1.0 rune %U remained in storage XHTML: %q", badRune, unsafeBody)
 		}
 	}
 }

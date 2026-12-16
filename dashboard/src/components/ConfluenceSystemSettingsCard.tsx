@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import type { DashboardConfluenceSystemSettings } from '../types/settings'
 import './CaptureConnections.css'
@@ -35,6 +35,22 @@ export default function ConfluenceSystemSettingsCard({
   const domId = (name: string) => `${idPrefix}-${name}`
   const [hostsDraft, setHostsDraft] = useState<string | null>(null)
   const [cidrsDraft, setCidrsDraft] = useState<string | null>(null)
+  const externalHostsText = (value.allowed_hosts || []).join('\n')
+  const externalCIDRsText = (value.approved_private_cidrs || []).join('\n')
+
+  useEffect(() => {
+    setHostsDraft(current => {
+      if (current === null) return null
+      return splitLines(current).join('\n') === externalHostsText ? current : null
+    })
+  }, [externalHostsText])
+
+  useEffect(() => {
+    setCidrsDraft(current => {
+      if (current === null) return null
+      return splitLines(current).join('\n') === externalCIDRsText ? current : null
+    })
+  }, [externalCIDRsText])
 
   const update = (patch: Partial<DashboardConfluenceSystemSettings>) => {
     onChange({ ...value, ...patch })
@@ -136,12 +152,17 @@ export default function ConfluenceSystemSettingsCard({
           <textarea
             id={domId('allowed-hosts')}
             placeholder="confluence.azure.contoso.com"
-            value={hostsDraft ?? (value.allowed_hosts || []).join('\n')}
+            value={hostsDraft ?? externalHostsText}
+            onBlur={() => {
+              setHostsDraft(null)
+              onFieldBlur?.('confluence.allowed_hosts')
+            }}
             onChange={event => {
               setHostsDraft(event.target.value)
               update({ allowed_hosts: splitLines(event.target.value) })
             }}
           />
+          {renderIssues('confluence.allowed_hosts')}
         </label>
 
         <label htmlFor={domId('approved-cidrs')}>
@@ -149,13 +170,18 @@ export default function ConfluenceSystemSettingsCard({
           <textarea
             id={domId('approved-cidrs')}
             placeholder="10.20.0.0/16"
-            value={cidrsDraft ?? (value.approved_private_cidrs || []).join('\n')}
+            value={cidrsDraft ?? externalCIDRsText}
+            onBlur={() => {
+              setCidrsDraft(null)
+              onFieldBlur?.('confluence.approved_private_cidrs')
+            }}
             onChange={event => {
               setCidrsDraft(event.target.value)
               update({ approved_private_cidrs: splitLines(event.target.value) })
             }}
           />
           <small>Azure IMDS (169.254.169.254), Azure wireserver (168.63.129.16), and loopback are always blocked.</small>
+          {renderIssues('confluence.approved_private_cidrs')}
         </label>
 
         <label htmlFor={domId('public-base-url')}>
@@ -211,9 +237,9 @@ export default function ConfluenceSystemSettingsCard({
             type="number"
             min={5}
             max={120}
-            value={value.timeout_seconds ?? 30}
+            value={value.timeout_seconds === 0 ? '' : (value.timeout_seconds ?? 30)}
             onBlur={() => onFieldBlur?.('confluence.timeout_seconds')}
-            onChange={event => update({ timeout_seconds: Number(event.target.value) })}
+            onChange={event => update({ timeout_seconds: event.target.value === '' ? 0 : Number(event.target.value) })}
           />
           {renderIssues('confluence.timeout_seconds')}
         </label>
@@ -225,9 +251,9 @@ export default function ConfluenceSystemSettingsCard({
             type="number"
             min={1}
             max={50}
-            value={value.max_attachment_mb ?? 15}
+            value={value.max_attachment_mb === 0 ? '' : (value.max_attachment_mb ?? 15)}
             onBlur={() => onFieldBlur?.('confluence.max_attachment_mb')}
-            onChange={event => update({ max_attachment_mb: Number(event.target.value) })}
+            onChange={event => update({ max_attachment_mb: event.target.value === '' ? 0 : Number(event.target.value) })}
           />
           {renderIssues('confluence.max_attachment_mb')}
         </label>
