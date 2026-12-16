@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import ConfluenceSystemSettingsCard from './ConfluenceSystemSettingsCard'
+import type { DashboardConfluenceSystemSettings } from '../types/settings'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const baseSettings = (): DashboardConfluenceSystemSettings => ({
+  enabled: true,
+  allow_data_center: true,
+  allow_cloud: true,
+  allowed_hosts: ['confluence.azure.contoso.com'],
+  approved_private_cidrs: ['10.20.0.0/16'],
+  ca_cert_file: '',
+  ca_cert_pem: '',
+  has_ca_cert_pem: true,
+  public_base_url: 'https://apexload.contoso.com',
+  timeout_seconds: 30,
+  max_attachment_mb: 15,
+  allow_html_attachments: true,
+})
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+describe('ConfluenceSystemSettingsCard', () => {
+  it('shows read-only governance policy summary when user is not system admin', async () => {
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={baseSettings()}
+          onChange={vi.fn()}
+          canEdit={false}
+        />,
+      ),
+    )
+    expect(container.textContent).toContain('Confluence Deployment Governance')
+    expect(container.textContent).toContain('Confluence Data Center (8.5 LTS+)')
+    expect(container.textContent).toContain('15 MB')
+    expect(container.querySelectorAll('input, textarea')).toHaveLength(0)
+  })
+
+  it('edits allowed hosts, Azure VNet CIDRs, HTML attachment toggle, and clears saved CA PEM', async () => {
+    const onChange = vi.fn()
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={baseSettings()}
+          onChange={onChange}
+          canEdit
+          hasUnsavedChanges
+          onSave={vi.fn()}
+        />,
+      ),
+    )
+
+    const hostsArea = Array.from(container.querySelectorAll('label'))
+      .find(l => l.textContent?.includes('Allowed Confluence Data Center hostnames'))
+      ?.querySelector('textarea') as HTMLTextAreaElement
+    expect(hostsArea.value).toBe('confluence.azure.contoso.com')
+
+    const allowHtmlCheckbox = Array.from(container.querySelectorAll('label'))
+      .find(l => l.textContent?.includes('Allow interactive HTML dashboard attachments'))
+      ?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      allowHtmlCheckbox.click()
+    })
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ allow_html_attachments: false }))
+
+    const clearCABox = Array.from(container.querySelectorAll('label'))
+      .find(l => l.textContent?.includes('Clear saved inline Root CA bundle'))
+      ?.querySelector('input') as HTMLInputElement
+    await act(async () => {
+      clearCABox.click()
+    })
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ clear_ca_cert_pem: true, ca_cert_pem: '' }))
+  })
+})

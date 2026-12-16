@@ -1,0 +1,624 @@
+package api
+
+import (
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+func tlsServerCertPEM(t *testing.T, server *httptest.Server) string {
+	t.Helper()
+	cert := server.Certificate()
+	if cert == nil {
+		t.Fatal("httptest server has no certificate")
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+}
+
+func TestConfluenceDataCenter85PATAndAttachments(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "dc-run", 100, 100)
+	server.confluenceTestAllowLoopbackTLS = true
+
+	var mu sync.Mutex
+	var authHeaders []string
+	var attachmentCalls []string
+	pages := map[string]confluenceDCContent{}
+	attachments := map[string]map[string][]byte{} // pageID -> filename -> bytes
+	attachmentIDs := map[string]map[string]string{}
+	nextPageID := 200
+
+	var dcURL string
+	dcServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer pat-secret-8526" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/confluence/rest/api/") {
+			t.Errorf("unexpected DC path without /confluence context: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		rel := strings.TrimPrefix(r.URL.Path, "/confluence/rest/api")
+		switch {
+		case r.Method == http.MethodGet && rel == "/serverInfo":
+			writeJSON(w, http.StatusOK, map[string]any{"version": "8.5.26"})
+		case r.Method == http.MethodGet && rel == "/content/100":
+			p := confluenceDCContent{ID: "100", Type: "page", Title: "Perf Root"}
+			p.Space.Key = "PERF"
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && rel == "/content":
+			title := r.URL.Query().Get("title")
+			spaceKey := r.URL.Query().Get("spaceKey")
+			var results []confluenceDCContent
+			for _, p := range pages {
+				if p.Title == title && strings.EqualFold(p.Space.Key, spaceKey) {
+					results = append(results, p)
+				}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"results": results})
+		case r.Method == http.MethodGet && strings.HasPrefix(rel, "/content/") && !strings.Contains(rel, "/child/attachment"):
+			id := strings.TrimPrefix(rel, "/content/")
+			p, ok := pages[id]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodPost && rel == "/content":
+			var req struct {
+				Title     string `json:"title"`
+				Space     struct{ Key string `json:"key"` } `json:"space"`
+				Ancestors []struct{ ID string `json:"id"` } `json:"ancestors"`
+				Body      struct {
+					Storage struct{ Value string `json:"value"` } `json:"storage"`
+				} `json:"body"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			id := "200"
+			if nextPageID > 200 {
+				id = "201"
+			}
+			nextPageID++
+			p := confluenceDCContent{ID: id, Type: "page", Title: req.Title}
+			p.Space.Key = req.Space.Key
+			p.Version.Number = 1
+			p.Ancestors = req.Ancestors
+			p.Links.Base = dcURL
+			p.Links.WebUI = "/pages/viewpage.action?pageId=" + id
+			pages[id] = p
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodPut && strings.HasPrefix(rel, "/content/"):
+			id := strings.TrimPrefix(rel, "/content/")
+			existing, ok := pages[id]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			var req struct {
+				Title   string `json:"title"`
+				Version struct{ Number int `json:"number"` } `json:"version"`
+				Body    struct {
+					Storage struct{ Value string `json:"value"` } `json:"storage"`
+				} `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			existing.Title = req.Title
+			existing.Version.Number = req.Version.Number
+			existing.Links.WebUI = "/pages/viewpage.action?pageId=" + id + "&v=" + req.Body.Storage.Value[:0]
+			existing.Links.WebUI = "/pages/viewpage.action?pageId=" + id
+			// Stash latest XHTML body on attachments["__body__"][id] for inspection.
+			if attachments["__body__"] == nil {
+				attachments["__body__"] = map[string][]byte{}
+			}
+			attachments["__body__"][id] = []byte(req.Body.Storage.Value)
+			pages[id] = existing
+			writeJSON(w, http.StatusOK, existing)
+		case r.Method == http.MethodGet && strings.HasSuffix(rel, "/child/attachment"):
+			pageID := strings.TrimSuffix(strings.TrimPrefix(rel, "/content/"), "/child/attachment")
+			var results []map[string]any
+			for name, attID := range attachmentIDs[pageID] {
+				results = append(results, map[string]any{"id": attID, "title": name})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"results": results})
+		case r.Method == http.MethodPost && strings.Contains(rel, "/child/attachment"):
+			if r.Header.Get("X-Atlassian-Token") != "nocheck" {
+				t.Errorf("missing X-Atlassian-Token: nocheck on attachment POST %s", r.URL.Path)
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			parts := strings.Split(strings.TrimPrefix(rel, "/content/"), "/")
+			pageID := parts[0]
+			if err := r.ParseMultipartForm(16 << 20); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(file)
+			_ = file.Close()
+			if attachments[pageID] == nil {
+				attachments[pageID] = map[string][]byte{}
+				attachmentIDs[pageID] = map[string]string{}
+			}
+			attachments[pageID][header.Filename] = data
+			attachmentIDs[pageID][header.Filename] = "att-" + header.Filename
+			attachmentCalls = append(attachmentCalls, r.URL.Path+":"+header.Filename)
+			writeJSON(w, http.StatusOK, map[string]any{"results": []map[string]any{{"id": "att-" + header.Filename, "title": header.Filename}}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer dcServer.Close()
+	dcURL = dcServer.URL + "/confluence"
+
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-secret-8526"}
+
+	connReq := confluenceConnectionRequest{
+		Name:            "Azure Confluence 8.5.26",
+		Enabled:         true,
+		DeploymentType:  storage.ConfluenceDeploymentDataCenter,
+		SiteURL:         dcURL,
+		AuthMode:        storage.ConfluenceAuthBearerPAT,
+		SpaceKey:        "PERF",
+		ParentPageID:    "100",
+		TokenSecretName: confluenceTestStrPtr("confluence-pat"),
+		CAPEM:           confluenceTestStrPtr(tlsServerCertPEM(t, dcServer)),
+	}
+	created := timeslotRequest(t, server, http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections", connReq)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create DC connection: %d %s", created.Code, created.Body.String())
+	}
+	var connResp confluenceConnectionResponse
+	_ = json.Unmarshal(created.Body.Bytes(), &connResp)
+	if connResp.DeploymentType != storage.ConfluenceDeploymentDataCenter || connResp.AuthMode != storage.ConfluenceAuthBearerPAT || !connResp.HasCustomCA {
+		t.Fatalf("unexpected DC connection response: %+v", connResp)
+	}
+	if strings.Contains(created.Body.String(), "BEGIN CERTIFICATE") {
+		t.Fatal("raw ca_pem leaked in HTTP response")
+	}
+
+	// Test saved connection verifies space + Confluence 8.5.26 serverInfo.
+	tested := timeslotRequest(t, server, http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+connResp.ID+"/test", nil)
+	if tested.Code != http.StatusOK || !strings.Contains(tested.Body.String(), "Confluence 8.5.26") {
+		t.Fatalf("test connection: %d %s", tested.Code, tested.Body.String())
+	}
+
+	// First publish creates page, uploads chart PNGs, and links <ac:image>.
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+	pub1 := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/dc-run/publish/confluence", map[string]any{"connection_id": connResp.ID})
+	if pub1.Code != http.StatusOK {
+		t.Fatalf("first publish: %d %s", pub1.Code, pub1.Body.String())
+	}
+	var pubResp1 struct {
+		Publication storage.ConfluencePublication `json:"publication"`
+	}
+	_ = json.Unmarshal(pub1.Body.Bytes(), &pubResp1)
+	if pubResp1.Publication.PageID != "200" || pubResp1.Publication.PageURL != dcURL+"/pages/viewpage.action?pageId=200" {
+		t.Fatalf("unexpected publication: %+v", pubResp1.Publication)
+	}
+	mu.Lock()
+	body1 := string(attachments["__body__"]["200"])
+	firstAttCount := len(attachments["200"])
+	mu.Unlock()
+	if firstAttCount == 0 || !strings.Contains(body1, `<ac:image ac:alt="`) || !strings.Contains(body1, `<ri:attachment ri:filename="apexload-chart-01-throughput.png"/>`) {
+		t.Fatalf("expected inline chart PNG attachments in storage body (count=%d): %s", firstAttCount, body1)
+	}
+
+	// Second publish updates existing attachment via /child/attachment/{id}/data and increments page version.
+	pub2 := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/dc-run/publish/confluence", map[string]any{"connection_id": connResp.ID})
+	if pub2.Code != http.StatusOK {
+		t.Fatalf("republish: %d %s", pub2.Code, pub2.Body.String())
+	}
+	mu.Lock()
+	pageVersion := pages["200"].Version.Number
+	hasDataUpdate := false
+	for _, call := range attachmentCalls {
+		if strings.Contains(call, "/child/attachment/att-") && strings.Contains(call, "/data:") {
+			hasDataUpdate = true
+			break
+		}
+	}
+	mu.Unlock()
+	if pageVersion != 3 || !hasDataUpdate {
+		t.Fatalf("expected version 3 and /data update on republish, got v=%d calls=%v", pageVersion, attachmentCalls)
+	}
+}
+
+func TestConfluenceDataCenterBasicAuthAndCloudCutover(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "cutover-run", 100, 100)
+	server.confluenceTestAllowLoopbackTLS = true
+
+	var dcBasicUser string
+	dcServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "svc_apexload" || pass != "svc-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		dcBasicUser = user
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content":
+			p := confluenceDCContent{ID: "300", Type: "page", Title: "Cutover"}
+			p.Space.Key = "LOAD"
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodPut && r.URL.Path == "/rest/api/content/300":
+			p := confluenceDCContent{ID: "300", Type: "page", Title: "Cutover"}
+			p.Space.Key = "LOAD"
+			p.Version.Number = 2
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content/300/child/attachment":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content/300/child/attachment":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer dcServer.Close()
+
+	var cloudPosts int
+	var cloudFetchedOldDCPage bool
+	cloudServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "cloud@contoso.com" || pass != "svc-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/wiki/api/v2/pages/300" {
+			cloudFetchedOldDCPage = true
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/wiki/api/v2/pages":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/wiki/api/v2/pages":
+			cloudPosts++
+			p := confluencePage{ID: "900", Title: "Cloud", SpaceID: "4200", ParentID: "800"}
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodPut && r.URL.Path == "/wiki/api/v2/pages/900":
+			p := confluencePage{ID: "900", Title: "Cloud", SpaceID: "4200", ParentID: "800"}
+			p.Version.Number = 2
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && r.URL.Path == "/wiki/rest/api/content/900/child/attachment":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/wiki/rest/api/content/900/child/attachment":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cloudServer.Close()
+
+	server.runner.projectSecretStore = &devSecretStore{value: "svc-secret"}
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+
+	// Start as Data Center Basic Auth.
+	created := timeslotRequest(t, server, http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections", confluenceConnectionRequest{
+		Name:            "Confluence",
+		Enabled:         true,
+		DeploymentType:  storage.ConfluenceDeploymentDataCenter,
+		SiteURL:         dcServer.URL,
+		AuthMode:        storage.ConfluenceAuthBasic,
+		Username:        "svc_apexload",
+		SpaceKey:        "LOAD",
+		ParentPageID:    "100",
+		TokenSecretName: confluenceTestStrPtr("secret-ref"),
+		CAPEM:           confluenceTestStrPtr(tlsServerCertPEM(t, dcServer)),
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create DC basic: %d %s", created.Code, created.Body.String())
+	}
+	var conn confluenceConnectionResponse
+	_ = json.Unmarshal(created.Body.Bytes(), &conn)
+
+	pubDC := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/cutover-run/publish/confluence", map[string]any{"connection_id": conn.ID})
+	if pubDC.Code != http.StatusOK || dcBasicUser != "svc_apexload" {
+		t.Fatalf("DC publish failed: %d %s user=%q", pubDC.Code, pubDC.Body.String(), dcBasicUser)
+	}
+
+	// Cut over the existing connection to Cloud.
+	updated := timeslotRequest(t, server, http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+conn.ID, confluenceConnectionRequest{
+		Name:           "Confluence",
+		Enabled:        true,
+		DeploymentType: storage.ConfluenceDeploymentCloud,
+		SiteURL:        cloudServer.URL,
+		AuthMode:       storage.ConfluenceAuthBasic,
+		Email:          "cloud@contoso.com",
+		SpaceID:        "4200",
+		ParentPageID:   "800",
+		CAPEM:          confluenceTestStrPtr(tlsServerCertPEM(t, cloudServer)),
+		UpdatedAt:      conn.UpdatedAt,
+	})
+	if updated.Code != http.StatusOK {
+		t.Fatalf("update DC->Cloud: %d %s", updated.Code, updated.Body.String())
+	}
+
+	pubCloud := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/cutover-run/publish/confluence", map[string]any{"connection_id": conn.ID})
+	if pubCloud.Code != http.StatusOK {
+		t.Fatalf("Cloud cutover republish: %d %s", pubCloud.Code, pubCloud.Body.String())
+	}
+	if cloudFetchedOldDCPage || cloudPosts != 1 {
+		t.Fatalf("cutover should detach from stale DC page ID (fetchedOld=%v, cloudPosts=%d)", cloudFetchedOldDCPage, cloudPosts)
+	}
+}
+
+func TestConfluenceComposedReportPublishAndWAFDiagnostics(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "compose-pub", 100, 100)
+	server.confluenceTestAllowLoopbackTLS = true
+
+	var mu sync.Mutex
+	var uploadedFiles []string
+	var finalBody string
+	var storedPage *confluenceDCContent
+	rejectAttachment := false
+
+	dcServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content/500":
+			if storedPage == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, storedPage)
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content":
+			var req struct {
+				Title     string `json:"title"`
+				Space     struct{ Key string `json:"key"` } `json:"space"`
+				Ancestors []struct{ ID string `json:"id"` } `json:"ancestors"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			p := confluenceDCContent{ID: "500", Type: "page", Title: req.Title, Ancestors: req.Ancestors}
+			p.Space.Key = req.Space.Key
+			p.Version.Number = 1
+			storedPage = &p
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodPut && r.URL.Path == "/rest/api/content/500":
+			var req struct {
+				Title   string `json:"title"`
+				Version struct{ Number int `json:"number"` } `json:"version"`
+				Body    struct {
+					Storage struct{ Value string `json:"value"` } `json:"storage"`
+				} `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			finalBody = req.Body.Storage.Value
+			if storedPage != nil {
+				storedPage.Version.Number = req.Version.Number
+			}
+			p := confluenceDCContent{ID: "500", Type: "page", Title: req.Title}
+			p.Space.Key = "PERF"
+			p.Version.Number = req.Version.Number
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content/500/child/attachment":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content/500/child/attachment":
+			if rejectAttachment {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_ = r.ParseMultipartForm(16 << 20)
+			_, header, err := r.FormFile("file")
+			if err == nil {
+				uploadedFiles = append(uploadedFiles, header.Filename)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer dcServer.Close()
+
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-compose"}
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+
+	created := timeslotRequest(t, server, http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections", confluenceConnectionRequest{
+		Name:            "DC Compose",
+		Enabled:         true,
+		DeploymentType:  storage.ConfluenceDeploymentDataCenter,
+		SiteURL:         dcServer.URL,
+		AuthMode:        storage.ConfluenceAuthBearerPAT,
+		SpaceKey:        "PERF",
+		ParentPageID:    "100",
+		TokenSecretName: confluenceTestStrPtr("pat-compose"),
+		CAPEM:           confluenceTestStrPtr(tlsServerCertPEM(t, dcServer)),
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create conn: %d %s", created.Code, created.Body.String())
+	}
+	var conn confluenceConnectionResponse
+	_ = json.Unmarshal(created.Body.Bytes(), &conn)
+
+	def := composeTestDefinition()
+	snap := BlockSnapshot{
+		Ref:     "b1",
+		Scope:   "Full run window",
+		Figures: []SnapshotFigure{composeTestFigure(t)},
+		Tables: []SnapshotTable{{
+			Caption: "Lane summary",
+			Columns: []SnapshotColumn{{Label: "Metric"}, {Label: "Peak", Numeric: true}},
+			Rows:    [][]string{{"Throughput", "120"}},
+		}},
+	}
+	pubReq := confluenceComposedPublishRequest{
+		ConnectionID: conn.ID,
+		Definition:   def,
+		Snapshots:    []BlockSnapshot{snap},
+		TimeZone:     "UTC",
+	}
+	resp := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/compose-pub/report/publish/confluence", pubReq)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("composed publish failed: %d %s", resp.Code, resp.Body.String())
+	}
+	mu.Lock()
+	hasCapturedPNG := false
+	for _, f := range uploadedFiles {
+		if strings.Contains(f, "captured-1-1") && strings.HasSuffix(f, ".png") {
+			hasCapturedPNG = true
+		}
+	}
+	bodyCopy := finalBody
+	mu.Unlock()
+	if !hasCapturedPNG {
+		t.Fatalf("expected captured snapshot PNG attachment in %v", uploadedFiles)
+	}
+	if !strings.Contains(bodyCopy, `<ac:image ac:alt="Throughput over the run"><ri:attachment ri:filename="apexload-chart-`) || !strings.Contains(bodyCopy, "Lane summary") {
+		t.Fatalf("expected inline <ac:image> and paired summary table in composed XHTML: %s", bodyCopy)
+	}
+
+	// Verify HTTP 403 reverse-proxy WAF rejection records actionable publication error.
+	mu.Lock()
+	rejectAttachment = true
+	mu.Unlock()
+	wafResp := timeslotRequest(t, server, http.MethodPost, "/api/v1/tests/compose-pub/report/publish/confluence", pubReq)
+	if wafResp.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on WAF rejection, got %d %s", wafResp.Code, wafResp.Body.String())
+	}
+	pubStatus := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/compose-pub/publish/confluence", nil)
+	if pubStatus.Code != http.StatusOK || !strings.Contains(pubStatus.Body.String(), "HTTP 403") {
+		t.Fatalf("expected stored publication error containing HTTP 403, got %d %s", pubStatus.Code, pubStatus.Body.String())
+	}
+}
+
+func TestConfluenceSystemGovernanceAndAzureSSRF(t *testing.T) {
+	server, _ := newTimeslotServer(t)
+	enableTrustedHeaderAuth(t, server)
+
+	sendAs := func(method, path, role string, body any, headers ...[2]string) *httptest.ResponseRecorder {
+		req := scopedLibraryRequest(t, method, path, body)
+		req.Header.Set("X-Auth-Request-User", "user-"+role)
+		req.Header.Set("X-APEXLoad-Roles", role)
+		req.Header.Set("X-APEXLoad-Project-Roles", storage.DefaultProjectID+"="+role)
+		for _, h := range headers {
+			req.Header.Set(h[0], h[1])
+		}
+		rec := httptest.NewRecorder()
+		server.mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Project Admin cannot set unallowlisted DC host or private CIDRs without System Admin approval.
+	base := "/api/v1/projects/" + storage.DefaultProjectID + "/integrations/confluence-connections"
+	deniedHost := sendAs(http.MethodPost, base, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Internal DC", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: "https://wiki.azure.internal/confluence", AuthMode: storage.ConfluenceAuthBearerPAT,
+	})
+	if deniedHost.Code != http.StatusForbidden {
+		t.Fatalf("unallowlisted DC host by Project Admin = %d %s, want 403", deniedHost.Code, deniedHost.Body.String())
+	}
+
+	deniedCIDR := sendAs(http.MethodPost, base, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Internal DC", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		ApprovedCIDRs: &[]string{"10.20.0.0/16"},
+	})
+	if deniedCIDR.Code != http.StatusForbidden {
+		t.Fatalf("private CIDR by Project Admin = %d %s, want 403", deniedCIDR.Code, deniedCIDR.Body.String())
+	}
+
+	// 2. System Admin configures SystemSettings.Confluence (ETag round-trip, CA PEM redaction & preservation).
+	caServer := httptest.NewTLSServer(http.NotFoundHandler())
+	defer caServer.Close()
+	caPEM := tlsServerCertPEM(t, caServer)
+
+	get1 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	if get1.Code != http.StatusOK {
+		t.Fatalf("GET settings: %d %s", get1.Code, get1.Body.String())
+	}
+	var sysDoc map[string]any
+	_ = json.Unmarshal(get1.Body.Bytes(), &sysDoc)
+	etag1 := get1.Header().Get("ETag")
+
+	sysDoc["confluence"] = map[string]any{
+		"enabled":                true,
+		"allow_data_center":      true,
+		"allow_cloud":            true,
+		"allowed_hosts":          []string{"wiki.azure.internal"},
+		"approved_private_cidrs": []string{"10.20.0.0/16"},
+		"ca_cert_pem":            caPEM,
+		"public_base_url":        "https://apexload.contoso.com",
+		"timeout_seconds":        45,
+		"max_attachment_mb":      20,
+		"allow_html_attachments": false,
+	}
+	put1 := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc, [2]string{"If-Match", etag1})
+	if put1.Code != http.StatusOK {
+		t.Fatalf("PUT Confluence settings: %d %s", put1.Code, put1.Body.String())
+	}
+	if strings.Contains(put1.Body.String(), "BEGIN CERTIFICATE") || !strings.Contains(put1.Body.String(), `"has_ca_cert_pem":true`) {
+		t.Fatalf("expected has_ca_cert_pem without disclosing PEM: %s", put1.Body.String())
+	}
+
+	// Non-admin viewer GET must see redacted private CIDRs & allowed hosts, while preserving stored CA on next admin save.
+	viewerGet := sendAs(http.MethodGet, "/api/v1/system/settings", RoleViewer, nil)
+	if viewerGet.Code != http.StatusOK || strings.Contains(viewerGet.Body.String(), "10.20.0.0/16") || strings.Contains(viewerGet.Body.String(), "wiki.azure.internal") {
+		t.Fatalf("viewer GET leaked private network policy: %d %s", viewerGet.Code, viewerGet.Body.String())
+	}
+
+	// Re-save without sending ca_cert_pem and confirm explicit false (allow_html_attachments=false) and CA PEM both stay preserved!
+	get2 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc2 map[string]any
+	_ = json.Unmarshal(get2.Body.Bytes(), &sysDoc2)
+	etag2 := get2.Header().Get("ETag")
+	put2 := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc2, [2]string{"If-Match", etag2})
+	if put2.Code != http.StatusOK || !strings.Contains(put2.Body.String(), `"has_ca_cert_pem":true`) {
+		t.Fatalf("re-save lost CA PEM: %d %s", put2.Code, put2.Body.String())
+	}
+	if eff := server.effectiveConfluenceSettings(); eff.AllowHTMLAttachments || eff.TimeoutSeconds != 45 || eff.MaxAttachmentMB != 20 || strings.TrimSpace(eff.CACertPEM) == "" {
+		t.Fatalf("unexpected effective settings after re-save: %+v", eff)
+	}
+
+	// Now Project Admin CAN create a Data Center connection targeting the System Admin allowlisted host!
+	allowedCreate := sendAs(http.MethodPost, base, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Internal DC", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: "https://wiki.azure.internal/confluence", AuthMode: storage.ConfluenceAuthBearerPAT,
+	})
+	if allowedCreate.Code != http.StatusCreated {
+		t.Fatalf("Project Admin with allowlisted host failed: %d %s", allowedCreate.Code, allowedCreate.Body.String())
+	}
+
+	// 3. Azure IMDS (169.254.169.254) and Azure wireserver (168.63.129.16) are strictly blocked even with VNet CIDRs approved.
+	vnetPrefix := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}
+	if !confluenceAllowedAddr(netip.MustParseAddr("10.20.5.42"), storage.ConfluenceDeploymentDataCenter, true, vnetPrefix, false) {
+		t.Fatal("approved Azure VNet private IP should be permitted for DC")
+	}
+	for _, blocked := range []string{"169.254.169.254", "168.63.129.16", "127.0.0.1", "10.99.1.5", "fe80::1", "fd00:ec2::254"} {
+		if confluenceAllowedAddr(netip.MustParseAddr(blocked), storage.ConfluenceDeploymentDataCenter, true, vnetPrefix, false) {
+			t.Fatalf("disallowed IP %s was permitted", blocked)
+		}
+	}
+}
+
+func confluenceTestStrPtr(s string) *string { return &s }

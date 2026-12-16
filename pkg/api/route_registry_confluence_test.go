@@ -19,6 +19,7 @@ func TestConfluenceRoutesRequireProjectRoles(t *testing.T) {
 		{http.MethodPost, "/api/v1/projects/{id}/integrations/confluence-connections/{connection_id}/test", []string{RoleProjectAdmin}},
 		{http.MethodGet, "/api/v1/tests/{id}/publish/confluence", []string{RoleViewer, RoleEditor, RoleProjectAdmin}},
 		{http.MethodPost, "/api/v1/tests/{id}/publish/confluence", []string{RoleEditor, RoleProjectAdmin}},
+		{http.MethodPost, "/api/v1/tests/{id}/report/publish/confluence", []string{RoleEditor, RoleProjectAdmin}},
 	}
 	for _, test := range cases {
 		t.Run(test.method+" "+test.path, func(t *testing.T) {

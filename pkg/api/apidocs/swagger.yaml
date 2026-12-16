@@ -94772,8 +94772,22 @@ paths:
             schema:
               type: object
               properties:
+                approved_cidrs:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                auth_mode:
+                  type: string
                 auto_publish:
                   type: boolean
+                ca_pem:
+                  type: string
+                  nullable: true
+                clear_custom_ca:
+                  type: boolean
+                deployment_type:
+                  type: string
                 email:
                   type: string
                 enabled:
@@ -94786,12 +94800,16 @@ paths:
                   type: string
                 space_id:
                   type: string
+                space_key:
+                  type: string
                 token_secret_name:
                   type: string
                   nullable: true
                 updated_at:
                   type: string
                   format: date-time
+                username:
+                  type: string
       responses:
         "201":
           description: Created
@@ -94800,14 +94818,26 @@ paths:
               schema:
                 type: object
                 properties:
+                  approved_cidrs:
+                    type: array
+                    items:
+                      type: string
+                  auth_mode:
+                    type: string
                   auto_publish:
                     type: boolean
                   created_at:
                     type: string
                     format: date-time
+                  deployment_type:
+                    type: string
                   email:
                     type: string
                   enabled:
+                    type: boolean
+                  has_approved_private_networks:
+                    type: boolean
+                  has_custom_ca:
                     type: boolean
                   has_token:
                     type: boolean
@@ -94831,16 +94861,24 @@ paths:
                     type: string
                   space_id:
                     type: string
+                  space_key:
+                    type: string
                   status:
                     type: string
                   updated_at:
                     type: string
                     format: date-time
+                  username:
+                    type: string
                 required:
+                  - auth_mode
                   - auto_publish
                   - created_at
+                  - deployment_type
                   - email
                   - enabled
+                  - has_approved_private_networks
+                  - has_custom_ca
                   - has_token
                   - id
                   - name
@@ -94960,8 +94998,22 @@ paths:
             schema:
               type: object
               properties:
+                approved_cidrs:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                auth_mode:
+                  type: string
                 auto_publish:
                   type: boolean
+                ca_pem:
+                  type: string
+                  nullable: true
+                clear_custom_ca:
+                  type: boolean
+                deployment_type:
+                  type: string
                 email:
                   type: string
                 enabled:
@@ -94974,12 +95026,16 @@ paths:
                   type: string
                 space_id:
                   type: string
+                space_key:
+                  type: string
                 token_secret_name:
                   type: string
                   nullable: true
                 updated_at:
                   type: string
                   format: date-time
+                username:
+                  type: string
       responses:
         "200":
           description: OK
@@ -94988,14 +95044,26 @@ paths:
               schema:
                 type: object
                 properties:
+                  approved_cidrs:
+                    type: array
+                    items:
+                      type: string
+                  auth_mode:
+                    type: string
                   auto_publish:
                     type: boolean
                   created_at:
                     type: string
                     format: date-time
+                  deployment_type:
+                    type: string
                   email:
                     type: string
                   enabled:
+                    type: boolean
+                  has_approved_private_networks:
+                    type: boolean
+                  has_custom_ca:
                     type: boolean
                   has_token:
                     type: boolean
@@ -95019,16 +95087,24 @@ paths:
                     type: string
                   space_id:
                     type: string
+                  space_key:
+                    type: string
                   status:
                     type: string
                   updated_at:
                     type: string
                     format: date-time
+                  username:
+                    type: string
                 required:
+                  - auth_mode
                   - auto_publish
                   - created_at
+                  - deployment_type
                   - email
                   - enabled
+                  - has_approved_private_networks
+                  - has_custom_ca
                   - has_token
                   - id
                   - name
@@ -477326,6 +477402,47 @@ paths:
                         type: boolean
                     required:
                       - enabled
+                  confluence:
+                    type: object
+                    properties:
+                      allow_cloud:
+                        type: boolean
+                      allow_data_center:
+                        type: boolean
+                      allow_html_attachments:
+                        type: boolean
+                      allowed_hosts:
+                        type: array
+                        items:
+                          type: string
+                      approved_private_cidrs:
+                        type: array
+                        items:
+                          type: string
+                      ca_cert_file:
+                        type: string
+                      ca_cert_pem:
+                        type: string
+                      enabled:
+                        type: boolean
+                      has_ca_cert_pem:
+                        type: boolean
+                        description: True when an inline custom Root CA PEM bundle is stored for Confluence connections.
+                      max_attachment_mb:
+                        type: integer
+                        format: int64
+                      public_base_url:
+                        type: string
+                      timeout_seconds:
+                        type: integer
+                        format: int64
+                    required:
+                      - allow_cloud
+                      - allow_data_center
+                      - allow_html_attachments
+                      - enabled
+                      - max_attachment_mb
+                      - timeout_seconds
                   controller_scaling:
                     type: object
                     properties:
@@ -477710,6 +477827,7 @@ paths:
                   - capacity_planning
                   - client_app
                   - client_downloads
+                  - confluence
                   - controller_scaling
                   - general
                   - github
@@ -478044,6 +478162,44 @@ paths:
                   properties:
                     enabled:
                       type: boolean
+                  additionalProperties: false
+                confluence:
+                  type: object
+                  properties:
+                    allow_cloud:
+                      type: boolean
+                    allow_data_center:
+                      type: boolean
+                    allow_html_attachments:
+                      type: boolean
+                    allowed_hosts:
+                      type: array
+                      items:
+                        type: string
+                    approved_private_cidrs:
+                      type: array
+                      items:
+                        type: string
+                    ca_cert_file:
+                      type: string
+                    ca_cert_pem:
+                      type: string
+                    clear_ca_cert_pem:
+                      type: boolean
+                      description: When true, clears the stored inline custom Root CA PEM bundle.
+                    enabled:
+                      type: boolean
+                    has_ca_cert_pem:
+                      type: boolean
+                      description: True when an inline custom Root CA PEM bundle is stored for Confluence connections. (Response projection accepted and ignored when echoing system settings.)
+                    max_attachment_mb:
+                      type: integer
+                      format: int64
+                    public_base_url:
+                      type: string
+                    timeout_seconds:
+                      type: integer
+                      format: int64
                   additionalProperties: false
                 controller_scaling:
                   type: object
@@ -478708,6 +478864,47 @@ paths:
                         type: boolean
                     required:
                       - enabled
+                  confluence:
+                    type: object
+                    properties:
+                      allow_cloud:
+                        type: boolean
+                      allow_data_center:
+                        type: boolean
+                      allow_html_attachments:
+                        type: boolean
+                      allowed_hosts:
+                        type: array
+                        items:
+                          type: string
+                      approved_private_cidrs:
+                        type: array
+                        items:
+                          type: string
+                      ca_cert_file:
+                        type: string
+                      ca_cert_pem:
+                        type: string
+                      enabled:
+                        type: boolean
+                      has_ca_cert_pem:
+                        type: boolean
+                        description: True when an inline custom Root CA PEM bundle is stored for Confluence connections.
+                      max_attachment_mb:
+                        type: integer
+                        format: int64
+                      public_base_url:
+                        type: string
+                      timeout_seconds:
+                        type: integer
+                        format: int64
+                    required:
+                      - allow_cloud
+                      - allow_data_center
+                      - allow_html_attachments
+                      - enabled
+                      - max_attachment_mb
+                      - timeout_seconds
                   controller_scaling:
                     type: object
                     properties:
@@ -479092,6 +479289,7 @@ paths:
                   - capacity_planning
                   - client_app
                   - client_downloads
+                  - confluence
                   - controller_scaling
                   - general
                   - github
@@ -706083,6 +706281,9 @@ paths:
               properties:
                 connection_id:
                   type: string
+                include_charts:
+                  type: boolean
+                  nullable: true
       responses:
         "200":
           description: OK
@@ -707416,6 +707617,90 @@ paths:
       tags:
         - Tests
       x-handler: handleSaveReportDraft
+  /api/v1/tests/{id}/report/publish/confluence:
+    post:
+      summary: Publish Composed Report To Confluence
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handlePublishComposedReportToConfluence
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handlePublishComposedReportToConfluence
   /api/v1/tests/{id}/resume:
     post:
       summary: Resume Test

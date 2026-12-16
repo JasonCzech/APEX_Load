@@ -172,6 +172,22 @@ export interface DashboardPowerBISettings {
   dashboard_base_url?: string
 }
 
+export interface DashboardConfluenceSystemSettings {
+  enabled: boolean
+  allow_data_center: boolean
+  allow_cloud: boolean
+  allowed_hosts?: string[]
+  approved_private_cidrs?: string[]
+  ca_cert_file?: string
+  ca_cert_pem?: string
+  has_ca_cert_pem?: boolean
+  clear_ca_cert_pem?: boolean
+  public_base_url?: string
+  timeout_seconds: number
+  max_attachment_mb: number
+  allow_html_attachments: boolean
+}
+
 export interface DashboardPowerBIPublish {
   id: string
   test_id: string
@@ -311,6 +327,7 @@ export interface DashboardSystemSettings {
   opensearch?: DashboardOpenSearchSettings
   grafana?: DashboardGrafanaSettings
   powerbi?: DashboardPowerBISettings
+  confluence?: DashboardConfluenceSystemSettings
   ai_agent?: DashboardAIAgentSettings
   admin_support?: DashboardAdminSupportSettings
   client_app: DashboardClientAppSettings

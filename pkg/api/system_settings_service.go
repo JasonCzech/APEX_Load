@@ -63,6 +63,7 @@ type systemSettingsUpdateResult struct {
 type systemSettingsUpdatePayload struct {
 	SystemSettings
 	Notifications systemSettingsUpdateNotifications `json:"notifications"`
+	Confluence    systemSettingsUpdateConfluence    `json:"confluence"`
 	AIAgent       systemSettingsUpdateAIAgent       `json:"ai_agent"`
 	AdminSupport  systemSettingsUpdateAdminSupport  `json:"admin_support"`
 	// Revision is a response projection accepted and ignored so a GET document
@@ -81,6 +82,12 @@ type systemSettingsUpdateWebhook struct {
 	NotificationWebhookSettings
 	HasAPIToken bool `json:"has_api_token,omitempty"`
 	URLRedacted bool `json:"url_redacted,omitempty"`
+}
+
+type systemSettingsUpdateConfluence struct {
+	ConfluenceSystemSettings
+	HasCACertPEM   bool `json:"has_ca_cert_pem,omitempty"`
+	ClearCACertPEM bool `json:"clear_ca_cert_pem,omitempty"`
 }
 
 type systemSettingsUpdateAIAgent struct {
@@ -104,8 +111,9 @@ type systemSettingsUpdateAdminSupport struct {
 }
 
 type decodedSystemSettingsUpdate struct {
-	Settings         SystemSettings
-	ExpectedRevision string
+	Settings               SystemSettings
+	ExpectedRevision       string
+	ClearConfluenceCAPEM   bool
 }
 
 func decodeSystemSettingsUpdate(body []byte) (decodedSystemSettingsUpdate, error) {
@@ -126,6 +134,7 @@ func decodeSystemSettingsUpdate(body []byte) (decodedSystemSettingsUpdate, error
 	// Never trust the internal persistence projection from a client. Every
 	// accepted update receives a fresh cryptographically random revision.
 	settings.Revision = ""
+	settings.Confluence = payload.Confluence.ConfluenceSystemSettings
 	settings.AIAgent = payload.AIAgent.AIAgentSettings
 	settings.AdminSupport = payload.AdminSupport.AdminSupportSettings
 	settings.Notifications.Webhooks = make([]NotificationWebhookSettings, len(payload.Notifications.Webhooks))
@@ -133,9 +142,25 @@ func decodeSystemSettingsUpdate(body []byte) (decodedSystemSettingsUpdate, error
 		settings.Notifications.Webhooks[i] = payload.Notifications.Webhooks[i].NotificationWebhookSettings
 	}
 	return decodedSystemSettingsUpdate{
-		Settings:         settings,
-		ExpectedRevision: strings.TrimSpace(payload.ExpectedRevision),
+		Settings:             settings,
+		ExpectedRevision:     strings.TrimSpace(payload.ExpectedRevision),
+		ClearConfluenceCAPEM: payload.Confluence.ClearCACertPEM,
 	}, nil
+}
+
+func decodedClearConfluenceCAPEM(rawBody []byte) bool {
+	if len(rawBody) == 0 {
+		return false
+	}
+	var payload struct {
+		Confluence struct {
+			ClearCACertPEM bool `json:"clear_ca_cert_pem"`
+		} `json:"confluence"`
+	}
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		return false
+	}
+	return payload.Confluence.ClearCACertPEM
 }
 
 const systemSettingsRevisionPrefix = "ss-"
@@ -150,6 +175,7 @@ func systemSettingsRevision(settings SystemSettings) string {
 	}
 	redacted := redactedSystemSettingsResponse(settings)
 	redactNotificationWebhookURLsInResponse(redacted)
+	redactConfluenceSettingsInResponse(redacted)
 	redactAdminSupportSettingsInResponse(redacted)
 	encoded, err := json.Marshal(redacted)
 	if err != nil {
@@ -238,6 +264,9 @@ func (s *testRunnerSystemSettingsService) Update(requested SystemSettings, rawBo
 	}
 	candidate := mergeOmittedSystemSettingsSections(requested, current, rawBody)
 	candidate = preserveWriteOnlySystemSettingsSecrets(candidate, current)
+	if !decodedClearConfluenceCAPEM(rawBody) && strings.TrimSpace(candidate.Confluence.CACertPEM) == "" && strings.TrimSpace(current.Confluence.CACertPEM) != "" {
+		candidate.Confluence.CACertPEM = current.Confluence.CACertPEM
+	}
 	if rawJSONHasKey(string(rawBody), "controller_scaling") {
 		candidate.ControllerScaling = normalizeControllerScalingSettings(candidate.ControllerScaling, string(rawBody))
 		if err := validateControllerScalingSettings(candidate.ControllerScaling); err != nil {
@@ -380,6 +409,9 @@ func mergeOmittedSystemSettingsSections(requested SystemSettings, current System
 	}
 	if !rawJSONHasKey(raw, "powerbi") {
 		merged.PowerBI = current.PowerBI
+	}
+	if !rawJSONHasKey(raw, "confluence") {
+		merged.Confluence = cloneConfluenceSystemSettings(current.Confluence)
 	}
 	if !rawJSONHasKey(raw, "ai_agent") {
 		merged.AIAgent = cloneAIAgentSettings(current.AIAgent)

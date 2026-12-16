@@ -1,9 +1,15 @@
 package storage
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +199,131 @@ func TestConfluenceManualAttemptKeepsQueuedAutomaticRetry(t *testing.T) {
 	pending, err := store.ListPendingConfluencePublications(10)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("automatic retry missing after manual failure: %v, %v", pending, err)
+	}
+}
+
+func testSelfSignedConfluenceCAPEM(t *testing.T) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "APEX Load Test Confluence CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func TestConfluenceDataCenterValidationAndRoundTrip(t *testing.T) {
+	caPEM := testSelfSignedConfluenceCAPEM(t)
+	dc := ConfluenceConnection{
+		ID:              "dc-conn",
+		ProjectID:       "project-a",
+		Name:            "Azure Confluence 8.5.26",
+		Enabled:         true,
+		DeploymentType:  ConfluenceDeploymentDataCenter,
+		SiteURL:         "https://wiki.azure.corp.internal/confluence/",
+		AuthMode:        ConfluenceAuthBearerPAT,
+		SpaceKey:        "PERF_2026",
+		ParentPageID:    "987654",
+		TokenSecretName: "confluence-pat-secret",
+		CAPEM:           caPEM,
+		ApprovedCIDRs:   []string{"10.20.1.50/24", "10.20.1.10/24"},
+	}
+	if err := dc.Validate(); err != nil {
+		t.Fatalf("valid DC PAT connection rejected: %v", err)
+	}
+	if dc.SiteURL != "https://wiki.azure.corp.internal/confluence" {
+		t.Fatalf("context path not preserved/trimmed: %q", dc.SiteURL)
+	}
+	if len(dc.ApprovedCIDRs) != 1 || dc.ApprovedCIDRs[0] != "10.20.1.0/24" {
+		t.Fatalf("approved CIDRs not normalized/deduped: %#v", dc.ApprovedCIDRs)
+	}
+	if dc.TargetFingerprint == "" {
+		t.Fatal("expected non-empty TargetFingerprint")
+	}
+	encoded, _ := json.Marshal(dc)
+	for _, hidden := range []string{"confluence-pat-secret", "BEGIN CERTIFICATE"} {
+		if strings.Contains(string(encoded), hidden) {
+			t.Fatalf("sensitive field %q leaked in JSON: %s", hidden, encoded)
+		}
+	}
+
+	// Data Center Basic Auth requires Username; Cloud email is not required.
+	dcBasic := dc
+	dcBasic.AuthMode = ConfluenceAuthBasic
+	if err := dcBasic.Validate(); err == nil {
+		t.Fatal("DC Basic Auth without username was accepted")
+	}
+	dcBasic.Username = "svc_apexload"
+	if err := dcBasic.Validate(); err != nil {
+		t.Fatalf("valid DC Basic connection rejected: %v", err)
+	}
+
+	// Reject dangerous paths, private keys in CA PEM, and IMDS/loopback CIDRs.
+	badPath := dc
+	badPath.SiteURL = "https://wiki.azure.corp.internal/confluence/../admin"
+	if err := badPath.Validate(); err == nil {
+		t.Fatal("path traversal URL accepted")
+	}
+	badCA := dc
+	badCA.CAPEM = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+	if err := badCA.Validate(); err == nil {
+		t.Fatal("private key block in ca_pem accepted")
+	}
+	badCIDR := dc
+	badCIDR.ApprovedCIDRs = []string{"169.254.169.254/32"}
+	if err := badCIDR.Validate(); err == nil {
+		t.Fatal("link-local IMDS CIDR accepted")
+	}
+
+	// Persist and round-trip via SQLiteStore + TargetFingerprint update on Cloud switch.
+	store, err := NewSQLiteStore(t.TempDir() + "/confluence-dc.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.SaveProject(&Project{ID: "project-a", Name: "Project", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateConfluenceConnection(&dc); err != nil {
+		t.Fatalf("CreateConfluenceConnection: %v", err)
+	}
+	loaded, err := store.GetConfluenceConnection(dc.ID)
+	if err != nil {
+		t.Fatalf("GetConfluenceConnection: %v", err)
+	}
+	if loaded.DeploymentType != ConfluenceDeploymentDataCenter || loaded.AuthMode != ConfluenceAuthBearerPAT || loaded.SpaceKey != "PERF_2026" || loaded.CAPEM != strings.TrimSpace(caPEM) || len(loaded.ApprovedCIDRs) != 1 || loaded.ApprovedCIDRs[0] != "10.20.1.0/24" {
+		t.Fatalf("loaded DC connection mismatch: %+v", loaded)
+	}
+
+	// Switch DC -> Cloud and confirm TargetFingerprint changes.
+	oldFP := loaded.TargetFingerprint
+	priorUpdated := loaded.UpdatedAt
+	loaded.DeploymentType = ConfluenceDeploymentCloud
+	loaded.AuthMode = ConfluenceAuthBasic
+	loaded.SiteURL = "https://contoso.atlassian.net"
+	loaded.Email = "perf@contoso.com"
+	loaded.SpaceID = "42001"
+	loaded.ParentPageID = "555001"
+	loaded.CAPEM = ""
+	loaded.ApprovedCIDRs = nil
+	ok, err := store.UpdateConfluenceConnectionIfUnchanged(loaded, priorUpdated)
+	if err != nil || !ok {
+		t.Fatalf("UpdateConfluenceConnectionIfUnchanged: ok=%v err=%v", ok, err)
+	}
+	if loaded.TargetFingerprint == "" || loaded.TargetFingerprint == oldFP {
+		t.Fatalf("expected changed TargetFingerprint on DC->Cloud switch: old=%q new=%q", oldFP, loaded.TargetFingerprint)
 	}
 }

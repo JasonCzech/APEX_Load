@@ -8447,6 +8447,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/tests/{id}/report/publish/confluence",
+      "operationId": "handlePublishComposedReportToConfluence",
+      "summary": "Publish Composed Report To Confluence",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/tests/{id}/resume",
       "operationId": "handleResumeTest",
       "summary": "Resume Test",

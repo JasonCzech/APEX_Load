@@ -347,3 +347,34 @@
 
 /* The commentary's Save keeps focus when it cannot act (aria-disabled), so it looks disabled itself. */
 .rb-commentary-save[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }
+
+.rb-confluence-panel {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rb-confluence-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rb-confluence-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.rb-confluence-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

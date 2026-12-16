@@ -124,6 +124,27 @@ async function fakeRequest(url: string, init?: RequestInit): Promise<unknown> {
     return { ...server.draft, updated_by: 'analyst' }
   }
   if (url.endsWith('/report/draft')) return server.draft
+  if (url === '/tests/run-1/publish/confluence' && method === 'GET') {
+    return {
+      connections: [{ id: 'dc-1', project_id: 'proj-1', name: 'Azure DC 8.5', enabled: true, deployment_type: 'data_center', site_url: '', auth_mode: 'bearer_pat', email: '', space_id: '', parent_page_id: '', has_token: false, auto_publish: false, status: 'connected', created_at: '', updated_at: '' }],
+      publications: [],
+    }
+  }
+  if (url === '/tests/run-1/report/publish/confluence' && method === 'POST') {
+    return {
+      publication: {
+        test_id: 'run-1',
+        project_id: 'proj-1',
+        connection_id: String(body?.connection_id || 'dc-1'),
+        page_id: '200',
+        page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200',
+        status: 'complete',
+        attempts: 1,
+        created_at: '',
+        updated_at: '',
+      },
+    }
+  }
   throw new Error(`unexpected request ${method} ${url}`)
 }
 
@@ -909,5 +930,21 @@ describe('ReportBuilder commentary', () => {
     expect((document.activeElement as HTMLInputElement).value).toBe('Second')
     await click('Remove finding 1')
     expect(document.activeElement).toBe(buttonNamed('Add finding'))
+  })
+
+  it('publishes the composed report and captured snapshots to Confluence from Report Builder', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    expect(dialog().textContent).toContain('Azure DC 8.5 (Data Center)')
+    await click('Publish page')
+    await tick()
+    const pubCall = api.request.mock.calls.find(([url, init]) => url === '/tests/run-1/report/publish/confluence' && (init as RequestInit | undefined)?.method === 'POST')
+    expect(pubCall).toBeTruthy()
+    const payload = JSON.parse(String((pubCall![1] as RequestInit).body)) as { connection_id: string; include_charts: boolean }
+    expect(payload.connection_id).toBe('dc-1')
+    expect(payload.include_charts).toBe(true)
+    const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe('https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200')
   })
 })

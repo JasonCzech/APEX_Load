@@ -156,6 +156,41 @@ describe('settingsPageModel', () => {
     expect(valid).toEqual([])
   })
 
+  it('normalizes and validates confluence governance settings while preserving explicit false booleans', () => {
+    const normalized = normalizeDashboardSystemSettings({
+      ...DEFAULT_SETTINGS,
+      confluence: {
+        enabled: false,
+        allow_data_center: true,
+        allow_cloud: false,
+        allowed_hosts: ['wiki.azure.internal'],
+        approved_private_cidrs: ['10.20.0.0/16'],
+        timeout_seconds: 45,
+        max_attachment_mb: 25,
+        allow_html_attachments: false,
+      },
+    })
+    expect(normalized.confluence?.enabled).toBe(false)
+    expect(normalized.confluence?.allow_data_center).toBe(true)
+    expect(normalized.confluence?.allow_cloud).toBe(false)
+    expect(normalized.confluence?.allow_html_attachments).toBe(false)
+    expect(normalized.confluence?.timeout_seconds).toBe(45)
+    expect(normalized.confluence?.max_attachment_mb).toBe(25)
+
+    const invalid = validateSettings({
+      ...DEFAULT_SETTINGS,
+      confluence: {
+        ...DEFAULT_SETTINGS.confluence!,
+        timeout_seconds: 2,
+        max_attachment_mb: 100,
+        public_base_url: 'https://user:pass@apex.internal?bad=1',
+      },
+    })
+    expect(invalid.some(error => error.includes('Confluence timeout'))).toBe(true)
+    expect(invalid.some(error => error.includes('max attachment size'))).toBe(true)
+    expect(invalid.some(error => error.includes('public base URL'))).toBe(true)
+  })
+
   it('validateSettingsDetailed maps threshold issues to the thresholds section with field keys', () => {
     const issues = validateSettingsDetailed({
       ...DEFAULT_SETTINGS,

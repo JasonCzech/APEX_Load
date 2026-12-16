@@ -1,7 +1,7 @@
 {
   "dialect": "postgres",
-  "version": 121,
-  "fingerprint": "961c9f122616b3501c007ad108897095daa15a94b4e5fe811e2411813b74cd55",
+  "version": 122,
+  "fingerprint": "4b5aae7af9c2a8fe9c242750dd0e80649c7832f36792f25616dd4087b9dd5c83",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -807,8 +807,12 @@
       "name": "confluence_connections",
       "primary_key": ["id"],
       "columns": [
+        {"name":"approved_cidrs_json","type":"text","not_null":true,"default":"'[]'::text"},
+        {"name":"auth_mode","type":"text","not_null":true,"default":"'basic'::text"},
         {"name":"auto_publish","type":"boolean","not_null":true,"default":"false"},
+        {"name":"ca_pem","type":"text","not_null":true,"default":"''::text"},
         {"name":"created_at","type":"timestamp with time zone","not_null":true},
+        {"name":"deployment_type","type":"text","not_null":true,"default":"'cloud'::text"},
         {"name":"email","type":"text","not_null":true,"default":"''::text"},
         {"name":"enabled","type":"boolean","not_null":true,"default":"false"},
         {"name":"id","type":"text","not_null":true},
@@ -820,8 +824,11 @@
         {"name":"project_id","type":"text","not_null":true},
         {"name":"site_url","type":"text","not_null":true,"default":"''::text"},
         {"name":"space_id","type":"text","not_null":true,"default":"''::text"},
+        {"name":"space_key","type":"text","not_null":true,"default":"''::text"},
+        {"name":"target_fingerprint","type":"text","not_null":true,"default":"''::text"},
         {"name":"token_secret_name","type":"text","not_null":true,"default":"''::text"},
-        {"name":"updated_at","type":"timestamp with time zone","not_null":true}
+        {"name":"updated_at","type":"timestamp with time zone","not_null":true},
+        {"name":"username","type":"text","not_null":true,"default":"''::text"}
       ],
       "foreign_keys": [
         {"name":"apexload_fk_confluence_connections_project_id","columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
@@ -846,6 +853,7 @@
         {"name":"project_id","type":"text","not_null":true},
         {"name":"requested_by","type":"text","not_null":true,"default":"''::text"},
         {"name":"status","type":"text","not_null":true},
+        {"name":"target_fingerprint","type":"text","not_null":true,"default":"''::text"},
         {"name":"test_id","type":"text","not_null":true},
         {"name":"updated_at","type":"timestamp with time zone","not_null":true}
       ],
@@ -2610,6 +2618,7 @@
         {"name":"run_rows_pushed","type":"bigint","not_null":true,"default":"0"},
         {"name":"schema_version","type":"bigint","not_null":true,"default":"1"},
         {"name":"status","type":"text","not_null":true},
+        {"name":"target_fingerprint","type":"text","not_null":true,"default":"''::text"},
         {"name":"test_id","type":"text","not_null":true},
         {"name":"transaction_rows_pushed","type":"bigint","not_null":true,"default":"0"},
         {"name":"transaction_rows_total","type":"bigint","not_null":true,"default":"0"},

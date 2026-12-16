@@ -47,6 +47,7 @@ type SystemSettings struct {
 	OpenSearch        OpenSearchSettings        `json:"opensearch"`
 	Grafana           GrafanaSettings           `json:"grafana"`
 	PowerBI           PowerBISettings           `json:"powerbi"`
+	Confluence        ConfluenceSystemSettings  `json:"confluence"`
 	AIAgent           AIAgentSettings           `json:"ai_agent"`
 	AdminSupport      AdminSupportSettings      `json:"admin_support"`
 	ClientApp         ClientAppSettings         `json:"client_app"`
@@ -823,6 +824,7 @@ func defaultSystemSettings(maxConcurrent int) SystemSettings {
 		OpenSearch:        normalizeOpenSearchSettings(OpenSearchSettings{}),
 		Grafana:           normalizeGrafanaSettings(GrafanaSettings{}),
 		PowerBI:           defaultPowerBISettings(),
+		Confluence:        defaultConfluenceSystemSettings(),
 		AIAgent:           defaultAIAgentSettings(),
 		AdminSupport:      defaultAdminSupportSettings(),
 		ClientApp:         defaultClientAppSettings(),
@@ -919,6 +921,7 @@ func cloneSystemSettings(in SystemSettings) SystemSettings {
 	out.OpenSearch = in.OpenSearch
 	out.Grafana = in.Grafana
 	out.PowerBI = in.PowerBI
+	out.Confluence = cloneConfluenceSystemSettings(in.Confluence)
 	out.AIAgent = cloneAIAgentSettings(in.AIAgent)
 	out.AdminSupport = cloneAdminSupportSettings(in.AdminSupport)
 	out.ClientApp = in.ClientApp
@@ -990,6 +993,7 @@ func normalizeLoadedSystemSettings(in SystemSettings, raw string, defaultMaxConc
 	out.OpenSearch = normalizeOpenSearchSettings(out.OpenSearch)
 	out.Grafana = normalizeGrafanaSettings(out.Grafana)
 	out.PowerBI = normalizePowerBISettings(out.PowerBI)
+	out.Confluence = normalizeConfluenceSystemSettings(out.Confluence, raw == "" || rawJSONHasKey(raw, "confluence"))
 	out.AIAgent = normalizeAIAgentSettings(out.AIAgent)
 	out.AdminSupport = normalizeAdminSupportSettings(out.AdminSupport)
 	out.ClientApp = normalizeClientAppSettings(out.ClientApp)
@@ -1241,6 +1245,9 @@ func validateSystemSettings(settings SystemSettings) error {
 		return err
 	}
 	if err := validatePowerBISettings(settings.PowerBI); err != nil {
+		return err
+	}
+	if err := validateConfluenceSystemSettings(settings.Confluence); err != nil {
 		return err
 	}
 	if err := validateAIAgentSettings(settings.AIAgent); err != nil {
@@ -2116,6 +2123,9 @@ func (tr *TestRunner) refreshSystemSettingsFromStoreContextMode(ctx context.Cont
 				if !rawJSONHasKey(raw, "client_downloads") {
 					loaded.ClientDownloads = defaultClientDownloadsSettings()
 				}
+				if !rawJSONHasKey(raw, "confluence") {
+					loaded.Confluence = defaultConfluenceSystemSettings()
+				}
 				loaded = normalizeLoadedSystemSettings(loaded, raw, tr.defaultMaxTests)
 			}
 		}
@@ -2226,6 +2236,13 @@ func redactedSystemSettingsResponse(settings SystemSettings) map[string]any {
 		}
 		webhook["api_token"] = ""
 	}
+	if confluence, ok := response["confluence"].(map[string]any); ok {
+		caPEM, _ := confluence["ca_cert_pem"].(string)
+		if strings.TrimSpace(caPEM) != "" {
+			confluence["has_ca_cert_pem"] = true
+		}
+		confluence["ca_cert_pem"] = ""
+	}
 	return response
 }
 
@@ -2316,6 +2333,7 @@ func (tr *TestRunner) updateSystemSettings(settings SystemSettings, expectedRevi
 	normalized.OpenSearch = normalizeOpenSearchSettings(normalized.OpenSearch)
 	normalized.Grafana = normalizeGrafanaSettings(normalized.Grafana)
 	normalized.PowerBI = normalizePowerBISettings(normalized.PowerBI)
+	normalized.Confluence = normalizeConfluenceSystemSettings(normalized.Confluence, true)
 	normalized.AIAgent = normalizeAIAgentSettings(normalized.AIAgent)
 	normalized.AdminSupport = normalizeAdminSupportSettings(normalized.AdminSupport)
 	normalized.ClientApp = normalizeClientAppSettings(normalized.ClientApp)

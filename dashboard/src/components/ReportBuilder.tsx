@@ -30,8 +30,10 @@ import {
   type LiveBlock,
 } from './runReport/builder/builderModel'
 import { commentaryFields, placeCommentary, type CommentaryField } from './runReport/builder/commentaryModel'
-import { ComposeBusyError, composeReport, type ComposeFormat } from './runReport/builder/reportBuilderApi'
+import { useConfluenceApi } from '../hooks/api/useConfluenceApi'
+import { composeReport, ComposeBusyError, type ComposeFormat } from './runReport/builder/reportBuilderApi'
 import { BlockCommentary, CommentaryHeader } from './runReport/builder/ReportCommentaryFields'
+import ReportBuilderConfluencePublish from './runReport/builder/ReportBuilderConfluencePublish'
 import { useReportCommentary } from './runReport/builder/useReportCommentary'
 import ReportBuilderTray from './runReport/builder/ReportBuilderTray'
 import DialogLayer from './ux/DialogLayer'
@@ -122,7 +124,9 @@ function isCancel(error: unknown): boolean {
  */
 export default function ReportBuilder({ testId, testName, projectId, lens, commentaryLens, sectionLabel, liveBlocks, getContext, canSave, canEditAssessment = false, onAnnotationsSaved, onClose }: Props) {
   useReportDraftPersistence(testId, canSave)
+  const confluenceApi = useConfluenceApi()
   const draft = useReportDraft(testId, lens)
+  const [confluenceOpen, setConfluenceOpen] = useState(false)
   const viewerReasonId = useId()
   const commentaryReasonId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -142,7 +146,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   const [saveName, setSaveName] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(new Set())
   const [startFrom, setStartFrom] = useState('')
-  const [busy, setBusy] = useState<ComposeAction | ''>('')
+  const [busy, setBusy] = useState<ComposeAction | 'confluence' | ''>('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -457,6 +461,44 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     }
   }
 
+  const publishToConfluence = async (connectionId: string, options: { includeCharts: boolean }) => {
+    if (busy) return null
+    setError('')
+    setStatus('')
+    if (!(await commentarySettled())) {
+      throw new Error('The commentary could not be saved before publishing to Confluence.')
+    }
+    const ctx = getContext()
+    const { definition } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(draft.definition, ctx)))
+    const problem = definitionProblem(definition)
+    if (problem) {
+      throw new Error(problem)
+    }
+    const abort = new AbortController()
+    abortRef.current = abort
+    setBusy('confluence')
+    try {
+      const { snapshots, flags: nextFlags } = await captureSnapshots(ctx, abort.signal)
+      setFlags(nextFlags)
+      setProgress(null)
+      setStatus('Publishing report to Confluence…')
+      const response = await confluenceApi.publishComposedReportToConfluence(testId, {
+        connection_id: connectionId,
+        definition,
+        snapshots,
+        time_zone: ctx.timeZone,
+        comparison_id: ctx.comparisonId,
+        include_charts: options.includeCharts,
+      })
+      setStatus('Published report to Confluence.')
+      return response.publication
+    } finally {
+      if (abortRef.current === abort) abortRef.current = null
+      setBusy('')
+      setProgress(null)
+    }
+  }
+
   /** The draft as a template: relative windows only, text the route takes. */
   const templateDefinition = () => {
     const { definition } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(draft.definition, getContext())))
@@ -596,6 +638,11 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
                 {busy === action ? `Preparing ${FORMAT_NAMES[action]}…` : `Download ${FORMAT_NAMES[action]}`}
               </button>
             ))}
+            {canSave && (
+              <button type="button" className="btn btn-secondary" onClick={() => setConfluenceOpen(open => !open)} disabled={composeDisabled}>
+                Publish to Confluence
+              </button>
+            )}
           </div>
         </div>
         <div className="rb-body">
@@ -704,6 +751,14 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
             />
           </aside>
           <section className="rb-preview" aria-label="Report preview">
+            {confluenceOpen && canSave && (
+              <ReportBuilderConfluencePublish
+                testId={testId}
+                disabled={composeDisabled}
+                onPublish={publishToConfluence}
+                onClose={() => setConfluenceOpen(false)}
+              />
+            )}
             <div className="rb-status" role="status" aria-live="polite">
               {progress ? `Capturing ${progress.index} of ${progress.total}: ${progress.label}…` : status}
             </div>

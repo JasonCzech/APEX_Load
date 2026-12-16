@@ -2,13 +2,37 @@ package storage
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 )
 
-const confluenceConnectionColumns = `id,project_id,name,enabled,site_url,email,space_id,parent_page_id,token_secret_name,auto_publish,last_checked_at,last_check_status,last_check_message,created_at,updated_at`
-const confluencePublicationColumns = `test_id,project_id,connection_id,page_id,page_url,status,error,attempts,automatic,requested_by,created_at,updated_at`
+const confluenceConnectionColumns = `id,project_id,name,enabled,deployment_type,site_url,auth_mode,email,username,space_id,space_key,parent_page_id,token_secret_name,ca_pem,approved_cidrs_json,target_fingerprint,auto_publish,last_checked_at,last_check_status,last_check_message,created_at,updated_at`
+const confluencePublicationColumns = `test_id,project_id,connection_id,page_id,page_url,target_fingerprint,status,error,attempts,automatic,requested_by,created_at,updated_at`
+
+func encodeConfluenceApprovedCIDRs(cidrs []string) string {
+	if len(cidrs) == 0 {
+		return "[]"
+	}
+	raw, err := json.Marshal(cidrs)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+func decodeConfluenceApprovedCIDRs(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "[]" || trimmed == "null" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 func (s *SQLiteStore) CreateConfluenceConnection(c *ConfluenceConnection) error {
 	if err := c.Validate(); err != nil {
@@ -16,13 +40,39 @@ func (s *SQLiteStore) CreateConfluenceConnection(c *ConfluenceConnection) error 
 	}
 	now := time.Now().UTC()
 	c.CreatedAt, c.UpdatedAt = now, now
-	_, err := s.db.Exec(`INSERT INTO confluence_connections (`+confluenceConnectionColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.ProjectID, c.Name, c.Enabled, c.SiteURL, c.Email, c.SpaceID, c.ParentPageID, c.TokenSecretName, c.AutoPublish, c.LastCheckedAt, c.LastCheckStatus, c.LastCheckMessage, c.CreatedAt, c.UpdatedAt)
+	_, err := s.db.Exec(
+		`INSERT INTO confluence_connections (`+confluenceConnectionColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.ProjectID, c.Name, c.Enabled, c.DeploymentType, c.SiteURL, c.AuthMode, c.Email, c.Username,
+		c.SpaceID, c.SpaceKey, c.ParentPageID, c.TokenSecretName, c.CAPEM, encodeConfluenceApprovedCIDRs(c.ApprovedCIDRs),
+		c.TargetFingerprint, c.AutoPublish, c.LastCheckedAt, c.LastCheckStatus, c.LastCheckMessage, c.CreatedAt, c.UpdatedAt,
+	)
 	return err
 }
 
 func scanConfluenceConnection(row interface{ Scan(...any) error }) (*ConfluenceConnection, error) {
 	c := new(ConfluenceConnection)
-	err := row.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Enabled, &c.SiteURL, &c.Email, &c.SpaceID, &c.ParentPageID, &c.TokenSecretName, &c.AutoPublish, &c.LastCheckedAt, &c.LastCheckStatus, &c.LastCheckMessage, &c.CreatedAt, &c.UpdatedAt)
+	var approvedCIDRsJSON string
+	err := row.Scan(
+		&c.ID, &c.ProjectID, &c.Name, &c.Enabled, &c.DeploymentType, &c.SiteURL, &c.AuthMode, &c.Email, &c.Username,
+		&c.SpaceID, &c.SpaceKey, &c.ParentPageID, &c.TokenSecretName, &c.CAPEM, &approvedCIDRsJSON,
+		&c.TargetFingerprint, &c.AutoPublish, &c.LastCheckedAt, &c.LastCheckStatus, &c.LastCheckMessage, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err == nil {
+		c.ApprovedCIDRs = decodeConfluenceApprovedCIDRs(approvedCIDRsJSON)
+		if c.DeploymentType == "" {
+			c.DeploymentType = ConfluenceDeploymentCloud
+		}
+		if c.AuthMode == "" {
+			if c.DeploymentType == ConfluenceDeploymentDataCenter {
+				c.AuthMode = ConfluenceAuthBearerPAT
+			} else {
+				c.AuthMode = ConfluenceAuthBasic
+			}
+		}
+		if c.TargetFingerprint == "" {
+			c.TargetFingerprint = c.ComputeTargetFingerprint()
+		}
+	}
 	return c, err
 }
 
@@ -52,7 +102,12 @@ func (s *SQLiteStore) UpdateConfluenceConnectionIfUnchanged(c *ConfluenceConnect
 		return false, err
 	}
 	now := time.Now().UTC()
-	result, err := s.db.Exec(`UPDATE confluence_connections SET name=?,enabled=?,site_url=?,email=?,space_id=?,parent_page_id=?,token_secret_name=?,auto_publish=?,last_checked_at=?,last_check_status=?,last_check_message=?,updated_at=? WHERE id=? AND project_id=? AND updated_at=?`, c.Name, c.Enabled, c.SiteURL, c.Email, c.SpaceID, c.ParentPageID, c.TokenSecretName, c.AutoPublish, c.LastCheckedAt, c.LastCheckStatus, c.LastCheckMessage, now, c.ID, c.ProjectID, expected)
+	result, err := s.db.Exec(
+		`UPDATE confluence_connections SET name=?,enabled=?,deployment_type=?,site_url=?,auth_mode=?,email=?,username=?,space_id=?,space_key=?,parent_page_id=?,token_secret_name=?,ca_pem=?,approved_cidrs_json=?,target_fingerprint=?,auto_publish=?,last_checked_at=?,last_check_status=?,last_check_message=?,updated_at=? WHERE id=? AND project_id=? AND updated_at=?`,
+		c.Name, c.Enabled, c.DeploymentType, c.SiteURL, c.AuthMode, c.Email, c.Username,
+		c.SpaceID, c.SpaceKey, c.ParentPageID, c.TokenSecretName, c.CAPEM, encodeConfluenceApprovedCIDRs(c.ApprovedCIDRs),
+		c.TargetFingerprint, c.AutoPublish, c.LastCheckedAt, c.LastCheckStatus, c.LastCheckMessage, now, c.ID, c.ProjectID, expected,
+	)
 	if err != nil {
 		return false, err
 	}
@@ -86,7 +141,7 @@ func (s *SQLiteStore) DeleteConfluenceConnection(id, projectID string) (bool, er
 
 func scanConfluencePublication(row interface{ Scan(...any) error }) (*ConfluencePublication, error) {
 	p := new(ConfluencePublication)
-	err := row.Scan(&p.TestID, &p.ProjectID, &p.ConnectionID, &p.PageID, &p.PageURL, &p.Status, &p.Error, &p.Attempts, &p.Automatic, &p.RequestedBy, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.TestID, &p.ProjectID, &p.ConnectionID, &p.PageID, &p.PageURL, &p.TargetFingerprint, &p.Status, &p.Error, &p.Attempts, &p.Automatic, &p.RequestedBy, &p.CreatedAt, &p.UpdatedAt)
 	return p, err
 }
 
@@ -123,7 +178,7 @@ func (s *SQLiteStore) ClaimConfluencePublication(testID, projectID, connectionID
 		return nil, false, err
 	}
 	defer tx.Rollback()
-	_, err = tx.Exec(`INSERT INTO confluence_publications (`+confluencePublicationColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(test_id,connection_id) DO NOTHING`, testID, projectID, connectionID, "", "", "queued", "", 0, automatic, actor, now, now)
+	_, err = tx.Exec(`INSERT INTO confluence_publications (`+confluencePublicationColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(test_id,connection_id) DO NOTHING`, testID, projectID, connectionID, "", "", "", "queued", "", 0, automatic, actor, now, now)
 	if err != nil {
 		return nil, false, err
 	}
@@ -152,10 +207,17 @@ func (s *SQLiteStore) ClaimConfluencePublication(testID, projectID, connectionID
 }
 
 func (s *SQLiteStore) FinishConfluencePublication(testID, connectionID, status, pageID, pageURL, message string) error {
+	return s.FinishConfluencePublicationWithTarget(testID, connectionID, status, pageID, pageURL, "", message)
+}
+
+func (s *SQLiteStore) FinishConfluencePublicationWithTarget(testID, connectionID, status, pageID, pageURL, targetFingerprint, message string) error {
 	if status != "complete" && status != "failed" {
 		return errors.New("invalid Confluence publication status")
 	}
-	r, err := s.db.Exec(`UPDATE confluence_publications SET status=?,page_id=CASE WHEN ?='' THEN page_id ELSE ? END,page_url=CASE WHEN ?='' THEN page_url ELSE ? END,error=?,updated_at=? WHERE test_id=? AND connection_id=?`, status, pageID, pageID, pageURL, pageURL, message, time.Now().UTC(), testID, connectionID)
+	r, err := s.db.Exec(
+		`UPDATE confluence_publications SET status=?,page_id=CASE WHEN ?='' THEN page_id ELSE ? END,page_url=CASE WHEN ?='' THEN page_url ELSE ? END,target_fingerprint=CASE WHEN ?='' THEN target_fingerprint ELSE ? END,error=?,updated_at=? WHERE test_id=? AND connection_id=?`,
+		status, pageID, pageID, pageURL, pageURL, targetFingerprint, targetFingerprint, message, time.Now().UTC(), testID, connectionID,
+	)
 	if err != nil {
 		return err
 	}
@@ -193,6 +255,6 @@ func (s *SQLiteStore) ListPendingConfluencePublications(limit int) ([]*Confluenc
 
 func enqueueConfluencePublicationTx(tx *storeTx, testID, projectID string) error {
 	now := time.Now().UTC()
-	_, err := tx.Exec(`INSERT INTO confluence_publications (`+confluencePublicationColumns+`) SELECT ?,project_id,id,'','','queued','',0,TRUE,'automatic',?,? FROM confluence_connections WHERE project_id=? AND enabled=TRUE AND auto_publish=TRUE ON CONFLICT(test_id,connection_id) DO NOTHING`, testID, now, now, projectID)
+	_, err := tx.Exec(`INSERT INTO confluence_publications (`+confluencePublicationColumns+`) SELECT ?,project_id,id,'','','','queued','',0,TRUE,'automatic',?,? FROM confluence_connections WHERE project_id=? AND enabled=TRUE AND auto_publish=TRUE ON CONFLICT(test_id,connection_id) DO NOTHING`, testID, now, now, projectID)
 	return err
 }

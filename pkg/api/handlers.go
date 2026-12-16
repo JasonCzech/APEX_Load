@@ -2537,6 +2537,7 @@ func (s *Server) writeSystemSettingsResponseForRequest(ctx context.Context, w ht
 	canReadSecretsMeta := s.requestCanReadUnredactedWebhookURLs(ctx, settings)
 	if !canReadSecretsMeta {
 		redactNotificationWebhookURLsInResponse(response)
+		redactConfluenceSettingsInResponse(response)
 	}
 	if aiAgent, ok := response["ai_agent"].(map[string]any); ok {
 		normalizedAgent := normalizeAIAgentSettings(settings.AIAgent)
@@ -2570,6 +2571,7 @@ func writeSystemSettingsResponse(w http.ResponseWriter, status int, settings Sys
 	w.Header().Set("Cache-Control", "no-store")
 	response := redactedSystemSettingsResponse(settings)
 	redactNotificationWebhookURLsInResponse(response)
+	redactConfluenceSettingsInResponse(response)
 	redactAdminSupportSettingsInResponse(response)
 	response["revision"] = revision
 	writeJSON(w, status, response)

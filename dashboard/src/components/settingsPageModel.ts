@@ -181,6 +181,19 @@ export const DEFAULT_SETTINGS: DashboardSystemSettings = {
     scope: '',
     timeout_seconds: 30,
   },
+  confluence: {
+    enabled: true,
+    allow_data_center: true,
+    allow_cloud: true,
+    allowed_hosts: [],
+    approved_private_cidrs: [],
+    ca_cert_file: '',
+    ca_cert_pem: '',
+    public_base_url: '',
+    timeout_seconds: 30,
+    max_attachment_mb: 15,
+    allow_html_attachments: true,
+  },
   ai_agent: {
     enabled: false,
     provider: 'openai_compatible',
@@ -967,6 +980,28 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       push('integrations', 'powerbi', 'powerbi.timeout_seconds', 'Power BI timeout must be an integer between 1 and 60 seconds.')
     }
   }
+  if (settings.confluence) {
+    const conf = settings.confluence
+    const timeout = conf.timeout_seconds ?? 30
+    if (!Number.isInteger(timeout) || timeout < 5 || timeout > 120) {
+      push('integrations', 'confluence', 'confluence.timeout_seconds', 'Confluence timeout must be an integer between 5 and 120 seconds.')
+    }
+    const maxMB = conf.max_attachment_mb ?? 15
+    if (!Number.isInteger(maxMB) || maxMB < 1 || maxMB > 50) {
+      push('integrations', 'confluence', 'confluence.max_attachment_mb', 'Confluence max attachment size must be an integer between 1 and 50 MB.')
+    }
+    const publicBase = conf.public_base_url?.trim() || ''
+    if (publicBase) {
+      try {
+        const parsed = new URL(publicBase)
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password || parsed.search || parsed.hash) {
+          push('integrations', 'confluence', 'confluence.public_base_url', 'Confluence public base URL must use http or https without credentials, query strings, or fragments.')
+        }
+      } catch {
+        push('integrations', 'confluence', 'confluence.public_base_url', 'Confluence public base URL must be a valid http or https URL.')
+      }
+    }
+  }
   if (settings.ai_agent) {
     const ai = settings.ai_agent
     const provider = normalizeAIAgentProviderId(ai.provider)
@@ -1215,6 +1250,18 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.powerbi,
       enabled: Boolean(settings.powerbi?.enabled),
       timeout_seconds: Number(settings.powerbi?.timeout_seconds || DEFAULT_SETTINGS.powerbi!.timeout_seconds),
+    },
+    confluence: {
+      ...DEFAULT_SETTINGS.confluence!,
+      ...settings.confluence,
+      enabled: settings.confluence?.enabled ?? true,
+      allow_data_center: settings.confluence?.allow_data_center ?? true,
+      allow_cloud: settings.confluence?.allow_cloud ?? true,
+      allow_html_attachments: settings.confluence?.allow_html_attachments ?? true,
+      allowed_hosts: settings.confluence?.allowed_hosts ? [...settings.confluence.allowed_hosts] : [],
+      approved_private_cidrs: settings.confluence?.approved_private_cidrs ? [...settings.confluence.approved_private_cidrs] : [],
+      timeout_seconds: Number(settings.confluence?.timeout_seconds || DEFAULT_SETTINGS.confluence!.timeout_seconds),
+      max_attachment_mb: Number(settings.confluence?.max_attachment_mb || DEFAULT_SETTINGS.confluence!.max_attachment_mb),
     },
     ai_agent: {
       ...DEFAULT_SETTINGS.ai_agent!,

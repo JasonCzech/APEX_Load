@@ -914,6 +914,7 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, false)
 	addSystemSettingsAdminSupportProjectionFields(schema, false)
+	addSystemSettingsConfluenceProjectionFields(schema, false)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -935,6 +936,7 @@ func addSystemSettingsUpdateCompatibilityFields(schema *oasSchema) {
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, true)
 	addSystemSettingsAdminSupportProjectionFields(schema, true)
+	addSystemSettingsConfluenceProjectionFields(schema, true)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -1147,6 +1149,34 @@ func addSystemSettingsAdminSupportProjectionFields(schema *oasSchema, compatibil
 		Description: "True when controller key wrapping is available to store write-only credentials." + suffix,
 	}
 	schema.Properties["admin_support"] = adminSupport
+}
+
+func addSystemSettingsConfluenceProjectionFields(schema *oasSchema, compatibilityOnly bool) {
+	if schema == nil {
+		return
+	}
+	confluence, ok := schema.Properties["confluence"]
+	if !ok {
+		return
+	}
+	if confluence.Properties == nil {
+		confluence.Properties = map[string]oasSchema{}
+	}
+	suffix := ""
+	if compatibilityOnly {
+		suffix = " (Response projection accepted and ignored when echoing system settings.)"
+	}
+	confluence.Properties["has_ca_cert_pem"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an inline custom Root CA PEM bundle is stored for Confluence connections." + suffix,
+	}
+	if compatibilityOnly {
+		confluence.Properties["clear_ca_cert_pem"] = oasSchema{
+			Type:        "boolean",
+			Description: "When true, clears the stored inline custom Root CA PEM bundle.",
+		}
+	}
+	schema.Properties["confluence"] = confluence
 }
 
 // closeStructuredOpenAPISchema mirrors json.Decoder.DisallowUnknownFields for

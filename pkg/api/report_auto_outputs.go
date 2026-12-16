@@ -1143,10 +1143,6 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 	if err != nil {
 		return nil, title, fmt.Errorf("render the report: %w", err)
 	}
-	blocks, err := confluenceStorageFromReportHTML(rendered)
-	if err != nil {
-		return nil, title, err
-	}
 	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, testID)
 	if !ok || record == nil {
 		return nil, title, errors.New("the run archive is unavailable")
@@ -1176,10 +1172,24 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 	if err != nil {
 		return nil, title, fmt.Errorf("build archived report: %w", err)
 	}
+	var (
+		attachments    []confluenceAttachment
+		chartFilenames map[string]string
+	)
+	if profile, err := reportProfileForComposition(def, nil); err == nil {
+		if charts, err := buildReportDocumentChartsForProfile(report, profile); err == nil && len(charts) > 0 {
+			attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+		}
+	}
+	blocks, err := confluenceStorageFromReportHTMLWithCharts(rendered, chartFilenames)
+	if err != nil {
+		return nil, title, err
+	}
 	// The link is optional on a template page: without a public URL the page
 	// is still published.
-	link, _ := confluenceReportURL(nil, testID)
+	link, _ := s.confluenceReportURL(nil, testID)
 	body := confluencePageBody(report, link, blocks)
+	maxAttachMB := s.effectiveConfluenceSettings().MaxAttachmentMB
 	var links []string
 	var failures []error
 	for _, c := range destinations {
@@ -1188,7 +1198,7 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 			var token string
 			if token, err = s.confluenceToken(ctx, c); err == nil {
 				var pageURL string
-				if _, pageURL, err = publishConfluencePageContent(ctx, client, c, token, "", title, body); err == nil {
+				if _, pageURL, err = publishConfluencePageContentWithAttachments(ctx, client, c, token, "", title, body, attachments, maxAttachMB); err == nil {
 					links = append(links, pageURL)
 					continue
 				}
