@@ -366,4 +366,31 @@ func TestConfluenceDataCenterValidationAndRoundTrip(t *testing.T) {
 			t.Fatalf("disallowed CIDR %q was accepted", disallowed)
 		}
 	}
+
+	// IPv6 literal with :443 retains brackets; traversal/matrix/; and trailing '?' are rejected; Cloud clears CAPEM/ApprovedCIDRs.
+	ipv6Canon, err := CanonicalConfluenceSiteURL(ConfluenceDeploymentDataCenter, "https://[FD00::10]:443/confluence/")
+	if err != nil || ipv6Canon != "https://[fd00::10]/confluence" {
+		t.Fatalf("IPv6 canonicalization failed: got %q, err=%v", ipv6Canon, err)
+	}
+	for _, badURL := range []string{
+		"https://wiki.azure.corp.internal/confluence?",
+		"https://wiki.azure.corp.internal/confluence/..;/manager",
+		"https://wiki.azure.corp.internal/confluence/%2e%2e/other",
+		"https://wiki.azure.corp.internal/confluence\\admin",
+	} {
+		if _, err := CanonicalConfluenceSiteURL(ConfluenceDeploymentDataCenter, badURL); err == nil {
+			t.Fatalf("expected CanonicalConfluenceSiteURL to reject %q", badURL)
+		}
+	}
+	cloudCleanup := ConfluenceConnection{
+		ID: "cloud-clean", ProjectID: "project-a", Name: "Cloud", Enabled: false,
+		DeploymentType: ConfluenceDeploymentCloud, SiteURL: "https://example.atlassian.net/wiki",
+		AuthMode: ConfluenceAuthBasic, CAPEM: caPEM, ApprovedCIDRs: []string{"10.20.0.0/16"},
+	}
+	if err := cloudCleanup.Validate(); err != nil {
+		t.Fatalf("Validate Cloud cleanup: %v", err)
+	}
+	if cloudCleanup.CAPEM != "" || len(cloudCleanup.ApprovedCIDRs) != 0 {
+		t.Fatalf("expected Cloud validation to clear CAPEM and ApprovedCIDRs: %+v", cloudCleanup)
+	}
 }

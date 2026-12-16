@@ -13,7 +13,9 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,12 +163,20 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 	if len(settings.AllowedHosts) > confluenceMaxAllowedHosts {
 		return fmt.Errorf("confluence.allowed_hosts cannot exceed %d hosts", confluenceMaxAllowedHosts)
 	}
-	for _, host := range settings.AllowedHosts {
-		if strings.ContainsAny(host, "*/:@ \t\r\n\x00\\?") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
-			return fmt.Errorf("confluence.allowed_hosts entry %q must be a plain hostname without scheme, port, wildcard, or path", host)
+	for _, rawEntry := range settings.AllowedHosts {
+		host := rawEntry
+		if h, p, splitErr := net.SplitHostPort(rawEntry); splitErr == nil {
+			parsedPort, perr := strconv.ParseUint(p, 10, 16)
+			if perr != nil || parsedPort == 0 || h == "" {
+				return fmt.Errorf("confluence.allowed_hosts entry %q has an invalid host or port", rawEntry)
+			}
+			host = h
+		}
+		if strings.ContainsAny(host, "*/:@ \t\r\n\x00\\?[]") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+			return fmt.Errorf("confluence.allowed_hosts entry %q must be a plain hostname (or host:port) without scheme, wildcard, or path", rawEntry)
 		}
 		if net.ParseIP(host) != nil {
-			return fmt.Errorf("confluence.allowed_hosts entry %q must be a hostname; use approved_private_cidrs for IP ranges", host)
+			return fmt.Errorf("confluence.allowed_hosts entry %q must be a hostname; use approved_private_cidrs for IP ranges", rawEntry)
 		}
 	}
 	if len(settings.ApprovedPrivateCIDRs) > confluenceMaxPrivateCIDRs {
@@ -181,15 +191,8 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 			return fmt.Errorf("confluence.approved_private_cidrs entry %q uses a disallowed address range", raw)
 		}
 	}
-	if len(settings.CACertFile) > 1024 || strings.ContainsAny(settings.CACertFile, "\r\n\x00") {
-		return fmt.Errorf("confluence.ca_cert_file is invalid")
-	}
 	if settings.CACertFile != "" {
-		pemData, err := readBoundedConfluenceCAFile(settings.CACertFile)
-		if err != nil {
-			return fmt.Errorf("confluence.ca_cert_file: %w", err)
-		}
-		if _, err := parseConfluenceCertPool(pemData, nil); err != nil {
+		if err := validateConfluenceCACertFilePath(settings.CACertFile); err != nil {
 			return fmt.Errorf("confluence.ca_cert_file: %w", err)
 		}
 	}
@@ -200,7 +203,7 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 	}
 	if settings.PublicBaseURL != "" {
 		parsed, err := url.Parse(settings.PublicBaseURL)
-		if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 			return fmt.Errorf("confluence.public_base_url must be a valid http(s) base URL without credentials, query, or fragment")
 		}
 		if productionMode() && !strings.EqualFold(parsed.Scheme, "https") {
@@ -210,10 +213,34 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 	return nil
 }
 
-func readBoundedConfluenceCAFile(path string) (string, error) {
-	trimmed := strings.TrimSpace(path)
+func validateConfluenceCACertFilePath(raw string) error {
+	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > 1024 || strings.ContainsAny(trimmed, "\r\n\x00") {
-		return "", errors.New("system Confluence CA certificate path is invalid")
+		return errors.New("system Confluence CA certificate path is invalid")
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return errors.New("system Confluence CA certificate path cannot contain parent directory references")
+		}
+	}
+	return nil
+}
+
+func readBoundedConfluenceCAFile(caPath string) (string, error) {
+	if err := validateConfluenceCACertFilePath(caPath); err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(caPath)
+	statInfo, err := os.Stat(trimmed)
+	if err != nil {
+		return "", errors.New("system Confluence CA certificate file could not be read")
+	}
+	if !statInfo.Mode().IsRegular() {
+		return "", errors.New("system Confluence CA certificate file must be a regular file")
+	}
+	const maxCAPEMBytes = 64 * 1024
+	if statInfo.Size() > maxCAPEMBytes {
+		return "", errors.New("system Confluence CA certificate file exceeds 64 KiB")
 	}
 	f, err := os.Open(trimmed)
 	if err != nil {
@@ -221,10 +248,9 @@ func readBoundedConfluenceCAFile(path string) (string, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(statInfo, info) {
 		return "", errors.New("system Confluence CA certificate file must be a regular file")
 	}
-	const maxCAPEMBytes = 64 * 1024
 	if info.Size() > maxCAPEMBytes {
 		return "", errors.New("system Confluence CA certificate file exceeds 64 KiB")
 	}
@@ -332,12 +358,38 @@ func (s *Server) confluenceAllowedHostSet(cfg ConfluenceSystemSettings) map[stri
 	return out
 }
 
+func (s *Server) confluenceAllowedHostnameSet(cfg ConfluenceSystemSettings) map[string]struct{} {
+	out := make(map[string]struct{}, len(cfg.AllowedHosts))
+	for _, entry := range cfg.AllowedHosts {
+		trimmed := strings.ToLower(strings.TrimSpace(entry))
+		if trimmed == "" {
+			continue
+		}
+		if h, _, err := net.SplitHostPort(trimmed); err == nil {
+			out[h] = struct{}{}
+		} else {
+			out[trimmed] = struct{}{}
+		}
+	}
+	return out
+}
+
 func (s *Server) confluenceIsHostExplicitlyAllowed(cfg ConfluenceSystemSettings, rawURL string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Hostname() == "" {
 		return false
 	}
-	_, ok := s.confluenceAllowedHostSet(cfg)[strings.ToLower(parsed.Hostname())]
+	host := strings.ToLower(parsed.Hostname())
+	port := parsed.Port()
+	allowed := s.confluenceAllowedHostSet(cfg)
+	if port != "" && port != "443" {
+		_, ok := allowed[net.JoinHostPort(host, port)]
+		return ok
+	}
+	if _, ok := allowed[host]; ok {
+		return true
+	}
+	_, ok := allowed[net.JoinHostPort(host, "443")]
 	return ok
 }
 
@@ -367,6 +419,29 @@ func confluenceAllowedAddr(addr netip.Addr, deploymentType string, hostExplicitl
 	return hostExplicitlyAllowed && len(approvedPrefixes) == 0
 }
 
+func confluenceSafeRelativeOrPrefixedPath(u *url.URL, requiredPrefix string) bool {
+	if u == nil || u.User != nil {
+		return false
+	}
+	rawPath := u.Path
+	escapedLower := strings.ToLower(u.EscapedPath())
+	if strings.ContainsAny(rawPath, ";\\") || strings.Contains(escapedLower, "%2e") || strings.Contains(escapedLower, "%2f") || strings.Contains(escapedLower, "%5c") {
+		return false
+	}
+	for _, seg := range strings.Split(rawPath, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	if requiredPrefix != "" {
+		cleanPath := path.Clean(rawPath)
+		if cleanPath != requiredPrefix && !strings.HasPrefix(cleanPath, requiredPrefix+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 func confluenceRedirectPolicy(baseURL *url.URL, deployment string) func(*http.Request, []*http.Request) error {
 	basePath := strings.TrimRight(baseURL.Path, "/")
 	requiredPrefix := basePath
@@ -377,11 +452,8 @@ func confluenceRedirectPolicy(baseURL *url.URL, deployment string) func(*http.Re
 		if err := sameOriginRedirectPolicy(req, via); err != nil {
 			return err
 		}
-		if requiredPrefix != "" && req.URL != nil {
-			reqPath := req.URL.Path
-			if reqPath != requiredPrefix && !strings.HasPrefix(reqPath, requiredPrefix+"/") {
-				return errors.New("outbound redirect leaves configured Confluence context path")
-			}
+		if !confluenceSafeRelativeOrPrefixedPath(req.URL, requiredPrefix) {
+			return errors.New("outbound redirect leaves configured Confluence context path")
 		}
 		return nil
 	}
@@ -411,8 +483,8 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		return nil, errors.New("invalid Confluence site URL")
 	}
 	host := strings.ToLower(u.Hostname())
-	allowedHosts := s.confluenceAllowedHostSet(cfg)
-	_, hostAllowlisted := allowedHosts[host]
+	allowedHostnames := s.confluenceAllowedHostnameSet(cfg)
+	hostAllowlisted := s.confluenceIsHostExplicitlyAllowed(cfg, c.SiteURL)
 	allowLoopbackForTest := s != nil && s.confluenceTestAllowLoopbackTLS
 	isLoopbackHost := host == "localhost"
 	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() {
@@ -433,9 +505,11 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		if !allowLoopbackHostForTest && !hostAllowlisted && !strings.HasSuffix(host, ".atlassian.net") && !strings.HasSuffix(host, ".atlassian.com") {
 			return nil, errors.New("Confluence Cloud site URL must use an .atlassian.net/.atlassian.com domain or an allowlisted host")
 		}
-		if err := validateOutboundURLAllowingHosts(c.SiteURL+"/wiki/api/v2/pages", allowedHosts); err != nil && !allowLoopbackHostForTest {
+		if err := validateOutboundURLAllowingHosts(c.SiteURL+"/wiki/api/v2/pages", allowedHostnames); err != nil && !allowLoopbackHostForTest {
 			return nil, errors.New("Confluence site URL is not permitted")
 		}
+	} else if !allowLoopbackHostForTest && len(cfg.AllowedHosts) > 0 && !hostAllowlisted && len(c.ApprovedCIDRs) == 0 {
+		return nil, errors.New("Confluence Data Center host is not in the system administrator allowlist")
 	}
 
 	pool, err := x509.SystemCertPool()
@@ -456,7 +530,7 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 			return nil, fmt.Errorf("system Confluence CA cert PEM: %w", err)
 		}
 	}
-	if strings.TrimSpace(c.CAPEM) != "" {
+	if deployment == storage.ConfluenceDeploymentDataCenter && strings.TrimSpace(c.CAPEM) != "" {
 		if _, err := parseConfluenceCertPool(c.CAPEM, pool); err != nil {
 			return nil, fmt.Errorf("connection Confluence CA cert PEM: %w", err)
 		}

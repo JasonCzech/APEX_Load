@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -151,16 +152,24 @@ func CanonicalConfluenceSiteURL(deploymentType, rawURL string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
-	if strings.ContainsAny(trimmed, "\x00\r\n") {
+	if strings.ContainsAny(trimmed, "\x00\r\n\\") {
 		return "", errors.New("Confluence site URL contains invalid control characters")
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return "", errors.New("Confluence site URL must be an https URL without credentials, query or fragment")
+	}
+	if port := u.Port(); port != "" {
+		parsedPort, perr := strconv.ParseUint(port, 10, 16)
+		if perr != nil || parsedPort == 0 {
+			return "", errors.New("Confluence site URL contains an invalid port")
+		}
 	}
 	lowerHost := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if port := u.Port(); port != "" && port != "443" {
 		u.Host = net.JoinHostPort(lowerHost, port)
+	} else if strings.Contains(lowerHost, ":") {
+		u.Host = "[" + lowerHost + "]"
 	} else {
 		u.Host = lowerHost
 	}
@@ -179,9 +188,13 @@ func CanonicalConfluenceSiteURL(deploymentType, rawURL string) (string, error) {
 	if len(u.Path) > confluenceMaxContextBytes {
 		return "", errors.New("Confluence Data Center context path is too long")
 	}
+	escapedLower := strings.ToLower(u.EscapedPath())
+	if strings.ContainsAny(u.Path, ";\\") || strings.Contains(escapedLower, "%2e") || strings.Contains(escapedLower, "%2f") || strings.Contains(escapedLower, "%5c") {
+		return "", errors.New("Confluence Data Center site URL path contains invalid traversal or path-parameter sequences")
+	}
 	for _, seg := range strings.Split(u.Path, "/") {
-		if seg == ".." {
-			return "", errors.New("Confluence Data Center site URL path cannot contain '..'")
+		if seg == ".." || seg == "." {
+			return "", errors.New("Confluence Data Center site URL path cannot contain '..' or '.'")
 		}
 	}
 	cleanPath := ""
@@ -301,6 +314,8 @@ func (c *ConfluenceConnection) Validate() error {
 		}
 		c.SpaceKey = ""
 		c.Username = ""
+		c.CAPEM = ""
+		c.ApprovedCIDRs = nil
 	case ConfluenceDeploymentDataCenter:
 		if c.AuthMode != ConfluenceAuthBearerPAT && c.AuthMode != ConfluenceAuthBasic {
 			return errors.New("Confluence Data Center auth_mode must be bearer_pat or basic")

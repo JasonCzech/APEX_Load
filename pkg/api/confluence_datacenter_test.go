@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -349,6 +350,15 @@ func TestConfluenceDataCenterBasicAuthAndCloudCutover(t *testing.T) {
 		t.Fatalf("DC publish failed: %d %s user=%q", pubDC.Code, pubDC.Body.String(), dcBasicUser)
 	}
 
+	// Configure system-level CA bundle so the cut-over Cloud loopback server's self-signed TLS cert is trusted
+	// without needing a per-connection custom CA on a Cloud connection.
+	sys := server.runner.GetSystemSettings()
+	sys.Confluence = server.effectiveConfluenceSettings()
+	sys.Confluence.CACertPEM = tlsServerCertPEM(t, cloudServer)
+	if _, err := server.runner.UpdateSystemSettings(sys); err != nil {
+		t.Fatalf("update system Confluence CA: %v", err)
+	}
+
 	// Cut over the existing connection to Cloud: omitting token_secret_name across endpoint/deployment change clears the saved reference (400 when enabled).
 	rejectedCutover := timeslotRequest(t, server, http.MethodPut, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+conn.ID, confluenceConnectionRequest{
 		Name:           "Confluence",
@@ -359,7 +369,6 @@ func TestConfluenceDataCenterBasicAuthAndCloudCutover(t *testing.T) {
 		Email:          "cloud@contoso.com",
 		SpaceID:        "4200",
 		ParentPageID:   "800",
-		CAPEM:          confluenceTestStrPtr(tlsServerCertPEM(t, cloudServer)),
 		UpdatedAt:      conn.UpdatedAt,
 	})
 	if rejectedCutover.Code != http.StatusBadRequest {
@@ -375,7 +384,6 @@ func TestConfluenceDataCenterBasicAuthAndCloudCutover(t *testing.T) {
 		SpaceID:         "4200",
 		ParentPageID:    "800",
 		TokenSecretName: confluenceTestStrPtr("secret-ref"),
-		CAPEM:           confluenceTestStrPtr(tlsServerCertPEM(t, cloudServer)),
 		UpdatedAt:       conn.UpdatedAt,
 	})
 	if updated.Code != http.StatusOK {
@@ -859,3 +867,226 @@ func TestConfluenceSecurityHardeningPartialPublishAndXMLEscaping(t *testing.T) {
 }
 
 func confluenceTestStrPtr(s string) *string { return &s }
+
+func TestConfluenceRound2SecurityRedirectCloudURLAndGovernance(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	enableTrustedHeaderAuth(t, server)
+	comparisonArchiveFixture(t, server, store, "round2-run", 100, 100)
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-round2"}
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+
+	sendAs := func(method, path, role string, body any, headers ...[2]string) *httptest.ResponseRecorder {
+		req := scopedLibraryRequest(t, method, path, body)
+		req.Header.Set("X-Auth-Request-User", "user-"+role)
+		req.Header.Set("X-APEXLoad-Roles", role)
+		req.Header.Set("X-APEXLoad-Project-Roles", storage.DefaultProjectID+"="+role)
+		for _, h := range headers {
+			req.Header.Set(h[0], h[1])
+		}
+		rec := httptest.NewRecorder()
+		server.mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Redirect context-path policy blocks %2e%2e and Tomcat ..; escapes.
+	baseURL, _ := url.Parse("https://wiki.azure.internal/confluence")
+	redir := confluenceRedirectPolicy(baseURL, storage.ConfluenceDeploymentDataCenter)
+	prevReq := &http.Request{URL: baseURL}
+	for _, escapeURL := range []string{
+		"https://wiki.azure.internal/confluence/%2e%2e/other/hook",
+		"https://wiki.azure.internal/confluence/..;/manager/html",
+		"https://wiki.azure.internal/confluence/../other",
+	} {
+		u, err := url.Parse(escapeURL)
+		if err != nil {
+			t.Fatalf("parse %q: %v", escapeURL, err)
+		}
+		if err := redir(&http.Request{URL: u}, []*http.Request{prevReq}); err == nil {
+			t.Fatalf("expected confluenceRedirectPolicy to reject traversal URL %q", escapeURL)
+		}
+	}
+
+	// 2. Cloud canonical page URL preserves /wiki even when list item lacks _links.base.
+	var cloudNextHits int
+	cloudSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/wiki/api/v2/pages":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"results": []confluencePage{{
+					ID:       "202",
+					Title:    "Release — APEX Load run round2-run",
+					SpaceID:  "42",
+					ParentID: "100",
+					Links:    struct{ Base string `json:"base"`; WebUI string `json:"webui"` }{WebUI: "/spaces/PERF/pages/202/Release"},
+				}},
+				"_links": map[string]string{"base": "https://tenant.atlassian.net/wiki"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/wiki/api/v2/pages/202/attachments":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"results": []map[string]string{{"id": "att1", "title": "chart.png"}},
+				"_links":  map[string]string{"next": "/rest/outside-v2/leak"},
+			})
+		default:
+			cloudNextHits++
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer cloudSrv.Close()
+	cloudConn := &storage.ConfluenceConnection{
+		DeploymentType: storage.ConfluenceDeploymentCloud,
+		SiteURL:        "https://tenant.atlassian.net",
+		SpaceID:        "42",
+		ParentPageID:   "100",
+	}
+	canonical := confluenceCanonicalPageURL(cloudConn, "202", "", "/spaces/PERF/pages/202/Release")
+	if canonical != "https://tenant.atlassian.net/wiki/spaces/PERF/pages/202/Release" {
+		t.Fatalf("Cloud canonical URL missing /wiki: got %q", canonical)
+	}
+	// Hijack host mapping using localhost test server URL to test v2 attachment _links.next confinement.
+	localCloudConn := &storage.ConfluenceConnection{
+		DeploymentType: storage.ConfluenceDeploymentCloud,
+		SiteURL:        cloudSrv.URL,
+		SpaceID:        "42",
+		ParentPageID:   "100",
+	}
+	atts, supported, err := listConfluencePageAttachmentsCloudV2(t.Context(), cloudSrv.Client(), localCloudConn, "tok", "202")
+	if err != nil || !supported || atts["chart.png"] != "att1" || cloudNextHits != 0 {
+		t.Fatalf("expected Cloud v2 next confinement to ignore /rest/outside-v2/leak: atts=%v supported=%v hits=%d err=%v", atts, supported, cloudNextHits, err)
+	}
+
+	// 3. Stale empty-target_fingerprint PageID detaches cleanly instead of wedging retries.
+	var stalePosts int
+	staleSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content/999":
+			p := confluenceDCContent{ID: "999", Type: "page", Title: "Wrong Old Page"}
+			p.Space.Key = "OLD"
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && r.URL.Path == "/rest/api/content":
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content":
+			stalePosts++
+			p := confluenceDCContent{ID: "1001", Type: "page", Title: "New Run Page"}
+			p.Space.Key = "PERF"
+			p.Version.Number = 1
+			p.Links.WebUI = "/pages/viewpage.action?pageId=1001"
+			writeJSON(w, http.StatusOK, p)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer staleSrv.Close()
+	staleDCConn := &storage.ConfluenceConnection{
+		DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL:        staleSrv.URL,
+		SpaceKey:       "PERF",
+		ParentPageID:   "100",
+	}
+	newID, _, err := publishConfluencePageContentWithPolicy(t.Context(), staleSrv.Client(), staleDCConn, "pat", "999", "New Run Page", "<p>Hi</p>", nil, 15, true)
+	if err != nil || newID != "1001" || stalePosts != 1 {
+		t.Fatalf("expected stale PageID 999 to detach and create 1001 cleanly: id=%q posts=%d err=%v", newID, stalePosts, err)
+	}
+
+	// 4. Non-System-Admin trust escalation: CA injection, wiping approved_cidrs, non-443 ports, and enabling disabled unallowlisted drafts.
+	get1 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc map[string]any
+	_ = json.Unmarshal(get1.Body.Bytes(), &sysDoc)
+	sysDoc["confluence"] = map[string]any{
+		"enabled":                true,
+		"allow_data_center":      true,
+		"allow_cloud":            true,
+		"allowed_hosts":          []string{"wiki.azure.internal"},
+		"approved_private_cidrs": []string{"10.20.0.0/16"},
+	}
+	if put := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc, [2]string{"If-Match", get1.Header().Get("ETag")}); put.Code != http.StatusOK {
+		t.Fatalf("seed settings: %d %s", put.Code, put.Body.String())
+	}
+
+	caPEM := tlsServerCertPEM(t, staleSrv)
+	base := "/api/v1/projects/" + storage.DefaultProjectID + "/integrations/confluence-connections"
+	if caDenied := sendAs(http.MethodPost, base, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "CA Attempt", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: "https://wiki.azure.internal/confluence", AuthMode: storage.ConfluenceAuthBearerPAT,
+		CAPEM: confluenceTestStrPtr(caPEM),
+	}); caDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for Project Admin injecting CAPEM, got %d %s", caDenied.Code, caDenied.Body.String())
+	}
+	if portDenied := sendAs(http.MethodPost, base, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Non-443 Port", Enabled: false, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: "https://wiki.azure.internal:6443/confluence", AuthMode: storage.ConfluenceAuthBearerPAT,
+	}); portDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-443 port when AllowedHosts lists bare host, got %d %s", portDenied.Code, portDenied.Body.String())
+	}
+
+	sysLockedConn := &storage.ConfluenceConnection{
+		ID: "sys-locked", ProjectID: storage.DefaultProjectID, Name: "Sys Locked", Enabled: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://wiki.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100",
+		TokenSecretName: "pat-round2", ApprovedCIDRs: []string{"10.20.1.0/24"}, CAPEM: caPEM,
+	}
+	if err := store.CreateConfluenceConnection(sysLockedConn); err != nil {
+		t.Fatal(err)
+	}
+	emptyCIDRs := []string{}
+	if wipeDenied := sendAs(http.MethodPut, base+"/"+sysLockedConn.ID, RoleProjectAdmin, confluenceConnectionRequest{
+		Name: "Sys Locked", Enabled: true, DeploymentType: storage.ConfluenceDeploymentDataCenter,
+		SiteURL: sysLockedConn.SiteURL, AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF",
+		ParentPageID: "100", TokenSecretName: confluenceTestStrPtr("pat-round2"), ApprovedCIDRs: &emptyCIDRs, UpdatedAt: sysLockedConn.UpdatedAt,
+	}); wipeDenied.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Project Admin attempts to wipe ApprovedCIDRs, got %d %s", wipeDenied.Code, wipeDenied.Body.String())
+	}
+
+	// Revoking host from AllowedHosts blocks runtime HTTP client construction even when global ApprovedPrivateCIDRs is set.
+	noCIDRConn := &storage.ConfluenceConnection{
+		ID: "revoked-dc", ProjectID: storage.DefaultProjectID, Name: "Revoked DC", Enabled: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: "https://revoked.azure.internal/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100", TokenSecretName: "pat-round2",
+	}
+	if err := store.CreateConfluenceConnection(noCIDRConn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.confluenceHTTPClient(noCIDRConn); err == nil || !strings.Contains(err.Error(), "allowlist") {
+		t.Fatalf("expected revoked unallowlisted DC connection to be refused by confluenceHTTPClient, got %v", err)
+	}
+
+	// 5. Governance disabled returns 403, hides disabled connections on GET status, and NEVER overwrites a complete publication row to failed.
+	if _, _, err := store.ClaimConfluencePublication("round2-run", storage.DefaultProjectID, sysLockedConn.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishConfluencePublicationWithTarget("round2-run", sysLockedConn.ID, "complete", "300", "https://wiki.azure.internal/confluence/pages/300", sysLockedConn.ComputeTargetFingerprint(), ""); err != nil {
+		t.Fatal(err)
+	}
+	get2 := sendAs(http.MethodGet, "/api/v1/system/settings", RoleSystemAdmin, nil)
+	var sysDoc2 map[string]any
+	_ = json.Unmarshal(get2.Body.Bytes(), &sysDoc2)
+	sysDoc2["confluence"] = map[string]any{
+		"enabled":                true,
+		"allow_data_center":      false,
+		"allow_cloud":            true,
+		"allow_html_attachments": true,
+	}
+	if put := sendAs(http.MethodPut, "/api/v1/system/settings", RoleSystemAdmin, sysDoc2, [2]string{"If-Match", get2.Header().Get("ETag")}); put.Code != http.StatusOK {
+		t.Fatalf("disable data_center settings: %d %s", put.Code, put.Body.String())
+	}
+	statusGet := sendAs(http.MethodGet, "/api/v1/tests/round2-run/publish/confluence", RoleViewer, nil)
+	var statusBody struct {
+		Connections  []confluenceConnectionResponse  `json:"connections"`
+		Publications []storage.ConfluencePublication `json:"publications"`
+	}
+	if err := json.Unmarshal(statusGet.Body.Bytes(), &statusBody); err != nil {
+		t.Fatalf("decode status response: %v", err)
+	}
+	if statusGet.Code != http.StatusOK || len(statusBody.Connections) != 0 || len(statusBody.Publications) != 1 {
+		t.Fatalf("expected disabled DC connection omitted from selectable status list while preserving publications: %d %s", statusGet.Code, statusGet.Body.String())
+	}
+	pubGovBlocked := sendAs(http.MethodPost, "/api/v1/tests/round2-run/publish/confluence", RoleEditor, map[string]any{"connection_id": sysLockedConn.ID})
+	if pubGovBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Data Center disabled by governance, got %d %s", pubGovBlocked.Code, pubGovBlocked.Body.String())
+	}
+	afterPub, err := store.GetConfluencePublication("round2-run", sysLockedConn.ID)
+	if err != nil || afterPub.Status != "complete" || afterPub.PageID != "300" {
+		t.Fatalf("expected completed publication row preserved after governance denial, got %+v (err=%v)", afterPub, err)
+	}
+}

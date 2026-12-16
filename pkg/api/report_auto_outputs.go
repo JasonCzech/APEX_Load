@@ -1189,8 +1189,10 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 		s.enrichArchiveReportForResolvedProfile(ctx, report, profile)
 		select {
 		case reportComposeSlots <- struct{}{}:
-			charts, chartErr := buildReportDocumentChartsForProfile(report, profile)
-			<-reportComposeSlots
+			charts, chartErr := func() ([]reportDocumentChart, error) {
+				defer func() { <-reportComposeSlots }()
+				return buildReportDocumentChartsForProfile(report, profile)
+			}()
 			if chartErr == nil && len(charts) > 0 {
 				attachments, chartFilenames = buildConfluenceChartAttachments(charts)
 			}

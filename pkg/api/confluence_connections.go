@@ -246,22 +246,46 @@ func (s *Server) confluenceCallerIsSystemAdmin(r *http.Request) bool {
 func (s *Server) confluenceTrustDenial(r *http.Request, effective, existing *storage.ConfluenceConnection) string {
 	reason := ""
 	sameEndpoint := false
-	sameCAPEM := strings.TrimSpace(effective.CAPEM) == ""
+	effCA := ""
+	var effCIDRs []string
+	if effective.DeploymentType == storage.ConfluenceDeploymentDataCenter {
+		effCA = strings.TrimSpace(effective.CAPEM)
+		effCIDRs = normalizeConfluenceCIDRList(effective.ApprovedCIDRs)
+	}
+	prevCA := ""
+	var prevCIDRs []string
 	if existing != nil {
 		sameEndpoint = canonicalConfluenceEndpoint(effective.DeploymentType, effective.SiteURL) == canonicalConfluenceEndpoint(existing.DeploymentType, existing.SiteURL)
-		sameCAPEM = strings.TrimSpace(effective.CAPEM) == strings.TrimSpace(existing.CAPEM)
+		prevCA = strings.TrimSpace(existing.CAPEM)
+		prevCIDRs = normalizeConfluenceCIDRList(existing.ApprovedCIDRs)
 	}
-	approvedChanged := len(effective.ApprovedCIDRs) > 0 && (existing == nil ||
-		!slices.Equal(effective.ApprovedCIDRs, existing.ApprovedCIDRs) ||
-		!sameEndpoint ||
-		effective.DeploymentType != existing.DeploymentType ||
-		!sameCAPEM)
-	if approvedChanged {
+	var caChanged, cidrsChanged bool
+	if effective.DeploymentType == storage.ConfluenceDeploymentDataCenter {
+		caChanged = (existing == nil && effCA != "") ||
+			(existing != nil && (effCA != prevCA || (effCA != "" && (!sameEndpoint || effective.DeploymentType != existing.DeploymentType))))
+		cidrsChanged = (existing == nil && len(effCIDRs) > 0) ||
+			(existing != nil && (!slices.Equal(effCIDRs, prevCIDRs) || (len(effCIDRs) > 0 && (!sameEndpoint || effective.DeploymentType != existing.DeploymentType || effCA != prevCA))))
+	} else {
+		// Switching away from Data Center to Cloud discards prior DC CA/CIDR trust;
+		// only reject if Cloud somehow carried a non-empty CA or CIDR set.
+		caChanged = strings.TrimSpace(effective.CAPEM) != ""
+		cidrsChanged = len(effective.ApprovedCIDRs) > 0
+	}
+
+	switch {
+	case caChanged:
+		reason = "system administrator approval is required to configure or modify a custom Confluence Root CA"
+	case cidrsChanged:
 		reason = "system administrator approval is required for Confluence private network CIDRs"
-	} else if effective.DeploymentType == storage.ConfluenceDeploymentDataCenter && strings.TrimSpace(effective.SiteURL) != "" {
+	case effective.DeploymentType == storage.ConfluenceDeploymentDataCenter && strings.TrimSpace(effective.SiteURL) != "":
 		cfg := s.effectiveConfluenceSettings()
 		if !s.confluenceIsHostExplicitlyAllowed(cfg, effective.SiteURL) &&
-			!(existing != nil && existing.DeploymentType == storage.ConfluenceDeploymentDataCenter && sameEndpoint && sameCAPEM) {
+			!(existing != nil &&
+				existing.DeploymentType == storage.ConfluenceDeploymentDataCenter &&
+				sameEndpoint &&
+				effCA == prevCA &&
+				slices.Equal(effCIDRs, prevCIDRs) &&
+				(existing.Enabled || !effective.Enabled)) {
 			reason = "system administrator approval is required to configure an unallowlisted Confluence Data Center host"
 		}
 	}

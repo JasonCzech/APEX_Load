@@ -222,21 +222,28 @@ func listConfluencePageAttachmentsCloudV2(ctx context.Context, client *http.Clie
 		if next == "" {
 			break
 		}
+		var candidateNext string
 		if strings.HasPrefix(next, "http://") || strings.HasPrefix(next, "https://") {
-			if parsed, err := url.Parse(next); err != nil || siteParsed == nil || !strings.EqualFold(parsed.Scheme, siteParsed.Scheme) || !strings.EqualFold(parsed.Host, siteParsed.Host) {
-				break
-			}
-			nextURL = next
+			candidateNext = next
 		} else if siteParsed != nil {
 			origin := siteParsed.Scheme + "://" + siteParsed.Host
 			if strings.HasPrefix(next, "/") {
-				nextURL = origin + next
+				candidateNext = origin + next
 			} else {
-				nextURL = base + "/wiki/api/v2/" + strings.TrimLeft(next, "/")
+				candidateNext = base + "/wiki/api/v2/" + strings.TrimLeft(next, "/")
 			}
 		} else {
 			break
 		}
+		parsedNext, parseErr := url.Parse(candidateNext)
+		if parseErr != nil || siteParsed == nil ||
+			!strings.EqualFold(parsedNext.Scheme, siteParsed.Scheme) ||
+			!strings.EqualFold(parsedNext.Host, siteParsed.Host) ||
+			parsedNext.Fragment != "" ||
+			!confluenceSafeRelativeOrPrefixedPath(parsedNext, "/wiki/api/v2") {
+			break
+		}
+		nextURL = parsedNext.String()
 	}
 	return out, true, nil
 }

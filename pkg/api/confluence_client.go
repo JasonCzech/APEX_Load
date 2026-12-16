@@ -204,11 +204,18 @@ func confluenceCanonicalPageURL(c *storage.ConfluenceConnection, pageID, linksBa
 			basePart := strings.TrimRight(strings.TrimSpace(linksBase), "/")
 			if basePart == "" {
 				basePart = siteParsed.Scheme + "://" + siteParsed.Host
-				if strings.TrimSpace(siteParsed.Path) != "" && siteParsed.Path != "/" && !strings.HasPrefix(trimmedUI, siteParsed.Path+"/") && trimmedUI != siteParsed.Path {
-					basePart = siteBase
+				if strings.TrimSpace(siteParsed.Path) != "" && siteParsed.Path != "/" {
+					if !strings.HasPrefix(trimmedUI, siteParsed.Path+"/") && trimmedUI != siteParsed.Path {
+						basePart = siteBase
+					}
+				} else if c.DeploymentType != storage.ConfluenceDeploymentDataCenter && !strings.HasPrefix(trimmedUI, "/wiki/") && trimmedUI != "/wiki" {
+					basePart = siteBase + "/wiki"
 				}
 			} else if parsedBase, err := url.Parse(basePart); err != nil || !strings.EqualFold(parsedBase.Scheme, siteParsed.Scheme) || !strings.EqualFold(parsedBase.Host, siteParsed.Host) {
 				basePart = siteBase
+				if c.DeploymentType != storage.ConfluenceDeploymentDataCenter && strings.TrimSpace(siteParsed.Path) == "" && !strings.HasPrefix(trimmedUI, "/wiki/") && trimmedUI != "/wiki" {
+					basePart = siteBase + "/wiki"
+				}
 			}
 			candidate = strings.TrimRight(basePart, "/") + "/" + strings.TrimLeft(trimmedUI, "/")
 		}
@@ -348,6 +355,9 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 		}
 		var result struct {
 			Results []confluenceDCContent `json:"results"`
+			Links   struct {
+				Base string `json:"base"`
+			} `json:"_links"`
 		}
 		if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/content?"+query.Encode(), nil, &result); err != nil {
 			return nil, err
@@ -356,6 +366,9 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 		for _, item := range result.Results {
 			if strings.TrimSpace(item.Title) == trimmedTitle && strings.EqualFold(item.Space.Key, c.SpaceKey) {
 				if confluenceDCImmediateParentID(item) == c.ParentPageID {
+					if strings.TrimSpace(item.Links.Base) == "" {
+						item.Links.Base = result.Links.Base
+					}
 					return &confluencePage{
 						ID:       item.ID,
 						Title:    item.Title,
@@ -377,6 +390,9 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 	query := url.Values{"title": {title}, "space-id": {c.SpaceID}, "limit": {"25"}}
 	var result struct {
 		Results []confluencePage `json:"results"`
+		Links   struct {
+			Base string `json:"base"`
+		} `json:"_links"`
 	}
 	if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/pages?"+query.Encode(), nil, &result); err != nil {
 		return nil, err
@@ -385,6 +401,9 @@ func findConfluenceRunPage(ctx context.Context, client *http.Client, c *storage.
 	for _, page := range result.Results {
 		if strings.TrimSpace(page.Title) == trimmedTitle && page.SpaceID == c.SpaceID {
 			if page.ParentID == c.ParentPageID {
+				if strings.TrimSpace(page.Links.Base) == "" {
+					page.Links.Base = result.Links.Base
+				}
 				return &page, nil
 			}
 			differentParent = true
@@ -438,11 +457,15 @@ func publishConfluencePageContentCloud(ctx context.Context, client *http.Client,
 	if pageID != "" {
 		existing = &confluencePage{ID: pageID}
 		if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/pages/"+url.PathEscape(pageID), nil, existing); err != nil {
-			if strings.Contains(err.Error(), "HTTP 404") {
+			if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "HTTP 403") {
 				existing = nil
 			} else {
 				return "", "", err
 			}
+		} else if existing.Title != title || existing.SpaceID != c.SpaceID || existing.ParentID != c.ParentPageID {
+			// Detach stale reusable page ID (e.g., pre-122 publication row whose
+			// connection parent/space changed or crossed deployments) instead of wedging retries.
+			existing = nil
 		}
 	}
 	if existing == nil {
@@ -529,11 +552,13 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 	if pageID != "" {
 		existing = &confluenceDCContent{ID: pageID}
 		if err := confluenceRequest(ctx, client, c, token, http.MethodGet, "/content/"+url.PathEscape(pageID)+"?expand=ancestors,space,version", nil, existing); err != nil {
-			if strings.Contains(err.Error(), "HTTP 404") {
+			if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "HTTP 403") {
 				existing = nil
 			} else {
 				return "", "", err
 			}
+		} else if existing.Title != title || !strings.EqualFold(existing.Space.Key, c.SpaceKey) || confluenceDCImmediateParentID(*existing) != c.ParentPageID {
+			existing = nil
 		}
 	}
 	if existing == nil {

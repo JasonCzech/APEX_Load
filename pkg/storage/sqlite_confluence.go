@@ -186,7 +186,7 @@ func (s *SQLiteStore) ClaimConfluencePublication(testID, projectID, connectionID
 		return nil, false, err
 	}
 	condition := `(status!='publishing' OR updated_at<?)`
-	args := []any{automatic, actor, now, testID, connectionID, now.Add(-5 * time.Minute)}
+	args := []any{automatic, actor, now, testID, connectionID, now.Add(-10 * time.Minute)}
 	if automatic {
 		condition += ` AND status!='complete' AND attempts<3 AND (status!='failed' OR updated_at<?)`
 		args = append(args, now.Add(-time.Minute))
@@ -240,7 +240,7 @@ func (s *SQLiteStore) ListPendingConfluencePublications(limit int) ([]*Confluenc
 	if limit < 1 || limit > 100 {
 		limit = 100
 	}
-	rows, err := s.db.Query(`SELECT `+confluencePublicationColumns+` FROM confluence_publications WHERE automatic=TRUE AND attempts<3 AND (status='queued' OR (status='failed' AND updated_at<?) OR (status='publishing' AND updated_at<?)) ORDER BY updated_at LIMIT ?`, time.Now().UTC().Add(-time.Minute), time.Now().UTC().Add(-5*time.Minute), limit)
+	rows, err := s.db.Query(`SELECT `+confluencePublicationColumns+` FROM confluence_publications WHERE automatic=TRUE AND attempts<3 AND (status='queued' OR (status='failed' AND updated_at<?) OR (status='publishing' AND updated_at<?)) ORDER BY updated_at LIMIT ?`, time.Now().UTC().Add(-time.Minute), time.Now().UTC().Add(-10*time.Minute), limit)
 	if err != nil {
 		return nil, err
 	}

@@ -23,8 +23,11 @@ func confluenceReportURLFromBase(base string, r *http.Request, testID string) (s
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base != "" {
 		u, err := url.Parse(base)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return "", errors.New("APEXLOAD_PUBLIC_URL is invalid")
+		}
+		if productionMode() && !strings.EqualFold(u.Scheme, "https") {
+			return "", errors.New("APEXLOAD_PUBLIC_URL must use https in production")
 		}
 		return base + "/#/report/" + url.PathEscape(testID), nil
 	}
@@ -59,6 +62,29 @@ func confluencePublishTotalTimeout(cfg ConfluenceSystemSettings) time.Duration {
 	return time.Duration(min(max(perReq*3, 60), 300)) * time.Second
 }
 
+var errConfluenceGovernanceDisabled = errors.New("Confluence governance policy blocks this connection")
+
+func (s *Server) confluenceConnectionGovernanceError(c *storage.ConfluenceConnection) error {
+	if c == nil {
+		return errors.New("Confluence connection is required")
+	}
+	cfg := s.effectiveConfluenceSettings()
+	if !cfg.Enabled {
+		return fmt.Errorf("%w: Confluence integration is disabled by system administrator", errConfluenceGovernanceDisabled)
+	}
+	deployment := c.DeploymentType
+	if deployment == "" {
+		deployment = storage.ConfluenceDeploymentCloud
+	}
+	if deployment == storage.ConfluenceDeploymentDataCenter && !cfg.AllowDataCenter {
+		return fmt.Errorf("%w: self-managed Confluence Data Center connections are disabled by system administrator", errConfluenceGovernanceDisabled)
+	}
+	if deployment == storage.ConfluenceDeploymentCloud && !cfg.AllowCloud {
+		return fmt.Errorf("%w: Confluence Cloud connections are disabled by system administrator", errConfluenceGovernanceDisabled)
+	}
+	return nil
+}
+
 func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID, actor string, automatic, includeCharts bool, r *http.Request) (*storage.ConfluencePublication, error) {
 	store, ok := s.store.(storage.ConfluenceStore)
 	if !ok {
@@ -75,6 +101,9 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 	}
 	if !c.Enabled {
 		return nil, errors.New("Confluence connection is disabled")
+	}
+	if govErr := s.confluenceConnectionGovernanceError(c); govErr != nil {
+		return nil, govErr
 	}
 	if automatic && !c.AutoPublish {
 		return nil, errors.New("automatic publishing is disabled for this connection")
@@ -187,7 +216,9 @@ func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Req
 	result, err := s.publishRunConfluence(ctx, r.PathValue("id"), body.ConnectionID, actor, false, includeCharts, r)
 	if err != nil {
 		status := http.StatusBadGateway
-		if result != nil {
+		if errors.Is(err, errConfluenceGovernanceDisabled) {
+			status = http.StatusForbidden
+		} else if result != nil {
 			status = http.StatusConflict
 		}
 		writeError(w, status, err.Error())
@@ -288,6 +319,10 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 		writeError(w, 409, "Confluence connection is disabled")
 		return
 	}
+	if govErr := s.confluenceConnectionGovernanceError(c); govErr != nil {
+		writeError(w, http.StatusForbidden, govErr.Error())
+		return
+	}
 	link, err := s.confluenceReportURL(r, test.ID)
 	if err != nil {
 		writeError(w, 400, err.Error())
@@ -295,6 +330,17 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	}
 	var baselineProbe RunArchiveReport
 	if !s.attachSelectedBaselineComparison(w, r, &baselineProbe, strings.TrimSpace(body.ComparisonID)) {
+		return
+	}
+
+	client, err := s.confluenceHTTPClient(c)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	token, err := s.confluenceToken(r.Context(), c)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
@@ -306,6 +352,99 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 		return
 	}
 	defer releaseActor()
+
+	var (
+		provenance    composeProvenance
+		profile       RunArchiveReportProfile
+		report        *RunArchiveReport
+		annotations   *ReportAnnotations
+		attachments   []confluenceAttachment
+		storageBlocks string
+	)
+	select {
+	case reportComposeSlots <- struct{}{}:
+		composeErr := func() error {
+			defer func() { <-reportComposeSlots }()
+			provenance = composeProvenance{
+				Actor:      composeActorName(actorDisplay, actorSubject),
+				ReceivedAt: reportGeneratedAt(),
+				Location:   location,
+			}
+			var pErr error
+			profile, pErr = reportProfileForComposition(definition, buildCapturedBlocks(definition, snapshots, provenance))
+			if pErr != nil {
+				writeError(w, http.StatusBadRequest, pErr.Error())
+				return pErr
+			}
+			record, ok := s.archiveDomainService().GetRunArchiveContext(r.Context(), test.ID)
+			if !ok {
+				writeError(w, http.StatusNotFound, "archived run is unavailable")
+				return errors.New("archived run is unavailable")
+			}
+			lease, lErr := acquireArchiveMaterialized(r.Context(), record)
+			if lErr != nil {
+				writeError(w, http.StatusInternalServerError, fmt.Errorf("materialize run archive: %w", lErr).Error())
+				return lErr
+			}
+			baseReport, rErr := s.archiveReadCaches().cachedRunArchiveReport(record)
+			if rErr != nil {
+				lease.Release()
+				writeError(w, http.StatusInternalServerError, fmt.Errorf("build archive report: %w", rErr).Error())
+				return rErr
+			}
+			if definition.BaseProfile == "audit" {
+				baseReport.Integrity = verifyRunArchiveIntegrity(record, baseReport.Manifest)
+			}
+			lease.Release()
+			if baseReport.Manifest == nil {
+				writeError(w, http.StatusInternalServerError, "archived report manifest is missing")
+				return errors.New("archived report manifest is missing")
+			}
+			reportCopy := *baseReport
+			report = &reportCopy
+			report.SelectedPopulation = definition.populationFor(report)
+			s.attachReportServerSeries(r.Context(), record, report, profile)
+			report.TimeLocation = location
+			if baselineProbe.BaselineComparison != nil {
+				report.BaselineComparison = baselineProbe.BaselineComparison
+			}
+			s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
+			var aErr error
+			annotations, aErr = resolveReportAnnotations(s.store, report, test.ID, profile.ID)
+			if aErr != nil {
+				writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to load report commentary: %w", aErr).Error())
+				return aErr
+			}
+			manifest := s.reportTestManifest(test.ID)
+			htmlReport, hErr := renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
+			if hErr != nil {
+				writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to render HTML report: %w", hErr).Error())
+				return hErr
+			}
+			var chartFilenames map[string]string
+			if includeCharts {
+				charts, chartErr := buildReportDocumentChartsForProfile(report, profile)
+				if chartErr != nil {
+					writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to rasterize Confluence charts: %w", chartErr).Error())
+					return chartErr
+				}
+				attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+			}
+			var sErr error
+			storageBlocks, sErr = confluenceStorageFromReportHTMLWithCharts(htmlReport, chartFilenames)
+			if sErr != nil {
+				writeError(w, http.StatusBadRequest, sErr.Error())
+				return sErr
+			}
+			return nil
+		}()
+		if composeErr != nil {
+			return
+		}
+	default:
+		writeError(w, http.StatusTooManyRequests, "the controller is composing other reports; retry shortly")
+		return
+	}
 
 	previous, claimed, err := store.ClaimConfluencePublication(test.ID, test.ProjectID, connectionID, actorSubject, false)
 	if err != nil {
@@ -323,101 +462,6 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 		}
 		_ = store.FinishConfluencePublicationWithTarget(test.ID, connectionID, "failed", pageID, pageURL, targetFP, cause.Error())
 		writeError(w, status, cause.Error())
-	}
-	fail := func(status int, cause error) {
-		failWithPage(status, "", "", cause)
-	}
-
-	client, err := s.confluenceHTTPClient(c)
-	if err != nil {
-		fail(http.StatusBadGateway, err)
-		return
-	}
-	token, err := s.confluenceToken(r.Context(), c)
-	if err != nil {
-		fail(http.StatusBadGateway, err)
-		return
-	}
-
-	select {
-	case reportComposeSlots <- struct{}{}:
-		defer func() { <-reportComposeSlots }()
-	default:
-		fail(http.StatusTooManyRequests, errors.New("the controller is composing other reports; retry shortly"))
-		return
-	}
-
-	provenance := composeProvenance{
-		Actor:      composeActorName(actorDisplay, actorSubject),
-		ReceivedAt: reportGeneratedAt(),
-		Location:   location,
-	}
-	profile, err := reportProfileForComposition(definition, buildCapturedBlocks(definition, snapshots, provenance))
-	if err != nil {
-		fail(http.StatusBadRequest, err)
-		return
-	}
-	record, ok := s.archiveDomainService().GetRunArchiveContext(r.Context(), test.ID)
-	if !ok {
-		fail(http.StatusNotFound, errors.New("archived run is unavailable"))
-		return
-	}
-	lease, err := acquireArchiveMaterialized(r.Context(), record)
-	if err != nil {
-		fail(http.StatusInternalServerError, fmt.Errorf("materialize run archive: %w", err))
-		return
-	}
-	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
-	if err != nil {
-		lease.Release()
-		fail(http.StatusInternalServerError, fmt.Errorf("build archive report: %w", err))
-		return
-	}
-	if definition.BaseProfile == "audit" {
-		report.Integrity = verifyRunArchiveIntegrity(record, report.Manifest)
-	}
-	lease.Release()
-	if report.Manifest == nil {
-		fail(http.StatusInternalServerError, errors.New("archived report manifest is missing"))
-		return
-	}
-	reportCopy := *report
-	report = &reportCopy
-	report.SelectedPopulation = definition.populationFor(report)
-	s.attachReportServerSeries(r.Context(), record, report, profile)
-	report.TimeLocation = location
-	if baselineProbe.BaselineComparison != nil {
-		report.BaselineComparison = baselineProbe.BaselineComparison
-	}
-	s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
-	annotations, err := resolveReportAnnotations(s.store, report, test.ID, profile.ID)
-	if err != nil {
-		fail(http.StatusInternalServerError, fmt.Errorf("failed to load report commentary: %w", err))
-		return
-	}
-	manifest := s.reportTestManifest(test.ID)
-	htmlReport, err := renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
-	if err != nil {
-		fail(http.StatusInternalServerError, fmt.Errorf("failed to render HTML report: %w", err))
-		return
-	}
-
-	var (
-		attachments    []confluenceAttachment
-		chartFilenames map[string]string
-	)
-	if includeCharts {
-		charts, chartErr := buildReportDocumentChartsForProfile(report, profile)
-		if chartErr != nil {
-			fail(http.StatusInternalServerError, fmt.Errorf("failed to rasterize Confluence charts: %w", chartErr))
-			return
-		}
-		attachments, chartFilenames = buildConfluenceChartAttachments(charts)
-	}
-	storageBlocks, err := confluenceStorageFromReportHTMLWithCharts(htmlReport, chartFilenames)
-	if err != nil {
-		fail(http.StatusBadRequest, err)
-		return
 	}
 
 	cfg := s.effectiveConfluenceSettings()
@@ -469,7 +513,7 @@ func (s *Server) handleGetConfluencePublicationStatus(w http.ResponseWriter, r *
 	}
 	available := make([]confluenceConnectionResponse, 0)
 	for _, c := range connections {
-		if c.Enabled {
+		if c.Enabled && s.confluenceConnectionGovernanceError(c) == nil {
 			available = append(available, confluenceSelectableView(c))
 		}
 	}
@@ -478,7 +522,12 @@ func (s *Server) handleGetConfluencePublicationStatus(w http.ResponseWriter, r *
 		writeError(w, 500, "failed to load Confluence publications")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"connections": available, "publications": publications})
+	cfg := s.effectiveConfluenceSettings()
+	writeJSON(w, 200, map[string]any{
+		"connections":            available,
+		"publications":           publications,
+		"allow_html_attachments": cfg.Enabled && cfg.AllowHTMLAttachments,
+	})
 }
 
 func (s *Server) retryConfluencePublications(ctx context.Context) error {

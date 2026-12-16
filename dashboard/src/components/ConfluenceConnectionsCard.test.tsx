@@ -177,4 +177,47 @@ describe('ConfluenceConnectionsCard', () => {
     await act(async () => root.render(<ConfluenceConnectionsCard projectId="p1" canManage governanceKey="v2" />))
     expect(api.listConfluenceConnections).toHaveBeenCalledTimes(2)
   })
+
+  it('disables custom Root CA controls for non-system-admins and preserves token retention after clearing typed CIDRs', async () => {
+    const dcConn = {
+      id: 'dc-ca',
+      project_id: 'p1',
+      name: 'Azure DC CA',
+      enabled: true,
+      deployment_type: 'data_center' as const,
+      site_url: 'https://wiki.azure.contoso.com/confluence',
+      auth_mode: 'bearer_pat' as const,
+      email: '',
+      space_id: '',
+      space_key: 'PERF',
+      parent_page_id: '100',
+      has_token: true,
+      has_custom_ca: true,
+      has_approved_private_networks: false,
+      auto_publish: false,
+      status: 'connected',
+      created_at: '',
+      updated_at: '2026-12-16T00:00:00Z',
+    }
+    api.listConfluenceConnections.mockResolvedValue({ connections: [dcConn], public_url_configured: true, allow_data_center: true, allow_cloud: true })
+
+    // Non-system-admin cannot edit CA PEM or clear saved Root CA.
+    await act(async () => root.render(<ConfluenceConnectionsCard projectId="p1" canManage canApprovePrivateNetworks={false} />))
+    await act(async () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Edit')!.click())
+    const caTextarea = container.querySelector<HTMLTextAreaElement>('textarea[placeholder="Saved system-admin custom Root CA is retained"]')!
+    expect(caTextarea.disabled).toBe(true)
+    expect(container.textContent).not.toContain('Clear saved custom Root CA')
+
+    // System admin typing then clearing CIDRs restores token retention and Save enablement.
+    await act(async () => root.render(<ConfluenceConnectionsCard projectId="p1" canManage canApprovePrivateNetworks />))
+    const cidrTextarea = container.querySelector<HTMLTextAreaElement>('textarea[placeholder="10.20.0.0/16"]')!
+    await act(async () => setInput(cidrTextarea, '10.20.0.0/16'))
+    const saveButton = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Save connection') as HTMLButtonElement
+    expect(container.textContent).not.toContain('(leave blank to keep saved reference)')
+    expect(saveButton().disabled).toBe(true)
+
+    await act(async () => setInput(cidrTextarea, ''))
+    expect(container.textContent).toContain('(leave blank to keep saved reference)')
+    expect(saveButton().disabled).toBe(false)
+  })
 })

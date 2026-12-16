@@ -198,7 +198,7 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
       : effectiveAuthMode === 'bearer_pat' || (draft.username || '').trim() === (editing.username || '').trim()) &&
     !draft.ca_pem?.trim() &&
     !draft.clear_custom_ca &&
-    JSON.stringify(draft.approved_cidrs ?? null) === JSON.stringify(editing.approved_cidrs ?? null),
+    JSON.stringify(draft.approved_cidrs ?? []) === JSON.stringify(editing.approved_cidrs ?? []),
   )
   const bothDeploymentsDisabled = !allowCloud && !allowDataCenter
   const missingEnabledRequired = draft.enabled && (
@@ -499,12 +499,17 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
                   <label>
                     <span>Trusted Root CA PEM {editing?.has_custom_ca && '(saved custom CA retained unless replaced)'}</span>
                     <textarea
-                      placeholder="-----BEGIN CERTIFICATE-----"
+                      disabled={!canApprovePrivateNetworks}
+                      placeholder={
+                        editing?.has_custom_ca && !canApprovePrivateNetworks
+                          ? 'Saved system-admin custom Root CA is retained'
+                          : '-----BEGIN CERTIFICATE-----'
+                      }
                       value={draft.ca_pem || ''}
                       onChange={e => setDraft({ ...draft, ca_pem: e.target.value, clear_custom_ca: false })}
                     />
                   </label>
-                  {editing?.has_custom_ca && (
+                  {editing?.has_custom_ca && canApprovePrivateNetworks && (
                     <label className="capture-checkbox">
                       <input
                         type="checkbox"
@@ -533,9 +538,10 @@ function Editor({ projectId, canManage = false, canApprovePrivateNetworks = fals
                       value={cidrDraft ?? (draft.approved_cidrs || []).join('\n')}
                       onChange={e => {
                         setCidrDraft(e.target.value)
+                        const parsed = e.target.value.split(/[\s,]+/).filter(Boolean)
                         setDraft({
                           ...draft,
-                          approved_cidrs: e.target.value.split(/[\s,]+/).filter(Boolean),
+                          approved_cidrs: parsed.length === 0 && (!editing || !editing.approved_cidrs?.length) ? undefined : parsed,
                         })
                       }}
                     />
