@@ -293,7 +293,7 @@ test('Live configuration reports prepared Java reservations without opening raw 
     schema_version: 'v1', test_id: id, test_name: record.name, status: 'RUNNING', source: 'live', generated_at: new Date().toISOString(), identity: {}, initial_configuration: {}, current_configuration: {}, scripts: [], runtime_changes: [],
     load_generators: { execution_settings: {}, generator_shards: [{ group: 'buyers', target: 'java-generator:9090', vusers: 2, java_host: { contract: 'apexload.java-placement/v1', mode: 'dedicated', containment: 'execution_pod', profile, preparation_ms: 120000, run_lifetime_ms: 600000, max_hosts: 25, max_vusers: 25, reservation_id: 'reserved-java-hosts', prepared_vusers: 4, admitted_vusers: 2 } }] },
   } }))
-  await page.goto(`/#/test/${id}?tab=configuration&${scopeQuery(workspace)}`)
+  await page.goto(`/#/test/${id}?tab=infrastructure&${scopeQuery(workspace)}`)
   // Login loads the project catalog before the API fixture creates this scope.
   await page.reload()
   const reservations = page.getByRole('region', { name: 'Java host reservations' })
@@ -321,7 +321,7 @@ test('prepared Event Hubs run displays processor admission and starts with the p
   await page.route(`**/api/v1/tests/${id}/preparation`, route => route.fulfill({ json: { id: 'prep-eventhubs', state: 'ready', revision: 2, execution_revision: 'immutable-execution', expires_at: '2099-10-03T10:30:00Z', allocation } }))
   let started: unknown
   await page.route(`**/api/v1/tests/${id}/start`, route => { started = route.request().postDataJSON(); return route.fulfill({ json: { status: 'starting' } }) })
-  await page.goto(`/#/test/${id}?tab=configuration&${scopeQuery(workspace)}`)
+  await page.goto(`/#/test/${id}?tab=scenario&${scopeQuery(workspace)}`)
   await page.reload()
   const preparation = page.getByRole('region', { name: 'Run preparation' })
   await expect(preparation.getByRole('region', { name: 'Event Hubs processor reservations' })).toBeVisible()
@@ -882,7 +882,7 @@ test('New Test stop-at override validates deadlines, previews phase vacation, an
   const manifest = await json(await request.get(`/api/v1/tests/${runId}/manifest`)) as { identity: { stop_at: string } }
   expect(Date.parse(manifest.identity.stop_at)).toBe(future.getTime())
 
-  await page.goto(`/#/test/${runId}?tab=configuration&${scopeQuery(workspace)}`)
+  await page.goto(`/#/test/${runId}?tab=scenario&${scopeQuery(workspace)}`)
   await expect(page.getByText('Stop time').first()).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('stop-at-live-run.png'), animations: 'disabled' })
   await request.post(`/api/v1/tests/${runId}/stop`)

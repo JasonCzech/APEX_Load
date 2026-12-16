@@ -262,7 +262,7 @@ test('Elastic live and archived evidence preserves canonical paging, truncation 
       return route.fulfill({ json: query.get('after_key') ? { evidence: [{ ...log, source_id: 'elastic-source' }], has_more: false, after_key: 'log-document' } : { evidence: [{ ...span, source_id: 'elastic-source' }], has_more: true, after_key: 'span-document' } })
     })
     await page.route(`**/api/v1/tests/${run.testId}/monitor-series?*`, route => { expect(new URL(route.request().url()).searchParams.has('after_key')).toBe(true); return route.fulfill({ json: { points, has_more: false, after_key: 'duration' } }) })
-    await page.goto(`/#/test/${run.testId}?tab=diagnostics`)
+    await page.goto(`/#/command-center/${run.testId}?tab=diagnostics`)
     const monitor = page.getByRole('region', { name: 'Run monitor evidence', exact: true })
     const evidence = monitor.getByRole('region', { name: 'Elastic run evidence', exact: true })
     await expect(evidence).toContainText('record_limit')

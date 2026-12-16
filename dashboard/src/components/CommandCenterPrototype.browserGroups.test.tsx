@@ -76,9 +76,19 @@ describe('CommandCenterPrototype browser groups', () => {
     expect(panel.textContent).toContain('No page timings yet.')
     expect(panel.textContent).toContain('Runtime settings › Errors, logging & diagnostics')
 
-    const groupLoad = container.querySelector('[aria-label="Group load and health"]')!
-    const shopLoad = Array.from(groupLoad.querySelectorAll('[role="row"]')).find(row => row.textContent?.includes('Shop'))!
-    expect(shopLoad.querySelector('.command-tps-stack small')?.textContent).toBe('10.0 journeys/min')
+    const groupsTable = container.querySelector('[role="tabpanel"][aria-label="Groups"]')!
+    const headers = Array.from(groupsTable.querySelectorAll('thead th')).map(th => th.textContent || '')
+    const journeysColIdx = headers.findIndex(label => label.includes('Journeys/min'))
+    expect(journeysColIdx).toBeGreaterThan(-1)
+    const shopRow = Array.from(groupsTable.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Shop'))!
+    expect(shopRow.querySelectorAll('td')[journeysColIdx].textContent).toBe('10.0')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[data-command-action="change-duration"]')?.click()
+    })
+    const dialog = document.querySelector('.runtime-adjustment-dialog')!
+    const dialogShop = Array.from(dialog.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Shop'))!
+    expect(dialogShop.querySelector('.command-tps-stack small')?.textContent).toBe('10.0 journeys/min')
   })
 
   // Published page loads show as p75 Web Vitals by group, engine and device.

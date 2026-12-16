@@ -557,16 +557,21 @@ describe('CommandCenterPrototype', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
     await act(async () => { root.render(<CommandCenterPrototype key={remount ? runA.id : undefined} runViewMemory={runViewMemory} testId={runA.id} initialTest={runA} />) })
     await flush()
-    await changeNumberInput(inputByLabel('Live Checkout target VUsers'), '65')
+    await click(buttonNamed('Adjust run'))
+    await changeNumberInput(inputWithin(adjustRunDialog(), 'Live Checkout target VUsers'), '65')
+    await click(buttonWithin(adjustRunDialog(), 'Cancel'))
     await click(buttonNamed('Pause'))
     expect(container.querySelector('.confirm-run-action-modal')).not.toBeNull()
     await act(async () => { root.render(<CommandCenterPrototype key={remount ? runB.id : undefined} runViewMemory={runViewMemory} testId={runB.id} initialTest={runB} />) })
     await flush()
     expect(container.querySelector('.confirm-run-action-modal')).toBeNull()
-    expect(inputByLabel('Live Checkout target VUsers').value).toBe('50')
+    await click(buttonNamed('Adjust run'))
+    expect(inputWithin(adjustRunDialog(), 'Live Checkout target VUsers').value).toBe('50')
+    await click(buttonWithin(adjustRunDialog(), 'Cancel'))
     await act(async () => { root.render(<CommandCenterPrototype key={remount ? runA.id : undefined} runViewMemory={runViewMemory} testId={runA.id} initialTest={runA} />) })
     await flush()
-    expect(inputByLabel('Live Checkout target VUsers').value).toBe('65')
+    await click(buttonNamed('Adjust run'))
+    expect(inputWithin(adjustRunDialog(), 'Live Checkout target VUsers').value).toBe('65')
   })
 
   it('leaves paused time out of the run clock, as the engine makes it up', async () => {
@@ -602,20 +607,20 @@ describe('CommandCenterPrototype', () => {
     const pageRoot = createRoot(scroller)
     await act(async () => { pageRoot.render(<CommandCenterPrototype testId={run.id} initialTest={run} history={[]} />) })
     const shelf = scroller.querySelector<HTMLElement>('.command-control-shelf')!
-    const previous = shelf.previousElementSibling as HTMLElement
+    const page = shelf.parentElement as HTMLElement
     // The shelf checks where it is once a frame while the page scrolls.
     const scrollPage = () => act(async () => {
       scroller.dispatchEvent(new Event('scroll'))
       await new Promise(resolve => requestAnimationFrame(resolve))
     })
-    // jsdom has no layout (or gap): the shelf sits right under the element before it, then holds while that scrolls away.
-    vi.spyOn(previous, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100 } as DOMRect)
-    vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
+    // jsdom has no layout (or gap): the shelf sits right under the page top, then holds while that scrolls away.
+    vi.spyOn(page, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
     await scrollPage()
     expect(shelf.classList.contains('compact')).toBe(false)
     expect(shelf.textContent).toContain('Run notes')
 
-    vi.spyOn(previous, 'getBoundingClientRect').mockReturnValue({ top: -400, bottom: -300 } as DOMRect)
+    vi.spyOn(page, 'getBoundingClientRect').mockReturnValue({ top: -400 } as DOMRect)
     vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 60 } as DOMRect)
     await scrollPage()
     expect(shelf.classList.contains('compact')).toBe(true)
@@ -625,31 +630,46 @@ describe('CommandCenterPrototype', () => {
     expect(Array.from(shelf.querySelectorAll('button')).map(button => button.textContent)).toEqual(expect.arrayContaining(['Pause', 'Stop', 'Abort', 'Run notes']))
     expect(shelf.querySelectorAll('[aria-label="Run summary"]')).toHaveLength(1)
 
-    vi.spyOn(previous, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100 } as DOMRect)
-    vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
+    vi.spyOn(page, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    vi.spyOn(shelf, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
     await scrollPage()
     expect(shelf.classList.contains('compact')).toBe(false)
     expect(shelf.style.marginBottom).toBe('')
     await act(async () => pageRoot.unmount())
   })
 
-  it('reverts a rejected VUser target and says it was not applied', async () => {
+  it('keeps the committed VUser target when a runtime adjustment apply fails', async () => {
     const run = buildLiveVuserTest()
     vi.spyOn(globalThis, 'fetch').mockImplementation(input => {
       const url = requestUrl(input)
-      if (url.includes('/vusers')) return Promise.resolve(new Response(JSON.stringify({ error: 'capacity advisory recommends 13 load generators but only 12 are available' }), { status: 400, headers: { 'Content-Type': 'application/json' } }))
+      if (url.includes('/runtime-adjustments/preview')) {
+        return Promise.resolve(jsonResponse({
+          test_id: run.id,
+          decision: 'allowed',
+          revision: 'rev-1',
+          groups: [{ name: 'Live Checkout', current_duration: '15m', target_duration: '15m', current_vusers: 50, target_vusers: 99999 }],
+          impact: { scenario_duration: '15m', peak_vusers: 99999, recommended_generators: 13 },
+          conflicts: [],
+        }))
+      }
+      if (url.includes('/runtime-adjustments')) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'capacity advisory recommends 13 load generators but only 12 are available' }), { status: 400, headers: { 'Content-Type': 'application/json' } }))
+      }
       if (url.endsWith(`/tests/${run.id}`)) return Promise.resolve(jsonResponse(run))
       return Promise.resolve(jsonResponse({}))
     })
     await act(async () => { root.render(<CommandCenterPrototype testId={run.id} initialTest={run} />) })
     await flush()
-    await changeNumberInput(inputByLabel('Live Checkout target VUsers'), '99999')
-    const apply = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.trim() === 'Apply' && button.classList.contains('btn-primary'))!
-    await click(apply)
-    await confirmRunAction('Apply change')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    await changeNumberInput(inputWithin(dialog, 'Live Checkout target VUsers'), '99999')
+    await click(buttonWithin(dialog, 'Review changes'))
     await flush()
-    expect(inputByLabel('Live Checkout target VUsers').value).toBe('50')
-    expect(container.textContent).toContain('Not applied: Live Checkout keeps its current VUser target')
+    await click(buttonWithin(dialog, 'Apply changes'))
+    await flush()
+    expect(dialog.textContent).toContain('capacity advisory recommends 13 load generators')
+    await click(buttonWithin(dialog, 'Cancel'))
+    expect(container.querySelector('[aria-label="Run summary"]')?.textContent).toContain('42 / 50 VU')
   })
 
   it('keeps the selected run status consistent with acknowledged controls when the catalog is stale', async () => {
@@ -826,21 +846,25 @@ describe('CommandCenterPrototype', () => {
       metric: 'p99_ms', value: 900, threshold: 500,
       firstSeenAt: '2026-08-04T12:00:00Z', lastSeenAt: '2026-08-04T12:00:00Z',
       acknowledged: false, active: true,
+      occurrences: 1,
     }
 
     await act(async () => {
       root.render(<CommandCenterPrototype
         projectId="project-1"
         thresholdAlerts={[
-          { ...baseAlert, key: 'live:p99', testId: 'live-vuser-1' },
-          { ...baseAlert, key: 'other:p99', testId: 'other-run', value: 1200 },
+          { ...baseAlert, key: 'live:p99', testId: 'live-vuser-1', peakValue: 900 },
+          { ...baseAlert, key: 'other:p99', testId: 'other-run', value: 1200, peakValue: 1200 },
         ]}
       />)
     })
     await flush()
 
-    expect(container.textContent).toContain('P99 latency 900 ms exceeded threshold 500 ms')
+    const streamPanel = container.querySelector('[aria-label="Run event stream"]')!
+    expect(streamPanel.textContent).toContain('P99 latency 900 ms exceeded threshold 500 ms')
+    expect(container.textContent).not.toContain('P99 latency 1,200 ms')
     expect(container.textContent).not.toContain('P99 latency 1200 ms')
+    expect(buttonNamed('Alerts (1 unacknowledged)')).toBeDefined()
   })
 
   it('opens the Test Notes dialog from the run controls', async () => {
@@ -1664,15 +1688,15 @@ describe('CommandCenterPrototype', () => {
     const opsSidebar = container.querySelector('[aria-label="Command center sidebar"]')
     const opsPrimaryColumn = container.querySelector('.command-layout-ops > .command-primary-column')
     const opsSwitchPanel = opsSidebar?.querySelector('.command-view-switch-panel')
-    const opsCentralGroupPanel = opsPrimaryColumn?.querySelector('.command-group-panel')
+    const opsEventStreamPanel = opsPrimaryColumn?.querySelector('.command-event-stream-panel')
     const opsLoadModelRow = opsPrimaryColumn?.querySelector('.command-load-model-row')
     const opsLoadModelPanel = opsLoadModelRow?.querySelector('[aria-label="Load model profile"]')
 
     expect(opsSwitchPanel).not.toBeNull()
     expect(opsSidebar?.querySelector('.command-group-panel')).toBeNull()
+    expect(opsSidebar?.querySelector('.command-event-stream-panel')).toBeNull()
     expect(opsPrimaryColumn).not.toBeNull()
-    expect(opsCentralGroupPanel).not.toBeNull()
-    expect(opsCentralGroupPanel?.classList.contains('paired')).toBe(true)
+    expect(opsEventStreamPanel).not.toBeNull()
     expect(opsLoadModelRow).not.toBeNull()
     expect(opsLoadModelPanel).not.toBeNull()
     expect(opsPrimaryColumn?.querySelector('[aria-label="Command center run tables"]')).not.toBeNull()
@@ -1680,7 +1704,7 @@ describe('CommandCenterPrototype', () => {
     expect(opsPrimaryColumn?.textContent).toContain('Groups')
     expect(opsPrimaryColumn?.textContent).toContain('Error details')
     expect(opsPrimaryColumn?.textContent).toContain('Infrastructure')
-    expect(opsLoadModelRow?.querySelector('.command-group-panel')).toBe(opsCentralGroupPanel)
+    expect(opsLoadModelRow?.querySelector('[aria-label="Run event stream"]')).toBe(opsEventStreamPanel)
     expect(opsLoadModelPanel?.textContent).toContain('Load model')
     expect(opsLoadModelPanel?.textContent).toContain('elapsed')
     const progressPct = Number(opsLoadModelPanel?.getAttribute('data-progress-pct'))
@@ -1983,7 +2007,7 @@ describe('CommandCenterPrototype', () => {
     expect(container.querySelector('[aria-label="Graph pages"]')?.textContent).toContain('Page 1 of 2')
   })
 
-  it('updates local run state and staged VUser targets', async () => {
+  it('updates local run state and Adjust run prototype targets', async () => {
     await renderPrototype()
 
     await click(buttonNamed('Pause'))
@@ -1991,12 +2015,17 @@ describe('CommandCenterPrototype', () => {
 
     expect(container.textContent).toContain('PAUSED')
     expect(container.textContent).toContain('Run paused at the next action boundary.')
+    expect(buttonNamed('Adjust run').disabled).toBe(true)
 
-    const checkoutTarget = inputByLabel('Checkout API target VUsers')
+    await click(buttonNamed('Resume'))
+    await confirmRunAction('Resume run')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    const checkoutTarget = inputWithin(dialog, 'Checkout API target VUsers')
     await changeNumberInput(checkoutTarget, '1330')
-
     expect(checkoutTarget.value).toBe('1330')
-    expect(container.textContent).toContain('Checkout API target staged at 1,330 VUsers.')
+    await click(buttonWithin(dialog, 'Apply changes'))
+
     expect(container.textContent).toContain('2,270 VU')
   })
 
@@ -2013,12 +2042,14 @@ describe('CommandCenterPrototype', () => {
     expect(shelfButton('Stop')?.getAttribute('aria-describedby')).toBe(note?.id)
   })
 
-  it('says when the live stream is down, since live values may then be stale', async () => {
+  it('says when the live stream is down in the run shelf and event stream without shifting layout', async () => {
     const run = buildLiveVuserTest()
     await act(async () => root.render(<CommandCenterPrototype testId={run.id} initialTest={run} liveStreamState="disconnected" />))
-    expect(container.querySelector('.command-stream-note')?.textContent).toContain('Live stream: disconnected')
+    expect(container.querySelector('.command-shelf-status-pill')?.textContent).toContain('Live stream: disconnected')
+    expect(container.querySelector('[aria-label="Run event stream"]')?.textContent).toContain('Live metric stream disconnected')
     await act(async () => root.render(<CommandCenterPrototype testId={run.id} initialTest={run} liveStreamState="connected" />))
-    expect(container.querySelector('.command-stream-note')).toBeNull()
+    expect(container.textContent).not.toContain('Live stream: disconnected')
+    expect(container.querySelector('[aria-label="Run event stream"]')?.textContent).toContain('Live metric stream reconnected')
   })
 
   it('keeps Abort available and enabled while a graceful stop is in progress', async () => {
@@ -2122,134 +2153,215 @@ describe('CommandCenterPrototype', () => {
     expect(container.textContent).toContain('Abort requested. Waiting for generator teardown and finalization.')
   })
 
-  it('stages slider targets and updates the current target indicator without calling the API', async () => {
+  it('stages targets inside Adjust run with proportional indicators, omits sliders, and preserves unsaved drafts', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
     await renderPrototype()
 
-    const checkoutSlider = inputByLabel('Checkout API target VUser slider')
-    await changeNumberInput(checkoutSlider, '1330')
+    expect(container.querySelector('input[type="range"][aria-label*="target"]')).toBeNull()
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    expect(dialog.querySelector('input[type="range"]')).toBeNull()
 
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Checkout API target staged at 1,330 VUsers.')
-    const indicator = container.querySelector('[aria-label="Current 860 VUsers, target 1,330 VUsers"]')
+    const checkoutInput = inputWithin(dialog, 'Checkout API target VUsers')
+    await changeNumberInput(checkoutInput, '1330')
+
+    const indicator = dialog.querySelector('[aria-label="Current 860 VUsers, target 1,330 VUsers"]')
     expect(indicator).not.toBeNull()
     expect(indicator?.getAttribute('data-current-load')).toBe('860')
     expect(indicator?.getAttribute('data-target-load')).toBe('1330')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    await click(buttonWithin(dialog, 'Cancel'))
+    await click(buttonNamed('Adjust run'))
+    expect(inputWithin(adjustRunDialog(), 'Checkout API target VUsers').value).toBe('1330')
   })
 
-  it('uses a shared VUser slider scale that grows from staged targets', async () => {
+  it('uses a shared proportional target indicator scale in Adjust run that grows from staged targets', async () => {
     await renderPrototype()
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
 
-    const checkoutSlider = inputByLabel('Checkout API target VUser slider')
-    const browseSlider = inputByLabel('Browse Web target VUser slider')
-    const searchSlider = inputByLabel('Search Solace target VUser slider')
+    const browseIndicatorBefore = dialog.querySelector('[aria-label="Current 320 VUsers, target 420 VUsers"]')
+    expect(browseIndicatorBefore?.getAttribute('data-scale-max')).toBe('1800')
 
-    expect(checkoutSlider.max).toBe('1800')
-    expect(browseSlider.max).toBe('1800')
-    expect(searchSlider.max).toBe('1800')
-    expect(container.querySelector('[aria-label="Current 320 VUsers, target 420 VUsers"]')?.getAttribute('data-scale-max')).toBe('1800')
+    await changeNumberInput(inputWithin(dialog, 'Checkout API target VUsers'), '1330')
 
-    await changeNumberInput(inputByLabel('Checkout API target VUsers'), '1330')
-
-    expect(checkoutSlider.max).toBe('1995')
-    expect(browseSlider.max).toBe('1995')
-    expect(searchSlider.max).toBe('1995')
-    expect(container.querySelector('[aria-label="Current 320 VUsers, target 420 VUsers"]')?.getAttribute('data-scale-max')).toBe('1995')
+    const browseIndicatorAfter = dialog.querySelector('[aria-label="Current 320 VUsers, target 420 VUsers"]')
+    expect(browseIndicatorAfter?.getAttribute('data-scale-max')).toBe('1995')
   })
 
-  it('does not force lower-load VUser sliders onto the old 1800 max', async () => {
+  it('does not force lower-load VUser indicators onto the old 1800 max', async () => {
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    const liveSlider = inputByLabel('Live Checkout target VUser slider')
-    const indicator = container.querySelector('[aria-label="Current 42 VUsers, target 50 VUsers"]')
-
-    expect(liveSlider.max).toBe('75')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    const indicator = dialog.querySelector('[aria-label="Current 42 VUsers, target 50 VUsers"]')
     expect(indicator?.getAttribute('data-scale-max')).toBe('75')
   })
 
-  it('applies live VUser targets immediately without a ramp duration', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
-      test_id: 'live-vuser-1',
-      group: 'Live Checkout',
-      action: 'run',
-      target_vusers: 60,
-      status: 'scaled',
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
+  it('applies live VUser targets immediately through Adjust run without a ramp duration', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-adjustments/preview')) {
+        return jsonResponse({
+          test_id: 'live-vuser-1',
+          decision: 'allowed',
+          revision: 'rev-1',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '10m',
+            target_duration: '10m',
+            current_vusers: 50,
+            target_vusers: 60,
+          }],
+          impact: {
+            scenario_duration: '10m',
+            peak_vusers: 60,
+            recommended_generators: 1,
+          },
+          conflicts: [],
+        })
+      }
+      if (url.includes('/runtime-adjustments')) {
+        return jsonResponse({
+          test_id: 'live-vuser-1',
+          decision: 'allowed',
+          revision: 'rev-2',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '10m',
+            target_duration: '10m',
+            current_vusers: 50,
+            target_vusers: 60,
+          }],
+          impact: {
+            scenario_duration: '10m',
+            peak_vusers: 60,
+            recommended_generators: 1,
+          },
+          conflicts: [],
+        })
+      }
+      return jsonResponse({})
+    })
 
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    await changeNumberInput(inputByLabel('Live Checkout target VUsers'), '60')
-    await click(buttonNamed('Apply'))
-    // A running test's load changes only once confirmed, with what it does.
-    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).includes('/vusers'))).toBe(false)
-    expect(container.querySelector('.confirm-run-action-detail')?.textContent).toBe('Live Checkout 50 → 60 VUsers')
-    await confirmRunAction('Apply change')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    await click(buttonWithin(dialog, 'Immediate'))
+    await changeNumberInput(inputWithin(dialog, 'Live Checkout target VUsers'), '60')
+    await click(buttonWithin(dialog, 'Review changes'))
+    await flush()
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/tests/live-vuser-1/vusers'),
+      expect.stringContaining('/api/v1/tests/live-vuser-1/runtime-adjustments/preview'),
       expect.objectContaining({
-        method: 'PATCH',
-        body: JSON.stringify({ group: 'Live Checkout', target_vusers: 60, action: 'run' }),
+        method: 'POST',
+        body: JSON.stringify({
+          groups: [{ name: 'Live Checkout', target_duration: '10m', target_vusers: 60 }],
+          transition: 'immediate',
+        }),
       }),
     )
-    expect(container.textContent).toContain('Live Checkout VUser target applied at 60.')
+
+    await click(buttonWithin(dialog, 'Apply changes'))
+    await flush()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/tests/live-vuser-1/runtime-adjustments'),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          groups: [{ name: 'Live Checkout', target_duration: '10m', target_vusers: 60 }],
+          transition: 'immediate',
+          expected_revision: 'rev-1',
+        }),
+      }),
+    )
+    expect(container.textContent).toContain('Runtime adjusted to 10m; peak load 60 VUsers.')
+    expect(container.querySelector('[aria-label="Run event stream"]')?.textContent).toContain('Adjusted run to 10m')
   })
 
-  it('accepts the full load-group VUser limit instead of a prototype-scale ceiling', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({
-      test_id: 'live-vuser-1',
-      group: 'Live Checkout',
-      action: 'run',
-      target_vusers: 1_000_000,
-      status: 'scaled',
-    }))
+  it('accepts the full load-group VUser limit inside Adjust run instead of a prototype-scale ceiling', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-adjustments/preview') || url.includes('/runtime-adjustments')) {
+        return jsonResponse({
+          test_id: 'live-vuser-1',
+          decision: 'allowed',
+          revision: 'rev-1',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '10m',
+            target_duration: '10m',
+            current_vusers: 50,
+            target_vusers: 1_000_000,
+          }],
+          impact: {
+            scenario_duration: '10m',
+            peak_vusers: 1_000_000,
+            recommended_generators: 100,
+          },
+          conflicts: [],
+        })
+      }
+      return jsonResponse({})
+    })
 
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    const targetInput = inputByLabel('Live Checkout target VUsers')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    const targetInput = inputWithin(dialog, 'Live Checkout target VUsers')
     expect(targetInput.max).toBe('1000000')
+    await click(buttonWithin(dialog, 'Immediate'))
     await changeNumberInput(targetInput, '1000000')
-    await click(buttonNamed('Apply'))
-    await confirmRunAction('Apply change')
+    await click(buttonWithin(dialog, 'Review changes'))
+    await flush()
+    await click(buttonWithin(dialog, 'Apply changes'))
+    await flush()
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/tests/live-vuser-1/vusers'),
+      expect.stringContaining('/api/v1/tests/live-vuser-1/runtime-adjustments'),
       expect.objectContaining({
         method: 'PATCH',
-        body: JSON.stringify({ group: 'Live Checkout', target_vusers: 1_000_000, action: 'run' }),
+        body: JSON.stringify({
+          groups: [{ name: 'Live Checkout', target_duration: '10m', target_vusers: 1_000_000 }],
+          transition: 'immediate',
+          expected_revision: 'rev-1',
+        }),
       }),
     )
-    expect(container.textContent).toContain('Live Checkout VUser target applied at 1,000,000.')
+    expect(container.textContent).toContain('Runtime adjusted to 10m; peak load 1,000,000 VUsers.')
   })
 
-  // The staged-target clamp silently rewrites operator input, so it needs a case
-  // that actually crosses the ceiling: every other VUser case in this suite sits
-  // at or below the limit, which cannot tell a working clamp from a missing one.
-  it('clamps an over-ceiling VUser target down to the load-group limit', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}))
+  it('rejects an over-ceiling VUser target above the load-group limit in Adjust run', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}))
 
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    const targetInput = inputByLabel('Live Checkout target VUsers')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    const targetInput = inputWithin(dialog, 'Live Checkout target VUsers')
     await changeNumberInput(targetInput, '1500000')
 
-    expect(targetInput.value).toBe('1000000')
-    expect(container.textContent).toContain('Live Checkout target staged at 1,000,000 VUsers.')
+    expect(targetInput.getAttribute('aria-invalid')).toBe('true')
+    expect(buttonWithin(dialog, 'Review changes').disabled).toBe(true)
+    expect(dialog.textContent).toContain('Fix the highlighted group values before reviewing.')
+    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).includes('/runtime-adjustments'))).toBe(false)
   })
 
-  it('clamps observer-canary VUser targets to the observer ceiling', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}))
+  it('rejects observer-canary VUser targets above the observer ceiling in Adjust run', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}))
 
     const baseTest = buildLiveVuserTest()
     await act(async () => {
@@ -2271,70 +2383,92 @@ describe('CommandCenterPrototype', () => {
       />)
     })
 
-    const targetInput = inputByLabel('Live Checkout target VUsers')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    const targetInput = inputWithin(dialog, 'Live Checkout target VUsers')
     expect(targetInput.max).toBe('10')
     await changeNumberInput(targetInput, '50')
 
-    expect(targetInput.value).toBe('10')
-    expect(container.textContent).toContain('Live Checkout target staged at 10 VUsers.')
+    expect(targetInput.getAttribute('aria-invalid')).toBe('true')
+    expect(buttonWithin(dialog, 'Review changes').disabled).toBe(true)
+    expect(dialog.textContent).toContain('Fix the highlighted group values before reviewing.')
+    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).includes('/runtime-adjustments'))).toBe(false)
   })
 
-  it('applies live VUser targets gradually with the card ramp duration', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
-      test_id: 'live-vuser-1',
-      group: 'Live Checkout',
-      action: 'run',
-      target_vusers: 60,
-      ramp_duration: '2m',
-      status: 'ramping',
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
+  it('applies live VUser targets gradually through Adjust run with the ramp duration', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-adjustments/preview') || url.includes('/runtime-adjustments')) {
+        return jsonResponse({
+          test_id: 'live-vuser-1',
+          decision: 'allowed',
+          revision: 'rev-1',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '10m',
+            target_duration: '10m',
+            current_vusers: 50,
+            target_vusers: 60,
+          }],
+          impact: {
+            scenario_duration: '10m',
+            peak_vusers: 60,
+            recommended_generators: 1,
+          },
+          conflicts: [],
+        })
+      }
+      return jsonResponse({})
+    })
 
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    await click(buttonNamed('Gradual'))
-    await changeNumberInput(inputByLabel('Live Checkout target VUsers'), '60')
-    await click(buttonNamed('Apply'))
-    expect(container.querySelector('.confirm-run-action-detail')?.textContent).toBe('Live Checkout 50 → 60 VUsers over 2m')
-    await confirmRunAction('Apply change')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    await click(buttonWithin(dialog, 'Gradual'))
+    await changeTextInput(inputWithin(dialog, 'Runtime adjustment ramp duration'), '2m')
+    await changeNumberInput(inputWithin(dialog, 'Live Checkout target VUsers'), '60')
+    await click(buttonWithin(dialog, 'Review changes'))
+    await flush()
+    await click(buttonWithin(dialog, 'Apply changes'))
+    await flush()
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/tests/live-vuser-1/vusers'),
+      expect.stringContaining('/api/v1/tests/live-vuser-1/runtime-adjustments'),
       expect.objectContaining({
         method: 'PATCH',
-        body: JSON.stringify({ group: 'Live Checkout', target_vusers: 60, action: 'run', ramp_duration: '2m' }),
+        body: JSON.stringify({
+          groups: [{ name: 'Live Checkout', target_duration: '10m', target_vusers: 60 }],
+          transition: 'gradual',
+          ramp_duration: '2m',
+          expected_revision: 'rev-1',
+        }),
       }),
     )
-    expect(container.textContent).toContain('Ramping Live Checkout to 60 VUsers over 2m.')
+    expect(container.textContent).toContain('Runtime adjusted to 10m; peak load 60 VUsers.')
   })
 
-  it('disables gradual VUser apply when the ramp duration is invalid', async () => {
-    // A live run fires a Prometheus graphs fetch on mount, so scope the assertion to
-    // the vusers control endpoint rather than asserting fetch was never called.
+  it('blocks gradual preview when the ramp duration is invalid in Adjust run', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}))
 
     await act(async () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    await click(buttonNamed('Gradual'))
-    await changeTextInput(inputByLabel('Group load ramp duration'), 'soon')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    await click(buttonWithin(dialog, 'Gradual'))
+    await changeTextInput(inputWithin(dialog, 'Runtime adjustment ramp duration'), 'soon')
 
-    const applyButton = buttonNamed('Apply')
-    // Each group's Apply is named by its group, starting with what it shows.
-    expect(applyButton.getAttribute('aria-label')).toMatch(/^Apply .+ target$/)
-    expect(applyButton.disabled).toBe(true)
-    await click(applyButton)
-
-    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).includes('/vusers'))).toBe(false)
-    expect(container.textContent).toContain('Enter a valid ramp duration before applying gradual load changes.')
+    const reviewButton = buttonWithin(dialog, 'Review changes')
+    expect(reviewButton.disabled).toBe(true)
+    expect(dialog.textContent).toContain('Enter a valid duration such as 1m or 30s for the ramp.')
+    expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).includes('/runtime-adjustments'))).toBe(false)
   })
 
-  it('shows active VUser ramp targets as committed load indicators', async () => {
+  it('shows active VUser ramp targets as committed load indicators inside Adjust run and Groups', async () => {
     await act(async () => {
       root.render(<CommandCenterPrototype
         testId="live-vuser-1"
@@ -2356,12 +2490,15 @@ describe('CommandCenterPrototype', () => {
       />)
     })
 
-    const indicator = container.querySelector('[aria-label="Current 42 VUsers, target 80 VUsers"]')
+    expect(container.querySelector('[aria-label="Groups"]')?.textContent).toContain('ramp → 80 VU')
+
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    const indicator = dialog.querySelector('[aria-label="Current 42 VUsers, target 80 VUsers"]')
     expect(indicator).not.toBeNull()
     expect(indicator?.getAttribute('data-committed-load')).toBe('80')
-    expect(inputByLabel('Live Checkout target VUser slider').max).toBe('120')
     expect(indicator?.getAttribute('data-scale-max')).toBe('120')
-    expect(container.textContent).toContain('Ramp 80 VUsers')
+    expect(dialog.textContent).toContain('Ramp 80 VUsers')
   })
 
   it('lists each group, then its transactions, in the Transactions table', async () => {
@@ -2801,18 +2938,14 @@ describe('CommandCenterPrototype', () => {
     expect(pill('Highest request error rate (run to date)')).toBe('49.91% · Inventory')
     expect(container.textContent).not.toContain('Transaction error rate')
 
-    const groupLoad = container.querySelector('[aria-label="Group load and health"]')!
-    const headers = Array.from(groupLoad.querySelectorAll('[role="columnheader"]')).map(header => header.textContent)
-    expect(headers).toEqual(['Group', 'Current VUsers', 'Target', 'Requests/s (last sample)', 'ART · P95', 'Error rate (requests, run to date)'])
-    const inventory = Array.from(groupLoad.querySelectorAll('[role="row"]')).find(row => row.textContent?.includes('Inventory'))!
-    const cells = inventory.querySelectorAll('[role="cell"]')
-    expect(cells[3].textContent).toBe('30.0')
-    expect(cells[5].textContent).toBe('49.91%')
-
     const groupsTable = container.querySelector('[role="tabpanel"][aria-label="Groups"]')!
     expect(Array.from(groupsTable.querySelectorAll('th:not([hidden])')).map(header => header.textContent?.replace(/[▲▼·]$/, ''))).toEqual([
       'Group', 'Current VUsers', 'Target VUsers', 'Requests/s (last sample)', 'Request error rate (run to date)', 'P95 (ms)',
     ])
+    const inventory = Array.from(groupsTable.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Inventory'))!
+    const visibleCells = Array.from(inventory.querySelectorAll('td')).filter(cell => !cell.hidden)
+    expect(visibleCells[3].textContent).toBe('30.0')
+    expect(visibleCells[4].textContent).toBe('49.91%')
     expect(groupsTable.textContent).toContain('attempts, failures and error rates are run to date')
     // Only the name column is fixed; the rest can be chosen one by one.
     const pickers = Array.from(groupsTable.querySelectorAll<HTMLInputElement>('.command-column-picker input'))
@@ -2823,6 +2956,14 @@ describe('CommandCenterPrototype', () => {
     expect(protocolHeader?.getAttribute('scope')).toBe('col')
     expect(protocolHeader?.getAttribute('aria-sort')).toBeNull()
     expect(protocolHeader?.getAttribute('aria-label')).toBeNull()
+
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    expect(dialog.textContent).toContain('Requests/s (last sample)')
+    expect(dialog.textContent).toContain('Request error rate (run to date)')
+    const dialogInventory = Array.from(dialog.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Inventory'))!
+    expect(dialogInventory.textContent).toContain('30.0')
+    expect(dialogInventory.textContent).toContain('49.91%')
   })
 
   it('shows the highest cumulative group error rate only for multi-group runs', async () => {
@@ -3228,7 +3369,7 @@ describe('CommandCenterPrototype', () => {
     expect(container.textContent).not.toContain('Abort')
     expect(container.textContent).not.toContain('Apply')
     expect(container.querySelector('[aria-label="Live Checkout target VUsers"]')).toBeNull()
-    expect(container.textContent).toContain('50 VUsers')
+    expect(container.textContent).toContain('0 / 50 VU')
     expect(container.querySelector('[aria-label="Command center run tables"]')).not.toBeNull()
 
     const archiveButton = buttonNamed('Open results archive')
@@ -3321,23 +3462,6 @@ describe('CommandCenterPrototype', () => {
   })
 
   it('uses per-group TPS target edits for goal-oriented live runs', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
-      test_id: 'live-goal-1',
-      group: 'Live Checkout',
-      target_tps: 120,
-      target_average_tps: 120,
-      goal_targets: {
-        'Live Checkout': {
-          group: 'Live Checkout',
-          target_tps: 120,
-          updated_at: '2026-06-08T13:11:00Z',
-        },
-      },
-      status: 'adjusted',
-    }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }))
     const liveTest: TestSummary = {
       id: 'live-goal-1',
       ref_key: 'RUN-20260608-GOAL',
@@ -3414,16 +3538,15 @@ describe('CommandCenterPrototype', () => {
       root.render(<CommandCenterPrototype testId="live-goal-1" initialTest={liveTest} history={[]} />)
     })
 
-    expect(container.textContent).toContain('Target TPS')
-    // A goal run's throughput stays TPS, the unit of its targets, and its gap
-    // is measured on the same window as the rate beside it.
-    const goalRow = container.querySelector('.command-group-row.goal-target')!
-    expect(goalRow.querySelector('[data-label="TPS (last sample)"]')?.textContent).toBe('75.4target 90.0 TPS / 16.2% under')
-    expect(container.textContent).toContain('suggested 56 VU')
+    const groupsTable = container.querySelector('[role="tabpanel"][aria-label="Groups"]')!
+    expect(groupsTable.textContent).toContain('Target TPS')
+    expect(groupsTable.textContent).toContain('Gap to target')
+    const tableGoalRow = Array.from(groupsTable.querySelectorAll('tbody tr')).find(row => row.textContent?.includes('Live Checkout'))!
+    expect(tableGoalRow.textContent).toContain('75.4')
+    expect(tableGoalRow.textContent).toContain('16.2% under')
     // The VUser guardrail bounds the whole run, so it is stated once, not on each group.
-    expect(container.textContent).toContain('The goal controller keeps the whole run between 10 and 200 VUsers.')
-    expect(goalRow.textContent).not.toContain('guardrail')
-    expect(container.querySelector('[aria-label="Group load transition controls"]')).toBeNull()
+    expect(groupsTable.querySelector('.command-table-caption')?.textContent).toContain('The goal controller keeps the whole run between 10 and 200 VUsers.')
+    expect(tableGoalRow.textContent).not.toContain('guardrail')
     // VUsers and throughput are separate pills; the throughput pill carries the target and the gap.
     const pills = Array.from(container.querySelectorAll<HTMLElement>('.command-metric-pill'))
     const activeLoad = pills.find(metric => metric.querySelector('span')?.textContent === 'Active VUsers')
@@ -3433,29 +3556,66 @@ describe('CommandCenterPrototype', () => {
     const projected = Array.from(container.querySelectorAll('.command-capacity-snapshot .command-metric-pill')).find(metric => metric.querySelector('span')?.textContent === 'Projected')
     expect(projected?.querySelector('strong')?.textContent).toBe('50 VU')
 
-    const targetInput = inputByLabel('Live Checkout target TPS')
-    const targetSlider = inputByLabel('Live Checkout target TPS slider')
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    expect(dialog.querySelector('[aria-label="Load transition mode"]')).toBeNull()
+    expect(dialog.textContent).toContain('suggested 56 VU')
+    expect(dialog.textContent).toContain('The goal controller keeps the whole run between 10 and 200 VUsers.')
+    const goalRow = dialog.querySelector('tbody tr')!
+    expect(goalRow.querySelector('.command-tps-stack small')?.textContent).toBe('target 90.0 TPS / 16.2% under')
+
+    const targetInput = inputWithin(dialog, 'Live Checkout target TPS')
     expect(targetInput.value).toBe('90')
-    expect(targetSlider.max).toBe('180')
+    expect(dialog.querySelector('.command-target-indicator')?.getAttribute('data-scale-max')).toBe('180')
 
     await changeNumberInput(targetInput, '120')
-    expect(container.textContent).toContain('Live Checkout target staged at 120.0 TPS.')
-    expect(targetSlider.max).toBe('240')
+    expect(dialog.querySelector('.command-target-indicator')?.getAttribute('data-scale-max')).toBe('240')
     // Until it is applied the gap is still measured against, and named with, 90.
     expect(goalRow.querySelector('.command-tps-stack small')?.textContent).toBe('target 90.0 TPS / 16.2% under')
 
-    await click(buttonNamed('Apply'))
-    expect(container.querySelector('.confirm-run-action-detail')?.textContent).toBe('Live Checkout 90 → 120 TPS')
-    await confirmRunAction('Apply change')
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-adjustments/preview') || url.includes('/runtime-adjustments')) {
+        return jsonResponse({
+          test_id: 'live-goal-1',
+          decision: 'allowed',
+          revision: 'goal-rev-1',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '30m',
+            target_duration: '30m',
+            current_vusers: 50,
+            target_vusers: 50,
+            target_tps: 120,
+          }],
+          impact: {
+            scenario_duration: '30m',
+            peak_vusers: 50,
+            recommended_generators: 1,
+          },
+          conflicts: [],
+        })
+      }
+      return jsonResponse({})
+    })
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/tests/live-goal-1/goal-targets'),
+    await click(buttonWithin(dialog, 'Review changes'))
+    await flush()
+    await click(buttonWithin(dialog, 'Apply changes'))
+    await flush()
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/tests/live-goal-1/runtime-adjustments'),
       expect.objectContaining({
         method: 'PATCH',
-        body: JSON.stringify({ group: 'Live Checkout', target_tps: 120 }),
+        body: JSON.stringify({
+          groups: [{ name: 'Live Checkout', target_duration: '30m', target_tps: 120 }],
+          transition: 'immediate',
+          expected_revision: 'goal-rev-1',
+        }),
       }),
     )
-    expect(container.textContent).toContain('Live Checkout TPS target applied at 120.0. Aggregate goal is 120.0 TPS.')
+    expect(container.textContent).toContain('Runtime adjusted to 30m; peak load 50 VUsers.')
     expect(container.textContent).toContain('120.0')
   })
 
@@ -3519,10 +3679,15 @@ describe('CommandCenterPrototype', () => {
       root.render(<CommandCenterPrototype testId="live-profile-1" initialTest={liveTest} history={[]} />)
     })
 
-    const goalRow = container.querySelector('.command-group-row.goal-target')!
-    expect(inputByLabel('Store_Browse target TPS').value).toBe('4')
-    expect(goalRow.querySelector('.command-tps-stack small')?.textContent).toBe('target 4.0 TPS / 15.0% over')
-    expect(goalRow.querySelector('.command-group-name small')?.textContent).toMatch(/^http \/ profile point 4 of 5, next 5\.0 TPS in /)
+    const groupsTable = container.querySelector('[role="tabpanel"][aria-label="Groups"]')!
+    expect(groupsTable.querySelector('.command-group-name small')?.textContent).toMatch(/^point 4\/5, next 5\.0 TPS in /)
+    expect(groupsTable.textContent).toContain('15.0% over')
+
+    await click(buttonNamed('Adjust run'))
+    const dialog = adjustRunDialog()
+    expect(inputWithin(dialog, 'Store_Browse target TPS').value).toBe('4')
+    expect(dialog.querySelector('.command-tps-stack small')?.textContent).toBe('target 4.0 TPS / 15.0% over')
+    expect(dialog.querySelector('.command-group-name small')?.textContent).toMatch(/^http \/ profile point 4 of 5, next 5\.0 TPS in /)
   })
 
   it('opens a context menu on a live group row and launches the Runtime Settings dialog', async () => {
@@ -3550,7 +3715,7 @@ describe('CommandCenterPrototype', () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+    const groupRow = container.querySelector('[aria-label="Groups"] tbody tr') as HTMLElement
     expect(groupRow).not.toBeNull()
     expect(groupRow.tabIndex).toBe(0)
     await act(async () => {
@@ -3561,7 +3726,7 @@ describe('CommandCenterPrototype', () => {
     expect(menu).not.toBeNull()
     expect(menu.tabIndex).toBe(-1)
     const menuItems = Array.from(menu.querySelectorAll('button')).map(button => button.textContent?.trim())
-    expect(menuItems).toEqual(['Runtime settings', 'Inputs'])
+    expect(menuItems).toEqual(['Runtime settings', 'Inputs', 'Adjust run'])
 
     await click(buttonWithin(menu, 'Runtime settings'))
     await flush()
@@ -3593,7 +3758,7 @@ describe('CommandCenterPrototype', () => {
     const action = container.querySelector('button.command-group-name[aria-haspopup="menu"]') as HTMLButtonElement | null
     expect(action).toBeTruthy()
     expect(action?.getAttribute('aria-label')).toBe('Live Checkout group actions')
-    expect(action?.parentElement?.getAttribute('role')).toBe('cell')
+    expect(action?.closest('td')).toBeTruthy()
     if (!action) return
 
     await click(action)
@@ -3612,7 +3777,7 @@ describe('CommandCenterPrototype', () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+    const groupRow = container.querySelector('[aria-label="Groups"] tbody tr') as HTMLElement
     groupRow.focus()
     await act(async () => {
       groupRow.dispatchEvent(new KeyboardEvent('keydown', {
@@ -3644,7 +3809,7 @@ describe('CommandCenterPrototype', () => {
         root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
       })
 
-      const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+      const groupRow = container.querySelector('[aria-label="Groups"] tbody tr') as HTMLElement
       await act(async () => {
         groupRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 250 }))
       })
@@ -3713,7 +3878,7 @@ describe('CommandCenterPrototype', () => {
       root.render(<CommandCenterPrototype testId="live-vuser-1" initialTest={buildLiveVuserTest()} history={[]} />)
     })
 
-    const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+    const groupRow = container.querySelector('[aria-label="Groups"] tbody tr') as HTMLElement
     await act(async () => {
       groupRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 100 }))
     })
@@ -3729,16 +3894,19 @@ describe('CommandCenterPrototype', () => {
     expect(dialog.textContent).toContain('accounts')
   })
 
-  it('does not offer the group context menu for the local prototype', async () => {
+  it('offers only Adjust run and omits server settings/inputs in the local prototype group menu', async () => {
     await renderPrototype()
 
-    const groupRow = container.querySelector('.command-group-row:not(.header)') as HTMLElement
+    const groupRow = container.querySelector('[aria-label="Groups"] tbody tr') as HTMLElement
     expect(groupRow).not.toBeNull()
     await act(async () => {
       groupRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 100 }))
     })
 
-    expect(document.querySelector('.command-group-context-menu')).toBeNull()
+    const menu = document.querySelector('.command-group-context-menu') as HTMLElement | null
+    expect(menu).not.toBeNull()
+    const items = Array.from(menu!.querySelectorAll('button')).map(button => button.textContent?.trim())
+    expect(items).toEqual(['Adjust run'])
   })
 
   async function renderPrototype() {
@@ -3775,6 +3943,18 @@ describe('CommandCenterPrototype', () => {
     const button = Array.from(rootElement.querySelectorAll('button')).find(candidate => candidate.textContent?.includes(name))
     expect(button, `Expected button named ${name}`).toBeDefined()
     return button as HTMLButtonElement
+  }
+
+  function adjustRunDialog() {
+    const dialog = document.querySelector('.runtime-adjustment-dialog') as HTMLElement | null
+    expect(dialog, 'Expected Adjust run dialog').not.toBeNull()
+    return dialog as HTMLElement
+  }
+
+  function inputWithin(rootElement: Element, label: string) {
+    const input = rootElement.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement | null
+    expect(input, `Expected input labeled ${label}`).not.toBeNull()
+    return input as HTMLInputElement
   }
 
   function inputByLabel(label: string) {
@@ -4325,5 +4505,428 @@ describe('CommandCenterPrototype', () => {
     const hidePlainGroup = container.querySelector<HTMLButtonElement>('button[aria-label="PlainGroup graph visibility"]')!
     await clickEl(hidePlainGroup)
     expect(container.querySelector('[data-chart-id="sla_misses"]')).toBeNull()
+  })
+
+  it('mounts relocated live diagnostics inside Command Center Diagnostics tab and respects ?tab=diagnostics', async () => {
+    const diagTest: TestSummary = {
+      id: 'cc-diag-run',
+      name: 'Command Center Diagnostics Test',
+      status: 'RUNNING',
+      duration: '5m',
+      total_vusers: 4,
+      groups: [{ name: 'api', script_id: 's-1', script_name: 'API', protocol: 'http', vusers: 4 }],
+      live_metrics: {
+        timestamp: '2026-06-08T13:10:00Z',
+        active_vusers: 4,
+        tps: 8,
+        total_transactions: 12,
+        total_errors: 0,
+        error_pct: 0,
+        avg_response_ms: 42,
+        p50_ms: 40,
+        p90_ms: 60,
+        p95_ms: 75,
+        p99_ms: 90,
+        groups: {
+          api: { name: 'api', vusers: 4, tps: 8, transactions: 12, errors: 0, avg_response_ms: 42, p50_ms: 40, p90_ms: 60, p95_ms: 75, p99_ms: 90 },
+        },
+        transactions: {
+          Ping: {
+            name: 'Ping',
+            count: 12,
+            errors: 0,
+            avg_ms: 42,
+            p50_ms: 40,
+            p90_ms: 60,
+            p99_ms: 90,
+            tps: 8,
+            dependency_type: 'grpc',
+            server_telemetry: {
+              samples: 1,
+              grpc: {
+                samples: 1,
+                call_ms: { count: 1, sum: 10, min: 10, max: 10, buckets: [] },
+                encode_ms: { count: 1, sum: 2, min: 2, max: 2, buckets: [] },
+                decode_ms: { count: 1, sum: 2, min: 2, max: 2, buckets: [] },
+                first_message_ms: { count: 1, sum: 5, min: 5, max: 5, buckets: [] },
+                deadline_budget_ms: { count: 0, sum: 0, min: 0, max: 0, buckets: [] },
+                status_counts: [1],
+                unavailable_status: 0,
+                receive_limit_reached: 0,
+                messages_sent: 1,
+                messages_received: 1,
+                request_bytes: 16,
+                response_bytes: 32,
+              },
+            },
+          },
+        },
+      },
+      created_at: '2026-06-08T13:09:00Z',
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
+    const onRouteTabChange = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={diagTest.id}
+          initialTest={diagTest}
+          routeTab="diagnostics"
+          onRouteTabChange={onRouteTabChange}
+        />,
+      )
+    })
+    await act(async () => { await vi.dynamicImportSettled() })
+
+    const diagTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.trim() === 'Diagnostics')
+    expect(diagTab?.getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('[aria-label="gRPC diagnostics"]')).not.toBeNull()
+
+    const groupsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent?.trim() === 'Groups')!
+    await act(async () => {
+      groupsTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(onRouteTabChange).toHaveBeenCalledWith(undefined)
+  })
+
+  it('closes Adjust run when runStatus leaves RUNNING so it does not reopen on resume', async () => {
+    const liveTest: TestSummary = {
+      id: 'live-adjust-status',
+      name: 'Adjust status run',
+      status: 'RUNNING',
+      duration: '5m',
+      total_vusers: 10,
+      groups: [{ name: 'Buyers', protocol: 'http', script_id: 's1', script_name: 'Buyers', vusers: 10 }],
+      created_at: '2026-06-08T13:09:00Z',
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} history={[]} />)
+    })
+    const adjustBtn = container.querySelector<HTMLButtonElement>('[data-command-action="change-duration"]')
+    expect(adjustBtn).not.toBeNull()
+    await act(async () => { adjustBtn!.click() })
+    expect(document.querySelector('.runtime-adjustment-dialog')).not.toBeNull()
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={{ ...liveTest, status: 'PAUSED' }} statusOverride="PAUSED" history={[]} />)
+    })
+    expect(document.querySelector('.runtime-adjustment-dialog')).toBeNull()
+
+    await act(async () => {
+      root.render(<CommandCenterPrototype testId={liveTest.id} initialTest={liveTest} statusOverride="RUNNING" history={[]} />)
+    })
+    expect(document.querySelector('.runtime-adjustment-dialog')).toBeNull()
+  })
+
+  it('clears stale vuser_ramps after an immediate Adjust run and focuses the shelf alerts popover on open', async () => {
+    const testWithRamp: TestSummary = {
+      ...buildLiveVuserTest(),
+      vuser_ramps: {
+        'Live Checkout': {
+          group: 'Live Checkout',
+          start_vusers: 20,
+          target_vusers: 50,
+          started_at: '2026-06-08T13:05:00Z',
+          ramp_duration: '2m',
+          ramp_duration_seconds: 120,
+        },
+      },
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = requestUrl(input)
+      if (url.includes('/runtime-adjustments/preview')) {
+        return jsonResponse({
+          test_id: testWithRamp.id,
+          decision: 'allowed',
+          revision: 'rev-r1',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '10m',
+            target_duration: '10m',
+            current_vusers: 42,
+            target_vusers: 60,
+            runtime_state: 'running',
+          }],
+          impact: { scenario_duration: '10m', peak_vusers: 60, recommended_generators: 1 },
+          conflicts: [],
+        })
+      }
+      if (url.includes('/runtime-adjustments')) {
+        return jsonResponse({
+          test_id: testWithRamp.id,
+          decision: 'allowed',
+          revision: 'rev-r2',
+          groups: [{
+            name: 'Live Checkout',
+            current_duration: '10m',
+            target_duration: '10m',
+            current_vusers: 42,
+            target_vusers: 60,
+            runtime_state: 'running',
+          }],
+          impact: { scenario_duration: '10m', peak_vusers: 60, recommended_generators: 1 },
+          conflicts: [],
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          testId={testWithRamp.id}
+          initialTest={testWithRamp}
+          thresholdAlerts={[{
+            key: 'p99-spike',
+            testId: testWithRamp.id,
+            metric: 'p99_ms',
+            value: 920,
+            peakValue: 920,
+            threshold: 500,
+            acknowledged: false,
+            active: true,
+            occurrences: 1,
+            firstSeenAt: '2026-06-08T13:09:10Z',
+            lastSeenAt: '2026-06-08T13:09:20Z',
+          }]}
+          history={[]}
+        />,
+      )
+    })
+
+    // Shelf alerts popover receives focus (tabIndex={-1}) on open and closes on Escape.
+    const alertsBtn = container.querySelector<HTMLButtonElement>('button.command-shelf-alerts-btn')!
+    expect(alertsBtn).not.toBeNull()
+    await act(async () => { alertsBtn.click() })
+    const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Run alerts and events"]')!
+    expect(popover).not.toBeNull()
+    expect(popover.getAttribute('tabindex')).toBe('-1')
+    expect(document.activeElement).toBe(popover)
+
+    // Deactivating Command Center closes the portaled Alerts popover and releases global Escape.
+    const escapeSpy = vi.fn()
+    window.addEventListener('keydown', escapeSpy)
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          active={false}
+          testId={testWithRamp.id}
+          initialTest={testWithRamp}
+          history={[]}
+        />,
+      )
+    })
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).toBeNull()
+    await act(async () => {
+      const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      window.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(false)
+    })
+    expect(escapeSpy).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', escapeSpy)
+
+    // Re-activate, open popover again, and close via Escape.
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          active
+          testId={testWithRamp.id}
+          initialTest={testWithRamp}
+          thresholdAlerts={[{
+            key: 'p99-spike',
+            testId: testWithRamp.id,
+            metric: 'p99_ms',
+            value: 920,
+            peakValue: 920,
+            threshold: 500,
+            acknowledged: false,
+            active: true,
+            occurrences: 1,
+            firstSeenAt: '2026-06-08T13:09:10Z',
+            lastSeenAt: '2026-06-08T13:09:20Z',
+          }]}
+          history={[]}
+        />,
+      )
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button.command-shelf-alerts-btn')!.click() })
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).not.toBeNull()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).toBeNull()
+
+    // Immediate Adjust run clears vuser_ramps so reopening Adjust run shows no stale ramp badge.
+    await click(buttonNamed('Adjust run'))
+    let dialog = adjustRunDialog()
+    expect(dialog.textContent).toContain('Ramp 50 VUsers')
+    await click(buttonWithin(dialog, 'Immediate'))
+    await changeNumberInput(inputWithin(dialog, 'Live Checkout target VUsers'), '60')
+    await click(buttonWithin(dialog, 'Review changes'))
+    await flush()
+    await click(buttonWithin(dialog, 'Apply changes'))
+    await flush()
+
+    await click(buttonNamed('Adjust run'))
+    dialog = adjustRunDialog()
+    expect(dialog.textContent).not.toContain('Ramp 50 VUsers')
+
+    // Deactivating CommandCenterPrototype hides portaled Adjust run modal rather than trapping #root inert.
+    await act(async () => {
+      root.render(<CommandCenterPrototype active={false} testId={testWithRamp.id} initialTest={testWithRamp} history={[]} />)
+    })
+    expect(document.querySelector('.runtime-adjustment-dialog')).toBeNull()
+
+    // Switching test.id closes an open shelf Alerts popover even if both runs have active alerts.
+    const secondRun: TestSummary = { ...buildLiveVuserTest(), id: 'live-vuser-2', ref_key: 'RUN-20260608-VUSER2' }
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          active
+          testId={testWithRamp.id}
+          initialTest={testWithRamp}
+          thresholdAlerts={[
+            {
+              key: 'p99-run1',
+              testId: testWithRamp.id,
+              metric: 'p99_ms',
+              value: 920,
+              peakValue: 920,
+              threshold: 500,
+              acknowledged: false,
+              active: true,
+              occurrences: 1,
+              firstSeenAt: '2026-06-08T13:09:10Z',
+              lastSeenAt: '2026-06-08T13:09:20Z',
+            },
+            {
+              key: 'p99-run2',
+              testId: secondRun.id,
+              metric: 'p99_ms',
+              value: 940,
+              peakValue: 940,
+              threshold: 500,
+              acknowledged: false,
+              active: true,
+              occurrences: 1,
+              firstSeenAt: '2026-06-08T13:10:10Z',
+              lastSeenAt: '2026-06-08T13:10:20Z',
+            },
+          ]}
+          history={[]}
+        />,
+      )
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button.command-shelf-alerts-btn')!.click() })
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).not.toBeNull()
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          active
+          testId={secondRun.id}
+          initialTest={secondRun}
+          thresholdAlerts={[
+            {
+              key: 'p99-run2',
+              testId: secondRun.id,
+              metric: 'p99_ms',
+              value: 940,
+              peakValue: 940,
+              threshold: 500,
+              acknowledged: false,
+              active: true,
+              occurrences: 1,
+              firstSeenAt: '2026-06-08T13:10:10Z',
+              lastSeenAt: '2026-06-08T13:10:20Z',
+            },
+          ]}
+          history={[]}
+        />,
+      )
+    })
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).toBeNull()
+
+    // Shelf alerts popover Escape stops propagation so outer bubble listeners are not invoked, and GroupRunTable closes its menu when active becomes false.
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          active
+          testId={testWithRamp.id}
+          initialTest={testWithRamp}
+          thresholdAlerts={[{
+            key: 'p99-stopprop',
+            testId: testWithRamp.id,
+            metric: 'p99_ms',
+            value: 920,
+            peakValue: 920,
+            threshold: 500,
+            acknowledged: false,
+            active: true,
+            occurrences: 1,
+            firstSeenAt: '2026-06-08T13:09:10Z',
+            lastSeenAt: '2026-06-08T13:09:20Z',
+          }]}
+          history={[]}
+        />,
+      )
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button.command-shelf-alerts-btn')!.click() })
+    const outerBubble = vi.fn()
+    window.addEventListener('keydown', outerBubble)
+    try {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(outerBubble).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', outerBubble)
+    }
+
+    const groupMenuBtn = container.querySelector<HTMLButtonElement>('button.command-group-name')
+    if (groupMenuBtn) {
+      await act(async () => { groupMenuBtn.click() })
+      expect(document.querySelector('[role="menu"]')).not.toBeNull()
+      await act(async () => {
+        root.render(<CommandCenterPrototype active={false} testId={testWithRamp.id} initialTest={testWithRamp} history={[]} />)
+      })
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+    }
+
+    // Shelf alerts popover Escape listener yields when an [aria-modal="true"] dialog (e.g. Adjust run) is open.
+    await act(async () => {
+      root.render(
+        <CommandCenterPrototype
+          active
+          testId={testWithRamp.id}
+          initialTest={testWithRamp}
+          thresholdAlerts={[{
+            key: 'p99-yield',
+            testId: testWithRamp.id,
+            metric: 'p99_ms',
+            value: 920,
+            peakValue: 920,
+            threshold: 500,
+            acknowledged: false,
+            active: true,
+            occurrences: 1,
+            firstSeenAt: '2026-06-08T13:09:10Z',
+            lastSeenAt: '2026-06-08T13:09:20Z',
+          }]}
+          history={[]}
+        />,
+      )
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('button.command-shelf-alerts-btn')!.click() })
+    await click(buttonNamed('Adjust run'))
+    expect(document.querySelector('[aria-modal="true"]')).not.toBeNull()
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).not.toBeNull()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    // Background popover did not intercept Escape ahead of the modal.
+    expect(document.querySelector('[role="dialog"][aria-label="Run alerts and events"]')).not.toBeNull()
   })
 })

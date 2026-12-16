@@ -81,17 +81,19 @@ test('[U13 U14] a run dismisses confirmation, pauses, resumes, scales, extends, 
     await page.getByRole('dialog', { name: 'Resume this run?' }).getByRole('button', { name: 'Resume run' }).click()
     await waitForStatus(request, testId, value => value === 'RUNNING', 'resume')
 
-    const target = page.getByRole('spinbutton', { name: 'smoke target VUsers', exact: true })
-    const vuserRow = page.getByRole('row').filter({ has: target })
-    await target.fill('3')
-    await vuserRow.getByRole('button', { name: 'Apply smoke target', exact: true }).click()
-    // A running test's load changes only once confirmed, with what it does to the run.
-    const applyDialog = page.getByRole('dialog', { name: 'Apply this load change?' })
-    await expect(applyDialog).toContainText('smoke 2 → 3 VUsers')
-    await applyDialog.getByRole('button', { name: 'Apply change', exact: true }).click()
+    // Scale VUsers via the unified Adjust run modal (immediate transition),
+    // then extend duration so both live controls are exercised end-to-end.
+    await page.getByRole('button', { name: 'Adjust run', exact: true }).click()
+    const vuserAdjustDialog = page.getByRole('dialog', { name: 'Adjust run', exact: true })
+    await vuserAdjustDialog.getByRole('button', { name: 'Immediate', exact: true }).click()
+    await vuserAdjustDialog.getByRole('spinbutton', { name: 'smoke target VUsers', exact: true }).fill('3')
+    await vuserAdjustDialog.getByRole('button', { name: 'Review changes', exact: true }).click()
+    await expect(vuserAdjustDialog).toContainText('Ready to apply')
+    await vuserAdjustDialog.getByRole('button', { name: 'Apply changes', exact: true }).click()
+    await expect(vuserAdjustDialog).toBeHidden()
     await expect.poll(async () => (await (await request.get(`/api/v1/tests/${testId}`)).json()).groups[0].vusers).toBe(3)
 
-    // The current command-center dialog previews and applies the runtime change.
+    // Reopen Adjust run to update target duration and preview capacity impact.
     await page.getByRole('button', { name: 'Adjust run', exact: true }).click()
     const durationDialog = page.getByRole('dialog', { name: 'Adjust run', exact: true })
     await durationDialog.getByLabel('smoke target duration', { exact: true }).fill('6m')
