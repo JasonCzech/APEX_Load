@@ -221,3 +221,39 @@ func TestReportDraftRBAC(t *testing.T) {
 		t.Fatalf("editor PUT: %d", code)
 	}
 }
+
+func TestReportDraftHeaderUnitRoundTripAndValidation(t *testing.T) {
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "native", 100, 100)
+
+	draft := sampleReportDraft()
+	draft.HeaderUnit = "  Checkout Reliability  "
+	draft.Blocks = append(draft.Blocks, ReportDraftBlock{
+		ID:    "b3",
+		Block: "card.kpi_scorecard",
+		View:  json.RawMessage(`{"mode":"group"}`),
+	})
+	saved := timeslotRequest(t, server, http.MethodPut, reportDraftRoute, ReportDraftRequest{Definition: draft})
+	if saved.Code != http.StatusOK {
+		t.Fatalf("save header_unit draft: %d %s", saved.Code, saved.Body.String())
+	}
+	got := decodeReportDraftReply(t, timeslotRequest(t, server, http.MethodGet, reportDraftRoute, nil))
+	if got.Definition == nil || got.Definition.HeaderUnit != "Checkout Reliability" {
+		t.Fatalf("HeaderUnit = %+v, want %q", got.Definition, "Checkout Reliability")
+	}
+	if len(got.Definition.Blocks) != 3 || string(got.Definition.Blocks[2].View) != `{"mode":"group"}` {
+		t.Fatalf("draft blocks = %+v", got.Definition.Blocks)
+	}
+
+	for name, badUnit := range map[string]string{
+		"over 128 bytes": strings.Repeat("u", 129),
+		"control char":   "Checkout\nTeam",
+	} {
+		bad := sampleReportDraft()
+		bad.HeaderUnit = badUnit
+		reply := timeslotRequest(t, server, http.MethodPut, reportDraftRoute, ReportDraftRequest{Definition: bad, ExpectedRevision: got.Revision})
+		if reply.Code != http.StatusBadRequest {
+			t.Errorf("%s: got status %d, want 400 (%s)", name, reply.Code, reply.Body.String())
+		}
+	}
+}

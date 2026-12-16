@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -120,6 +121,9 @@ func validReportPopulation(pop string) bool {
 // formatReportMs renders a latency the way the dashboard's formatMs does:
 // one decimal below 100 ms, whole milliseconds with thousands separators above.
 func formatReportMs(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return reportMissingValue
+	}
 	if value < 100 {
 		return strconv.FormatFloat(value, 'f', 1, 64) + " ms"
 	}

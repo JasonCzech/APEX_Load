@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -553,6 +554,7 @@ var reportSectionLabels = map[string]string{
 	"root_cause":           "Findings",
 	"recommendations":      "Recommendations",
 	"signoff":              "Sign-off",
+	"baseline_comparison":  "Baseline comparison",
 	"release_trend":        "Release trend",
 	"run_context":          "Run context and confidence",
 	"telemetry_acceptance": "Telemetry acceptance",
@@ -769,6 +771,39 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			if report.Overview.PeakTargetTPS > 0 {
 				*lines = append(*lines, "Peak throughput target: "+formatReportMetric("/s", report.Overview.PeakTargetTPS, true))
 			}
+			if breakdown := reportKPIBreakdownData(d); breakdown != nil {
+				*lines = append(*lines, "", breakdown.Caption)
+				if len(breakdown.Rows) == 0 && breakdown.UngroupedNote != "" {
+					*lines = append(*lines, breakdown.UngroupedNote)
+				}
+				for _, row := range breakdown.Rows {
+					rateText := reportMissingValue
+					if row.Throughput != nil {
+						rateText = formatReportMetric("/s", *row.Throughput, true)
+					}
+					vusersPart := ""
+					if row.PeakVUsers != nil {
+						vusersPart = fmt.Sprintf(", peak VUsers %s", formatPDFInt(*row.PeakVUsers))
+					}
+					pdfMs := func(value float64, quality string) string {
+						if math.IsNaN(value) || math.IsInf(value, 0) {
+							return reportMissingValue
+						}
+						return fmt.Sprintf("%.1f ms%s", value, reportPercentileQualitySuffix(quality))
+					}
+					*lines = append(*lines, fmt.Sprintf("- %s: %s tx, %s errors (%s), avg %s, p95 %s, p99 %s, throughput %s%s",
+						row.Name,
+						formatPDFInt(row.Count),
+						formatPDFInt(row.Errors),
+						formatReportPercentage(row.ErrorPct),
+						pdfMs(row.AvgMs, ""),
+						pdfMs(row.P95Ms, row.PercentileQuality),
+						pdfMs(row.P99Ms, row.PercentileQuality),
+						rateText,
+						vusersPart,
+					))
+				}
+			}
 			*lines = append(*lines, "")
 		}
 	}
@@ -805,7 +840,46 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 					return err
 				}
 			}
-			return csvKPIRows(write, report)
+			if err := csvKPIRows(write, report); err != nil {
+				return err
+			}
+			if breakdown := reportKPIBreakdownData(d); breakdown != nil {
+				groupName := "kpi_breakdown_" + breakdown.Mode
+				if len(breakdown.Rows) == 0 && breakdown.UngroupedNote != "" {
+					return csvNote(write, groupName, breakdown.UngroupedNote)
+				}
+				for _, row := range breakdown.Rows {
+					rateText := ""
+					if row.Throughput != nil {
+						rateText = formatCSVFloat(*row.Throughput)
+					}
+					csvFloat := func(value float64) string {
+						if math.IsNaN(value) || math.IsInf(value, 0) {
+							return ""
+						}
+						return formatCSVFloat(value)
+					}
+					items := [][2]string{
+						{"count", formatCSVInt(row.Count)},
+						{"errors", formatCSVInt(row.Errors)},
+						{"error_pct", csvFloat(row.ErrorPct)},
+						{"avg_response_ms", csvFloat(row.AvgMs)},
+						{"p95_ms", csvFloat(row.P95Ms)},
+						{"p99_ms", csvFloat(row.P99Ms)},
+						{"percentile_quality", reportCSVPercentileQuality(row.PercentileQuality)},
+						{"throughput_per_s", rateText},
+					}
+					if row.PeakVUsers != nil {
+						items = append(items, [2]string{"peak_active_vusers", formatCSVInt(*row.PeakVUsers)})
+					}
+					for _, item := range items {
+						if err := write(groupName, row.Name, item[0], item[1]); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			return nil
 		}
 	}
 	add(reportSectionRenderer{ID: "executive_overview", Label: "Executive Overview",

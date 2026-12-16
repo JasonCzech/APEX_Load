@@ -1115,4 +1115,17 @@ describe('script data focus params', () => {
     expect(route).not.toHaveProperty('scriptDataSource')
     expect(route).not.toHaveProperty('scriptParameter')
   })
+
+  it('parses and serializes kpimode view state across hash and query helpers', () => {
+    expect(REPORT_VIEW_QUERY_KEYS).toContain('kpimode')
+    expect(parseReportViewState('kpimode=group')).toMatchObject({ kpiMode: 'group' })
+    expect(parseReportViewState('kpimode=transaction')).toMatchObject({ kpiMode: 'transaction' })
+    expect(parseReportViewState('kpimode=overall').kpiMode).toBeUndefined()
+    expect(parseReportViewState('kpimode=bogus').kpiMode).toBeUndefined()
+
+    const state: ReportViewState = { kpiMode: 'group' }
+    expect(reportViewQuery(state)).toContain('kpimode=group')
+    const link = reportLinkWithViewState('/#/report/run-1?section=performance', { kpiMode: 'transaction' })
+    expect(link).toContain('kpimode=transaction')
+  })
 })

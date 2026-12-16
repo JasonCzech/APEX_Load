@@ -502,7 +502,7 @@ test('Confluence Data Center 8.5 setup and Report Builder composed publish workf
     await page.getByRole('button', { name: 'Report draft', exact: true }).click()
     const builder = page.getByRole('dialog', { name: 'Report builder' })
     await expect(builder).toBeVisible({ timeout: 30000 })
-    await expect(builder.getByRole('list', { name: 'Report blocks' }).getByRole('listitem').first()).toBeVisible()
+    await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem').first()).toBeVisible()
     await builder.getByLabel('Start from').selectOption('builtin:engineer')
     const replaceBtn = page.getByRole('button', { name: 'Replace blocks', exact: true })
     await expect(replaceBtn).toBeVisible()

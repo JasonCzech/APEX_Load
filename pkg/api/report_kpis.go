@@ -2,6 +2,7 @@ package api
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -471,4 +472,164 @@ func groupDecimal(text string) string {
 		return whole + "." + fraction
 	}
 	return whole
+}
+
+const (
+	reportKPIBreakdownModeOverall     = "overall"
+	reportKPIBreakdownModeGroup       = "group"
+	reportKPIBreakdownModeTransaction = "transaction"
+)
+
+type reportKPIBreakdownRow struct {
+	Name              string
+	Count             int64
+	Errors            int64
+	ErrorPct          float64
+	AvgMs             float64
+	P95Ms             float64
+	P99Ms             float64
+	PercentileQuality string
+	Throughput        *float64
+	PeakVUsers        *int64
+}
+
+type reportKPIBreakdown struct {
+	Mode            string
+	Caption         string
+	EntityLabel     string
+	ThroughputLabel string
+	HasPeakVUsers   bool
+	UngroupedNote   string
+	Rows            []reportKPIBreakdownRow
+}
+
+func reportKPIBreakdownData(d *runArchiveHTMLReportData) *reportKPIBreakdown {
+	if d == nil || d.Report == nil || d.blockView == nil {
+		return nil
+	}
+	return reportKPIBreakdownForMode(d.Report, d.blockView.Mode)
+}
+
+// reportKPIBreakdownForMode builds per-group or per-transaction KPI rows for
+// server-rendered overviews when card.kpi_scorecard asks for a breakdown mode.
+func reportKPIBreakdownForMode(report *RunArchiveReport, mode string) *reportKPIBreakdown {
+	if report == nil {
+		return nil
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != reportKPIBreakdownModeGroup && mode != reportKPIBreakdownModeTransaction {
+		return nil
+	}
+	key := reportSelectedKPIKey(report)
+	pop := key
+	if pop == reportKPIPopulationScript {
+		pop = reportKPIPopulationTransaction
+	}
+	if mode == reportKPIBreakdownModeGroup {
+		out := &reportKPIBreakdown{
+			Mode:            mode,
+			Caption:         "KPI scorecard breakdown by group",
+			EntityLabel:     "Group",
+			ThroughputLabel: "Throughput (/s)",
+		}
+		groups := report.GroupBreakdown[pop]
+		if len(groups) == 0 {
+			out.UngroupedNote = "No per-group breakdown was recorded for this population."
+			return out
+		}
+		groupPeakVUsers := map[string]int64{}
+		for _, level := range report.LoadLevelSummaries {
+			name := strings.TrimSpace(level.Group)
+			if name == "" || name == "__total__" || level.TargetVUsers < 0 {
+				continue
+			}
+			vusers := int64(level.TargetVUsers)
+			if prev, exists := groupPeakVUsers[name]; !exists || vusers > prev {
+				groupPeakVUsers[name] = vusers
+			}
+		}
+		names := make([]string, 0, len(groups))
+		for name := range groups {
+			names = append(names, name)
+		}
+		sort.Slice(names, func(i, j int) bool {
+			if names[i] == "" {
+				return false
+			}
+			if names[j] == "" {
+				return true
+			}
+			return names[i] < names[j]
+		})
+		for _, name := range names {
+			group := groups[name]
+			label := name
+			if label == "" {
+				label = "No group"
+			}
+			var throughput *float64
+			if group.Totals.PeakTPS > 0 {
+				throughput = reportKPIFloat(group.Totals.PeakTPS)
+			} else if group.Totals.AverageRate != nil {
+				throughput = reportKPIFloat(*group.Totals.AverageRate)
+			}
+			var peakVUsers *int64
+			if v, ok := groupPeakVUsers[strings.TrimSpace(name)]; ok {
+				val := v
+				peakVUsers = &val
+				out.HasPeakVUsers = true
+			}
+			out.Rows = append(out.Rows, reportKPIBreakdownRow{
+				Name:              label,
+				Count:             group.Totals.Transactions,
+				Errors:            group.Totals.Errors,
+				ErrorPct:          group.Totals.ErrorPct,
+				AvgMs:             group.Totals.AvgResponseMs,
+				P95Ms:             group.Totals.P95Ms,
+				P99Ms:             group.Totals.P99Ms,
+				PercentileQuality: group.Totals.PercentileQuality,
+				Throughput:        throughput,
+				PeakVUsers:        peakVUsers,
+			})
+		}
+		return out
+	}
+
+	entityLabel := "Transaction"
+	if key == reportKPIPopulationAction {
+		entityLabel = "Request"
+	} else if key == reportKPIPopulationUnknown {
+		entityLabel = "Record"
+	}
+	out := &reportKPIBreakdown{
+		Mode:            mode,
+		Caption:         "KPI scorecard breakdown by " + strings.ToLower(entityLabel),
+		EntityLabel:     entityLabel,
+		ThroughputLabel: "Peak throughput (/s)",
+	}
+	actions, _ := reportPopulationActions(report)
+	if len(actions) == 0 {
+		out.UngroupedNote = "No per-" + strings.ToLower(entityLabel) + " metrics were recorded for this population."
+		return out
+	}
+	names := sortedArchiveReportStatKeys(actions)
+	for _, name := range names {
+		stats := actions[name]
+		var throughput *float64
+		if stats.PeakTPS > 0 {
+			throughput = reportKPIFloat(stats.PeakTPS)
+		}
+		out.Rows = append(out.Rows, reportKPIBreakdownRow{
+			Name:              name,
+			Count:             stats.Transactions,
+			Errors:            stats.Errors,
+			ErrorPct:          stats.ErrorPct,
+			AvgMs:             stats.AvgResponseMs,
+			P95Ms:             stats.P95Ms,
+			P99Ms:             stats.P99Ms,
+			PercentileQuality: stats.PercentileQuality,
+			Throughput:        throughput,
+		})
+	}
+	return out
 }

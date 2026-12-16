@@ -30,7 +30,11 @@ func renderRunArchiveReportPDFViaChromium(report *RunArchiveReport, profile RunA
 	if err != nil {
 		return nil, err
 	}
-	return renderReportHTMLDocumentToPDF(body, profile.Label+" Report")
+	footerLabel := profile.Label + " Report"
+	if unit := profile.headerUnit(); unit != "" {
+		footerLabel = unit + " · " + footerLabel
+	}
+	return renderReportHTMLDocumentToPDF(body, footerLabel)
 }
 
 // renderReportHTMLDocumentToPDF prints a finished report HTML document to a

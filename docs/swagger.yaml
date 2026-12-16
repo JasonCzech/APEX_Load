@@ -202491,6 +202491,8 @@ paths:
                             required:
                               - block
                               - id
+                        header_unit:
+                          type: string
                         id:
                           type: string
                         name:
@@ -202544,6 +202546,8 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            header_unit:
+                              type: string
                             id:
                               type: string
                             name:
@@ -202698,6 +202702,8 @@ paths:
                                 format: int64
                             nullable: true
                         nullable: true
+                header_unit:
+                  type: string
                 id:
                   type: string
                 name:
@@ -202783,6 +202789,8 @@ paths:
                           required:
                             - block
                             - id
+                      header_unit:
+                        type: string
                       id:
                         type: string
                       name:
@@ -203024,6 +203032,8 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                    header_unit:
+                      type: string
                     id:
                       type: string
                     name:
@@ -203112,6 +203122,8 @@ paths:
                           required:
                             - block
                             - id
+                      header_unit:
+                        type: string
                       id:
                         type: string
                       name:
@@ -707369,6 +707381,8 @@ paths:
                                 additionalProperties: true
                                 nullable: true
                             nullable: true
+                    header_unit:
+                      type: string
                     id:
                       type: string
                     name:
@@ -707438,6 +707452,8 @@ paths:
                                 type: object
                                 description: 'Go type: SnapshotColumn'
                                 additionalProperties: true
+                            figure_id:
+                              type: string
                             rows:
                               type: array
                               items:
@@ -707597,6 +707613,8 @@ paths:
                           required:
                             - block
                             - id
+                      header_unit:
+                        type: string
                       name:
                         type: string
                     required:
@@ -707696,6 +707714,8 @@ paths:
                           title:
                             type: string
                           view: {}
+                    header_unit:
+                      type: string
                     name:
                       type: string
                 expected_revision:
@@ -707734,6 +707754,8 @@ paths:
                           required:
                             - block
                             - id
+                      header_unit:
+                        type: string
                       name:
                         type: string
                     required:

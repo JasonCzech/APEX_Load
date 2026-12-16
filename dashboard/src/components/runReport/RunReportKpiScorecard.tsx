@@ -1,8 +1,22 @@
+import { useMemo, useState } from 'react'
+
+import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import PercentileQualityMark from '../PercentileQualityMark'
-import type { ReportKpi } from './runReportModel'
+import SegmentedControl from '../ux/SegmentedControl'
+import { buildKpiBreakdown, formatKpiBreakdownThroughput, kpiBreakdownEntityLabel, type KpiBreakdownMode } from './kpiScorecardModel'
+import { formatMetric } from './metricVocabulary'
+import type { MetricPopulation } from './reportPresentation'
+import { formatMsValue, formatNumber, type ReportKpi } from './runReportModel'
+import type { TransactionCollapse } from './transactionCollapseModel'
 
 interface Props {
   kpis: ReportKpi[]
+  report?: RunArchiveReport | null
+  population?: MetricPopulation
+  collapse?: TransactionCollapse
+  history?: readonly MetricsHistoryPoint[]
+  mode?: KpiBreakdownMode
+  onModeChange?: (mode: KpiBreakdownMode) => void
 }
 
 function sparklinePath(values: number[]): string {
@@ -27,9 +41,29 @@ function Sparkline({ values }: { values: number[] }) {
   )
 }
 
-export default function RunReportKpiScorecard({ kpis }: Props) {
-  return (
-    <section className="run-report-kpis" aria-label="Run KPI scorecard" data-help-topic="kpi-scorecard">
+export default function RunReportKpiScorecard({
+  kpis,
+  report,
+  population = 'transaction',
+  collapse,
+  history,
+  mode: controlledMode,
+  onModeChange,
+}: Props) {
+  const [localMode, setLocalMode] = useState<KpiBreakdownMode>('overall')
+  const mode = controlledMode ?? localMode
+  const setMode = (next: KpiBreakdownMode) => {
+    if (controlledMode === undefined) setLocalMode(next)
+    onModeChange?.(next)
+  }
+  const breakdown = useMemo(
+    () => buildKpiBreakdown(report, population, collapse, history, mode),
+    [collapse, history, mode, population, report],
+  )
+  const entityOptionLabel = `By ${kpiBreakdownEntityLabel('transaction', population).toLowerCase()}`
+
+  const tiles = (
+    <div className="run-report-kpis">
       {kpis.map(kpi => {
         const hasSparkline = kpi.sparkline.length >= 2
         return (
@@ -45,6 +79,67 @@ export default function RunReportKpiScorecard({ kpis }: Props) {
           </article>
         )
       })}
+    </div>
+  )
+
+  return (
+    <section className="run-report-kpi-scorecard" aria-label="Run KPI scorecard" data-help-topic="kpi-scorecard">
+      {report && (
+        <div className="run-report-kpi-scorecard-bar">
+          <span className="run-report-kpi-scorecard-heading">KPI breakdown</span>
+          <SegmentedControl<KpiBreakdownMode>
+            ariaLabel="KPI scorecard breakdown"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'overall', label: 'Overall' },
+              { value: 'group', label: 'By group' },
+              { value: 'transaction', label: entityOptionLabel },
+            ]}
+          />
+        </div>
+      )}
+      {tiles}
+      {breakdown && (
+        breakdown.rows.length > 0 ? (
+          <div className="run-report-table-wrap run-report-kpi-breakdown-wrap" tabIndex={0}>
+            <table
+              data-table-pagination="off"
+              className="run-report-table run-report-kpi-breakdown-table"
+              aria-label={`KPI scorecard breakdown by ${breakdown.entityLabel.toLowerCase()}`}
+            >
+              <thead>
+                <tr>
+                  <th scope="col">{breakdown.entityLabel}</th>
+                  <th scope="col" className="num">Count</th>
+                  <th scope="col" className="num">Avg (ms)</th>
+                  <th scope="col" className="num">P95 (ms)</th>
+                  <th scope="col" className="num">P99 (ms)</th>
+                  <th scope="col" className="num">Error rate</th>
+                  <th scope="col" className="num">{breakdown.throughputLabel}</th>
+                  {breakdown.hasPeakVusers && <th scope="col" className="num">Peak VUsers</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {breakdown.rows.map(row => (
+                  <tr key={row.key}>
+                    <th scope="row">{row.name}</th>
+                    <td className="num">{formatMetric('count', row.count)}</td>
+                    <td className="num">{row.count > 0 ? formatMsValue(row.avgMs) : '—'}</td>
+                    <td className="num"><PercentileQualityMark quality={typeof row.p95Ms === 'number' ? row.percentileQuality : undefined} />{formatMsValue(row.p95Ms)}</td>
+                    <td className="num"><PercentileQualityMark quality={typeof row.p99Ms === 'number' ? row.percentileQuality : undefined} />{formatMsValue(row.p99Ms)}</td>
+                    <td className="num">{formatMetric('errorRate', row.errorPct)}</td>
+                    <td className="num">{formatKpiBreakdownThroughput(row.throughput)}</td>
+                    {breakdown.hasPeakVusers && <td className="num">{formatNumber(row.peakVusers, 0)}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          breakdown.ungroupedNote && <p className="run-report-muted run-report-kpi-breakdown-note">{breakdown.ungroupedNote}</p>
+        )
+      )}
     </section>
   )
 }

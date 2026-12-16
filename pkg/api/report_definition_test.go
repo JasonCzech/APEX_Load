@@ -210,3 +210,58 @@ func TestReportDefinitionPopulationFollowsSchemaVersion(t *testing.T) {
 		t.Fatalf("a new definition is written as version %d: %+v %v", reportDefinitionSchemaVersion, out, err)
 	}
 }
+
+func TestReportDefinitionHeaderUnitAndKPIMode(t *testing.T) {
+	def := validReportDefinitionForTest()
+	def.HeaderUnit = "  Platform Engineering  "
+	def.Blocks = append(def.Blocks, ReportBlockRef{
+		ID:    "kpi1",
+		Block: "card.kpi_scorecard",
+		View:  &ReportBlockView{Mode: "group"},
+	})
+	normalized, err := normalizeReportDefinition(def)
+	if err != nil {
+		t.Fatalf("unexpected error normalizing trimmed header_unit and group kpi mode: %v", err)
+	}
+	if normalized.HeaderUnit != "Platform Engineering" {
+		t.Fatalf("HeaderUnit = %q, want %q", normalized.HeaderUnit, "Platform Engineering")
+	}
+
+	for _, mode := range []string{"overall", "group", "transaction"} {
+		candidate := validReportDefinitionForTest()
+		candidate.Blocks = []ReportBlockRef{{ID: "k1", Block: "card.kpi_scorecard", View: &ReportBlockView{Mode: mode}}}
+		if _, err := normalizeReportDefinition(candidate); err != nil {
+			t.Fatalf("mode %q should be accepted: %v", mode, err)
+		}
+	}
+
+	maxLen := validReportDefinitionForTest()
+	maxLen.HeaderUnit = strings.Repeat("a", 128)
+	if got, err := normalizeReportDefinition(maxLen); err != nil || len(got.HeaderUnit) != 128 {
+		t.Fatalf("128-byte HeaderUnit rejected: len=%d err=%v", len(got.HeaderUnit), err)
+	}
+
+	invalidCases := []struct {
+		name   string
+		mutate func(*ReportDefinition)
+		want   string
+	}{
+		{"over 128 bytes", func(d *ReportDefinition) { d.HeaderUnit = strings.Repeat("a", 129) }, "128"},
+		{"control character", func(d *ReportDefinition) { d.HeaderUnit = "Platform\x00Eng" }, "control"},
+		{"line separator", func(d *ReportDefinition) { d.HeaderUnit = "Platform\u2028Eng" }, "control"},
+		{"non-character FFFE", func(d *ReportDefinition) { d.HeaderUnit = "Platform\ufffeEng" }, "control"},
+		{"invalid utf8", func(d *ReportDefinition) { d.HeaderUnit = string([]byte{0xff, 0xfe}) }, "UTF-8"},
+		{"invalid kpi mode", func(d *ReportDefinition) {
+			d.Blocks = []ReportBlockRef{{ID: "k1", Block: "card.kpi_scorecard", View: &ReportBlockView{Mode: "region"}}}
+		}, "mode"},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := validReportDefinitionForTest()
+			tc.mutate(&candidate)
+			if _, err := normalizeReportDefinition(candidate); err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.want)) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

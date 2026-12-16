@@ -1519,4 +1519,46 @@ describe('SynchronizedTimeline', () => {
     })
   })
 
+  it('renders each lane summary table directly below its chart, and hides them when hideDataTable is set', async () => {
+    const sampleData: MetricsHistoryPoint[] = [
+      { time: '00:01', timestampMs: 1_000, vusers: 10, tps: 20, avgMs: 100, errorPct: 0, p50: 80, p90: 95, p95: 120, p99: 150 },
+      { time: '00:02', timestampMs: 2_000, vusers: 20, tps: 30, avgMs: 200, errorPct: 0, p50: 150, p90: 175, p95: 200, p99: 240 },
+    ]
+    await act(async () => {
+      root.render(
+        <SynchronizedTimeline
+          startedAt="2026-05-12T20:00:00Z"
+          data={sampleData}
+          viewState={{ graphs: ['vusers', 'p95'] }}
+        />,
+      )
+    })
+    const vusersLane = container.querySelector('[data-lane="vusers"]')!
+    const vusersChart = vusersLane.querySelector('[data-testid="mock-chart"]')!
+    const vusersTable = vusersLane.querySelector('table[aria-label="VUsers data table"]')!
+    expect(vusersTable).not.toBeNull()
+    expect(Boolean(vusersChart.compareDocumentPosition(vusersTable) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(vusersTable.textContent).toContain('10')
+    expect(vusersTable.textContent).toContain('15')
+    expect(vusersTable.textContent).toContain('20')
+
+    const p95Table = container.querySelector('[data-lane="p95"] table[aria-label="P95 response time data table"]')!
+    expect(p95Table).not.toBeNull()
+    expect(p95Table.textContent).toContain('120')
+    expect(p95Table.textContent).toContain('160')
+    expect(p95Table.textContent).toContain('200')
+
+    await act(async () => {
+      root.render(
+        <SynchronizedTimeline
+          startedAt="2026-05-12T20:00:00Z"
+          data={sampleData}
+          viewState={{ graphs: ['vusers', 'p95'] }}
+          hideDataTable
+        />,
+      )
+    })
+    expect(container.querySelector('.run-report-timeline-data-table')).toBeNull()
+  })
+
 })

@@ -311,6 +311,30 @@ describe('describeCapturedView', () => {
         ['Selected items', 'Checkout'],
       ],
     },
+    {
+      name: 'KPI scorecard in group mode states Breakdown: By group',
+      block: 'card.kpi_scorecard',
+      view: { mode: 'group' },
+      ctx: { populationLabel: 'Transactions' } satisfies CapturedViewFilterContext,
+      expectedZoomed: false,
+      expectedPairs: [
+        ['Population', 'Transactions'],
+        ['Time window', 'Whole run'],
+        ['Breakdown', 'By group'],
+      ],
+    },
+    {
+      name: 'KPI scorecard in transaction mode reports Breakdown: By transaction',
+      block: 'card.kpi_scorecard',
+      view: { mode: 'transaction' },
+      ctx: { populationLabel: 'Requests / actions' } satisfies CapturedViewFilterContext,
+      expectedZoomed: false,
+      expectedPairs: [
+        ['Population', 'Requests / actions'],
+        ['Time window', 'Whole run'],
+        ['Breakdown', 'By transaction'],
+      ],
+    },
   ])('$name', ({ block, view, ctx, expectedZoomed, expectedPairs }) => {
     const summary = describeCapturedView(block, view, ctx)
     expect(summary.hasZoomedWindow).toBe(expectedZoomed)

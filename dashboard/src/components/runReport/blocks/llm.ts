@@ -78,7 +78,7 @@ export async function snapshotLlm(ctx: BlockContext, host: HTMLElement | null, o
     notes.push(`Latency decomposition source: ${decomposition.source} across ${decompositionSamples} streamed request(s).${estimate ? ` Little's Law in-flight concurrency: ${formatFixed(estimate.estimated_in_flight, 2)} total (${formatFixed(estimate.prefill_in_flight, 2)} prefill, ${formatFixed(estimate.decode_in_flight, 2)} decode).` : ''}`)
   }
 
-  // The panel's tables, most telling first; a block holds four.
+  // The panel's tables, most telling first; a block holds up to REPORT_LIMITS.tablesPerBlock (six).
   const candidates: Array<{ name: string; built: { table?: SnapshotTable; truncated: number } }> = []
   const models = Object.entries(report.by_model || {})
   candidates.push({

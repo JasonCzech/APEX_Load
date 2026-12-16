@@ -261,7 +261,11 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		if r.Context().Err() != nil {
 			return
 		}
-		if rendered, err := reportComposePDFRenderer(htmlReport, profile.Label+" Report"); err == nil {
+		pdfFooter := profile.Label + " Report"
+		if unit := profile.headerUnit(); unit != "" {
+			pdfFooter = unit + " · " + pdfFooter
+		}
+		if rendered, err := reportComposePDFRenderer(htmlReport, pdfFooter); err == nil {
 			_, writeErr = document.Write(rendered)
 		} else {
 			if r.Context().Err() != nil {
@@ -377,6 +381,9 @@ func resolveComposeDefinition(def ReportDefinition) (ReportDefinition, error) {
 // text-PDF chart marker, for one).
 func composeCheckDefinitionText(def ReportDefinition) error {
 	if err := composeCheckText("name", def.Name, maxReportDefinitionNameBytes, false); err != nil {
+		return err
+	}
+	if err := composeCheckText("header_unit", def.HeaderUnit, maxReportHeaderUnitBytes, false); err != nil {
 		return err
 	}
 	for index, block := range def.Blocks {

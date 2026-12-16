@@ -236,6 +236,8 @@ func reportWindowedTimeline(report *RunArchiveReport, window reportResolvedWindo
 // timeline, run-shape and errors-over-time cards' window) and the
 // dashboard-only cards' server renderings.
 var reportSectionsHonouringViews = map[string]bool{
+	"executive_overview":             true,
+	"technical_overview":             true,
 	"graphs":                         true,
 	reportSectionPhasesTimeline:      true,
 	reportSectionInfrastructure:      true,

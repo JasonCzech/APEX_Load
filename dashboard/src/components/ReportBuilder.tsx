@@ -8,7 +8,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import BlockStage from './runReport/blocks/BlockStage'
 import { createReportTemplate, deleteReportTemplate, isNotFound, isRevisionConflict, listReportDefinitions, updateReportTemplate } from '../hooks/api/useReportDefinitionsApi'
-import { flushReportDraft, MAX_DRAFT_NAME_BYTES, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState } from './runReport/blocks/draftStore'
+import { flushReportDraft, MAX_DRAFT_NAME_BYTES, MAX_HEADER_UNIT_BYTES, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState } from './runReport/blocks/draftStore'
 import { registeredBlock } from './runReport/blocks/registry'
 import { CaptureCancelledError, STAGE_TIMEOUT_MS } from './runReport/blocks/stageWait'
 import { cleanSnapshotText } from './runReport/blocks/snapshotText'
@@ -35,6 +35,7 @@ import { composeReport, ComposeBusyError, type ComposeFormat } from './runReport
 import { BlockCommentary, CommentaryHeader } from './runReport/builder/ReportCommentaryFields'
 import ReportBuilderConfluencePublish from './runReport/builder/ReportBuilderConfluencePublish'
 import { useReportCommentary } from './runReport/builder/useReportCommentary'
+import ReportBlockPicker from './runReport/builder/ReportBlockPicker'
 import ReportBuilderTray from './runReport/builder/ReportBuilderTray'
 import DialogLayer from './ux/DialogLayer'
 import { confirmAction } from './ux/confirmAction'
@@ -611,6 +612,19 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     const accepted = await confirmAction('Save this report over the draft saved elsewhere? The changes saved there are lost.', { title: 'Overwrite the saved draft', confirmLabel: 'Overwrite draft' })
     if (accepted) await draft.overwrite()
   }
+  const addBlockFromCatalog = (blockId: string) => {
+    const live = liveBlocks.find(item => item.block === blockId)
+    const reg = registeredBlock(blockId)
+    const view = live?.view ?? (reg ? reg.defaultView : undefined)
+    const result = draft.add(blockId, view)
+    if (result.ok) {
+      setPreviewHtml('')
+      if (reg && !reg.available(getContext())) {
+        setUnavailable(current => new Set([...current, result.id]))
+      }
+    }
+    return result
+  }
 
   const blocks = draft.definition.blocks
   const audit = draft.definition.base_profile === 'audit'
@@ -732,12 +746,37 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
                 onChange={event => draft.setName(event.currentTarget.value)}
               />
             </label>
+            <div className="rb-start">
+              <label>
+                Report header label
+                <input
+                  type="text"
+                  value={draft.definition.header_unit ?? ''}
+                  maxLength={MAX_HEADER_UNIT_BYTES}
+                  placeholder="Performance Engineering"
+                  aria-describedby="report-header-preview"
+                  disabled={Boolean(busy)}
+                  onChange={event => draft.setHeaderUnit(event.currentTarget.value)}
+                />
+              </label>
+              <span id="report-header-preview" className="rb-header-preview" data-testid="report-header-preview">
+                Header: APEX LOAD · {(draft.definition.header_unit?.trim() || 'Performance Engineering').toUpperCase()}
+              </span>
+            </div>
             <p className="rb-muted">
               {draft.definition.name.trim() ? <><strong>{draft.definition.name.trim()}</strong> · </> : null}
               {BASE_PROFILE_LABELS[draft.definition.base_profile]} base · {blocks.length} of {REPORT_LIMITS.blocks} blocks
               {pageCount !== null && <> · about {pageCount} {pageCount === 1 ? 'page' : 'pages'}</>}
             </p>
             {audit && <p className="rb-muted" role="note">An Audit report renders from the archive only: cards are drawn from their server sections, and “Add to report” is not offered on the page.</p>}
+            <ReportBlockPicker
+              blocks={blocks}
+              blockLimit={REPORT_LIMITS.blocks}
+              disabled={Boolean(busy)}
+              audit={audit}
+              getContext={getContext}
+              onAdd={addBlockFromCatalog}
+            />
             <ReportBuilderTray
               blocks={blocks}
               flags={flags}

@@ -50,6 +50,7 @@ type ReportDraftBlock struct {
 type ReportDraftDefinition struct {
 	Name        string             `json:"name"`
 	BaseProfile string             `json:"base_profile"`
+	HeaderUnit  string             `json:"header_unit,omitempty"`
 	Blocks      []ReportDraftBlock `json:"blocks"`
 }
 
@@ -85,8 +86,11 @@ type storedReportDraft struct {
 // most 40 blocks with unique ids naming catalog blocks, the text caps of a
 // definition, and each view a JSON object.
 func normalizeReportDraft(draft ReportDraftDefinition) (ReportDraftDefinition, error) {
-	out := ReportDraftDefinition{Name: strings.TrimSpace(draft.Name), BaseProfile: strings.ToLower(strings.TrimSpace(draft.BaseProfile)), Blocks: []ReportDraftBlock{}}
+	out := ReportDraftDefinition{Name: strings.TrimSpace(draft.Name), BaseProfile: strings.ToLower(strings.TrimSpace(draft.BaseProfile)), HeaderUnit: strings.TrimSpace(draft.HeaderUnit), Blocks: []ReportDraftBlock{}}
 	if err := reportCheckText("name", out.Name, maxReportDefinitionNameBytes); err != nil {
+		return ReportDraftDefinition{}, err
+	}
+	if err := reportCheckSingleLineText("header_unit", out.HeaderUnit, maxReportHeaderUnitBytes); err != nil {
 		return ReportDraftDefinition{}, err
 	}
 	if !reportBaseProfileKnown(out.BaseProfile) {
