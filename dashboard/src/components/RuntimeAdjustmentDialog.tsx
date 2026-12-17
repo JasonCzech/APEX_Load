@@ -737,6 +737,21 @@ export default function RuntimeAdjustmentDialog({
                     committedValue={committedValue}
                     activeRamp={activeRamp}
                   />
+                  {!goalMode && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost runtime-adjustment-stop-group"
+                      aria-label={`Stop ${group.name} group`}
+                      title={`Stop ${group.name}: ramp its target to 0 VUsers and apply with the other changes`}
+                      disabled={applying || group.vusers === 0}
+                      onClick={() => {
+                        setGroups(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, selected: true, vusers: 0 } : item))
+                        invalidatePreview()
+                      }}
+                    >
+                      Stop group
+                    </button>
+                  )}
                 </td>
                 <td><input aria-label={`${group.name} target duration`} value={group.duration} disabled={!group.selected || durationPinned || applying} aria-invalid={(!durationPinned && group.selected && !isValidDurationInput(group.duration)) || undefined} onChange={event => { setGroups(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, duration: event.target.value } : item)); invalidatePreview() }} /></td>
                 <td>{result?.effective_end_at ? formatDateTime(result.effective_end_at, { seconds: true }) : durationPinned && test.stop_at ? formatDateTime(test.stop_at, { seconds: true }) : 'Preview required'}</td>

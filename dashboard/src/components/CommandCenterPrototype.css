@@ -843,6 +843,12 @@ button.command-group-name:focus-visible {
   height: 360px;
 }
 
+/* Beside the throughput/VUser card the grid row sets the height; the stream fills it. */
+.command-load-model-row > .command-event-stream-panel:not(.compact) {
+  height: auto;
+  min-height: 360px;
+}
+
 .command-event-stream-panel .command-panel-header {
   align-items: center;
   flex-wrap: wrap;
@@ -992,6 +998,12 @@ button.command-group-name:focus-visible {
 }
 
 .command-event-stream-panel:not(.compact) .command-event-stream-feed {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+
+.command-load-model-row > .command-event-stream-panel:not(.compact) .command-event-stream-feed {
   flex: 1 1 0;
   min-height: 0;
   max-height: none;
