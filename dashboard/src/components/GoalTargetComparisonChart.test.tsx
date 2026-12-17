@@ -25,6 +25,7 @@ vi.mock('recharts', () => ({
   },
   ReferenceArea: (props: { x1: number; x2: number; fill: string }) => { chart.references.push(props); return null },
   CartesianGrid: () => null,
+  Legend: () => null,
   Tooltip: () => null,
   XAxis: () => null,
   YAxis: () => null,

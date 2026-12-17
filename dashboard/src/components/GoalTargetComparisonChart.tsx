@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react'
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis, type MouseHandlerDataParam } from 'recharts'
+import { Area, CartesianGrid, ComposedChart, Legend, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis, type MouseHandlerDataParam } from 'recharts'
 import type { MetricsHistoryPoint } from '../types'
 import type { GoalCalibrationConfig } from '../types/goals'
 import SeriesChartExport, { type ExportSeries } from './SeriesChartExport'
@@ -274,7 +274,7 @@ export default function GoalTargetComparisonChart({
             <ResponsiveContainer width="100%" height={height}>
               <ComposedChart
                 data={series.points}
-                margin={{ top: 8, right: withVUsers ? 4 : 12, left: 0, bottom: 4 }}
+                margin={{ top: 32, right: withVUsers ? 4 : 12, left: 0, bottom: 4 }}
                 accessibilityLayer={false}
                 onMouseDown={selectable ? event => { const second = secondAt(event); if (second !== undefined) setDrag({ start: second, end: second }) } : undefined}
                 onMouseMove={selectable ? event => { if (!drag) return; const second = secondAt(event); if (second !== undefined) setDrag({ ...drag, end: second }) } : undefined}
@@ -285,6 +285,7 @@ export default function GoalTargetComparisonChart({
                 <XAxis dataKey="second" type="number" domain={['dataMin', 'dataMax']} tickFormatter={formatSecond} stroke="var(--text-muted)" fontSize={11} />
                 <YAxis yAxisId="tps" stroke="var(--text-muted)" fontSize={11} width={44} allowDecimals />
                 {withVUsers && <YAxis yAxisId="vusers" orientation="right" stroke="var(--text-muted)" fontSize={11} width={40} allowDecimals={false} />}
+                <Legend verticalAlign="top" align="left" height={28} iconType="plainline" wrapperStyle={{ fontSize: 11, paddingBottom: 4 }} />
                 <Tooltip
                   labelFormatter={value => `Elapsed ${formatSecond(Number(value))}`}
                   formatter={(value, name) => [typeof value === 'number' ? (name === 'Active VUsers' ? String(value) : `${formatTps(value)} TPS`) : '—', name]}
