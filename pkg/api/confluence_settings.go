@@ -164,6 +164,9 @@ func validateConfluenceSystemSettings(settings ConfluenceSystemSettings) error {
 		return fmt.Errorf("confluence.allowed_hosts cannot exceed %d hosts", confluenceMaxAllowedHosts)
 	}
 	for _, rawEntry := range settings.AllowedHosts {
+		if strings.ContainsAny(rawEntry, "[]") {
+			return fmt.Errorf("confluence.allowed_hosts entry %q must be a plain hostname (or host:port) without scheme, wildcard, or path", rawEntry)
+		}
 		host := rawEntry
 		if h, p, splitErr := net.SplitHostPort(rawEntry); splitErr == nil {
 			parsedPort, perr := strconv.ParseUint(p, 10, 16)

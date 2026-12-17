@@ -673,4 +673,51 @@ describe('settingsPageModel', () => {
       expect(issues.filter(i => i.field === 'auth.graph_sync_interval_seconds')).toHaveLength(1)
     }
   })
+
+  it('matches Go backend rules for Confluence allowed hosts, private CIDRs, and CA file path', () => {
+    const valid = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      confluence: {
+        ...DEFAULT_SETTINGS.confluence!,
+        allowed_hosts: ['wiki.corp.internal:8443'],
+        approved_private_cidrs: [
+          'fc00::/8',
+          'fd00:0ec2:0001:0000:0000:0000:0000:0000/48',
+          '::ffff:10.20.0.0/112',
+          '10.20.0.0/16',
+        ],
+        ca_cert_file: '/etc/ssl/certs/confluence-ca.pem',
+      },
+    })
+    expect(valid.filter(i => i.field?.startsWith('confluence.'))).toEqual([])
+
+    for (const badCIDR of [
+      'fc00::/7',
+      'fd01::/9',
+      'fd00:ec2:0:0:0:0:0:254/128',
+      'fd12:::::/48',
+      '10.01.0.0/16',
+      '10.20.0.0/08',
+    ]) {
+      const issues = validateSettingsDetailed({
+        ...DEFAULT_SETTINGS,
+        confluence: {
+          ...DEFAULT_SETTINGS.confluence!,
+          approved_private_cidrs: [badCIDR],
+        },
+      })
+      expect(settingsIssuesForField(issues, 'confluence.approved_private_cidrs')).toHaveLength(1)
+    }
+
+    const badBracket = validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      confluence: {
+        ...DEFAULT_SETTINGS.confluence!,
+        allowed_hosts: ['[wiki.corp.internal]:8443'],
+        ca_cert_file: '/etc/ssl/../shadow',
+      },
+    })
+    expect(settingsIssuesForField(badBracket, 'confluence.allowed_hosts')).toHaveLength(1)
+    expect(settingsIssuesForField(badBracket, 'confluence.ca_cert_file')).toHaveLength(1)
+  })
 })

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +62,9 @@ func TestConfluenceDataCenter85PATAndAttachments(t *testing.T) {
 		rel := strings.TrimPrefix(r.URL.Path, "/confluence/rest/api")
 		switch {
 		case r.Method == http.MethodGet && rel == "/serverInfo":
+			t.Errorf("unexpected legacy Jira /serverInfo probe; expected Confluence /server-information")
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodGet && rel == "/server-information":
 			writeJSON(w, http.StatusOK, map[string]any{"version": "8.5.26"})
 		case r.Method == http.MethodGet && rel == "/content/100":
 			p := confluenceDCContent{ID: "100", Type: "page", Title: "Perf Root"}
@@ -204,7 +209,7 @@ func TestConfluenceDataCenter85PATAndAttachments(t *testing.T) {
 		t.Fatal("raw ca_pem leaked in HTTP response")
 	}
 
-	// Test saved connection verifies space + Confluence 8.5.26 serverInfo.
+	// Test saved connection verifies space + Confluence 8.5.26 server-information.
 	tested := timeslotRequest(t, server, http.MethodPost, "/api/v1/projects/"+storage.DefaultProjectID+"/integrations/confluence-connections/"+connResp.ID+"/test", nil)
 	if tested.Code != http.StatusOK || !strings.Contains(tested.Body.String(), "Confluence 8.5.26") {
 		t.Fatalf("test connection: %d %s", tested.Code, tested.Body.String())
@@ -1121,7 +1126,7 @@ func TestConfluenceRound3QueueAbandonmentCIDRPinningSpaceCaseAndTestGate(t *test
 			writeJSON(w, http.StatusOK, p)
 			return
 		}
-		if r.Method == http.MethodGet && r.URL.Path == "/confluence/rest/api/serverInfo" {
+		if r.Method == http.MethodGet && r.URL.Path == "/confluence/rest/api/server-information" {
 			writeJSON(w, http.StatusOK, map[string]any{"version": "8.5.26"})
 			return
 		}
@@ -1343,5 +1348,124 @@ func TestConfluenceRound4WriteDeadlineRetryAfterAndFailClosedEnvCIDR(t *testing.
 	}
 	if busyRec.Header().Get("Retry-After") == "" {
 		t.Fatalf("expected Retry-After header on 429 composed publish response")
+	}
+}
+
+func TestConfluenceRound5PreDecodeConcurrencyBracketedHostAndNoAutoClobber(t *testing.T) {
+	t.Setenv(devFakeSecretsEnv, "false")
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "r5-run", 100, 100)
+
+	// 1. Bracketed hostnames in AllowedHosts are rejected consistently.
+	bracketCfg := defaultConfluenceSystemSettings()
+	bracketCfg.AllowedHosts = []string{"[wiki.corp.internal]:8443"}
+	if err := validateConfluenceSystemSettings(bracketCfg); err == nil {
+		t.Fatal("expected validateConfluenceSystemSettings to reject bracketed hostname [wiki.corp.internal]:8443")
+	}
+
+	// 2. Composed Confluence publish acquires compose slot BEFORE decoding JSON or PNG snapshots.
+	for i := 0; i < cap(reportComposeSlots); i++ {
+		reportComposeSlots <- struct{}{}
+	}
+	malformedReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/r5-run/report/publish/confluence", strings.NewReader("{bad json"))
+	malformedReq.Header.Set("Content-Type", "application/json")
+	busyRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(busyRec, malformedReq)
+	for i := 0; i < cap(reportComposeSlots); i++ {
+		<-reportComposeSlots
+	}
+	if busyRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 before JSON/PNG decode when reportComposeSlots is full, got %d %s", busyRec.Code, busyRec.Body.String())
+	}
+	if busyRec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on pre-decode 429 response")
+	}
+
+	// 3. Failed manual composed republish on an existing auto-published page is NOT retried/overwritten by background auto-publish.
+	var failFailsafe atomic.Bool
+	dcSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/confluence/rest/api/content/100"):
+			p := confluenceDCContent{ID: "100", Type: "page", Title: "Root"}
+			p.Space.Key = "PERF"
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/confluence/rest/api/content/200"):
+			if failFailsafe.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			p := confluenceDCContent{ID: "200", Type: "page", Title: "Run r5-run"}
+			p.Space.Key = "PERF"
+			p.Version.Number = 1
+			writeJSON(w, http.StatusOK, p)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/confluence/rest/api/content"):
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/confluence/rest/api/content":
+			writeJSON(w, http.StatusOK, map[string]any{"id": "200", "version": map[string]any{"number": 1}, "_links": map[string]any{"webui": "/pages/viewpage.action?pageId=200"}})
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/child/attachment"):
+			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
+		case r.Method == http.MethodPut && r.URL.Path == "/confluence/rest/api/content/200":
+			if failFailsafe.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": "200", "version": map[string]any{"number": 2}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer dcSrv.Close()
+	server.confluenceTestAllowLoopbackTLS = true
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apexload.azure.contoso.com")
+	server.runner.projectSecretStore = &devSecretStore{value: "pat-r5"}
+
+	c := &storage.ConfluenceConnection{
+		ID: "r5-auto-dc", ProjectID: storage.DefaultProjectID, Name: "Auto DC", Enabled: true,
+		DeploymentType: storage.ConfluenceDeploymentDataCenter, SiteURL: dcSrv.URL + "/confluence",
+		AuthMode: storage.ConfluenceAuthBearerPAT, SpaceKey: "PERF", ParentPageID: "100",
+		TokenSecretName: "pat-r5", CAPEM: tlsServerCertPEM(t, dcSrv), AutoPublish: true,
+	}
+	if err := store.CreateConfluenceConnection(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.publishRunConfluence(t.Context(), "r5-run", c.ID, "system", true, false, nil); err != nil {
+		t.Fatalf("initial auto publish: %v", err)
+	}
+	failFailsafe.Store(true)
+	reqBody, _ := json.Marshal(map[string]any{
+		"connection_id":  c.ID,
+		"include_charts": false,
+		"definition": ReportDefinition{
+			SchemaVersion: reportDefinitionSchemaVersion,
+			Name:          "R5 Custom",
+			BaseProfile:   "executive",
+			Blocks:        []ReportBlockRef{{ID: "b1", Block: "section.verdict"}},
+		},
+	})
+	pubReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/r5-run/report/publish/confluence", bytes.NewReader(reqBody))
+	pubReq.Header.Set("Content-Type", "application/json")
+	pubRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(pubRec, pubReq)
+	if pubRec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on simulated DC update failure, got %d %s", pubRec.Code, pubRec.Body.String())
+	}
+	pending, err := store.ListPendingConfluencePublications(20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pending {
+		if p.TestID == "r5-run" && p.ConnectionID == c.ID {
+			t.Fatalf("expected failed manual composed republish on existing page NOT to enqueue background auto retry, got pending=%+v", p)
+		}
+	}
+
+	// 4. Invalid intervalScope or population query params on composed Confluence publish are rejected cleanly.
+	badScopeReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/r5-run/report/publish/confluence?from=not-a-timestamp", bytes.NewReader(reqBody))
+	badScopeReq.Header.Set("Content-Type", "application/json")
+	badScopeRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(badScopeRec, badScopeReq)
+	if badScopeRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid intervalScope on composed publish, got %d %s", badScopeRec.Code, badScopeRec.Body.String())
 	}
 }

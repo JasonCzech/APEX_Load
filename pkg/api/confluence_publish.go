@@ -281,79 +281,16 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
-	var body ConfluenceComposedPublishRequest
-	if err := decodeConfluenceComposedPublishRequest(raw, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
-		return
-	}
-	connectionID := strings.TrimSpace(body.ConnectionID)
-	if connectionID == "" {
-		writeError(w, http.StatusBadRequest, "connection_id is required")
-		return
-	}
-	includeCharts := true
-	if body.IncludeCharts != nil {
-		includeCharts = *body.IncludeCharts
-	}
-	location, err := composeTimeZone(body.TimeZone)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	definition, statusCode, err := s.resolveComposeDefinitionForRun(r, body.Definition)
-	if err != nil {
-		writeError(w, statusCode, err.Error())
-		return
-	}
-	snapshots, err := validateBlockSnapshots(definition, body.Snapshots)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid snapshot: "+err.Error())
-		return
-	}
 
 	store, ok := s.confluenceStore(w)
 	if !ok {
 		return
 	}
-	test, err := s.store.GetTest(r.PathValue("id"))
-	if err != nil {
-		writeError(w, 404, "test not found")
-		return
-	}
-	c, err := store.GetConfluenceConnection(connectionID)
-	if err != nil || c == nil || c.ProjectID != test.ProjectID {
-		writeError(w, 404, "Confluence connection not found in this project")
-		return
-	}
-	if !c.Enabled {
-		writeError(w, 409, "Confluence connection is disabled")
-		return
-	}
-	if govErr := s.confluenceConnectionGovernanceError(c); govErr != nil {
-		writeError(w, http.StatusForbidden, govErr.Error())
-		return
-	}
-	link, err := s.confluenceReportURL(r, test.ID)
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	var baselineProbe RunArchiveReport
-	if !s.attachSelectedBaselineComparison(w, r, &baselineProbe, strings.TrimSpace(body.ComparisonID)) {
-		return
-	}
 
-	client, err := s.confluenceHTTPClient(c)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	token, err := s.confluenceToken(r.Context(), c)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-
+	// Decoding, PNG snapshot rasterization, baseline loading, and chart rendering
+	// allocate significant buffers: guard before decode/validation with the
+	// per-actor lock and controller-wide compose semaphore (releasing before
+	// outbound Confluence HTTP requests).
 	_, actorSubject, actorDisplay := s.resolveAuditActor(r)
 	releaseActor, ok := acquireComposeActor(actorSubject)
 	if !ok {
@@ -364,6 +301,12 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	defer releaseActor()
 
 	var (
+		connectionID  string
+		test          *storage.TestRecord
+		c             *storage.ConfluenceConnection
+		link          string
+		client        *http.Client
+		token         string
 		provenance    composeProvenance
 		profile       RunArchiveReportProfile
 		report        *RunArchiveReport
@@ -375,6 +318,77 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	case reportComposeSlots <- struct{}{}:
 		composeErr := func() error {
 			defer func() { <-reportComposeSlots }()
+			var body ConfluenceComposedPublishRequest
+			if err := decodeConfluenceComposedPublishRequest(raw, &body); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+				return err
+			}
+			connectionID = strings.TrimSpace(body.ConnectionID)
+			if connectionID == "" {
+				writeError(w, http.StatusBadRequest, "connection_id is required")
+				return errors.New("connection_id is required")
+			}
+			includeCharts := true
+			if body.IncludeCharts != nil {
+				includeCharts = *body.IncludeCharts
+			}
+			selectedPopulation, popOK := parseOptionalReportPopulation(w, r)
+			if !popOK {
+				return errors.New("invalid population")
+			}
+			intervalScope, scopeErr := parseArchiveIntervalScopeQuery(r.URL.Query())
+			if scopeErr != "" {
+				writeError(w, http.StatusBadRequest, scopeErr)
+				return errors.New(scopeErr)
+			}
+			location, err := composeTimeZone(body.TimeZone)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return err
+			}
+			definition, statusCode, err := s.resolveComposeDefinitionForRun(r, body.Definition)
+			if err != nil {
+				writeError(w, statusCode, err.Error())
+				return err
+			}
+			snapshots, err := validateBlockSnapshots(definition, body.Snapshots)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid snapshot: "+err.Error())
+				return err
+			}
+			test, err = s.store.GetTest(r.PathValue("id"))
+			if err != nil {
+				writeError(w, 404, "test not found")
+				return errors.New("test not found")
+			}
+			c, err = store.GetConfluenceConnection(connectionID)
+			if err != nil || c == nil || c.ProjectID != test.ProjectID {
+				writeError(w, 404, "Confluence connection not found in this project")
+				return errors.New("Confluence connection not found")
+			}
+			if !c.Enabled {
+				writeError(w, 409, "Confluence connection is disabled")
+				return errors.New("Confluence connection is disabled")
+			}
+			if govErr := s.confluenceConnectionGovernanceError(c); govErr != nil {
+				writeError(w, http.StatusForbidden, govErr.Error())
+				return govErr
+			}
+			link, err = s.confluenceReportURL(r, test.ID)
+			if err != nil {
+				writeError(w, 400, err.Error())
+				return err
+			}
+			client, err = s.confluenceHTTPClient(c)
+			if err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return err
+			}
+			token, err = s.confluenceToken(r.Context(), c)
+			if err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return err
+			}
 			provenance = composeProvenance{
 				Actor:      composeActorName(actorDisplay, actorSubject),
 				ReceivedAt: reportGeneratedAt(),
@@ -402,6 +416,14 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 				writeError(w, http.StatusInternalServerError, fmt.Errorf("build archive report: %w", rErr).Error())
 				return rErr
 			}
+			if intervalScope.active() {
+				baseReport, rErr = buildScopedRunArchiveReport(r.Context(), record, baseReport, intervalScope)
+				if rErr != nil {
+					lease.Release()
+					writeError(w, http.StatusInternalServerError, fmt.Errorf("scope archive report: %w", rErr).Error())
+					return rErr
+				}
+			}
 			if definition.BaseProfile == "audit" {
 				baseReport.Integrity = verifyRunArchiveIntegrity(record, baseReport.Manifest)
 			}
@@ -412,13 +434,19 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 			}
 			reportCopy := *baseReport
 			report = &reportCopy
-			report.SelectedPopulation = definition.populationFor(report)
+			if selectedPopulation == "" {
+				selectedPopulation = definition.populationFor(report)
+			}
+			report.SelectedPopulation = selectedPopulation
 			s.attachReportServerSeries(r.Context(), record, report, profile)
 			report.TimeLocation = location
-			if baselineProbe.BaselineComparison != nil {
-				report.BaselineComparison = baselineProbe.BaselineComparison
+			if !s.attachSelectedBaselineComparison(w, r, report, strings.TrimSpace(body.ComparisonID)) {
+				return errors.New("baseline comparison error")
 			}
 			s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
+			if !intervalScope.active() {
+				applyPowerBIVerdictOverride(s.store, report, test.ID)
+			}
 			var aErr error
 			annotations, aErr = resolveReportAnnotations(s.store, report, test.ID, profile.ID)
 			if aErr != nil {
@@ -470,12 +498,18 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 		writeError(w, 409, "Confluence publication is already in progress")
 		return
 	}
+	reusablePageID := confluenceReusablePageID(c, previous)
 	failWithPage := func(status int, pageID, pageURL string, cause error) {
 		targetFP := ""
 		if pageID != "" {
 			targetFP = c.ComputeTargetFingerprint()
 		}
 		_ = store.FinishConfluencePublicationWithTarget(test.ID, connectionID, "failed", pageID, pageURL, targetFP, cause.Error())
+		// Do not leave a failed manual update on an existing custom/published page
+		// eligible for background auto_publish retries (which publish the generic summary).
+		if reusablePageID != "" || pageID != "" {
+			_ = store.AbandonConfluencePublication(test.ID, connectionID, cause.Error())
+		}
 		writeError(w, status, cause.Error())
 	}
 
@@ -485,7 +519,6 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	pubCtx, cancel := context.WithTimeout(r.Context(), pubTimeout)
 	defer cancel()
 
-	reusablePageID := confluenceReusablePageID(c, previous)
 	pageBody := confluencePageBody(report, link, storageBlocks)
 	pageID, pageURL, err := publishConfluencePageContentWithPolicy(
 		pubCtx, client, c, token, reusablePageID,

@@ -84,6 +84,16 @@ export interface ConfluenceComposedPublishInput {
   include_charts?: boolean
 }
 
+export interface ConfluenceComposedPublishOptions {
+  signal?: AbortSignal
+  population?: string
+  from?: string
+  to?: string
+  vusersMin?: number
+  vusersMax?: number
+  vuserGroups?: readonly string[]
+}
+
 export function useConfluenceApi() {
   const listConfluenceConnections = useCallback(
     (projectId: string) => request<ConfluenceConnectionsListResponse>(`/projects/${encodeURIComponent(projectId)}/integrations/confluence-connections`),
@@ -118,11 +128,25 @@ export function useConfluenceApi() {
     [],
   )
   const publishComposedReportToConfluence = useCallback(
-    (testId: string, input: ConfluenceComposedPublishInput) =>
-      request<{ publication: ConfluencePublication }>(`/tests/${encodeURIComponent(testId)}/report/publish/confluence`, {
+    (testId: string, input: ConfluenceComposedPublishInput, options?: ConfluenceComposedPublishOptions) => {
+      const query = new URLSearchParams()
+      if (options?.population) query.set('population', options.population)
+      if (options?.from) query.set('from', options.from)
+      if (options?.to) query.set('to', options.to)
+      if (options?.vusersMin !== undefined) query.set('vusers_min', String(options.vusersMin))
+      if (options?.vusersMax !== undefined) query.set('vusers_max', String(options.vusersMax))
+      if (options?.vuserGroups?.length) {
+        for (const group of options.vuserGroups) {
+          if (group) query.append('vuser_group', group)
+        }
+      }
+      const qs = query.toString()
+      return request<{ publication: ConfluencePublication }>(`/tests/${encodeURIComponent(testId)}/report/publish/confluence${qs ? `?${qs}` : ''}`, {
         method: 'POST',
         body: JSON.stringify(input),
-      }),
+        signal: options?.signal,
+      })
+    },
     [],
   )
   return useMemo(

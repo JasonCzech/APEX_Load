@@ -328,7 +328,7 @@ func checkConfluenceDestinationPageDetails(ctx context.Context, client *http.Cli
 		}
 		infoCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		if err := confluenceRequest(infoCtx, client, c, token, http.MethodGet, "/serverInfo", nil, &info); err == nil && strings.TrimSpace(info.Version) != "" {
+		if err := confluenceRequest(infoCtx, client, c, token, http.MethodGet, "/server-information", nil, &info); err == nil && strings.TrimSpace(info.Version) != "" {
 			return fmt.Sprintf("Parent page and space %s verified (Confluence %s)", page.Space.Key, strings.TrimSpace(info.Version)), nil
 		}
 		return fmt.Sprintf("Parent page and space %s verified", page.Space.Key), nil

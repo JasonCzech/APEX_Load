@@ -478,21 +478,48 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     const abort = new AbortController()
     abortRef.current = abort
     setBusy('confluence')
+    let posted = false
     try {
       const { snapshots, flags: nextFlags } = await captureSnapshots(ctx, abort.signal)
+      if (abort.signal.aborted) {
+        setStatus('Capture cancelled. Nothing was sent.')
+        return null
+      }
       setFlags(nextFlags)
       setProgress(null)
       setStatus('Publishing report to Confluence…')
-      const response = await confluenceApi.publishComposedReportToConfluence(testId, {
-        connection_id: connectionId,
-        definition,
-        snapshots,
-        time_zone: ctx.timeZone,
-        comparison_id: ctx.comparisonId,
-        include_charts: options.includeCharts,
-      })
+      posted = true
+      const response = await confluenceApi.publishComposedReportToConfluence(
+        testId,
+        {
+          connection_id: connectionId,
+          definition,
+          snapshots,
+          time_zone: ctx.timeZone,
+          comparison_id: ctx.comparisonId,
+          include_charts: options.includeCharts,
+        },
+        {
+          signal: abort.signal,
+          population: ctx.exportPopulation ?? ctx.population,
+          ...(ctx.intervalScope || {}),
+        },
+      )
+      if (abort.signal.aborted) {
+        setStatus('Cancelled. The report had already been sent to Confluence.')
+        return null
+      }
       setStatus('Published report to Confluence.')
       return response.publication
+    } catch (reason) {
+      if (isCancel(reason) || abort.signal.aborted) {
+        setStatus(posted
+          ? 'Cancelled. The report had already been sent to Confluence.'
+          : 'Capture cancelled. Nothing was sent.')
+        return null
+      }
+      setStatus('')
+      throw reason
     } finally {
       if (abortRef.current === abort) abortRef.current = null
       setBusy('')

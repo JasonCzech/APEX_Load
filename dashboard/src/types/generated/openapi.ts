@@ -173140,6 +173140,14 @@ export interface operations {
       "path": {
         "id": string;
       };
+      "query"?: {
+        "from"?: string;
+        "population"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
+      };
     };
     requestBody: {
       content: {

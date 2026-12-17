@@ -25,7 +25,7 @@ const blank = (defaultDeployment: ConfluenceDeploymentType = 'cloud'): Confluenc
   token_secret_name: '',
   ca_pem: '',
   clear_custom_ca: false,
-  approved_cidrs: [],
+  approved_cidrs: undefined,
   auto_publish: false,
 })
 

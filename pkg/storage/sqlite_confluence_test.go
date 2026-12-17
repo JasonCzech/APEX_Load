@@ -424,4 +424,19 @@ func TestConfluenceDataCenterValidationAndRoundTrip(t *testing.T) {
 	if _, err := CanonicalConfluenceSiteURL(ConfluenceDeploymentDataCenter, "https://wiki.azure.corp.internal:0443/confluence"); err == nil {
 		t.Fatal("expected CanonicalConfluenceSiteURL to reject leading-zero port :0443")
 	}
+
+	// Enterprise personal spaces (~first.last, ~user@domain.com) are accepted while .. traversal is rejected.
+	for _, validKey := range []string{"~first.last", "~john.smith@contoso.com"} {
+		ps := globalLower
+		ps.ID = "dc-ps-" + validKey
+		ps.SpaceKey = validKey
+		if err := ps.Validate(); err != nil {
+			t.Fatalf("expected valid personal space %q to pass validation: %v", validKey, err)
+		}
+	}
+	badPersonal := globalLower
+	badPersonal.SpaceKey = "~john..smith"
+	if err := badPersonal.Validate(); err == nil {
+		t.Fatal("expected personal space with '..' traversal to be rejected")
+	}
 }

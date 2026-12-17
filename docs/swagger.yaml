@@ -708180,6 +708180,48 @@ paths:
           required: true
           schema:
             type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
       tags:
         - Tests
       x-handler: handlePublishComposedReportToConfluence

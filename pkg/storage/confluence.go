@@ -30,7 +30,8 @@ const (
 )
 
 var (
-	confluenceSpaceKeyPattern = regexp.MustCompile(`^~?[A-Za-z0-9][A-Za-z0-9_-]{0,254}$`)
+	confluenceGlobalSpaceKeyPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,254}$`)
+	confluencePersonalSpaceKeyPattern = regexp.MustCompile(`^~[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$`)
 
 	confluenceApprovedPrivateSupernets = []netip.Prefix{
 		netip.MustParsePrefix("10.0.0.0/8"),
@@ -81,6 +82,13 @@ func confluenceDigitsOnly(value string) bool {
 		}
 	}
 	return true
+}
+
+func isValidConfluenceSpaceKey(key string) bool {
+	if strings.HasPrefix(key, "~") {
+		return !strings.Contains(key, "..") && confluencePersonalSpaceKeyPattern.MatchString(key)
+	}
+	return confluenceGlobalSpaceKeyPattern.MatchString(key)
 }
 
 func validateConfluenceCAPEM(raw string) error {
@@ -355,7 +363,7 @@ func (c *ConfluenceConnection) Validate() error {
 	if c.SpaceID != "" && !confluenceDigitsOnly(c.SpaceID) {
 		return errors.New("Confluence space ID must be numeric")
 	}
-	if c.SpaceKey != "" && !confluenceSpaceKeyPattern.MatchString(c.SpaceKey) {
+	if c.SpaceKey != "" && !isValidConfluenceSpaceKey(c.SpaceKey) {
 		return errors.New("Confluence space key contains invalid characters")
 	}
 	if err := validateConfluenceCAPEM(c.CAPEM); err != nil {

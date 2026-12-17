@@ -130,7 +130,7 @@ async function fakeRequest(url: string, init?: RequestInit): Promise<unknown> {
       publications: [],
     }
   }
-  if (url === '/tests/run-1/report/publish/confluence' && method === 'POST') {
+  if (url.startsWith('/tests/run-1/report/publish/confluence') && method === 'POST') {
     return {
       publication: {
         test_id: 'run-1',
@@ -649,10 +649,10 @@ describe('ReportBuilder commentary', () => {
 
   const onSaved = vi.fn()
   const onClose = vi.fn()
-  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit' } = {}) => {
+  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit'; getContext?: () => BlockContext } = {}) => {
     await act(async () => root.render(
       <NavigationGuardProvider>
-        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
+        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={options.getContext ?? context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
       </NavigationGuardProvider>,
     ))
     await tick()
@@ -985,18 +985,58 @@ describe('ReportBuilder commentary', () => {
   })
 
   it('publishes the composed report and captured snapshots to Confluence from Report Builder', async () => {
-    await open()
+    await open({ getContext: () => ({ ...context(), intervalScope: { from: '10s', to: '40s', vuserGroups: ['checkout'] } }) })
     await click('Publish to Confluence')
     await tick()
     expect(dialog().textContent).toContain('Azure DC 8.5 (Data Center)')
     await click('Publish page')
     await tick()
-    const pubCall = api.request.mock.calls.find(([url, init]) => url === '/tests/run-1/report/publish/confluence' && (init as RequestInit | undefined)?.method === 'POST')
+    const pubCall = api.request.mock.calls.find(([url, init]) => String(url).startsWith('/tests/run-1/report/publish/confluence') && (init as RequestInit | undefined)?.method === 'POST')
     expect(pubCall).toBeTruthy()
+    expect(String(pubCall![0])).toContain('population=transaction')
+    expect(String(pubCall![0])).toContain('from=10s')
+    expect(String(pubCall![0])).toContain('to=40s')
+    expect(String(pubCall![0])).toContain('vuser_group=checkout')
     const payload = JSON.parse(String((pubCall![1] as RequestInit).body)) as { connection_id: string; include_charts: boolean }
     expect(payload.connection_id).toBe('dc-1')
     expect(payload.include_charts).toBe(true)
     const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
     expect(link?.getAttribute('href')).toBe('https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200')
+  })
+
+  it('forwards AbortSignal during Confluence publish and clears stale status on failure', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    let seenSignal: AbortSignal | undefined
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        seenSignal = init.signal ?? undefined
+        return await new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(seenSignal).toBeTruthy()
+    expect(dialog().querySelector('.rb-status')?.textContent).toContain('Publishing report to Confluence')
+    await click('Cancel')
+    await tick()
+    expect(dialog().querySelector('.rb-status')?.textContent).toBe('Cancelled. The report had already been sent to Confluence.')
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')).toBeNull()
+
+    // Non-cancel failure clears stale status instead of leaving "Publishing report to Confluence..." on screen.
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        throw new ApiError('confluence 502', 502)
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(dialog().querySelector('.rb-status')?.textContent).toBe('')
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('confluence 502')
   })
 })
