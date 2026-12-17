@@ -62,4 +62,15 @@ describe('RunReportConfluencePublish', () => {
     expect(container.querySelector('a')?.getAttribute('href')).toBe(publication.page_url)
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent === 'Publish to Confluence')).toBe(false)
   })
+
+  it('keeps the publish error alert visible after refreshing status on failure', async () => {
+    const connection = { id: 'c1', name: 'Wiki', enabled: true, deployment_type: 'data_center' }
+    api.getConfluencePublishStatus.mockResolvedValue({ connections: [connection], publications: [] })
+    api.publishRunToConfluence.mockRejectedValueOnce(new Error('Confluence governance disabled'))
+    await act(async () => root.render(<RunReportConfluencePublish testId="run-1" canPublish />))
+    await act(async () => (Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Publish to Confluence') as HTMLButtonElement).click())
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert?.textContent).toBe('Confluence governance disabled')
+    expect(api.getConfluencePublishStatus).toHaveBeenCalledTimes(2)
+  })
 })

@@ -60,7 +60,17 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
         })
       }
     } catch (cause) {
-      setError(getErrorMessage(cause, 'Confluence publish failed'))
+      const message = getErrorMessage(cause, 'Confluence publish failed')
+      try {
+        const result = await api.getConfluencePublishStatus(testId)
+        const list = result.connections || []
+        setConnections(list)
+        setPublications(result.publications || [])
+        setSelected(current => (list.some(c => c.id === current) ? current : list[0]?.id || ''))
+      } catch {
+        // Keep the publish failure message below if status refresh also fails.
+      }
+      setError(message)
     } finally {
       setPublishing(false)
     }

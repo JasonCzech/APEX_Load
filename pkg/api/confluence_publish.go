@@ -228,8 +228,10 @@ func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Req
 	result, err := s.publishRunConfluence(ctx, r.PathValue("id"), body.ConnectionID, actor, false, includeCharts, r)
 	if err != nil {
 		status := http.StatusBadGateway
-		if errors.Is(err, errConfluenceGovernanceDisabled) {
+		if errors.Is(err, errConfluenceGovernanceDisabled) || errors.Is(err, errConfluenceHTMLAttachmentDisabled) {
 			status = http.StatusForbidden
+		} else if errors.Is(err, errConfluenceAttachmentTooLarge) {
+			status = http.StatusRequestEntityTooLarge
 		} else if result != nil {
 			status = http.StatusConflict
 		}
@@ -474,6 +476,17 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 					return chartErr
 				}
 				attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+			}
+			cfg := s.effectiveConfluenceSettings()
+			if attErr := validateConfluenceAttachments(attachments, cfg.MaxAttachmentMB, cfg.AllowHTMLAttachments); attErr != nil {
+				status := http.StatusBadRequest
+				if errors.Is(attErr, errConfluenceHTMLAttachmentDisabled) {
+					status = http.StatusForbidden
+				} else if errors.Is(attErr, errConfluenceAttachmentTooLarge) {
+					status = http.StatusRequestEntityTooLarge
+				}
+				writeError(w, status, attErr.Error())
+				return attErr
 			}
 			var sErr error
 			storageBlocks, sErr = confluenceStorageFromReportHTMLWithCharts(htmlReport, chartFilenames)

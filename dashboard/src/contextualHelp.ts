@@ -20,6 +20,7 @@ const SETTINGS_HELP_BY_ID: Record<string, HelpTarget> = Object.assign(
     'ai-agent': userGuide('ai-workflows'),
     'admin-support': adminGuide('administration', 'admin-support-channel'),
     powerbi: userGuide('powerbi'),
+    confluence: userGuide('powerbi', 'confluence-data-center-and-cloud-result-publishing'),
   },
 )
 

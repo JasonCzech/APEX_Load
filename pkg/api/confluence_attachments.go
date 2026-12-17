@@ -95,6 +95,11 @@ func confluenceAttachmentIsHTML(att confluenceAttachment) bool {
 	return strings.HasSuffix(lowerName, ".html") || strings.HasSuffix(lowerName, ".htm") || strings.HasPrefix(lowerCT, "text/html")
 }
 
+var (
+	errConfluenceHTMLAttachmentDisabled = errors.New("interactive HTML attachments are disabled by system administrator")
+	errConfluenceAttachmentTooLarge     = errors.New("Confluence attachment exceeds configured size limit")
+)
+
 func validateConfluenceAttachments(attachments []confluenceAttachment, maxAttachmentMB int, allowHTMLAttachments bool) error {
 	if len(attachments) == 0 {
 		return nil
@@ -109,14 +114,14 @@ func validateConfluenceAttachments(attachments []confluenceAttachment, maxAttach
 			return errors.New("Confluence attachment filename is required")
 		}
 		if !allowHTMLAttachments && confluenceAttachmentIsHTML(att) {
-			return errors.New("interactive HTML attachments are disabled by system administrator")
+			return errConfluenceHTMLAttachmentDisabled
 		}
 		if len(att.Data) > perFileMax {
-			return fmt.Errorf("Confluence attachment %q (%d bytes) exceeds configured max_attachment_mb (%d MiB)", att.Filename, len(att.Data), maxAttachmentMB)
+			return fmt.Errorf("%w: %q (%d bytes) exceeds configured max_attachment_mb (%d MiB)", errConfluenceAttachmentTooLarge, att.Filename, len(att.Data), maxAttachmentMB)
 		}
 		totalBytes += len(att.Data)
 		if totalBytes > confluenceMaxTotalAttachBytes {
-			return fmt.Errorf("total Confluence attachments (%d bytes) exceed 64 MiB limit", totalBytes)
+			return fmt.Errorf("%w: total attachments (%d bytes) exceed 64 MiB limit", errConfluenceAttachmentTooLarge, totalBytes)
 		}
 	}
 	return nil

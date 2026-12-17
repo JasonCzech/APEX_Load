@@ -1039,4 +1039,39 @@ describe('ReportBuilder commentary', () => {
     expect(dialog().querySelector('.rb-status')?.textContent).toBe('')
     expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('confluence 502')
   })
+
+  it('refreshes publication status after a partial Step-2 Confluence publish failure', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    const failedPub = {
+      test_id: 'run-1',
+      connection_id: 'dc-1',
+      status: 'failed',
+      page_id: '201',
+      page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=201',
+      error: 'attachment rejected by proxy',
+    }
+    let publishStatusCalls = 0
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        throw new ApiError('attachment rejected by proxy', 502)
+      }
+      if (String(url) === '/tests/run-1/publish/confluence') {
+        publishStatusCalls += 1
+        return {
+          connections: [{ id: 'dc-1', name: 'Azure DC 8.5', deployment_type: 'data_center', auth_mode: 'pat_bearer', base_url: 'https://wiki.azure.contoso.com/confluence', space_key: 'PERF', enabled: true }],
+          publications: [failedPub],
+        }
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(publishStatusCalls).toBe(1)
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('attachment rejected by proxy')
+    const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe(failedPub.page_url)
+    expect(dialog().querySelector('.rb-confluence-panel')?.textContent).toContain('Azure DC 8.5: failed')
+  })
 })

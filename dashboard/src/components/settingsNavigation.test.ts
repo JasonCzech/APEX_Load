@@ -80,6 +80,7 @@ describe('operational workspace handoffs', () => {
 
    it('maps validation issues to their exact sub-destination', () => {
      expect(destinationForValidationIssue({ section: 'integrations', subsection: 'grafana', field: 'grafana.base_url' }).id).toBe('grafana')
+     expect(destinationForValidationIssue({ section: 'integrations', field: 'confluence.allowed_hosts' }).id).toBe('confluence')
      expect(destinationForValidationIssue({ section: 'general', subsection: 'governance', field: 'schedule_defaults.blackout' }).id).toBe('scheduling')
      expect(destinationForValidationIssue({ section: 'general', subsection: 'governance', field: 'script_imports.allow_source_secret_migration' }).id).toBe('imports')
      expect(destinationForValidationIssue({ section: 'general', subsection: 'platform', field: 'general.usage_snapshot_interval_seconds' }).id).toBe('platform')

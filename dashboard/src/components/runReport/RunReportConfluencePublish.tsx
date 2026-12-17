@@ -86,8 +86,9 @@ export default function RunReportConfluencePublish({ testId, canPublish = false,
                 }
                 await refresh()
               } catch (cause) {
-                setError(getErrorMessage(cause, 'Confluence publish failed'))
+                const message = getErrorMessage(cause, 'Confluence publish failed')
                 await refresh()
+                setError(message)
               } finally {
                 setBusy(false)
               }
