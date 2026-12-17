@@ -1008,7 +1008,7 @@ export function useTestApi() {
     (
       id: string,
       profile: string,
-      format: 'pdf' | 'csv' | 'docx' | 'analysis_zip',
+      format: 'light_html' | 'pdf' | 'csv' | 'docx' | 'analysis_zip',
       options?: ReportDownloadScopeOptions,
     ) => fetchBlob(`/tests/${id}/archive/report${buildReportQuery(profile, options, format)}`, options),
     [],

@@ -434,6 +434,94 @@ test('archived run report publishes to a selected Confluence connection', async 
   } finally {await abortLiveRun(request,run)}
 })
 
+test('Confluence Data Center 8.5 setup and Report Builder composed publish workflow', async ({ page }) => {
+  test.setTimeout(120000)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  await page.goto(`/#/settings?setting=confluence&${scopeQuery(workspace)}`)
+  await expect(page.getByLabel('Confluence system governance')).toBeVisible()
+
+  const card = page.getByLabel('Confluence connections')
+  await expect(card).toBeVisible()
+  await card.getByRole('button', { name: 'Add Confluence connection' }).click()
+  const editor = card.getByLabel('Confluence connection editor')
+  await editor.getByLabel('Name', { exact: true }).fill('Azure Confluence 8.5')
+  await editor.getByLabel('Confluence deployment type').selectOption('data_center')
+  await editor.getByLabel('Confluence Data Center base URL').fill('https://wiki.azure.contoso.com/confluence')
+  await editor.getByLabel('Space key').fill('PERF')
+  await editor.getByLabel('Parent page ID').fill('123456')
+  await editor.getByLabel(/Personal Access Token project-secret reference/).fill('azure-dc-pat')
+  await editor.getByRole('checkbox', { name: 'Enable connection' }).check()
+  const created = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === `/api/v1/projects/${workspace.projectId}/integrations/confluence-connections`)
+  await editor.getByRole('button', { name: 'Save connection' }).click()
+  expect((await created).ok()).toBeTruthy()
+  await expect(card).toContainText('Azure Confluence 8.5')
+  await expect(card).toContainText('Data Center (PAT Bearer)')
+
+  await card.getByRole('button', { name: 'Delete' }).click()
+  await card.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(card).toContainText('No Confluence connections are configured')
+
+  await page.addInitScript(() => localStorage.setItem('apexload.featureFlags.runReport', 'true'))
+  const run = await startLiveRun(request, process.env.APEXLOAD_E2E_BASE_URL, { label: 'dc-builder-publish', duration: '2m' })
+  try {
+    expect((await request.post(`/api/v1/tests/${run.testId}/stop`)).ok()).toBeTruthy()
+    await expect.poll(async () => {
+      const response = await request.get(`/api/v1/tests/${run.testId}`)
+      const payload = await response.json() as { archive?: unknown }
+      return Boolean(payload.archive)
+    }, { timeout: 60000 }).toBe(true)
+
+    const publication = {
+      test_id: run.testId,
+      project_id: 'default',
+      connection_id: 'dc-1',
+      status: 'complete',
+      page_id: '500',
+      page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=500',
+      attempts: 1,
+      created_at: '2026-12-16T00:00:00Z',
+      updated_at: '2026-12-16T00:00:00Z',
+    }
+    let published = false
+    await page.route(
+      url => url.pathname === `/api/v1/tests/${run.testId}/publish/confluence`,
+      route => route.fulfill({ json: { connections: [{ id: 'dc-1', name: 'Azure Confluence 8.5', enabled: true, deployment_type: 'data_center' }], publications: published ? [publication] : [] } }),
+    )
+    let postedIncludeCharts = false
+    await page.route(
+      url => url.pathname === `/api/v1/tests/${run.testId}/report/publish/confluence`,
+      route => {
+        const payload = route.request().postDataJSON() as { include_charts?: boolean }
+        postedIncludeCharts = payload?.include_charts === true
+        published = true
+        return route.fulfill({ json: { publication } })
+      },
+    )
+
+    await expect.poll(async () => (await request.get(`/api/v1/tests/${run.testId}/report`)).ok(), { timeout: 60000 }).toBe(true)
+
+    await page.goto(`/#/report/${run.testId}`)
+    await page.getByRole('button', { name: 'Report draft', exact: true }).click()
+    const builder = page.getByRole('dialog', { name: 'Report builder' })
+    await expect(builder).toBeVisible({ timeout: 30000 })
+    await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem').first()).toBeVisible()
+    await builder.getByLabel('Start from').selectOption('builtin:engineer')
+    const replaceBtn = page.getByRole('button', { name: 'Replace blocks', exact: true })
+    await expect(replaceBtn).toBeVisible()
+    await replaceBtn.click()
+    await expect(replaceBtn).toBeHidden()
+    await builder.getByRole('button', { name: 'Publish to Confluence', exact: true }).click()
+    await expect(builder.getByRole('combobox', { name: 'Confluence destination' })).toHaveValue('dc-1')
+    await builder.getByRole('button', { name: 'Publish page', exact: true }).click()
+    await expect.poll(() => postedIncludeCharts).toBe(true)
+    await expect(builder.locator('.rb-confluence-panel').getByRole('link', { name: 'Open page' })).toHaveAttribute('href', publication.page_url)
+  } finally {
+    await abortLiveRun(request, run)
+  }
+})
+
 test('Monitoring preserves repeated keyboard navigation and calendar context', async ({ page }) => {
   const request = page.context().request
   const workspace = await createWorkspace(request)

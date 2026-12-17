@@ -4,6 +4,7 @@
 // The pool editor and the live-table detail have their own suites
 // (DataPoolsManager.test.tsx, ProjectLiveTablesPanel.test.tsx).
 import { act } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -11,10 +12,11 @@ import { ApiError } from '../hooks/apiClient'
 import type { Project, SharedDataPoolListEntry } from '../types'
 import type { ProjectLiveTableView } from '../types/projectLiveTables'
 import TestDataSection from './TestDataSection'
+import DataPoolCommitDialog from './DataPoolCommitDialog'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { api } = vi.hoisted(() => ({ api: { listDataPools: vi.fn(), getDataPool: vi.fn(), listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), createProjectLiveTable: vi.fn(), createDataPool: vi.fn(), updateDataPool: vi.fn() } }))
+const { api } = vi.hoisted(() => ({ api: { listDataPools: vi.fn(), getDataPool: vi.fn(), listProjectLiveTables: vi.fn(), getProjectLiveTable: vi.fn(), createProjectLiveTable: vi.fn(), createDataPool: vi.fn(), updateDataPool: vi.fn(), commitDataPoolChanges: vi.fn() } }))
 const confirmMock = vi.hoisted(() => vi.fn())
 vi.mock('./ux/confirmAction', () => ({ confirmAction: confirmMock }))
 vi.mock('../hooks/useApi', () => ({ useApi: () => api }))
@@ -377,17 +379,116 @@ it('shows a pool error at the top while a live table is open', async () => {
   expect([...container.querySelectorAll('[role="alert"]')].some(element => /data pool name conflicts/i.test(element.textContent || ''))).toBe(true)
 })
 
-it('asks before removing a column from a data pool that scripts link, naming them', async () => {
+it('warns before replacing a pool when removing a column that a linked script reads, naming the script', async () => {
   serve({ pools: [pool('p1', 'Customers', { columns: ['id', 'tier'], row_count: 0 })] })
-  sharedAssetUsage.value = { data_pool_scripts: { p1: [{ id: 's1', name: 'Checkout', dataset: 'users' }] } } as unknown as import('../types/sharedAssets').SharedAssetUsage
+  sharedAssetUsage.value = { data_pool_scripts: { p1: [{ id: 's1', name: 'Checkout', dataset: 'users', read_columns: ['tier'] }] } } as unknown as import('../types/sharedAssets').SharedAssetUsage
   await render()
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-  confirmMock.mockResolvedValueOnce(false)
+  api.commitDataPoolChanges.mockResolvedValue({
+    data_pool: pool('p1', 'Customers', { columns: ['id'] }),
+    row_count: 0,
+    active_row_count: 0,
+    revision: '1',
+    replayed: false,
+    dry_run: true,
+    script_impact: {
+      linked_script_count: 1,
+      breaking: true,
+      has_no_active_rows: true,
+      affected_scripts: [{
+        script_id: 's1',
+        script_name: 'Checkout',
+        dataset: 'users',
+        read_columns: ['tier'],
+        missing_columns: ['tier'],
+        problems: ['Data source "users" reads column "tier", which was removed.'],
+        breaking: true,
+      }],
+    },
+  })
+
   await click(button('Remove tier'))
-  expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('The script Checkout links this data pool. A script that reads tier is refused now'), expect.objectContaining({ title: 'Remove the column tier?' }))
-  expect(api.updateDataPool).not.toHaveBeenCalled()
-  api.updateDataPool.mockResolvedValue(pool('p1', 'Customers', { columns: ['id'] }))
-  confirmMock.mockResolvedValueOnce(true)
-  await click(button('Remove tier'))
-  expect(api.updateDataPool).toHaveBeenCalledWith('p1', expect.objectContaining({ columns: ['id'] }))
+  expect(api.commitDataPoolChanges).not.toHaveBeenCalled()
+  await click(button('Save changes…'))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+  const dialog = document.body.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Checkout')
+  expect(dialog.textContent).toContain('Create a copy with a new name')
+
+  // Switching to Replace requires explicit acknowledgment checkbox before committing.
+  const replaceRadio = dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')[0]
+  await act(async () => { replaceRadio.click() })
+  const replaceConfirm = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Replace existing data pool')!
+  expect(replaceConfirm.disabled).toBe(true)
+
+  const ack = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  await act(async () => { ack.click() })
+  expect(replaceConfirm.disabled).toBe(false)
+})
+
+it('selects copy mode and disables save synchronously before paint when opening with breaking impact', async () => {
+  const dryRunPromise = new Promise<null>(() => undefined)
+  const impact = {
+    linked_script_count: 1,
+    breaking: true,
+    has_no_active_rows: true,
+    affected_scripts: [{
+      script_id: 's1',
+      script_name: 'Checkout',
+      dataset: 'users',
+      read_columns: ['tier'],
+      missing_columns: ['tier'],
+      problems: ['No active rows remaining.'],
+      breaking: true,
+    }],
+  }
+  const summary = {
+    editedRowCount: 0,
+    addedRowCount: 0,
+    deletedRowCount: 1,
+    addedColumns: [],
+    removedColumns: [],
+    totalChanges: 1,
+  }
+  const nonBreakingImpact = {
+    linked_script_count: 1,
+    breaking: false,
+    has_no_active_rows: false,
+    affected_scripts: [],
+  }
+  const props = {
+    poolId: 'p1',
+    poolName: 'Customers',
+    summary,
+    clientImpact: impact,
+    busy: false,
+    error: '',
+    onDryRun: () => dryRunPromise,
+    onConfirm: async () => true,
+    onCancel: () => undefined,
+  }
+  // Open non-breaking first so component state holds mode='replace', then close
+  // and reopen synchronously with breaking impact: assertions run inside act()
+  // right after flushSync() before React flushes passive useEffect hooks.
+  await act(async () => {
+    root.render(<DataPoolCommitDialog {...props} open clientImpact={nonBreakingImpact} />)
+  })
+  await act(async () => {
+    root.render(<DataPoolCommitDialog {...props} open={false} clientImpact={nonBreakingImpact} />)
+  })
+  await act(async () => {
+    flushSync(() => {
+      root.render(<DataPoolCommitDialog {...props} open poolId="p2" poolName="Renamed" clientImpact={impact} />)
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const radios = dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')
+    expect(radios[0].checked).toBe(false)
+    expect(radios[1].checked).toBe(true)
+    expect(dialog.querySelector<HTMLInputElement>('input.settings-input')?.value).toBe('Renamed copy')
+    const confirm = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Create copy')!
+    expect(confirm).toBeDefined()
+    expect(confirm.disabled).toBe(true)
+  })
 })

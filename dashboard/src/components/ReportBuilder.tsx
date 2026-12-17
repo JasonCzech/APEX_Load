@@ -8,7 +8,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import BlockStage from './runReport/blocks/BlockStage'
 import { createReportTemplate, deleteReportTemplate, isNotFound, isRevisionConflict, listReportDefinitions, updateReportTemplate } from '../hooks/api/useReportDefinitionsApi'
-import { flushReportDraft, MAX_DRAFT_NAME_BYTES, MAX_HEADER_UNIT_BYTES, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState } from './runReport/blocks/draftStore'
+import { flushReportDraft, MAX_DRAFT_NAME_BYTES, MAX_HEADER_UNIT_BYTES, readReportDraft, readReportDraftSync, useReportDraft, useReportDraftPersistence, type DraftBaseProfile, type DraftSyncState, type ReportDraft } from './runReport/blocks/draftStore'
 import { registeredBlock } from './runReport/blocks/registry'
 import { CaptureCancelledError, STAGE_TIMEOUT_MS } from './runReport/blocks/stageWait'
 import { cleanSnapshotText } from './runReport/blocks/snapshotText'
@@ -29,9 +29,11 @@ import {
   type CapturedSnapshot,
   type LiveBlock,
 } from './runReport/builder/builderModel'
-import { commentaryFields, placeCommentary, type CommentaryField } from './runReport/builder/commentaryModel'
-import { ComposeBusyError, composeReport, type ComposeFormat } from './runReport/builder/reportBuilderApi'
+import { commentaryFields, placeCommentary, type CommentaryField, type ReportCommentary } from './runReport/builder/commentaryModel'
+import { useConfluenceApi } from '../hooks/api/useConfluenceApi'
+import { composeReport, ComposeBusyError, type ComposeFormat } from './runReport/builder/reportBuilderApi'
 import { BlockCommentary, CommentaryHeader } from './runReport/builder/ReportCommentaryFields'
+import ReportBuilderConfluencePublish from './runReport/builder/ReportBuilderConfluencePublish'
 import { useReportCommentary } from './runReport/builder/useReportCommentary'
 import ReportBlockPicker from './runReport/builder/ReportBlockPicker'
 import ReportBuilderTray from './runReport/builder/ReportBuilderTray'
@@ -87,13 +89,17 @@ const stageCaptureTimeoutMs = () => (globalThis as { __APEXLOAD_STAGE_TIMEOUT_MS
 
 interface Progress { index: number; total: number; label: string }
 
-/** What the toolbar composes: the preview, or a file to download (`html-file` is the HTML document). */
-type ComposeAction = ComposeFormat | 'html-file'
+/** What the preview renders: static printable HTML, or the offline interactive Light HTML dashboard. */
+type PreviewMode = 'html' | 'light_html'
 
-const FORMAT_NAMES: Record<Exclude<ComposeAction, 'html'>, string> = { 'html-file': 'HTML', pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint' }
+/** What the toolbar composes: a preview, or a file to download. */
+type ComposeAction = ComposeFormat | 'html-file' | 'light-html-file'
+type DownloadAction = 'html-file' | 'light-html-file' | 'docx' | 'pptx' | 'pdf'
+
+const FORMAT_NAMES: Record<DownloadAction, string> = { 'html-file': 'HTML', 'light-html-file': 'Interactive HTML', pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint' }
 
 /** The downloads the toolbar offers, in its order (PDF last, as the primary action). */
-const DOWNLOADS: ReadonlyArray<Exclude<ComposeAction, 'html'>> = ['html-file', 'docx', 'pptx', 'pdf']
+const DOWNLOADS: ReadonlyArray<DownloadAction> = ['html-file', 'light-html-file', 'docx', 'pptx', 'pdf']
 
 /** The draft's save state, as the outline states it. */
 function draftStatusText(sync: DraftSyncState): string {
@@ -115,6 +121,42 @@ function isCancel(error: unknown): boolean {
   return error instanceof CaptureCancelledError || (error instanceof DOMException && error.name === 'AbortError') || (error instanceof Error && error.name === 'AbortError')
 }
 
+function draftLayoutSignature(def: ReportDraft): string {
+  return JSON.stringify({
+    name: (def.name || '').trim(),
+    blocks: def.blocks.filter(b => !b.hidden).map(b => ({ id: b.id, block: b.block, title: (b.title || '').trim(), note: (b.note || '').trim(), view: b.view || null })),
+    headerUnit: (def.header_unit || '').trim(),
+    baseProfile: def.base_profile,
+  })
+}
+
+function previewCommentarySignature(c: ReportCommentary): string {
+  const comments: Record<string, string> = {}
+  for (const key of Object.keys(c.section_comments || {}).sort()) {
+    const val = (c.section_comments[key] || '').trim()
+    if (val) comments[key] = val
+  }
+  const findings = (c.findings || [])
+    .map(f => ({
+      title: (f.title || '').trim(),
+      severity: f.severity || 'minor',
+      observed: (f.observed || '').trim(),
+      evidence: (f.evidence || '').trim(),
+      root_cause: (f.root_cause || '').trim(),
+      impact: (f.impact || '').trim(),
+    }))
+    .filter(f => f.title !== '')
+  return JSON.stringify({
+    title: (c.title || '').trim(),
+    prepared_by: (c.prepared_by || '').trim(),
+    executive_narrative: (c.executive_narrative || '').trim(),
+    verdict_override: (c.verdict_override || '').trim(),
+    verdict_explanation: (c.verdict_explanation || '').trim(),
+    section_comments: comments,
+    findings,
+  })
+}
+
 /**
  * The report builder (EX3.6): the run's working draft as an outline, a
  * template to start from, and a preview that is the output. Cards are
@@ -123,13 +165,21 @@ function isCancel(error: unknown): boolean {
  */
 export default function ReportBuilder({ testId, testName, projectId, lens, commentaryLens, sectionLabel, liveBlocks, getContext, canSave, canEditAssessment = false, onAnnotationsSaved, onClose }: Props) {
   useReportDraftPersistence(testId, canSave)
+  const confluenceApi = useConfluenceApi()
   const draft = useReportDraft(testId, lens)
+  const [confluenceOpen, setConfluenceOpen] = useState(false)
   const viewerReasonId = useId()
   const commentaryReasonId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+  const inFlightRef = useRef(false)
+  const composePostedRef = useRef(false)
+  const pendingPreviewRefreshRef = useRef<PreviewMode | null>(null)
+  const draftDefinitionRef = useRef(draft.definition)
+  draftDefinitionRef.current = draft.definition
   const stageKey = useRef(0)
   // One capture per block id, reused while its key (snapshotCacheKey) holds.
   const cache = useRef<{ report: unknown; entries: Map<string, { key: string; snapshot: BlockSnapshot }> }>({ report: undefined, entries: new Map() })
@@ -143,12 +193,17 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   const [saveName, setSaveName] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(new Set())
   const [startFrom, setStartFrom] = useState('')
-  const [busy, setBusy] = useState<ComposeAction | ''>('')
+  const [busy, setBusy] = useState<ComposeAction | 'confluence' | ''>('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [flags, setFlags] = useState<Map<string, string>>(new Map())
   const [previewHtml, setPreviewHtml] = useState('')
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('html')
+  const [previewRenderedMode, setPreviewRenderedMode] = useState<PreviewMode>('html')
+  const [previewedBlocks, setPreviewedBlocks] = useState<Array<{ id: string; label: string }>>([])
+  const [previewLayoutSignature, setPreviewLayoutSignature] = useState('')
+  const [previewCommentarySig, setPreviewCommentarySig] = useState<string | null>(null)
   const [pageCount, setPageCount] = useState<number | null>(null)
   const [stage, setStage] = useState<StageRequest | null>(null)
   /** A compose the server turned away (429): offered again once its wait is over. */
@@ -164,6 +219,10 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   })
   const [commentaryAudience, setCommentaryAudience] = useState<DraftBaseProfile | null>(commentaryLens ?? null)
   const commentary = useReportCommentary({ testId, profile: commentaryAudience, population: commentaryPopulation, canSave, onSaved: onAnnotationsSaved })
+  const commentaryLoadedRef = useRef(commentary.loaded)
+  commentaryLoadedRef.current = commentary.loaded
+  const commentaryProfileRef = useRef(commentary.profile)
+  commentaryProfileRef.current = commentary.profile
   const base = draft.definition.base_profile
   const placement = useMemo<{ byBlock: Map<string, CommentaryField[]>; unplaced: CommentaryField[] }>(() => (commentaryAudience === base
     ? placeCommentary(draft.definition.blocks, base, commentary.sections)
@@ -184,6 +243,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   const { runGuarded } = useNavigationGuardRunner()
 
   const close = useCallback(() => {
+    pendingPreviewRefreshRef.current = null
     abortRef.current?.abort()
     onClose()
   }, [onClose])
@@ -197,7 +257,14 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
    * not be saved.
    */
   const commentarySettled = () => commentary.settle()
-  useEffect(() => () => abortRef.current?.abort(), [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      pendingPreviewRefreshRef.current = null
+      abortRef.current?.abort()
+    }
+  }, [])
 
   // A run with no draft yet starts from what the page is showing (once the
   // saved draft, if any, has been read). The store is read here, not the
@@ -230,12 +297,21 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     setError('')
     setCommentaryAudience(next)
   }
+  const clearRenderedPreview = useCallback(() => {
+    pendingPreviewRefreshRef.current = null
+    setPreviewHtml('')
+    setPreviewedBlocks([])
+    setPreviewLayoutSignature('')
+    setPreviewCommentarySig(null)
+    setPreviewRenderedMode('html')
+  }, [])
+
   /** Builds the report on the commentary's audience; its blocks are kept. */
   const buildForCommentaryAudience = () => {
     if (!commentaryAudience || commentaryAudience === base) return
+    clearRenderedPreview()
     draft.setBase(commentaryAudience)
     setFlags(new Map())
-    setPreviewHtml('')
     setStatus(`This report is now built on the ${BASE_PROFILE_LABELS[commentaryAudience]} base and prints its commentary. Choose Preview to see it.`)
   }
 
@@ -258,7 +334,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   // The preview's length, read from the rendered document (an A4 page per 1.414 widths).
   useEffect(() => {
     const frame = frameRef.current
-    if (!frame || !previewHtml) {
+    if (!frame || !previewHtml || previewRenderedMode === 'light_html') {
       setPageCount(null)
       return undefined
     }
@@ -273,7 +349,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     }
     frame.addEventListener('load', measure)
     return () => frame.removeEventListener('load', measure)
-  }, [previewHtml])
+  }, [previewHtml, previewRenderedMode])
 
   const applyStart = async (choice: string) => {
     if (!choice) return
@@ -296,7 +372,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     setTemplateNotice('')
     setTemplateError('')
     setFlags(new Map())
-    setPreviewHtml('')
+    clearRenderedPreview()
     setStatus('')
     setError('')
   }
@@ -352,12 +428,12 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
   }), [])
 
   /** Captures every visible registered card, block by block; a failure falls back to the server section. */
-  const captureSnapshots = async (ctx: BlockContext, signal: AbortSignal): Promise<{ snapshots: BlockSnapshot[]; flags: Map<string, string> }> => {
+  const captureSnapshots = async (draftDef: ReportDraft, ctx: BlockContext, signal: AbortSignal): Promise<{ snapshots: BlockSnapshot[]; flags: Map<string, string> }> => {
     const nextFlags = new Map<string, string>()
     // An Audit report renders from the archive only and takes no snapshots.
-    if (draft.definition.base_profile === 'audit') return { snapshots: [], flags: nextFlags }
+    if (draftDef.base_profile === 'audit') return { snapshots: [], flags: nextFlags }
     if (cache.current.report !== ctx.report) cache.current = { report: ctx.report, entries: new Map() }
-    const cards = draft.definition.blocks.filter(block => !block.hidden && registeredBlock(block.block))
+    const cards = draftDef.blocks.filter(block => !block.hidden && registeredBlock(block.block))
     const captured: CapturedSnapshot[] = []
     let pixelsUsed = 0
     for (const [index, block] of cards.entries()) {
@@ -394,50 +470,127 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     return { snapshots, flags: nextFlags }
   }
 
+  const currentLayoutSignature = useMemo(() => draftLayoutSignature(draft.definition), [draft.definition])
+
+  const previewOutOfDate = useMemo(() => {
+    if (!previewHtml || busy || previewLayoutSignature === '') return false
+    if (currentLayoutSignature !== previewLayoutSignature) return true
+    if (commentary.loaded && commentary.profile === draft.definition.base_profile && previewCommentarySig !== null) {
+      return previewCommentarySignature(commentary.value) !== previewCommentarySig
+    }
+    return false
+  }, [busy, commentary.loaded, commentary.profile, commentary.value, currentLayoutSignature, draft.definition.base_profile, previewCommentarySig, previewHtml, previewLayoutSignature])
+
+  useEffect(() => {
+    if (previewHtml && previewCommentarySig === null && commentary.loaded && !commentary.dirty && commentary.profile === draft.definition.base_profile) {
+      setPreviewCommentarySig(previewCommentarySignature(commentary.value))
+    }
+  }, [commentary.dirty, commentary.loaded, commentary.profile, commentary.value, draft.definition.base_profile, previewCommentarySig, previewHtml])
+
+  useEffect(() => {
+    if (previewHtml && !draft.definition.blocks.some(b => !b.hidden)) {
+      const removedFromPreview = pendingPreviewRefreshRef.current !== null
+      clearRenderedPreview()
+      setStatus(removedFromPreview ? 'All sections removed from the preview.' : '')
+    }
+  }, [clearRenderedPreview, draft.definition.blocks, previewHtml])
+
+  const restoreRenderedPreview = useCallback((syncMode: boolean) => {
+    if (!previewHtml) return
+    if (syncMode) setPreviewMode(previewRenderedMode)
+    if (previewRenderedMode === 'light_html') {
+      frameRef.current?.contentWindow?.postMessage({ type: 'apexload:reset-remove-buttons' }, '*')
+    }
+  }, [previewHtml, previewRenderedMode])
+
   const compose = async (action: ComposeAction) => {
-    if (busy) return
-    const format: ComposeFormat = action === 'html-file' ? 'html' : action
+    if (busy || inFlightRef.current) return
+    const format: ComposeFormat = action === 'html-file' ? 'html' : action === 'light-html-file' ? 'light_html' : action
+    const isPreview = action === 'html' || action === 'light_html'
+    const abort = new AbortController()
+    abortRef.current = abort
+    inFlightRef.current = true
+    composePostedRef.current = false
+    setBusy(action)
     setError('')
     setStatus('')
     setRetry(null)
-    // The report prints the saved commentary: edits are saved before it is composed.
-    if (!(await commentarySettled())) {
-      setError('The commentary could not be saved, so nothing was composed. See the commentary above the outline.')
-      return
-    }
-    const ctx = getContext()
-    // Text the run supplied (a BOM in a transaction name) never fails the request.
-    const { definition, dropped: droppedEntries } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(draft.definition, ctx)))
-    const problem = definitionProblem(definition)
-    if (problem) {
-      setError(problem)
-      return
-    }
-    const abort = new AbortController()
-    abortRef.current = abort
-    setBusy(action)
     let posted = false
     try {
-      const { snapshots, flags: nextFlags } = await captureSnapshots(ctx, abort.signal)
+      // The report prints the saved commentary: edits are saved before it is composed.
+      if (!(await commentarySettled())) {
+        if (!mountedRef.current) return
+        restoreRenderedPreview(isPreview)
+        setError('The commentary could not be saved, so nothing was composed. See the commentary above the outline.')
+        return
+      }
+      if (!mountedRef.current || abort.signal.aborted) {
+        if (mountedRef.current) {
+          restoreRenderedPreview(isPreview)
+          setStatus('Capture cancelled. Nothing was sent.')
+        }
+        return
+      }
+      const ctx = getContext()
+      const latestDraftDef = draftDefinitionRef.current
+      // Text the run supplied (a BOM in a transaction name) never fails the request.
+      const { definition, dropped: droppedEntries } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(latestDraftDef, ctx)))
+      const problem = definitionProblem(definition)
+      if (problem) {
+        restoreRenderedPreview(isPreview)
+        setError(problem)
+        return
+      }
+      const renderedLayoutSig = draftLayoutSignature(latestDraftDef)
+      const renderedBlocksSnapshot = definition.blocks.filter(b => !b.hidden).map(b => ({ id: b.id, label: draftBlockName(b) }))
+      const { snapshots, flags: nextFlags } = await captureSnapshots(latestDraftDef, ctx, abort.signal)
+      if (!mountedRef.current || abort.signal.aborted) {
+        if (mountedRef.current) {
+          restoreRenderedPreview(isPreview)
+          setStatus('Capture cancelled. Nothing was sent.')
+        }
+        return
+      }
       setFlags(nextFlags)
       setProgress(null)
-      setStatus(action === 'html' ? 'Composing the preview…' : `Composing the ${FORMAT_NAMES[action]} file…`)
+      setStatus(isPreview ? 'Composing the preview…' : `Composing the ${FORMAT_NAMES[action as DownloadAction]} file…`)
       posted = true
+      composePostedRef.current = true
       const { blob, filename } = await composeReport(
         testId,
         format,
         { definition, snapshots, time_zone: ctx.timeZone },
-        { comparisonId: ctx.comparisonId, ...(ctx.intervalScope || {}), signal: abort.signal },
+        { preview: action === 'light_html', comparisonId: ctx.comparisonId, ...(ctx.intervalScope || {}), signal: abort.signal },
       )
+      if (!mountedRef.current || abort.signal.aborted) {
+        if (mountedRef.current) {
+          restoreRenderedPreview(isPreview)
+          setStatus('Cancelled. The report had already been sent to be composed; nothing was shown or downloaded.')
+        }
+        return
+      }
       const droppedNote = droppedEntries ? ` ${droppedEntries} ${droppedEntries === 1 ? 'name' : 'names'} made only of characters a report cannot hold ${droppedEntries === 1 ? 'was' : 'were'} left out of the saved views.` : ''
-      if (action === 'html') {
-        setPreviewHtml(await blob.text())
+      if (isPreview) {
+        const htmlText = await blob.text()
+        if (!mountedRef.current || abort.signal.aborted) return
+        setPreviewHtml(htmlText)
+        setPreviewRenderedMode(action)
+        setPreviewedBlocks(renderedBlocksSnapshot)
+        setPreviewLayoutSignature(renderedLayoutSig)
+        setPreviewCommentarySig(
+          commentaryLoadedRef.current && commentaryProfileRef.current === latestDraftDef.base_profile
+            ? previewCommentarySignature(commentary.getLatestValue())
+            : null,
+        )
         setStatus(`${nextFlags.size ? `Preview ready. ${nextFlags.size} ${nextFlags.size === 1 ? 'block uses' : 'blocks use'} the server section instead: see the flags in the list.` : 'Preview ready.'}${droppedNote}`)
       } else {
         const outcome = await downloadBlob(blob, filename)
-        setStatus(`${outcome === 'cancelled' ? 'Download cancelled.' : `${FORMAT_NAMES[action]} file downloaded.`}${droppedNote}`)
+        if (!mountedRef.current) return
+        setStatus(`${outcome === 'cancelled' ? 'Download cancelled.' : `${FORMAT_NAMES[action as DownloadAction]} file downloaded.`}${droppedNote}`)
       }
     } catch (reason) {
+      if (!mountedRef.current) return
+      restoreRenderedPreview(isPreview)
       if (isCancel(reason) || abort.signal.aborted) {
         setStatus(posted
           ? 'Cancelled. The report had already been sent to be composed; nothing was shown or downloaded.'
@@ -448,13 +601,157 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
           // Offer the same request again once the server's wait is over.
           const until = Date.now() + reason.retryAfterSeconds * 1000
           setRetry({ format: action, until, ready: false })
-          window.setTimeout(() => setRetry(current => (current?.until === until ? { ...current, ready: true } : current)), reason.retryAfterSeconds * 1000)
+          window.setTimeout(() => {
+            if (!mountedRef.current) return
+            setRetry(current => (current?.until === until ? { ...current, ready: true } : current))
+          }, reason.retryAfterSeconds * 1000)
         }
       }
     } finally {
-      if (abortRef.current === abort) abortRef.current = null
-      setBusy('')
+      inFlightRef.current = false
+      if (abortRef.current === abort) {
+        abortRef.current = null
+        composePostedRef.current = false
+      }
+      if (mountedRef.current) {
+        setBusy('')
+        setProgress(null)
+      }
+    }
+  }
+  const composeRef = useRef(compose)
+  composeRef.current = compose
+
+  const removeBlockFromPreview = useCallback((blockId: string) => {
+    if (!draft.definition.blocks.some(block => block.id === blockId)) {
+      if (previewHtml) {
+        if (!draft.definition.blocks.some(block => !block.hidden)) {
+          clearRenderedPreview()
+          setStatus('All sections removed from the preview.')
+        } else {
+          pendingPreviewRefreshRef.current = previewRenderedMode
+          if (!busy && !commentary.saving) {
+            pendingPreviewRefreshRef.current = null
+            void composeRef.current(previewRenderedMode)
+          }
+        }
+      }
+      return
+    }
+    // Only abort an in-flight preview capture before its HTTP request hits
+    // the server (acquireComposeActor); otherwise queue one clean refresh once
+    // the active compose/export finishes so rapid clicks never trigger 429s.
+    if ((busy === 'html' || busy === 'light_html') && !composePostedRef.current) {
+      abortRef.current?.abort()
+    }
+    pendingPreviewRefreshRef.current = previewHtml ? previewRenderedMode : null
+    draft.remove(blockId)
+  }, [busy, clearRenderedPreview, commentary.saving, draft, previewHtml, previewRenderedMode])
+
+  useEffect(() => {
+    const refreshMode = pendingPreviewRefreshRef.current
+    if (!refreshMode || Boolean(busy) || commentary.saving) return
+    pendingPreviewRefreshRef.current = null
+    if (!draft.definition.blocks.some(block => !block.hidden)) {
+      clearRenderedPreview()
+      setStatus('All sections removed from the preview.')
+      return
+    }
+    void composeRef.current(refreshMode)
+  }, [busy, clearRenderedPreview, commentary.saving, draft.definition.blocks])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<unknown>) => {
+      const frameWindow = frameRef.current?.contentWindow
+      if (!frameWindow || event.source !== frameWindow) return
+      if (typeof event.data !== 'object' || event.data === null) return
+      const payload = event.data as { type?: unknown; blockId?: unknown }
+      if (payload.type === 'apexload:remove-block' && typeof payload.blockId === 'string') {
+        removeBlockFromPreview(payload.blockId)
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [removeBlockFromPreview])
+
+  const publishToConfluence = async (connectionId: string, options: { includeCharts: boolean; includeLightHtml: boolean }) => {
+    if (busy || inFlightRef.current) return null
+    const abort = new AbortController()
+    abortRef.current = abort
+    inFlightRef.current = true
+    setBusy('confluence')
+    setError('')
+    setStatus('')
+    let posted = false
+    try {
+      if (!(await commentarySettled())) {
+        if (!mountedRef.current || abort.signal.aborted) {
+          if (mountedRef.current) setStatus('Capture cancelled. Nothing was sent.')
+          return null
+        }
+        throw new Error('The commentary could not be saved before publishing to Confluence.')
+      }
+      if (!mountedRef.current || abort.signal.aborted) {
+        if (mountedRef.current) setStatus('Capture cancelled. Nothing was sent.')
+        return null
+      }
+      const ctx = getContext()
+      const latestDraftDef = draftDefinitionRef.current
+      const { definition } = withoutEmptyViewEntries(cleanSnapshotText(draftToDefinition(latestDraftDef, ctx)))
+      const problem = definitionProblem(definition)
+      if (problem) {
+        throw new Error(problem)
+      }
+      const { snapshots, flags: nextFlags } = await captureSnapshots(latestDraftDef, ctx, abort.signal)
+      if (!mountedRef.current || abort.signal.aborted) {
+        if (mountedRef.current) setStatus('Capture cancelled. Nothing was sent.')
+        return null
+      }
+      setFlags(nextFlags)
       setProgress(null)
+      setStatus('Publishing report to Confluence…')
+      posted = true
+      const response = await confluenceApi.publishComposedReportToConfluence(
+        testId,
+        {
+          connection_id: connectionId,
+          definition,
+          snapshots,
+          time_zone: ctx.timeZone,
+          comparison_id: ctx.comparisonId,
+          include_charts: options.includeCharts,
+          ...(options.includeLightHtml ? { include_light_html: true } : {}),
+        },
+        {
+          signal: abort.signal,
+          population: ctx.exportPopulation ?? ctx.population,
+          ...(ctx.intervalScope || {}),
+        },
+      )
+      if (!mountedRef.current || abort.signal.aborted) {
+        if (mountedRef.current) setStatus('Cancelled. The report had already been sent to Confluence.')
+        return null
+      }
+      setStatus('Published report to Confluence.')
+      return response.publication
+    } catch (cause) {
+      if (isCancel(cause) || abort.signal.aborted) {
+        if (mountedRef.current) {
+          setStatus(posted
+            ? 'Cancelled. The report had already been sent to Confluence.'
+            : 'Capture cancelled. Nothing was sent.')
+        }
+        return null
+      }
+      if (mountedRef.current) setStatus('')
+      throw cause
+    } finally {
+      inFlightRef.current = false
+      if (abortRef.current === abort) abortRef.current = null
+      if (mountedRef.current) {
+        setBusy('')
+        setProgress(null)
+      }
     }
   }
 
@@ -563,7 +860,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     if (!accepted) return
     setFlags(new Map())
     setUnavailable(new Set())
-    setPreviewHtml('')
+    clearRenderedPreview()
     await draft.reload()
   }
   const overwriteDraft = async () => {
@@ -576,7 +873,7 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
     const view = live?.view ?? (reg ? reg.defaultView : undefined)
     const result = draft.add(blockId, view)
     if (result.ok) {
-      setPreviewHtml('')
+      clearRenderedPreview()
       if (reg && !reg.available(getContext())) {
         setUnavailable(current => new Set([...current, result.id]))
       }
@@ -599,10 +896,22 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
             <span className="report-toolbar-title">Build a report · {testName}</span>
           </div>
           <div className="report-toolbar-right">
-            <button type="button" className="btn btn-secondary" onClick={() => void compose('html')} disabled={composeDisabled}>
-              {busy === 'html' ? 'Previewing…' : 'Preview'}
+            <button type="button" className="btn btn-secondary" onClick={() => void compose(previewMode)} disabled={composeDisabled}>
+              {busy === 'html' || busy === 'light_html' ? 'Previewing…' : 'Preview'}
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => frameRef.current?.contentWindow?.print()} disabled={Boolean(busy) || !previewHtml} title="Print the preview as shown, or save it as a PDF with your browser. Choose Preview again after changes.">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                if (previewRenderedMode === 'light_html') {
+                  frameRef.current?.contentWindow?.postMessage({ type: 'apexload:print' }, '*')
+                } else {
+                  frameRef.current?.contentWindow?.print()
+                }
+              }}
+              disabled={Boolean(busy) || !previewHtml}
+              title="Print the preview as shown, or save it as a PDF with your browser. Choose Preview again after changes."
+            >
               Print
             </button>
             {DOWNLOADS.map(action => (
@@ -610,6 +919,11 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
                 {busy === action ? `Preparing ${FORMAT_NAMES[action]}…` : `Download ${FORMAT_NAMES[action]}`}
               </button>
             ))}
+            {canSave && (
+              <button type="button" className="btn btn-secondary" onClick={() => setConfluenceOpen(open => !open)} disabled={composeDisabled}>
+                Publish to Confluence
+              </button>
+            )}
           </div>
         </div>
         <div className="rb-body">
@@ -743,11 +1057,73 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
             />
           </aside>
           <section className="rb-preview" aria-label="Report preview">
+            <div className="rb-preview-controls">
+              <div className="rb-preview-mode-group" role="group" aria-label="Preview format">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${previewMode === 'html' ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={previewMode === 'html'}
+                  disabled={composeDisabled}
+                  onClick={() => {
+                    setPreviewMode('html')
+                    if (previewHtml && !composeDisabled) void compose('html')
+                  }}
+                >
+                  Document (printable HTML)
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${previewMode === 'light_html' ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={previewMode === 'light_html'}
+                  disabled={composeDisabled}
+                  onClick={() => {
+                    setPreviewMode('light_html')
+                    if (previewHtml && !composeDisabled) void compose('light_html')
+                  }}
+                >
+                  Interactive dashboard (light HTML)
+                </button>
+              </div>
+            </div>
+            {previewHtml && previewedBlocks.some(item => blocks.some(b => b.id === item.id && !b.hidden)) && (
+              <div className="rb-preview-sections" aria-label="Sections in preview">
+                <span className="rb-muted">Sections in preview:</span>
+                {previewedBlocks
+                  .filter(item => blocks.some(b => b.id === item.id && !b.hidden))
+                  .map(item => (
+                    <span key={item.id} className="rb-preview-chip">
+                      <span>{item.label}</span>
+                      <button
+                        type="button"
+                        className="rb-preview-chip-remove"
+                        aria-label={`Remove ${item.label} from preview`}
+                        disabled={composeDisabled}
+                        onClick={() => removeBlockFromPreview(item.id)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            )}
+            {previewOutOfDate && (
+              <p className="rb-muted" role="status">
+                Preview out of date — choose Preview to refresh.
+              </p>
+            )}
+            {confluenceOpen && canSave && (
+              <ReportBuilderConfluencePublish
+                testId={testId}
+                disabled={composeDisabled}
+                onPublish={publishToConfluence}
+                onClose={() => setConfluenceOpen(false)}
+              />
+            )}
             <div className="rb-status" role="status" aria-live="polite">
               {progress ? `Capturing ${progress.index} of ${progress.total}: ${progress.label}…` : status}
             </div>
             {busy && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => abortRef.current?.abort()}>Cancel</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { pendingPreviewRefreshRef.current = null; restoreRenderedPreview(false); abortRef.current?.abort() }}>Cancel</button>
             )}
             {error && <p className="rb-error" role="alert">{error}</p>}
             {retry && !busy && (
@@ -755,11 +1131,17 @@ export default function ReportBuilder({ testId, testName, projectId, lens, comme
                 {retry.ready ? 'Try again' : 'Try again (waiting…)'}
               </button>
             )}
-            {/* allow-modals lets Print open the print dialog; the document runs no scripts. */}
+            {/* Interactive Light HTML uses null-origin sandbox (scripts enabled, no same-origin DOM access). */}
             {previewHtml ? (
-              <iframe ref={frameRef} className="rb-preview-frame" title="Report preview" sandbox="allow-same-origin allow-modals" srcDoc={previewHtml} />
+              <iframe
+                ref={frameRef}
+                className="rb-preview-frame"
+                title="Report preview"
+                sandbox={previewRenderedMode === 'light_html' ? 'allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox' : 'allow-same-origin allow-modals'}
+                srcDoc={previewHtml}
+              />
             ) : (
-              <p className="rb-muted">Choose Preview to see the report as it will be exported. The preview and the HTML, Word, PowerPoint and PDF files come from the same request, with the saved commentary.</p>
+              <p className="rb-muted">Choose Preview to see the report as it will be exported (printable Document HTML or self-contained Interactive Light HTML). The preview and downloaded files come from the same request, with the saved commentary.</p>
             )}
           </section>
         </div>

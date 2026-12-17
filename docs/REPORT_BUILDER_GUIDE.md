@@ -244,12 +244,18 @@ basis.
 
 ## Exports
 
-**Preview** composes the report and shows it as it will be exported;
+**Preview** composes the report and shows it as it will be exported; toggle between
+**Document (printable HTML)** and **Interactive dashboard (light HTML)**
+(`format=light_html&preview=1`) inside the preview pane, or remove sections directly from
+the preview via the **Sections in preview** strip or in-preview **Remove section** controls.
 **Print** prints the preview (or saves it as a PDF from the browser).
-**Download HTML**, **Download Word**, **Download PowerPoint** and
-**Download PDF** send the same request in the chosen format, so the preview and
-every file agree. The builder captures the cards, then posts the outline and
-the captures to `POST /api/v1/tests/{id}/report/compose?format=html|pdf|docx|pptx`.
+**Download HTML**, **Download Interactive HTML** (`format=light_html`, a self-contained
+offline tabbed Run Results view carrying Top 25 prioritized transactions with a rollup row, a
+downsampled `<= 360`-point interactive timeline with per-chart summary tables, Top 20 error
+signatures, and a persistent link back to the full Run Results page), **Download Word**,
+**Download PowerPoint** and **Download PDF** send the same request in the chosen format, so
+the preview and every file agree. The builder captures the cards, then posts the outline and
+the captures to `POST /api/v1/tests/{id}/report/compose?format=html|light_html|pdf|docx|pptx`.
 
 - **HTML** is a static document: no script, no network, images only as `data:`
   URIs.

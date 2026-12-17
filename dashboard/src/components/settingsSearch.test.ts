@@ -27,5 +27,7 @@ describe('settings search vocabulary', () => {
     expect(find('load generator')).toContain('pools')
     expect(find('dark mode')).toContain('preferences')
     expect(find('client render')).toContain('analysis')
+    expect(find('atlassian')).toContain('confluence')
+    expect(find('pat')).toContain('confluence')
   })
 })

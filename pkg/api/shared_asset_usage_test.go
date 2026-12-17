@@ -33,7 +33,10 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 	mustDo("pool", store.SaveDataPool(&storage.SharedDataPool{ID: "usage-pool", Name: "Customers", ProjectID: "usage-p", CreatedAt: now}))
 	mustDo("unused pool", store.SaveDataPool(&storage.SharedDataPool{ID: "usage-idle", Name: "Idle", ProjectID: "usage-p", CreatedAt: now}))
 	mustDo("linking script", store.SaveScript(&dsl.Script{ID: "usage-linker", Name: "Linker", Protocol: "http", ProjectID: "usage-p", CreatedAt: now,
-		DataSources: []dsl.DataSource{{Name: "customers", Type: dsl.DataSourceTypeDataPool, PoolID: "usage-pool", PoolName: "Customers"}}}))
+		DataSources: []dsl.DataSource{{Name: "customers", Type: dsl.DataSourceTypeDataPool, PoolID: "usage-pool", PoolName: "Customers"}},
+		Parameters:  []dsl.Parameter{{Name: "Tier", Type: "file", DataSource: "customers", Column: "tier"}},
+		Actions:     []dsl.Action{{Name: "get", Type: "request", Method: "GET", Target: "/u/{{data.customers.id}}"}},
+	}))
 	mustDo("scenario", store.SaveScenarioWithDataPoolBindings(&storage.Scenario{ID: "usage-scenario", Name: "Checkout run", Duration: "1m", CreatedAt: now},
 		[]storage.ScenarioScript{{ScenarioID: "usage-scenario", ScriptID: "usage-target"}},
 		[]storage.ScenarioDataPoolBinding{{ID: "usage-binding", PoolID: "usage-pool", Alias: "customers", AccessMode: "read_only", SelectionStrategy: "sequential"}}))
@@ -74,7 +77,7 @@ func TestSharedAssetUsageReportsEachAssetsUsers(t *testing.T) {
 		LearnedFrom: &SharedAssetScriptUse{ID: "usage-recorded", Name: "Recorded"},
 		AppliedTo:   []SharedAssetScriptUse{{ID: "usage-target", Name: "Target"}},
 	}}
-	linked := map[string][]SharedAssetDataPoolScriptUse{"usage-pool": {{ID: "usage-linker", Name: "Linker", Dataset: "customers"}}}
+	linked := map[string][]SharedAssetDataPoolScriptUse{"usage-pool": {{ID: "usage-linker", Name: "Linker", Dataset: "customers", ReadColumns: []string{"id", "tier"}}}}
 	liveLinked := map[string][]SharedAssetDataPoolScriptUse{}
 	want := SharedAssetUsageResponse{ProjectID: "usage-p", DataPools: &pools, DataPoolScripts: &linked, LiveTables: &tables, LiveTableScripts: &liveLinked, ObjectRepositories: &repositories, CorrelationRulesets: &rulesets}
 	if !reflect.DeepEqual(usage, want) {

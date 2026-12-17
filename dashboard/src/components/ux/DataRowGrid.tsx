@@ -1,21 +1,41 @@
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useAnchoredPopover } from './useAnchoredPopover'
 import { useRoomToPaneBottom } from '../useRoomToPaneBottom'
 import { isScrolledNearBottom } from './useInfiniteScrollTrigger'
 import EmptyState from './EmptyState'
 import {
+  collectColumnFacets,
   gridView,
+  hasActiveColumnFilters,
+  hasActiveGridFilters,
   isTabularText,
   newColumnError,
+  normalizeColumnFilters,
   parseTabularPaste,
   planCellPaste,
   splitTabularLines,
   type CellPasteChange,
+  type ColumnFacet,
+  type ColumnValueFilters,
   type GridSort,
 } from './dataRowGridModel'
 import './DataRowGrid.css'
 
-export type { GridSort }
+export type { ColumnFacet, ColumnValueFilters, GridSort }
 
 export interface DataGridLabels {
   search?: string
@@ -116,9 +136,48 @@ interface DataRowGridProps {
    */
   sort?: GridSort | null
   onSortChange?: (next: GridSort | null) => void
+  /** Enables interactive drag and keyboard column width resizing (default true). */
+  resizableColumns?: boolean
+  /** Enables per-column multi-select value filters in headers. */
+  filterable?: boolean
+  /** Controlled multi-select column value filters (values map column -> allowed values, "" for blank). */
+  columnFilters?: ColumnValueFilters
+  onColumnFiltersChange?: (next: ColumnValueFilters) => void
+  /** Precomputed or server-returned column facets; computed locally when omitted. */
+  columnFacets?: Readonly<Record<string, ColumnFacet>>
+  /** Invoked when a column filter popover is opened. */
+  onFilterOpen?: (column: string) => void
+  /** Extra actions shown on the active-filters bar (e.g. Save filtered as data pool). */
+  filterActions?: ReactNode
+  /** Controlled search query and search column scope. */
+  searchQuery?: string
+  onSearchQueryChange?: (next: string) => void
+  searchColumn?: string
+  onSearchColumnChange?: (next: string) => void
+  /** When true, rows/counts are pre-filtered and sorted by the parent/server. */
+  externalFilter?: boolean
+  matchedRowCount?: number
+  totalRowCount?: number
+  /** Clearing a cell unsets its key via onCellClear (instead of storing empty string). */
+  clearCellToUnset?: boolean
+  onCellClear?: (row: DataGridRow, column: string) => Promise<boolean | string | void> | boolean | string | void
+  /** Toolbar action to add a blank row immediately without scrolling to the bottom. */
+  onAddBlankRow?: () => Promise<boolean | void> | boolean | void
+  /** Enables row checkboxes + Shift-click range selection + bulk delete. */
+  selectableRows?: boolean
+  onRowsDelete?: (rowIds: string[]) => Promise<boolean | void> | boolean | void
+  /** Optional short badge shown in column headers (e.g. "Used"). */
+  columnBadges?: Readonly<Record<string, string>>
 }
 
 const draftKey = (rowId: string, column: string) => `${rowId}\u0000${column}`
+const DETAILS_RESIZE_KEY = '__details__'
+const MIN_COL_WIDTH = 90
+const MAX_COL_WIDTH = 720
+
+function clampColumnWidth(width: number): number {
+  return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(width)))
+}
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record
@@ -129,8 +188,8 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 
 /**
  * One table for tabular data: inline cell editing, column rename, masking,
- * client search/sort, virtualized scrolling, block paste, a new-row line, and
- * add column. Read-only when no edit callbacks are given.
+ * client or server search/filter/sort, column resize, virtualized scrolling,
+ * block paste, sticky new-row line, bulk selection, and add column.
  */
 export default function DataRowGrid({
   label, columns, rows, firstRowNumber = 1, detailsLabel = 'Row details', disabled = false, emptyMessage, markEmpty = false,
@@ -139,6 +198,11 @@ export default function DataRowGrid({
   onPasteCells, parsePaste, onRenameColumn, maskedColumns,
   columnLabels, highlightedColumns, columnActions, onCellDraftChange, noRowsMessage, fillPane = false, resetToken, shouldCommitOnUnmount, initialDrafts, onScrollNearBottom,
   sort: controlledSort, onSortChange,
+  resizableColumns = true, filterable = false, columnFilters: controlledFilters, onColumnFiltersChange,
+  columnFacets, onFilterOpen, filterActions, searchQuery: controlledQuery, onSearchQueryChange,
+  searchColumn: controlledSearchColumn, onSearchColumnChange, externalFilter = false,
+  matchedRowCount, totalRowCount, clearCellToUnset = false, onCellClear, onAddBlankRow,
+  selectableRows = false, onRowsDelete, columnBadges,
 }: DataRowGridProps) {
   const tableId = useId()
   const [drafts, setDrafts] = useState<Record<string, string>>(() => (initialDrafts ? { ...initialDrafts } : {}))
@@ -168,11 +232,12 @@ export default function DataRowGrid({
   const recommit = useRef(new Set<string>())
   const busyRef = useRef(false)
   const hasDetails = rows.some(row => row.details !== undefined)
-  // Computed per data change, not per keystroke.
+  // Computed per data change, not per keystroke; suppressed when rows are externally filtered.
   const unusedColumns = useMemo(() => {
+    if (externalFilter || !onRemoveColumn) return []
     const used = new Set(rows.flatMap(row => Object.keys(row.values)))
     return columns.filter(column => !used.has(column))
-  }, [columns, rows])
+  }, [columns, rows, externalFilter, onRemoveColumn])
   const scrollRef = useRef<HTMLDivElement>(null)
   useRoomToPaneBottom(scrollRef, fillPane)
   const onScrollNearBottomRef = useRef(onScrollNearBottom)
@@ -194,9 +259,61 @@ export default function DataRowGrid({
   onCellDraftChangeRef.current = onCellDraftChange
   const shouldCommitOnUnmountRef = useRef(shouldCommitOnUnmount)
   shouldCommitOnUnmountRef.current = shouldCommitOnUnmount
-  const [query, setQuery] = useState('')
-  const [filterColumn, setFilterColumn] = useState('')
+  const [internalQuery, setInternalQuery] = useState('')
+  const [internalFilterColumn, setInternalFilterColumn] = useState('')
+  const [internalColumnFilters, setInternalColumnFilters] = useState<ColumnValueFilters>({})
   const [sort, setSort] = useState<GridSort | null>(null)
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>({})
+  const [resizingColumn, setResizingColumn] = useState<string | null>(null)
+  const [openFilterColumn, setOpenFilterColumn] = useState<string | null>(null)
+  const [filterOptionSearch, setFilterOptionSearch] = useState('')
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const lastSelectedAnchorRef = useRef<string | null>(null)
+  const selectAllRef = useRef<HTMLInputElement | null>(null)
+  const filterPopover = useAnchoredPopover<HTMLButtonElement>({ align: 'start', portal: false })
+  const {
+    open: filterPopoverOpen,
+    openAnchor: openFilterPopoverAnchor,
+    close: closeFilterPopover,
+    triggerRef: filterPopoverTriggerRef,
+    containerRef: filterPopoverContainerRef,
+    panelRef: filterPopoverRef,
+  } = filterPopover
+  const filterSearchInputRef = useRef<HTMLInputElement | null>(null)
+  const filterTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const resizeStopRef = useRef<(() => void) | null>(null)
+
+  const queryControlled = controlledQuery !== undefined && Boolean(onSearchQueryChange)
+  const query = queryControlled ? controlledQuery : internalQuery
+  const setQuery = (next: string) => {
+    if (queryControlled) {
+      onSearchQueryChange?.(next)
+    } else {
+      setInternalQuery(next)
+    }
+  }
+  const searchColumnControlled = controlledSearchColumn !== undefined && Boolean(onSearchColumnChange)
+  const filterColumn = searchColumnControlled ? controlledSearchColumn : internalFilterColumn
+  const setFilterColumn = (next: string) => {
+    if (searchColumnControlled) {
+      onSearchColumnChange?.(next)
+    } else {
+      setInternalFilterColumn(next)
+    }
+  }
+  const filtersControlled = controlledFilters !== undefined && Boolean(onColumnFiltersChange)
+  const activeColumnFilters = useMemo(
+    () => normalizeColumnFilters(filtersControlled ? controlledFilters : internalColumnFilters, columns),
+    [filtersControlled, controlledFilters, internalColumnFilters, columns],
+  )
+  const setColumnFilters = (next: ColumnValueFilters) => {
+    const normalized = normalizeColumnFilters(next)
+    if (filtersControlled) {
+      onColumnFiltersChange?.(normalized)
+    } else {
+      setInternalColumnFilters(normalized)
+    }
+  }
   const [headerDrafts, setHeaderDrafts] = useState<Record<string, string>>({})
   const [headerFailed, setHeaderFailed] = useState<string | null>(null)
   const headerDraftsRef = useRef(headerDrafts)
@@ -285,17 +402,27 @@ export default function DataRowGrid({
   }
 
   const effectiveColumn = columns.includes(filterColumn) ? filterColumn : ''
-  const sortControlled = Boolean(onSortChange)
-  // A controlled sort is the server's: rows arrive already in order.
-  const effectiveSort = !sortControlled && sortable && sort && columns.includes(sort.column) ? sort : null
-  const headerSort = sortControlled
-    ? (controlledSort && columns.includes(controlledSort.column) ? controlledSort : null)
-    : effectiveSort
+  const sortControlled = Boolean(onSortChange) && (!sortable || externalFilter)
+  const activeControlledSort = controlledSort && columns.includes(controlledSort.column) ? controlledSort : null
+  const activeSort = onSortChange ? activeControlledSort : (sort && columns.includes(sort.column) ? sort : null)
+  // A server-controlled sort does not reorder rows on the client.
+  const effectiveSort = !sortControlled && sortable ? activeSort : null
+  const headerSort = sortControlled ? activeControlledSort : effectiveSort
   const showSortControls = sortable || sortControlled
   const view = useMemo(
-    () => gridView(rows, columns, searchable ? query : '', effectiveColumn, effectiveSort),
-    [rows, columns, searchable, query, effectiveColumn, effectiveSort],
+    () => externalFilter
+      ? rows.map((row, index) => ({ row, index }))
+      : gridView(rows, columns, searchable ? query : '', effectiveColumn, effectiveSort, filterable ? activeColumnFilters : undefined),
+    [externalFilter, rows, columns, searchable, query, effectiveColumn, effectiveSort, filterable, activeColumnFilters],
   )
+  const localFacets = useMemo(
+    () => (filterable && !columnFacets
+      ? collectColumnFacets(rows, columns, searchable ? query : '', effectiveColumn, activeColumnFilters)
+      : null),
+    [filterable, columnFacets, rows, columns, searchable, query, effectiveColumn, activeColumnFilters],
+  )
+  const resolvedFacets = columnFacets ?? localFacets ?? {}
+  const hasFilters = hasActiveGridFilters(searchable ? query : '', filterable ? activeColumnFilters : undefined)
   const viewRef = useRef(view)
   viewRef.current = view
   const columnsRef = useRef(columns)
@@ -303,12 +430,110 @@ export default function DataRowGrid({
   const maskedSet = useMemo(() => new Set(maskedColumns ?? []), [maskedColumns])
   const highlightedSet = useMemo(() => new Set(highlightedColumns ?? []), [highlightedColumns])
 
+  // Prune row selections that disappeared from the visible view (so hidden rows aren't bulk-deleted).
+  useEffect(() => {
+    if (!selectableRows) return
+    setSelectedIds(current => {
+      if (current.size === 0) return current
+      const existing = new Set(view.map(entry => entry.row.id))
+      let changed = false
+      const next = new Set<string>()
+      for (const id of current) {
+        if (existing.has(id)) next.add(id)
+        else changed = true
+      }
+      return changed ? next : current
+    })
+  }, [view, selectableRows])
+
+  useEffect(() => {
+    return () => {
+      resizeStopRef.current?.()
+    }
+  }, [])
+
+  const filterWasOpenRef = useRef(false)
+  useEffect(() => {
+    if (filterPopoverOpen) {
+      filterWasOpenRef.current = true
+    } else if (filterWasOpenRef.current) {
+      filterWasOpenRef.current = false
+      if (openFilterColumn !== null) {
+        setOpenFilterColumn(null)
+      }
+    }
+  }, [filterPopoverOpen, openFilterColumn])
+
+  const activeFiltersBarRef = useRef<HTMLDivElement | null>(null)
+  const activeFilterLayoutSignature = useMemo(() => {
+    if (!hasFilters) return ''
+    return JSON.stringify([query.trim(), activeColumnFilters])
+  }, [hasFilters, activeColumnFilters, query])
+
+  useLayoutEffect(() => {
+    if (!openFilterColumn) return
+    if (!columns.includes(openFilterColumn)) {
+      closeFilterPopover(false)
+      setOpenFilterColumn(null)
+      return
+    }
+    const trigger = filterTriggerRefs.current[openFilterColumn]
+    filterPopoverTriggerRef.current = trigger
+    filterPopoverContainerRef.current = trigger
+    openFilterPopoverAnchor()
+  }, [openFilterColumn, columns, hasFilters, activeFilterLayoutSignature, openFilterPopoverAnchor, closeFilterPopover, filterPopoverContainerRef, filterPopoverTriggerRef])
+
+  useEffect(() => {
+    if (!openFilterColumn || !hasFilters || typeof ResizeObserver === 'undefined') return
+    const bar = activeFiltersBarRef.current
+    if (!bar) return
+    const observer = new ResizeObserver(() => {
+      openFilterPopoverAnchor()
+    })
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [openFilterColumn, hasFilters, openFilterPopoverAnchor])
+
+  useEffect(() => {
+    if (!openFilterColumn) return
+    filterSearchInputRef.current?.focus({ preventScroll: true })
+  }, [openFilterColumn])
+
+  useEffect(() => {
+    if (!openFilterColumn || !columns.includes(openFilterColumn)) return
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (filterPopoverRef.current?.contains(target)) return
+      if (Object.values(filterTriggerRefs.current).some(node => node?.contains(target))) return
+      closeFilterPopover(false)
+      setOpenFilterColumn(null)
+    }
+    document.addEventListener('click', handleOutsideClick)
+    return () => {
+      document.removeEventListener('click', handleOutsideClick)
+    }
+  }, [openFilterColumn, columns, closeFilterPopover, filterPopoverRef])
+
   // A failure is shown only while its row is still in the table.
   const shownFailure = failure && rows.some(row => failure.key.startsWith(`${row.id}\u0000`)) ? failure : null
-  const editable = Boolean(onCellCommit)
+  const editable = Boolean(onCellCommit || onCellClear)
   const canAddRows = Boolean(onAddRows) && columns.length > 0
   const showActions = Boolean(rowActions) || canAddRows
   const visibleDetails = hasDetails && showDetails
+  const canSelectRows = selectableRows && rows.length > 0
+  const visibleRowIds = useMemo(() => view.map(entry => entry.row.id), [view])
+  const selectedVisibleCount = useMemo(
+    () => (canSelectRows ? visibleRowIds.filter(id => selectedIds.has(id)).length : 0),
+    [canSelectRows, visibleRowIds, selectedIds],
+  )
+  const allVisibleSelected = visibleRowIds.length > 0 && selectedVisibleCount === visibleRowIds.length
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected
+    }
+  }, [someVisibleSelected])
   const virtualized = virtualizeAbove !== undefined && view.length > virtualizeAbove
   const rowVirtualizer = useVirtualizer({
     count: view.length,
@@ -388,7 +613,8 @@ export default function DataRowGrid({
     if (!row || !(key in draftsRef.current)) return
     const value = draftsRef.current[key]
     const labelText = columnLabel(column)
-    const unchanged = Object.prototype.hasOwnProperty.call(row.values, column) && row.values[column] === value
+    const shouldClear = clearCellToUnset && value === '' && Boolean(onCellClear)
+    const unchanged = !shouldClear && Object.prototype.hasOwnProperty.call(row.values, column) && row.values[column] === value
     if (unchanged && !force) {
       const nextDrafts = without(draftsRef.current, key)
       const nextFailed = without(failedRef.current, key)
@@ -404,7 +630,7 @@ export default function DataRowGrid({
     committing.current.add(key)
     let outcome: boolean | string | void = false
     try {
-      outcome = await onCellCommit(row, column, value)
+      outcome = shouldClear ? await onCellClear!(row, column) : await onCellCommit!(row, column, value)
     } catch {
       outcome = false
     } finally {
@@ -554,9 +780,9 @@ export default function DataRowGrid({
   }, [])
 
   const cycleSort = (column: string) => {
-    if (sortControlled) {
+    if (onSortChange) {
       const current = headerSort
-      onSortChange?.(!current || current.column !== column
+      onSortChange(!current || current.column !== column
         ? { column, direction: 'asc' }
         : current.direction === 'asc' ? { column, direction: 'desc' } : null)
       return
@@ -670,6 +896,199 @@ export default function DataRowGrid({
     }
   }
 
+  const clearCellValue = async (row: DataGridRow, column: string) => {
+    const key = draftKey(row.id, column)
+    recommit.current.delete(key)
+    const nextDrafts = without(draftsRef.current, key)
+    const nextFailed = without(failedRef.current, key)
+    draftsRef.current = nextDrafts
+    failedRef.current = nextFailed
+    setDrafts(nextDrafts)
+    setFailed(nextFailed)
+    setFailure(current => (current?.key === key ? null : current))
+    onCellDraftChangeRef.current?.(row, column, null)
+    const handler = onCellClear ?? (onCellCommit ? (r: DataGridRow, col: string) => onCellCommit(r, col, '') : undefined)
+    if (!handler) return
+    committing.current.add(key)
+    try {
+      const outcome = await handler(row, column)
+      if (outcome === false || typeof outcome === 'string') {
+        const msg = typeof outcome === 'string' && outcome ? outcome : `Could not clear ${columnLabel(column)}.`
+        failedRef.current = { ...failedRef.current, [key]: true }
+        setFailed(current => ({ ...current, [key]: true }))
+        setFailure({ key, message: msg })
+      } else {
+        announce(`Cleared ${columnLabel(column)} in row ${firstRowNumber + rowsRef.current.indexOf(row)}.`)
+      }
+    } finally {
+      committing.current.delete(key)
+    }
+  }
+
+  const startResize = (key: string, event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    resizeStopRef.current?.()
+    const th = event.currentTarget.closest('th')
+    const measured = th?.getBoundingClientRect().width ?? 0
+    const startWidth = columnWidths[key] ?? (measured > 0 ? measured : (key === DETAILS_RESIZE_KEY ? 280 : 180))
+    const startX = event.clientX
+    setResizingColumn(key)
+    const handleMove = (moveEvent: PointerEvent) => {
+      const nextWidth = clampColumnWidth(startWidth + (moveEvent.clientX - startX))
+      setColumnWidths(current => (current[key] === nextWidth ? current : { ...current, [key]: nextWidth }))
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', handleMove)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      setResizingColumn(null)
+      resizeStopRef.current = null
+    }
+    resizeStopRef.current = stop
+    window.addEventListener('pointermove', handleMove)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+
+  const onResizeKeyDown = (key: string, event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'Home') {
+      event.preventDefault()
+      setColumnWidths(current => without(current, key))
+      return
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const step = event.shiftKey ? 48 : 16
+    const delta = event.key === 'ArrowRight' ? step : -step
+    const rectWidth = event.currentTarget.closest('th')?.getBoundingClientRect().width ?? 0
+    const currentWidth = columnWidths[key]
+      ?? (rectWidth > 0 ? rectWidth : (key === DETAILS_RESIZE_KEY ? 280 : 180))
+    const nextWidth = clampColumnWidth(currentWidth + delta)
+    setColumnWidths(current => ({ ...current, [key]: nextWidth }))
+  }
+
+  const autoFitOrResetColumn = (key: string, labelText: string) => {
+    if (key in columnWidths) {
+      setColumnWidths(current => without(current, key))
+      return
+    }
+    let maxChars = labelText.length
+    if (key !== DETAILS_RESIZE_KEY) {
+      for (const entry of viewRef.current) {
+        const len = (entry.row.values[key] ?? '').length
+        if (len > maxChars) maxChars = len
+      }
+    } else {
+      maxChars = Math.max(maxChars, 36)
+    }
+    setColumnWidths(current => ({ ...current, [key]: clampColumnWidth(Math.max(180, maxChars * 8 + 48)) }))
+  }
+
+  const widthStyleFor = (key: string): CSSProperties | undefined => {
+    const width = columnWidths[key]
+    return width ? { width: `${width}px`, minWidth: `${width}px`, maxWidth: 'none' } : undefined
+  }
+
+  const toggleRowSelection = (rowId: string, event: ReactMouseEvent<HTMLInputElement>) => {
+    const isShift = event.shiftKey
+    const anchorId = lastSelectedAnchorRef.current
+    setSelectedIds(current => {
+      const next = new Set(current)
+      if (isShift && anchorId && visibleRowIds.includes(anchorId) && visibleRowIds.includes(rowId)) {
+        const start = visibleRowIds.indexOf(anchorId)
+        const end = visibleRowIds.indexOf(rowId)
+        const lo = Math.min(start, end)
+        const hi = Math.max(start, end)
+        const shouldSelect = !current.has(rowId)
+        for (let i = lo; i <= hi; i += 1) {
+          if (shouldSelect) next.add(visibleRowIds[i])
+          else next.delete(visibleRowIds[i])
+        }
+      } else if (next.has(rowId)) {
+        next.delete(rowId)
+      } else {
+        next.add(rowId)
+      }
+      return next
+    })
+    lastSelectedAnchorRef.current = rowId
+  }
+
+  const toggleAllVisibleSelection = () => {
+    setSelectedIds(current => {
+      const next = new Set(current)
+      if (allVisibleSelected) {
+        for (const id of visibleRowIds) next.delete(id)
+      } else {
+        for (const id of visibleRowIds) next.add(id)
+      }
+      return next
+    })
+  }
+
+  const deleteSelectedRows = async () => {
+    if (!onRowsDelete || selectedIds.size === 0 || busyRef.current) return
+    const ids = Array.from(selectedIds)
+    busyRef.current = true
+    setBusy(true)
+    try {
+      const result = await onRowsDelete(ids)
+      if (result !== false) {
+        setSelectedIds(new Set())
+        lastSelectedAnchorRef.current = null
+        announce(`Deleted ${ids.length} selected ${ids.length === 1 ? 'row' : 'rows'}.`)
+      }
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const handleAddBlankRow = async () => {
+    if (!onAddBlankRow || busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      const result = await onAddBlankRow()
+      if (result !== false) {
+        announce('Added blank row.')
+      }
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const clearAllFilters = () => {
+    setQuery('')
+    setColumnFilters({})
+    filterPopover.close(false)
+    setOpenFilterColumn(null)
+  }
+
+  const toggleColumnFilterValue = (column: string, value: string) => {
+    const current = activeColumnFilters[column] ?? []
+    const nextValues = current.includes(value)
+      ? current.filter(v => v !== value)
+      : [...current, value]
+    const next = { ...activeColumnFilters }
+    if (nextValues.length === 0) delete next[column]
+    else next[column] = nextValues
+    setColumnFilters(next)
+  }
+
+  const selectAllColumnFilterValues = (column: string, values: readonly string[]) => {
+    const next = { ...activeColumnFilters }
+    if (values.length === 0) delete next[column]
+    else next[column] = Array.from(new Set(values))
+    setColumnFilters(next)
+  }
+
+  const clearColumnFilter = (column: string) => {
+    setColumnFilters(without(activeColumnFilters, column))
+  }
+
   const removeColumn = async (name: string) => {
     if (!onRemoveColumn || busyRef.current) return
     busyRef.current = true
@@ -723,8 +1142,8 @@ export default function DataRowGrid({
       setNotice('Cells cannot be pasted while editing is disabled.')
       return
     }
-    if ((searchable && query.trim() !== '') || effectiveSort !== null) {
-      setNotice('Clear the search filter and column sort before pasting a block of cells.')
+    if ((searchable && query.trim() !== '') || (filterable && hasActiveColumnFilters(activeColumnFilters)) || headerSort !== null) {
+      setNotice('Clear the search, column filters, and column sort before pasting a block of cells.')
       return
     }
     if (busyRef.current) {
@@ -802,15 +1221,22 @@ export default function DataRowGrid({
     if (nextRow >= 0) focusCell(nextRow, columnIndex)
   }
 
-  const columnCount = 1 + columns.length + (visibleDetails ? 1 : 0) + (showActions ? 1 : 0)
-  const hasHeadControls = Boolean(onRenameColumn || showSortControls || columnActions)
+  const columnCount = (canSelectRows ? 1 : 0) + 1 + columns.length + (visibleDetails ? 1 : 0) + (showActions ? 1 : 0)
+  const hasHeadControls = Boolean(onRenameColumn || showSortControls || filterable || columnActions || columnBadges)
+  const displayMatchedCount = matchedRowCount ?? view.length
+  const displayTotalCount = totalRowCount ?? rows.length
+  const showToolbar = Boolean(
+    hasDetails || onAddColumn || onAddBlankRow || (canSelectRows && onRowsDelete) || (onRemoveColumn && unusedColumns.length > 0),
+  )
 
   return <div ref={rootRef} className="data-grid">
-    {(hasDetails || onAddColumn || (onRemoveColumn && unusedColumns.length > 0)) && <div className="data-grid-toolbar">
+    {showToolbar && <div className="data-grid-toolbar">
       {hasDetails && <label className="data-grid-toggle">
         <input type="checkbox" checked={showDetails} onChange={event => setShowDetails(event.target.checked)} />
         Show row details
       </label>}
+      {onAddBlankRow && columns.length > 0 && <button type="button" className="btn btn-sm btn-secondary" disabled={locked} onClick={() => void handleAddBlankRow()}>+ Add blank row</button>}
+      {canSelectRows && onRowsDelete && selectedIds.size > 0 && <button type="button" className="btn btn-sm btn-danger" disabled={locked} onClick={() => void deleteSelectedRows()}>Delete selected ({selectedIds.size})</button>}
       {onRemoveColumn && unusedColumns.length > 0 && <div className="data-grid-empty-columns" role="group" aria-labelledby={`${tableId}-empty-columns`}>
         <span id={`${tableId}-empty-columns`}>Columns no row uses:</span>
         {unusedColumns.map(column => <button key={column} type="button" className="btn btn-sm btn-ghost" disabled={locked} onClick={() => void removeColumn(column)}>Remove {columnLabel(column)}</button>)}
@@ -860,9 +1286,9 @@ export default function DataRowGrid({
           ))}
         </select>
       </label>
-      {(query.trim() || !hideUnfilteredRowCount) && (
+      {(hasFilters || !hideUnfilteredRowCount) && (
         <span className="data-grid-search-count">
-          {query.trim() ? `${view.length}/${rows.length} rows` : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`}
+          {hasFilters ? `${displayMatchedCount}/${displayTotalCount} rows` : `${displayTotalCount} ${displayTotalCount === 1 ? 'row' : 'rows'}`}
         </span>
       )}
       {query.trim() && (
@@ -870,6 +1296,23 @@ export default function DataRowGrid({
           Clear search
         </button>
       )}
+    </div>}
+    {(hasFilters || (filterActions && columns.length > 0 && rows.length > 0 && hasFilters)) && <div ref={activeFiltersBarRef} className="data-grid-active-filters" aria-label="Active filters">
+      <span className="data-grid-active-filters-label">Active filters:</span>
+      {query.trim() && <span className="data-grid-filter-chip">
+        <span>{effectiveColumn ? `${columnLabel(effectiveColumn)} contains "${query.trim()}"` : `Search "${query.trim()}"`}</span>
+        <button type="button" aria-label="Remove search filter" onClick={() => setQuery('')}>×</button>
+      </span>}
+      {Object.entries(activeColumnFilters).map(([column, values]) => (
+        <span key={column} className="data-grid-filter-chip">
+          <span>{columnLabel(column)}: {values.map(v => (v === '' ? '(Blank)' : v)).join(', ')}</span>
+          <button type="button" aria-label={`Remove ${columnLabel(column)} filter`} onClick={() => clearColumnFilter(column)}>×</button>
+        </span>
+      ))}
+      <div className="data-grid-active-filters-actions">
+        {hasFilters && <button type="button" className="btn btn-sm btn-ghost" onClick={clearAllFilters}>Clear filters</button>}
+        {filterActions}
+      </div>
     </div>}
     {columns.length === 0 && rows.length === 0 ? <div className="data-grid-empty">{noRowsMessage ?? emptyMessage ?? 'No rows yet.'}</div> : <div
       ref={scrollRef}
@@ -892,6 +1335,16 @@ export default function DataRowGrid({
       >
         <thead>
           <tr>
+            {canSelectRows && <th scope="col" className="data-grid-select">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                aria-label="Select all visible rows"
+                checked={allVisibleSelected}
+                disabled={locked || visibleRowIds.length === 0}
+                onChange={toggleAllVisibleSelection}
+              />
+            </th>}
             <th scope="col" className="data-grid-number"><span className="sr-only">Row</span>#</th>
             {columns.map((column, colIndex) => {
               const labelText = columnLabel(column, colIndex)
@@ -902,10 +1355,17 @@ export default function DataRowGrid({
                 : sortDir === 'desc'
                   ? `Clear sort on ${labelText}`
                   : `Sort ${labelText} ascending`
-              const thClass = highlightedSet.has(column) ? 'data-grid-highlight' : undefined
+              const colFilterCount = activeColumnFilters[column]?.length ?? 0
+              const widthStyle = widthStyleFor(column)
+              const colBadge = columnBadges?.[column]
+              const thClass = [
+                highlightedSet.has(column) ? 'data-grid-highlight' : '',
+                widthStyle ? 'data-grid-resized' : '',
+              ].filter(Boolean).join(' ') || undefined
               return <th
                 scope="col"
                 key={column}
+                style={widthStyle}
                 title={hasHeadControls ? undefined : labelText}
                 aria-sort={showSortControls ? (sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none') : undefined}
                 className={thClass}
@@ -945,7 +1405,8 @@ export default function DataRowGrid({
                       }
                     }}
                   /> : <span className="data-grid-head-label" title={labelText}>{labelText}</span>}
-                  {(showSortControls || columnActions) && <div className="data-grid-head-actions">
+                  {colBadge && <span className="data-grid-col-badge" title={`Read by linked scripts (${colBadge})`}>{colBadge}</span>}
+                  {(showSortControls || filterable || columnActions) && <div className="data-grid-head-actions">
                     {showSortControls && <button
                       type="button"
                       className={`btn-icon data-grid-sort${sortDir ? ' active' : ''}`}
@@ -955,12 +1416,61 @@ export default function DataRowGrid({
                     >
                       {sortDir === 'asc' ? '↑' : sortDir === 'desc' ? '↓' : '↕'}
                     </button>}
+                    {filterable && <button
+                      ref={el => { filterTriggerRefs.current[column] = el }}
+                      type="button"
+                      className={`btn-icon data-grid-filter${colFilterCount > 0 ? ' active' : ''}`}
+                      aria-label={colFilterCount > 0 ? `Filter ${labelText} (${colFilterCount} selected)` : `Filter ${labelText}`}
+                      aria-expanded={openFilterColumn === column}
+                      title={`Filter ${labelText}`}
+                      onClick={() => {
+                        setFilterOptionSearch('')
+                        if (openFilterColumn === column) {
+                          filterWasOpenRef.current = false
+                          filterPopover.close(false)
+                          setOpenFilterColumn(null)
+                        } else {
+                          const trigger = filterTriggerRefs.current[column]
+                          filterPopover.triggerRef.current = trigger
+                          filterPopover.containerRef.current = trigger
+                          setOpenFilterColumn(column)
+                          onFilterOpen?.(column)
+                        }
+                      }}
+                    >
+                      {colFilterCount > 0 ? `▼${colFilterCount}` : '▾'}
+                    </button>}
                     {columnActions?.(column, colIndex)}
                   </div>}
                 </div>}
+                {resizableColumns && <button
+                  type="button"
+                  className={`data-grid-resize-handle${resizingColumn === column ? ' active' : ''}`}
+                  aria-label={`Resize ${labelText} column`}
+                  title={`Drag or press Left/Right arrows to resize ${labelText}; double-click to auto-fit or reset`}
+                  onPointerDown={event => startResize(column, event)}
+                  onKeyDown={event => onResizeKeyDown(column, event)}
+                  onDoubleClick={() => autoFitOrResetColumn(column, labelText)}
+                />}
               </th>
             })}
-            {visibleDetails && <th scope="col">{detailsLabel}</th>}
+            {visibleDetails && <th
+              scope="col"
+              style={widthStyleFor(DETAILS_RESIZE_KEY)}
+              className={`data-grid-details-col${widthStyleFor(DETAILS_RESIZE_KEY) ? ' data-grid-resized' : ''}`}
+              title={detailsLabel}
+            >
+              <span>{detailsLabel}</span>
+              {resizableColumns && <button
+                type="button"
+                className={`data-grid-resize-handle${resizingColumn === DETAILS_RESIZE_KEY ? ' active' : ''}`}
+                aria-label={`Resize ${detailsLabel} column`}
+                title={`Drag or press Left/Right arrows to resize ${detailsLabel}; double-click to auto-fit or reset`}
+                onPointerDown={event => startResize(DETAILS_RESIZE_KEY, event)}
+                onKeyDown={event => onResizeKeyDown(DETAILS_RESIZE_KEY, event)}
+                onDoubleClick={() => autoFitOrResetColumn(DETAILS_RESIZE_KEY, detailsLabel)}
+              />}
+            </th>}
             {showActions && <th scope="col"><span className="sr-only">Actions</span></th>}
           </tr>
         </thead>
@@ -974,8 +1484,8 @@ export default function DataRowGrid({
               <div className="data-grid-no-match">
                 <EmptyState
                   compact
-                  title="No rows match the search."
-                  action={<button type="button" className="btn btn-sm btn-ghost" onClick={() => setQuery('')}>Clear search</button>}
+                  title={hasActiveColumnFilters(activeColumnFilters) ? 'No rows match the active filters.' : 'No rows match the search.'}
+                  action={<button type="button" className="btn btn-sm btn-ghost" onClick={clearAllFilters}>{hasActiveColumnFilters(activeColumnFilters) ? 'Clear filters' : 'Clear search'}</button>}
                 />
               </div>
             </td>
@@ -983,12 +1493,24 @@ export default function DataRowGrid({
           {renderedEntries.map(({ position, entry }) => {
             const row = entry.row
             const number = firstRowNumber + entry.index
+            const rowSelected = canSelectRows && selectedIds.has(row.id)
             return <tr
               key={row.id}
               data-grid-row={position}
               aria-rowindex={virtualized ? position + 2 : undefined}
               data-status={row.status || undefined}
+              className={rowSelected ? 'data-grid-row-selected' : undefined}
             >
+              {canSelectRows && <td className="data-grid-select">
+                <input
+                  type="checkbox"
+                  aria-label={`Select row ${number}`}
+                  checked={rowSelected}
+                  disabled={locked}
+                  onClick={event => toggleRowSelection(row.id, event)}
+                  onChange={() => {}}
+                />
+              </td>}
               <th scope="row" className="data-grid-number">
                 {number}
                 {row.status && <span className="data-grid-status">{row.status}</span>}
@@ -999,10 +1521,12 @@ export default function DataRowGrid({
                 const masked = maskedSet.has(column)
                 const highlighted = highlightedSet.has(column)
                 const labelText = columnLabel(column, columnIndex)
+                const widthStyle = widthStyleFor(column)
                 if (!editable) {
                   return <td
                     key={column}
-                    className={`data-grid-value${highlighted ? ' data-grid-highlight' : ''}`}
+                    style={widthStyle}
+                    className={`data-grid-value${highlighted ? ' data-grid-highlight' : ''}${widthStyle ? ' data-grid-resized' : ''}`}
                     title={present && !masked ? value : undefined}
                   >
                     {!present
@@ -1015,45 +1539,62 @@ export default function DataRowGrid({
                 const tdClasses = [
                   failed[key] ? 'data-grid-cell-failed' : '',
                   highlighted ? 'data-grid-highlight' : '',
+                  widthStyle ? 'data-grid-resized' : '',
                 ].filter(Boolean).join(' ') || undefined
-                return <td key={column} className={tdClasses}>
-                  <input
-                    type={masked ? 'password' : undefined}
-                    autoComplete={masked ? 'off' : undefined}
-                    className="data-grid-input"
-                    data-grid-cell={`${position}:${columnIndex}`}
-                    aria-label={labels?.cell ? labels.cell(labelText, number) : `${labelText}, row ${number}`}
-                    aria-invalid={failed[key] || undefined}
-                    aria-describedby={failed[key] && shownFailure?.key === key ? failureId : undefined}
-                    placeholder={!present ? (markEmpty ? 'absent' : '—') : markEmpty && value === '' ? 'empty' : undefined}
-                    value={key in drafts ? drafts[key] : value}
-                    disabled={disabled}
-                    onChange={event => {
-                      const next = event.target.value
-                      stageCell(key, next, row, column)
-                    }}
-                    onPaste={event => void onCellPaste(event, position, columnIndex)}
-                    onBlur={event => {
-                      if (!event.currentTarget.isConnected || failedRef.current[key]) return
-                      void commitCell(row.id, column)
-                    }}
-                    onKeyDown={event => onCellKeyDown(event, position, columnIndex, row)}
-                  />
+                const canClearThisCell = clearCellToUnset && !markEmpty && (present || (key in drafts && drafts[key] !== ''))
+                return <td key={column} style={widthStyle} className={tdClasses}>
+                  <div className="data-grid-cell-wrap">
+                    <input
+                      type={masked ? 'password' : undefined}
+                      autoComplete={masked ? 'off' : undefined}
+                      className="data-grid-input"
+                      data-grid-cell={`${position}:${columnIndex}`}
+                      aria-label={labels?.cell ? labels.cell(labelText, number) : `${labelText}, row ${number}`}
+                      aria-invalid={failed[key] || undefined}
+                      aria-describedby={failed[key] && shownFailure?.key === key ? failureId : undefined}
+                      placeholder={!present ? (markEmpty ? 'absent' : '—') : markEmpty && value === '' ? 'empty' : undefined}
+                      value={key in drafts ? drafts[key] : value}
+                      disabled={disabled}
+                      onChange={event => {
+                        const next = event.target.value
+                        stageCell(key, next, row, column)
+                      }}
+                      onPaste={event => void onCellPaste(event, position, columnIndex)}
+                      onBlur={event => {
+                        if (!event.currentTarget.isConnected || failedRef.current[key]) return
+                        void commitCell(row.id, column)
+                      }}
+                      onKeyDown={event => onCellKeyDown(event, position, columnIndex, row)}
+                    />
+                    {canClearThisCell && <button
+                      type="button"
+                      className="data-grid-cell-clear"
+                      disabled={locked}
+                      aria-label={`Clear ${labelText}, row ${number}`}
+                      title={`Clear ${labelText} (unset value)`}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => void clearCellValue(row, column)}
+                    >×</button>}
+                  </div>
                   {markEmpty && !present && !(key in drafts) && <button type="button" className="data-grid-set-empty" disabled={disabled} aria-label={`Set ${labelText} empty, row ${number}`} onClick={() => { stageCell(key, '', row, column); focusCell(position, columnIndex); void commitCell(row.id, column) }}>Set empty</button>}
                 </td>
               })}
-              {visibleDetails && <td className="data-grid-details">{row.details}</td>}
+              {visibleDetails && <td style={widthStyleFor(DETAILS_RESIZE_KEY)} className={`data-grid-details${widthStyleFor(DETAILS_RESIZE_KEY) ? ' data-grid-resized' : ''}`}>{row.details}</td>}
               {showActions && <td className="data-grid-actions">{rowActions?.(row, number)}</td>}
             </tr>
           })}
           {virtualized && bottomSpacer > 0 && <tr aria-hidden="true" className="data-grid-spacer"><td aria-hidden="true" colSpan={columnCount} style={{ height: bottomSpacer }} /></tr>}
-          {canAddRows && <tr className="data-grid-new-row">
+        </tbody>
+        {canAddRows && <tfoot>
+          <tr className="data-grid-new-row">
+            {canSelectRows && <td className="data-grid-select"><span className="sr-only">Not selectable</span></td>}
             <th scope="row" className="data-grid-number"><span className="sr-only">New row</span>+</th>
             {columns.map((column, columnIndex) => {
               const masked = maskedSet.has(column)
               const highlighted = highlightedSet.has(column)
               const labelText = columnLabel(column, columnIndex)
-              return <td key={column} className={highlighted ? 'data-grid-highlight' : undefined}>
+              const widthStyle = widthStyleFor(column)
+              return <td key={column} style={widthStyle} className={[highlighted ? 'data-grid-highlight' : '', widthStyle ? 'data-grid-resized' : ''].filter(Boolean).join(' ') || undefined}>
                 <input
                   type={masked ? 'password' : undefined}
                   autoComplete={masked ? 'off' : undefined}
@@ -1072,14 +1613,88 @@ export default function DataRowGrid({
                 {markEmpty && !(column in newRow) && <button type="button" className="data-grid-set-empty" disabled={disabled} aria-label={`Set ${labelText} empty, new row`} onClick={() => { setNewRow(current => ({ ...current, [column]: '' })); focusCell(view.length, columnIndex) }}>Set empty</button>}
               </td>
             })}
-            {visibleDetails && <td><span className="sr-only">No details until the row is added</span></td>}
+            {visibleDetails && <td style={widthStyleFor(DETAILS_RESIZE_KEY)}><span className="sr-only">No details until the row is added</span></td>}
             <td className="data-grid-actions">
               <button type="button" className="btn btn-sm btn-secondary" disabled={locked} onClick={() => void submitNewRow(true)}>Add row</button>
             </td>
-          </tr>}
-        </tbody>
+          </tr>
+        </tfoot>}
       </table>
     </div>}
+    {openFilterColumn && (() => {
+      const facet = resolvedFacets[openFilterColumn]
+      const rawOptions = facet?.values ?? []
+      const selectedValues = activeColumnFilters[openFilterColumn] ?? []
+      const optionMap = new Map<string, number>()
+      for (const item of rawOptions) optionMap.set(item.value, item.count)
+      for (const sel of selectedValues) {
+        if (!optionMap.has(sel)) optionMap.set(sel, 0)
+      }
+      const allValues = Array.from(optionMap.entries())
+      const optNeedle = filterOptionSearch.trim().toLowerCase()
+      const filteredOptions = optNeedle
+        ? allValues.filter(([val]) => (val === '' ? '(blank)' : val.toLowerCase()).includes(optNeedle))
+        : allValues
+      const labelText = columnLabel(openFilterColumn)
+      return <div
+        ref={filterPopoverRef}
+        className="data-grid-filter-popover"
+        data-escape-closes-menu="true"
+        role="dialog"
+        aria-label={`Filter ${labelText}`}
+        style={filterPopover.position ?? { top: '48px', right: '16px' }}
+      >
+        <div className="data-grid-filter-popover-head">
+          <span>Filter {labelText}</span>
+          <button type="button" className="btn btn-sm btn-ghost" aria-label={`Close ${labelText} filter`} onClick={() => { filterWasOpenRef.current = false; filterPopover.close(true); setOpenFilterColumn(null) }}>Close</button>
+        </div>
+        <input
+          ref={filterSearchInputRef}
+          type="search"
+          autoComplete="off"
+          aria-label={`Search ${labelText} values`}
+          placeholder="Search values"
+          value={filterOptionSearch}
+          onChange={event => setFilterOptionSearch(event.target.value)}
+        />
+        <div className="data-grid-filter-popover-controls">
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => selectAllColumnFilterValues(openFilterColumn, filteredOptions.map(([val]) => val))}
+          >
+            Select all
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={selectedValues.length === 0}
+            onClick={() => {
+              clearColumnFilter(openFilterColumn)
+              filterSearchInputRef.current?.focus({ preventScroll: true })
+            }}
+          >
+            Clear
+          </button>
+        </div>
+        <div className="data-grid-filter-list">
+          {filteredOptions.length === 0 ? (
+            <span className="data-grid-empty-value">No matching values</span>
+          ) : filteredOptions.map(([val, count]) => (
+            <label key={val || '__blank__'} className="data-grid-filter-option">
+              <input
+                type="checkbox"
+                checked={selectedValues.includes(val)}
+                onChange={() => toggleColumnFilterValue(openFilterColumn, val)}
+              />
+              <span className="data-grid-filter-value">{val === '' ? '(Blank)' : val}</span>
+              <span className="data-grid-filter-count">{count}</span>
+            </label>
+          ))}
+        </div>
+        {facet?.truncated && <span className="data-grid-hint">Showing top {rawOptions.length} distinct values; use Search for more.</span>}
+      </div>
+    })()}
     {canAddRows && <p className="data-grid-hint">Type in the last line and press Enter to add a row, or paste rows copied from a spreadsheet there. A pasted header row that names the columns sets which column each value goes to.</p>}
     {shownFailure && <p id={failureId} className="data-grid-notice" role="status">{shownFailure.message}</p>}
     {notice && <p className="data-grid-notice" role="status">{notice}</p>}

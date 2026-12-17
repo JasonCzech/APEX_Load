@@ -349,6 +349,87 @@
 /* The commentary's Save keeps focus when it cannot act (aria-disabled), so it looks disabled itself. */
 .rb-commentary-save[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }
 
+.rb-confluence-panel {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rb-confluence-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rb-confluence-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.rb-confluence-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rb-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rb-preview-mode-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rb-preview-sections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.rb-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  font-size: 12px;
+}
+
+.rb-preview-chip-remove {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.rb-preview-chip-remove:hover:not(:disabled) {
+  color: var(--danger, #dc2626);
+}
+
 .rb-header-preview {
   color: var(--text-muted);
   font-size: 11px;

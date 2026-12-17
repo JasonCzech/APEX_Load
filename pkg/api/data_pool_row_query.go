@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,9 +20,12 @@ import (
 // (storage.QueryDataPoolRows), so both read routes admit at most
 // dataPoolRowQueryConcurrency of them at once.
 const (
-	maxDataPoolRowSearchChars   = 200
-	dataPoolRowQueryConcurrency = 2
-	dataPoolRowQueryGateWait    = 10 * time.Second
+	maxDataPoolRowSearchChars       = 200
+	maxDataPoolRowSearchColumnChars = 128
+	maxDataPoolFilterColumns        = 50
+	maxDataPoolFilterValuesPerCol   = 500
+	dataPoolRowQueryConcurrency     = 2
+	dataPoolRowQueryGateWait        = 10 * time.Second
 )
 
 var (
@@ -42,31 +48,60 @@ func (e unknownDataPoolSortColumnError) Error() string {
 // the two row read routes. Each handler reads them with literal
 // r.URL.Query().Get calls, so the OpenAPI inference lists them.
 type dataPoolRowQueryParams struct {
-	Search     string
-	Sort       string
-	Descending bool
+	Search        string
+	SearchColumn  string
+	ColumnFilters map[string][]string
+	IncludeFacets bool
+	Sort          string
+	Descending    bool
 	// Revision is the revision a previous page returned; a different current
 	// revision answers 409.
 	Revision string
 }
 
-// queries reports whether the request searches or sorts; without either, the
-// unfiltered stored-order paths answer as before.
+// queries reports whether the request searches, filters, computes facets, or sorts;
+// without any of them, the unfiltered stored-order paths answer as before.
 func (p dataPoolRowQueryParams) queries() bool {
-	return p.Search != "" || p.Sort != ""
+	return p.Search != "" || len(p.ColumnFilters) > 0 || p.IncludeFacets || p.Sort != ""
 }
 
 // parseDataPoolRowQueryParams validates the parameters and returns the 400
 // text for a refusal.
-func parseDataPoolRowQueryParams(hasCursor bool, search, sortColumn, order, revision string) (dataPoolRowQueryParams, string) {
+func parseDataPoolRowQueryParams(hasCursor bool, search, searchColumn, filtersRaw, facetsRaw, sortColumn, order, revision string) (dataPoolRowQueryParams, string) {
 	params := dataPoolRowQueryParams{
-		Search:   strings.TrimSpace(search),
-		Sort:     strings.TrimSpace(sortColumn),
-		Revision: strings.TrimSpace(revision),
+		Search:       strings.TrimSpace(search),
+		SearchColumn: strings.TrimSpace(searchColumn),
+		Sort:         strings.TrimSpace(sortColumn),
+		Revision:     strings.TrimSpace(revision),
 	}
 	order = strings.TrimSpace(order)
-	if hasCursor && (params.Search != "" || params.Sort != "" || order != "" || params.Revision != "") {
-		return params, "cursor cannot be combined with search, sort, order or revision; use offset"
+	filtersTrimmed := strings.TrimSpace(filtersRaw)
+	facetsTrimmed := strings.TrimSpace(facetsRaw)
+	if facetsTrimmed != "" {
+		parsedFacets, err := strconv.ParseBool(facetsTrimmed)
+		if err != nil {
+			return params, "facets must be true or false"
+		}
+		params.IncludeFacets = parsedFacets
+	}
+	if filtersTrimmed != "" {
+		var rawFilters map[string][]string
+		if err := json.Unmarshal([]byte(filtersTrimmed), &rawFilters); err != nil {
+			return params, "filters must be a JSON object mapping column names to string arrays"
+		}
+		normalized, problem := normalizeColumnFilterMap(rawFilters)
+		if problem != "" {
+			return params, problem
+		}
+		params.ColumnFilters = normalized
+	}
+	if hasCursor {
+		if params.Search != "" || params.Sort != "" || order != "" || params.Revision != "" {
+			return params, "cursor cannot be combined with search, sort, order or revision; use offset"
+		}
+		if params.SearchColumn != "" || len(params.ColumnFilters) > 0 || params.IncludeFacets {
+			return params, "cursor cannot be combined with search_column, filters or facets; use offset"
+		}
 	}
 	if order != "" {
 		if params.Sort == "" {
@@ -83,7 +118,59 @@ func parseDataPoolRowQueryParams(hasCursor bool, search, sortColumn, order, revi
 	if utf8.RuneCountInString(params.Search) > maxDataPoolRowSearchChars {
 		return params, fmt.Sprintf("search is limited to %d characters", maxDataPoolRowSearchChars)
 	}
+	if utf8.RuneCountInString(params.SearchColumn) > maxDataPoolRowSearchColumnChars {
+		return params, fmt.Sprintf("search_column is limited to %d characters", maxDataPoolRowSearchColumnChars)
+	}
 	return params, ""
+}
+
+func normalizeColumnFilterMap(raw map[string][]string) (map[string][]string, string) {
+	if len(raw) == 0 {
+		return nil, ""
+	}
+	if len(raw) > maxDataPoolFilterColumns {
+		return nil, fmt.Sprintf("filters is limited to %d columns", maxDataPoolFilterColumns)
+	}
+	cols := make([]string, 0, len(raw))
+	for col := range raw {
+		trimmed := strings.TrimSpace(col)
+		if trimmed == "" {
+			return nil, "filters cannot contain blank column names"
+		}
+		cols = append(cols, col)
+	}
+	sort.Strings(cols)
+	out := make(map[string][]string, len(cols))
+	for _, col := range cols {
+		values := raw[col]
+		if len(values) == 0 {
+			continue
+		}
+		trimmedCol := strings.TrimSpace(col)
+		seen := make(map[string]struct{}, len(values))
+		dedup := append([]string(nil), out[trimmedCol]...)
+		for _, existing := range dedup {
+			seen[existing] = struct{}{}
+		}
+		for _, v := range values {
+			if strings.TrimSpace(v) == "" {
+				v = ""
+			}
+			if _, ok := seen[v]; ok {
+				continue
+			}
+			if len(dedup) >= maxDataPoolFilterValuesPerCol {
+				return nil, fmt.Sprintf("filter on column %q is limited to %d values", trimmedCol, maxDataPoolFilterValuesPerCol)
+			}
+			seen[v] = struct{}{}
+			dedup = append(dedup, v)
+		}
+		out[trimmedCol] = dedup
+	}
+	if len(out) == 0 {
+		return nil, ""
+	}
+	return out, ""
 }
 
 // dataPoolSortWindowProblem returns the 400 text when a sorted request
@@ -110,6 +197,7 @@ type dataPoolRowQueryPage struct {
 	Total           int
 	UnfilteredTotal int
 	Revision        string
+	Facets          map[string]storage.DataPoolColumnFacet
 }
 
 // queryDataPoolRows answers one searched or sorted page. The pool's page
@@ -132,8 +220,15 @@ func (s *Server) queryDataPoolRows(ctx context.Context, poolID string, knownColu
 	defer release()
 
 	query := storage.DataPoolRowQuery{
-		Search: params.Search, SortColumn: params.Sort, Descending: params.Descending,
-		Limit: limit, Offset: offset,
+		Search:        params.Search,
+		SearchColumn:  params.SearchColumn,
+		ColumnFilters: params.ColumnFilters,
+		IncludeFacets: params.IncludeFacets,
+		KnownColumns:  knownColumns,
+		SortColumn:    params.Sort,
+		Descending:    params.Descending,
+		Limit:         limit,
+		Offset:        offset,
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		revision, total, err := stateReader.DataPoolRowsPageState(poolID)
@@ -169,7 +264,7 @@ func (s *Server) queryDataPoolRows(ctx context.Context, poolID string, knownColu
 		if rows == nil {
 			rows = []*storage.SharedDataPoolRow{}
 		}
-		return dataPoolRowQueryPage{Rows: rows, Total: result.Matched, UnfilteredTotal: total, Revision: revision}, nil
+		return dataPoolRowQueryPage{Rows: rows, Total: result.Matched, UnfilteredTotal: total, Revision: revision, Facets: result.Facets}, nil
 	}
 	return dataPoolRowQueryPage{}, errStaleDataPoolRowCursor
 }

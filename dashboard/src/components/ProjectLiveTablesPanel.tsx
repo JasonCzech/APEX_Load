@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApi } from '../hooks/useApi'
 import { ApiError } from '../hooks/apiClient'
 import type { ProjectLiveTableCreate, ProjectLiveTableLifecycle, ProjectLiveTableMutation, ProjectLiveTableRow, ProjectLiveTableRows, ProjectLiveTableSaveAsPool, ProjectLiveTableSaveAsPoolResponse, ProjectLiveTableView } from '../types/projectLiveTables'
-import type { SharedDataPool, SharedDataPoolListEntry } from '../types/dataPools'
+import type { DataPoolFilterQueryInput, SharedDataPool, SharedDataPoolListEntry } from '../types/dataPools'
 import { getErrorMessage } from '../utils/errorUtils'
+import SaveFilteredPoolDialog from './SaveFilteredPoolDialog'
 import DataRowGrid from './ux/DataRowGrid'
+import { gridView, hasActiveColumnFilters, type ColumnValueFilters, type GridSort } from './ux/dataRowGridModel'
 import EmptyState from './ux/EmptyState'
 import LoadingState from './ux/LoadingState'
 import SharedAssetUsedBy from './SharedAssetUsedBy'
-import type { SharedAssetScenarioUse } from '../types/sharedAssets'
+import type { SharedAssetDataPoolScriptUse, SharedAssetScenarioUse } from '../types/sharedAssets'
 import { decimalInteger, parseTableColumns, projectLiveTableCreateGuardId, projectTableCreateErrors, projectTableLifecycleBlock, randomRequestKey } from './projectLiveTableModel'
 import { dataPoolColumnNames } from './scenarioDataBindingModel'
 import { useUnsavedWorkGuard } from '../hooks/NavigationGuardProvider'
@@ -160,11 +162,13 @@ export function ProjectLiveTableCreateForm({ projectId, pools, isNameTaken, seed
  * of an uncertain command, and lifecycle. It polls the table's metadata and
  * never reads row values without an explicit preview.
  */
-export function ProjectTableDetail({ projectId, tableId, uses, archived = false, onChanged, onTable, onUnavailable, onPoolSaved, onOpenPool }: {
+export function ProjectTableDetail({ projectId, tableId, uses, scriptUses, archived = false, onChanged, onTable, onUnavailable, onPoolSaved, onOpenPool }: {
   projectId: string
   tableId: string
   /** The scenarios that bind it, once known. */
   uses?: SharedAssetScenarioUse[]
+  /** Scripts whose datasets link this project live table, once known. */
+  scriptUses?: SharedAssetDataPoolScriptUse[]
   /** The list shows it archived: a 404 then means its retained data expired. */
   archived?: boolean
   onChanged: () => void
@@ -203,11 +207,27 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
   const [saveBusy, setSaveBusy] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saveResult, setSaveResult] = useState<ProjectLiveTableSaveAsPoolResponse | null>(null)
+  const [previewSearchQuery, setPreviewSearchQuery] = useState('')
+  const [previewSearchColumn, setPreviewSearchColumn] = useState('')
+  const [previewColumnFilters, setPreviewColumnFilters] = useState<ColumnValueFilters>({})
+  const [previewSort, setPreviewSort] = useState<GridSort | null>(null)
+  const [filteredSaveOpen, setFilteredSaveOpen] = useState(false)
+  const [filteredSaveSnapshot, setFilteredSaveSnapshot] = useState<{
+    sourceName: string
+    count: number
+    countNote?: string
+    filterQuery: DataPoolFilterQueryInput
+    revision: string
+    instanceId: string
+  } | null>(null)
+  const [filteredSaveBusy, setFilteredSaveBusy] = useState(false)
+  const [filteredSaveError, setFilteredSaveError] = useState('')
   const [pendingExpired, setPendingExpired] = useState(false)
   const [reconciliationReviewed, setReconciliationReviewed] = useState(false)
   const mounted = useRef(true)
   const currentTable = useRef<ProjectLiveTableView | null>(null)
   const previewEpoch = useRef(0)
+  const filteredSaveKeyRef = useRef<{ sig: string; key: string } | null>(null)
   const rowDirty = Boolean(edit) || Object.keys(values).length > 0 || columns.length > 0
   useUnsavedWorkGuard(`project-live-table-row-${tableId}`, edit ? 'Live table row edit' : 'New live table row', rowDirty, () => {
     setEdit(null); setValues({}); setColumns([]); setOperation('append'); setDelta('1')
@@ -288,6 +308,14 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
     previewEpoch.current++
     setRows(null)
     setRowsExhausted(false)
+    setPreviewSearchQuery('')
+    setPreviewSearchColumn('')
+    setPreviewColumnFilters({})
+    setPreviewSort(null)
+    setFilteredSaveOpen(false)
+    setFilteredSaveSnapshot(null)
+    setFilteredSaveError('')
+    filteredSaveKeyRef.current = null
   }, [projectId, tableId])
   useEffect(() => {
     const abort = new AbortController()
@@ -398,13 +426,90 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
     } catch (cause) { if (mounted.current) setError(getErrorMessage(cause, 'Unable to export the table.')) }
     finally { if (mounted.current) setBusy(false) }
   }
+  const previewGridRows = useMemo(() => (
+    rows ? rows.rows.map((row, index) => ({
+      id: row.id || `position-${index + 1}`,
+      values: row.values,
+      status: row.state && row.state !== 'available' ? row.state : undefined,
+    })) : []
+  ), [rows])
+  const previewMatchedCount = useMemo(() => {
+    if (!rows) return 0
+    return gridView(previewGridRows, rows.columns, previewSearchQuery, previewSearchColumn, previewSort, previewColumnFilters).length
+  }, [rows, previewGridRows, previewSearchQuery, previewSearchColumn, previewSort, previewColumnFilters])
+  const previewFilterQuery = useMemo<DataPoolFilterQueryInput>(() => ({
+    search: previewSearchQuery.trim() || undefined,
+    search_column: previewSearchColumn.trim() || undefined,
+    column_filters: hasActiveColumnFilters(previewColumnFilters) ? previewColumnFilters : undefined,
+    sort: previewSort?.column || undefined,
+    order: previewSort?.direction || undefined,
+  }), [previewSearchQuery, previewSearchColumn, previewColumnFilters, previewSort])
+  const previewColumnBadges = useMemo(() => {
+    const badges: Record<string, string> = {}
+    for (const link of scriptUses ?? []) {
+      for (const col of link.read_columns ?? []) {
+        if (col && !badges[col]) badges[col] = 'Script'
+      }
+    }
+    return Object.keys(badges).length > 0 ? badges : undefined
+  }, [scriptUses])
+
+  const saveFilteredLiveTableAsPool = async (name: string): Promise<boolean> => {
+    const targetTableId = table?.id ?? tableId
+    const expectedInstanceId = filteredSaveSnapshot?.instanceId ?? table?.instance_id
+    if (!expectedInstanceId || filteredSaveBusy) return false
+    if (filteredSaveSnapshot && table && table.instance_id !== filteredSaveSnapshot.instanceId) {
+      setFilteredSaveError('The live table was reset since this preview. Close this dialog, preview the current rows, and save again.')
+      return false
+    }
+    setFilteredSaveBusy(true)
+    setFilteredSaveError('')
+    const activeQuery = filteredSaveSnapshot?.filterQuery ?? previewFilterQuery
+    const sig = JSON.stringify({
+      projectId,
+      tableId: targetTableId,
+      instanceId: expectedInstanceId,
+      name,
+      filterQuery: activeQuery,
+    })
+    if (filteredSaveKeyRef.current?.sig !== sig) {
+      filteredSaveKeyRef.current = { sig, key: randomRequestKey() }
+    }
+    try {
+      const result = await api.saveProjectLiveTableAsPool(projectId, targetTableId, {
+        idempotency_key: filteredSaveKeyRef.current.key,
+        expected_instance_id: expectedInstanceId,
+        output_pool_name: name,
+        filter_query: activeQuery,
+      })
+      filteredSaveKeyRef.current = null
+      onPoolSaved?.(result.data_pool)
+      if (!mounted.current) return true
+      setFilteredSaveOpen(false)
+      setFilteredSaveSnapshot(null)
+      setSaveResult(result)
+      setNotice(`Saved ${groupThousands(result.row_count)} filtered ${result.row_count === 1 ? 'row' : 'rows'} as data pool "${result.data_pool.name}".`)
+      return true
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429) {
+        filteredSaveKeyRef.current = null
+      }
+      if (mounted.current) {
+        setFilteredSaveError(getErrorMessage(cause, 'Unable to save filtered rows as data pool.'))
+      }
+      return false
+    } finally {
+      if (mounted.current) setFilteredSaveBusy(false)
+    }
+  }
+
   const lifecycleBlock = table && (lifecycle === 'reset' || lifecycle === 'archive') ? projectTableLifecycleBlock(table, lifecycle) : null
   const reviewedRow = edit && rows && rows.revision === table?.stats?.revision ? table?.profile === 'native_queue' ? rows.rows.find(row => row.id === edit.id) : rows.rows[edit.position - 1] : undefined
   return <section className="settings-subsection" aria-label="Project live table details">
     {error && <p role="alert">{error}</p>}{metadataError && <p role="alert">{metadataError}</p>}{notice && <p role="status">{notice}</p>}
     {!table && metadataError && <button type="button" className="btn btn-ghost" onClick={() => setRefresh(value => value + 1)}>Try again</button>}
     {!table ? !error && !metadataError && <LoadingState what="table details" inline /> : <>
-      <h3>{table.name}</h3><p className="test-data-banner">{table.state === 'archived' ? 'This live table is archived. Runs cannot attach to it, and its retained data can be inspected until retention ends.' : 'Runs change these rows while they run. Values load only when you preview.'}</p>{uses && <SharedAssetUsedBy kind="scenario" projectId={projectId} uses={uses} none="No scenario binds this table yet." />}<p>Project scope · {profileLabel(table.profile)} · {table.state} · Configuration revision {table.config_revision} · Data revision {table.stats?.revision || 'Unavailable'}</p>
+      <h3>{table.name}</h3><p className="test-data-banner">{table.state === 'archived' ? 'This live table is archived. Runs cannot attach to it, and its retained data can be inspected until retention ends.' : 'Runs change these rows while they run. Values load only when you preview.'}</p>{uses && <SharedAssetUsedBy kind="scenario" projectId={projectId} uses={uses} none="No scenario binds this table yet." />}{scriptUses !== undefined && <SharedAssetUsedBy kind="script" label="Linked by" projectId={projectId} uses={scriptUses} none="No script links this live table yet." />}<p>Project scope · {profileLabel(table.profile)} · {table.state} · Configuration revision {table.config_revision} · Data revision {table.stats?.revision || 'Unavailable'}</p>
       <p>Instance <code>{table.instance_id}</code>. Finishing a run detaches it; it does not clear or close this table.</p>
       <p>Available: {table.stats?.counts?.available ?? 'Unknown'} · Leased: {table.stats?.counts?.leased ?? 'Unknown'} · Size: {table.stats?.data_bytes ?? 'Unknown'} bytes · Capacity: {table.stats?.capacity?.max_rows ?? 'Unknown'} rows, {table.stats?.capacity?.max_bytes ?? 'Unknown'} bytes.</p>
       <p>Command retries retain the original outcome for {table.stats?.capacity?.retry_window_ms ? `${table.stats.capacity.retry_window_ms / 1000} seconds` : 'the configured retry window'}. After that window, inspect the table before starting a new command.</p>
@@ -412,7 +517,20 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
       <p>Preview and export reveal test data and are audited. Each preview is bound to the instance and revision shown above.</p>
       <div className="project-live-table-actions"><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void loadRows()}>Preview up to 100 rows</button><button type="button" className="btn btn-secondary" disabled={busy || !table.permissions.can_view || !table.stats?.revision} onClick={() => void exportRows()}>Export table</button><button type="button" className="btn btn-ghost" onClick={() => { previewEpoch.current++; setRows(null); setReconciliationReviewed(false); setEdit(null); setValues({}); setOperation('append') }}>Hide row values</button><button type="button" className="btn btn-ghost" onClick={() => setRefresh(value => value + 1)}>Refresh table</button></div>
       {table.permissions.can_mutate && table.permissions.can_view && <SaveTableAsPool table={table} pending={pendingSave} busy={saveBusy} error={saveError} saved={saveResult} onSave={name => void saveAsPool(table, name)} onDiscardPending={discardPendingSave} onOpenPool={onOpenPool} />}
-      {rows && <><p>Preview revision {rows.revision} · {rows.total ? `Showing 1–${Math.min(rows.rows.length, rows.total)} of ${rows.total} rows` : '0 of 0 rows'}{busy ? ' · Loading…' : !rowsExhausted && rows.rows.length < rows.total ? ' · scroll for more' : ''}.</p><DataRowGrid label="Project live table rows" columns={rows.columns} firstRowNumber={1} markEmpty rows={rows.rows.map((row, index) => ({ id: row.id || `position-${index + 1}`, values: row.values, status: row.state && row.state !== 'available' ? row.state : undefined }))} onScrollNearBottom={() => { if (!busy && !rowsExhausted && rows.rows.length < rows.total) void loadRows(true) }} rowActions={(_gridRow, rowNumber) => {
+      {rows && <><p>Preview revision {rows.revision} · {rows.total ? `Showing 1–${Math.min(rows.rows.length, rows.total)} of ${rows.total} rows` : '0 of 0 rows'}{busy ? ' · Loading…' : !rowsExhausted && rows.rows.length < rows.total ? ' · scroll for more' : ''}.</p><DataRowGrid label="Project live table rows" columns={rows.columns} firstRowNumber={1} markEmpty searchable searchQuery={previewSearchQuery} onSearchQueryChange={setPreviewSearchQuery} searchColumn={previewSearchColumn} onSearchColumnChange={setPreviewSearchColumn} sortable sort={previewSort} onSortChange={setPreviewSort} filterable columnFilters={previewColumnFilters} onColumnFiltersChange={setPreviewColumnFilters} resizableColumns columnBadges={previewColumnBadges} filterActions={table.permissions.can_mutate && table.permissions.can_view ? <button type="button" className="btn btn-sm btn-primary" disabled={filteredSaveBusy || !table.stats?.revision} onClick={() => {
+        setFilteredSaveError('')
+        setFilteredSaveSnapshot({
+          sourceName: table.name,
+          count: previewMatchedCount,
+          countNote: rows.rows.length < rows.total
+            ? `Preview currently loaded ${groupThousands(rows.rows.length)} of ${groupThousands(rows.total)} rows; saving will filter all ${groupThousands(rows.total)} rows on the server.`
+            : undefined,
+          filterQuery: previewFilterQuery,
+          revision: rows.revision,
+          instanceId: table.instance_id,
+        })
+        setFilteredSaveOpen(true)
+      }}>Save filtered as data pool…</button> : undefined} rows={previewGridRows} onScrollNearBottom={() => { if (!busy && !rowsExhausted && rows.rows.length < rows.total) void loadRows(true) }} rowActions={(_gridRow, rowNumber) => {
         const index = rowNumber - 1
         const row = rows.rows[index]
         return <button type="button" className="btn btn-ghost" aria-label={`Edit row ${rowNumber}`} disabled={!table.permissions.can_mutate || table.state !== 'active' || row.state === 'leased' || busy || !!pending} onClick={() => { setEdit({ ...row, position: index + 1, revision: rows.revision, instance: table.instance_id }); setValues({ ...row.values }); setOperation('update'); setColumns([]) }}>Edit row</button>
@@ -436,6 +554,25 @@ export function ProjectTableDetail({ projectId, tableId, uses, archived = false,
       </div>}
       {table.permissions.can_admin && <details><summary>Table lifecycle</summary><fieldset disabled={busy || !!pending}><legend>Governed lifecycle action</legend><label>Action<select value={lifecycle} onChange={event => { setLifecycle(event.target.value as ProjectLiveTableLifecycle['action']); setConfirmed(false) }}><option value="quiesce">Quiesce — stop new attachments</option><option value="resume">Resume — allow new attachments</option><option value="reset">Reset — create a fresh instance</option><option value="archive">Archive table</option></select></label><p>Reset and archive require quiescence, all attachment retry windows to finish and no leases. Reset changes the instance identity; old capabilities cannot be reused.</p>{lifecycleBlock && <p role="status">{lifecycleBlock}</p>}{lifecycle !== 'resume' && uses && uses.length > 0 && <SharedAssetUsedBy kind="scenario" label="This affects the runs of" projectId={projectId} uses={uses} none="" />}<label>Reason<textarea value={reason} maxLength={1024} onChange={event => setReason(event.target.value)} /></label><label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />I confirm this lifecycle change for {table.name}.</label><button type="button" className="btn btn-secondary" disabled={!!lifecycleBlock || !confirmed || !reason.trim() || !table.stats?.revision} onClick={() => void changeLifecycle()}>Apply lifecycle change</button></fieldset></details>}
     </>}
+    <SaveFilteredPoolDialog
+      open={filteredSaveOpen}
+      sourceName={filteredSaveSnapshot?.sourceName ?? table?.name ?? tableId}
+      matchedCount={filteredSaveSnapshot?.count ?? previewMatchedCount}
+      countNote={
+        filteredSaveSnapshot && table && table.instance_id !== filteredSaveSnapshot.instanceId
+          ? `The live table was reset since this preview (new instance ${table.instance_id}). Close this dialog, preview the current rows, and save again.`
+          : filteredSaveSnapshot && table?.stats?.revision && table.stats.revision !== filteredSaveSnapshot.revision
+            ? `The table updated to revision ${table.stats.revision} while this dialog was open; saving evaluates your filters against the live table's current active rows.`
+            : filteredSaveSnapshot?.countNote
+      }
+      filterQuery={filteredSaveSnapshot?.filterQuery ?? previewFilterQuery}
+      allowDescription={false}
+      busy={filteredSaveBusy}
+      submitDisabled={Boolean(filteredSaveSnapshot && table && table.instance_id !== filteredSaveSnapshot.instanceId)}
+      error={filteredSaveError}
+      onSave={name => saveFilteredLiveTableAsPool(name)}
+      onCancel={() => { if (!filteredSaveBusy) { setFilteredSaveOpen(false); setFilteredSaveSnapshot(null) } }}
+    />
   </section>
 }
 

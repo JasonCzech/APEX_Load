@@ -1117,7 +1117,7 @@ func (s *Server) reportAutoConfluenceDestinations(projectID string) ([]*storage.
 	}
 	out := connections[:0:0]
 	for _, c := range connections {
-		if c != nil && c.Enabled && c.AutoPublish {
+		if c != nil && c.Enabled && c.AutoPublish && s.confluenceConnectionGovernanceError(c) == nil {
 			out = append(out, c)
 		}
 	}
@@ -1142,10 +1142,6 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 	rendered, err := renderReportAutoOutput(ctx, s, testID, def, "html")
 	if err != nil {
 		return nil, title, fmt.Errorf("render the report: %w", err)
-	}
-	blocks, err := confluenceStorageFromReportHTML(rendered)
-	if err != nil {
-		return nil, title, err
 	}
 	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, testID)
 	if !ok || record == nil {
@@ -1172,14 +1168,49 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 		}
 	}
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
-	lease.Release()
 	if err != nil {
+		lease.Release()
 		return nil, title, fmt.Errorf("build archived report: %w", err)
+	}
+	reportCopy := *report
+	report = &reportCopy
+	report.SelectedPopulation = def.populationFor(report)
+	report.TimeLocation = time.UTC
+	var (
+		attachments    []confluenceAttachment
+		chartFilenames map[string]string
+	)
+	profile, profileErr := reportProfileForComposition(def, nil)
+	if profileErr == nil {
+		s.attachReportServerSeries(ctx, record, report, profile)
+	}
+	lease.Release()
+	if profileErr == nil {
+		s.enrichArchiveReportForResolvedProfile(ctx, report, profile)
+		select {
+		case reportComposeSlots <- struct{}{}:
+			charts, chartErr := func() ([]reportDocumentChart, error) {
+				defer func() { <-reportComposeSlots }()
+				return buildReportDocumentChartsForProfile(report, profile)
+			}()
+			if chartErr == nil && len(charts) > 0 {
+				attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+			}
+		case <-ctx.Done():
+			return nil, title, ctx.Err()
+		}
+	}
+	blocks, err := confluenceStorageFromReportHTMLWithCharts(rendered, chartFilenames)
+	if err != nil {
+		return nil, title, err
 	}
 	// The link is optional on a template page: without a public URL the page
 	// is still published.
-	link, _ := confluenceReportURL(nil, testID)
+	link, _ := s.confluenceReportURL(nil, testID)
 	body := confluencePageBody(report, link, blocks)
+	cfg := s.effectiveConfluenceSettings()
+	maxAttachMB := cfg.MaxAttachmentMB
+	allowHTMLAttach := cfg.AllowHTMLAttachments
 	var links []string
 	var failures []error
 	for _, c := range destinations {
@@ -1188,7 +1219,7 @@ func (s *Server) publishReportAutoConfluence(ctx context.Context, testID, projec
 			var token string
 			if token, err = s.confluenceToken(ctx, c); err == nil {
 				var pageURL string
-				if _, pageURL, err = publishConfluencePageContent(ctx, client, c, token, "", title, body); err == nil {
+				if _, pageURL, err = publishConfluencePageContentWithPolicy(ctx, client, c, token, "", title, body, attachments, maxAttachMB, allowHTMLAttach); err == nil {
 					links = append(links, pageURL)
 					continue
 				}

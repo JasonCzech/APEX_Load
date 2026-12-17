@@ -124,6 +124,27 @@ async function fakeRequest(url: string, init?: RequestInit): Promise<unknown> {
     return { ...server.draft, updated_by: 'analyst' }
   }
   if (url.endsWith('/report/draft')) return server.draft
+  if (url === '/tests/run-1/publish/confluence' && method === 'GET') {
+    return {
+      connections: [{ id: 'dc-1', project_id: 'proj-1', name: 'Azure DC 8.5', enabled: true, deployment_type: 'data_center', site_url: '', auth_mode: 'bearer_pat', email: '', space_id: '', parent_page_id: '', has_token: false, auto_publish: false, status: 'connected', created_at: '', updated_at: '' }],
+      publications: [],
+    }
+  }
+  if (url.startsWith('/tests/run-1/report/publish/confluence') && method === 'POST') {
+    return {
+      publication: {
+        test_id: 'run-1',
+        project_id: 'proj-1',
+        connection_id: String(body?.connection_id || 'dc-1'),
+        page_id: '200',
+        page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200',
+        status: 'complete',
+        attempts: 1,
+        created_at: '',
+        updated_at: '',
+      },
+    }
+  }
   throw new Error(`unexpected request ${method} ${url}`)
 }
 
@@ -628,10 +649,10 @@ describe('ReportBuilder commentary', () => {
 
   const onSaved = vi.fn()
   const onClose = vi.fn()
-  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit' } = {}) => {
+  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit'; getContext?: () => BlockContext } = {}) => {
     await act(async () => root.render(
       <NavigationGuardProvider>
-        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
+        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={options.getContext ?? context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
       </NavigationGuardProvider>,
     ))
     await tick()
@@ -961,5 +982,342 @@ describe('ReportBuilder commentary', () => {
     expect((document.activeElement as HTMLInputElement).value).toBe('Second')
     await click('Remove finding 1')
     expect(document.activeElement).toBe(buttonNamed('Add finding'))
+  })
+
+  it('publishes the composed report and captured snapshots to Confluence from Report Builder', async () => {
+    await open({ getContext: () => ({ ...context(), intervalScope: { from: '10s', to: '40s', vuserGroups: ['checkout'] } }) })
+    await click('Publish to Confluence')
+    await tick()
+    expect(dialog().textContent).toContain('Azure DC 8.5 (Data Center)')
+    const lightBox = Array.from(dialog().querySelectorAll<HTMLLabelElement>('.rb-confluence-checkbox'))
+      .find(label => label.textContent?.includes('Attach interactive Light HTML dashboard'))
+      ?.querySelector('input[type="checkbox"]') as HTMLInputElement | undefined
+    expect(lightBox?.checked).toBe(false)
+    await act(async () => lightBox?.click())
+    await click('Publish page')
+    await tick()
+    const pubCall = api.request.mock.calls.find(([url, init]) => String(url).startsWith('/tests/run-1/report/publish/confluence') && (init as RequestInit | undefined)?.method === 'POST')
+    expect(pubCall).toBeTruthy()
+    expect(String(pubCall![0])).toContain('population=transaction')
+    expect(String(pubCall![0])).toContain('from=10s')
+    expect(String(pubCall![0])).toContain('to=40s')
+    expect(String(pubCall![0])).toContain('vuser_group=checkout')
+    const payload = JSON.parse(String((pubCall![1] as RequestInit).body)) as { connection_id: string; include_charts: boolean; include_light_html?: boolean }
+    expect(payload.connection_id).toBe('dc-1')
+    expect(payload.include_charts).toBe(true)
+    expect(payload.include_light_html).toBe(true)
+    const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe('https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200')
+  })
+
+  it('switches to Interactive Light HTML preview with null-origin sandbox and removes sections from preview', async () => {
+    await open()
+    await click('Interactive dashboard (light HTML)')
+    await click('Preview')
+    await tick()
+    const firstCall = composeCalls().find(([url]) => String(url).includes('format=light_html&preview=1'))
+    expect(firstCall).toBeTruthy()
+    const frame = dialog().querySelector('iframe[title="Report preview"]') as HTMLIFrameElement | null
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox')
+
+    // Toolbar Print posts apexload:print to Light HTML iframe without invoking cross-origin print().
+    const posted: unknown[] = []
+    const contentWin = { postMessage: (msg: unknown) => posted.push(msg) } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', { value: contentWin, configurable: true })
+    await click('Print')
+    expect(posted).toEqual([{ type: 'apexload:print' }])
+
+    // Ignore spoofed postMessage from another source.
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'apexload:remove-block', blockId: 'b1' }, source: window }))
+    })
+    await tick()
+    expect(composeCalls().filter(([url]) => String(url).includes('format=light_html'))).toHaveLength(1)
+
+    // Remove via Sections in preview chip button triggers draft removal and automatic refresh.
+    const removeChipBtn = dialog().querySelector('.rb-preview-sections button.rb-preview-chip-remove') as HTMLButtonElement | null
+    expect(removeChipBtn).toBeTruthy()
+    await act(async () => removeChipBtn!.click())
+    await tick()
+    const afterChipCalls = composeCalls().filter(([url]) => String(url).includes('format=light_html&preview=1'))
+    expect(afterChipCalls).toHaveLength(2)
+    expect(JSON.parse(String((afterChipCalls[1][1] as RequestInit).body)).definition.blocks).toHaveLength(3)
+
+    // Remove second block via validated iframe postMessage triggers another preview refresh.
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'apexload:remove-block', blockId: 'b2' }, source: contentWin }))
+    })
+    await tick()
+    const afterMsgCalls = composeCalls().filter(([url]) => String(url).includes('format=light_html&preview=1'))
+    expect(afterMsgCalls).toHaveLength(3)
+    expect(JSON.parse(String((afterMsgCalls[2][1] as RequestInit).body)).definition.blocks).toHaveLength(2)
+
+    await click('Download Interactive HTML')
+    await tick()
+    expect(composeCalls().some(([url]) => String(url).includes('format=light_html') && !String(url).includes('preview=1'))).toBe(true)
+  })
+
+  it('forwards interval scope and reports clean cancellation when Confluence publish is aborted', async () => {
+    await act(async () => {
+      root.render(
+        <NavigationGuardProvider>
+          <ReportBuilder
+            testId="run-1"
+            testName="Checkout Peak"
+            projectId="proj-1"
+            lens="executive"
+            sectionLabel="Executive"
+            liveBlocks={liveBlocks}
+            getContext={() => ({ ...context(), intervalScope: { from: '10s', to: '40s' } })}
+            canSave
+            onClose={vi.fn()}
+          />
+        </NavigationGuardProvider>,
+      )
+    })
+    await tick()
+    await click('Publish to Confluence')
+    await tick()
+
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        expect(String(url)).toContain('from=10s')
+        expect(String(url)).toContain('to=40s')
+        expect(init.signal).toBeInstanceOf(AbortSignal)
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      return fakeRequest(url, init)
+    })
+
+    await click('Publish page')
+    await tick()
+    expect(dialog().querySelector('[role="alert"]')).toBeNull()
+    expect(dialog().textContent).toContain('Cancelled. The report had already been sent to Confluence.')
+  })
+
+  it('queues preview section removal when busy and resets iframe remove buttons when preview refresh fails', async () => {
+    await open()
+    await click('Interactive dashboard (light HTML)')
+    await click('Preview')
+    await tick()
+    const frame = dialog().querySelector('iframe[title="Report preview"]') as HTMLIFrameElement
+    const posted: unknown[] = []
+    const contentWin = { postMessage: (msg: unknown) => posted.push(msg) } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', { value: contentWin, configurable: true })
+
+    let resolveInFlight!: (res: Response) => void
+    api.apiFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (String(url).includes('format=pdf')) {
+        return new Promise<Response>(resolve => { resolveInFlight = resolve })
+      }
+      if (String(url).includes('format=light_html&preview=1')) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'busy' }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '2' } }))
+      }
+      return fakeApiFetch(url, init)
+    })
+
+    // Start a PDF download; while busy, remove block b1 from preview.
+    await act(async () => { buttonNamed('Download PDF')!.click() })
+    await tick()
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'apexload:remove-block', blockId: 'b1' }, source: contentWin }))
+    })
+    expect(dialog().querySelectorAll('.rb-preview-chip')).toHaveLength(3)
+
+    // Finish PDF download -> queued refresh fires, rejects with 429, and resets iframe buttons.
+    await act(async () => {
+      resolveInFlight(new Response(new Blob(['%PDF'], { type: 'application/pdf' }), { status: 200 }))
+    })
+    await tick()
+    expect(posted).toContainEqual({ type: 'apexload:reset-remove-buttons' })
+  })
+
+  it('clears queued preview refresh when Cancel is clicked while busy', async () => {
+    await open()
+    await click('Interactive dashboard (light HTML)')
+    await click('Preview')
+    await tick()
+    const frame = dialog().querySelector('iframe[title="Report preview"]') as HTMLIFrameElement
+    const posted: unknown[] = []
+    const contentWin = { postMessage: (msg: unknown) => posted.push(msg) } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', { value: contentWin, configurable: true })
+
+    let rejectInFlight!: (reason?: unknown) => void
+    api.apiFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (String(url).includes('format=pdf')) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectInFlight = reject
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        })
+      }
+      return fakeApiFetch(url, init)
+    })
+
+    await act(async () => { buttonNamed('Download PDF')!.click() })
+    await tick()
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'apexload:remove-block', blockId: 'b1' }, source: contentWin }))
+    })
+    const callsBeforeCancel = composeCalls().length
+    await click('Cancel')
+    rejectInFlight?.(new DOMException('Aborted', 'AbortError'))
+    await tick()
+    expect(composeCalls()).toHaveLength(callsBeforeCancel)
+    expect(posted).toContainEqual({ type: 'apexload:reset-remove-buttons' })
+  })
+
+  it('resets Light HTML remove buttons when preview refresh exits early on commentary save failure', async () => {
+    await open()
+    await click('Interactive dashboard (light HTML)')
+    await click('Preview')
+    await tick()
+    const frame = dialog().querySelector('iframe[title="Report preview"]') as HTMLIFrameElement
+    const posted: unknown[] = []
+    const contentWin = { postMessage: (msg: unknown) => posted.push(msg) } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', { value: contentWin, configurable: true })
+
+    await act(async () => setValue(field(header(), 'Report title'), 'Conflict title'))
+    annotationsApi.saveTestReportAnnotations.mockRejectedValueOnce(new ApiError('conflict', 409))
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'apexload:remove-block', blockId: 'b1' }, source: contentWin }))
+    })
+    await tick()
+    expect(posted).toContainEqual({ type: 'apexload:reset-remove-buttons' })
+  })
+
+  it('does not post compose or download after closing during an in-flight commentary save', async () => {
+    await open()
+    await act(async () => setValue(field(header(), 'Report title'), 'Unsaved title'))
+    let resolveSave!: (value: unknown) => void
+    annotationsApi.saveTestReportAnnotations.mockImplementation(() => new Promise(resolve => { resolveSave = resolve }))
+
+    await act(async () => { buttonNamed('Download PDF')!.click() })
+    await tick()
+    const callsBeforeClose = composeCalls().length
+
+    // Unmount (simulating Discard & leave close during commentarySettled) before save resolves.
+    await act(async () => root.unmount())
+    await act(async () => {
+      resolveSave({
+        test_id: 'run-1',
+        profile: 'executive',
+        title: 'Unsaved title',
+        prepared_by: '',
+        executive_narrative: 'Generated summary',
+        section_comments: {},
+        findings: [],
+        updated_at: '2026-12-16T00:00:00Z',
+        updated_by: 'analyst',
+      })
+    })
+    await tick()
+    expect(composeCalls()).toHaveLength(callsBeforeClose)
+    expect(files.saved).toHaveLength(0)
+  })
+
+  it('forwards AbortSignal during Confluence publish and clears stale status on failure', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    let seenSignal: AbortSignal | undefined
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        seenSignal = init.signal ?? undefined
+        return await new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(seenSignal).toBeTruthy()
+    expect(dialog().querySelector('.rb-status')?.textContent).toContain('Publishing report to Confluence')
+    await click('Cancel')
+    await tick()
+    expect(dialog().querySelector('.rb-status')?.textContent).toBe('Cancelled. The report had already been sent to Confluence.')
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')).toBeNull()
+
+    // Non-cancel failure clears stale status instead of leaving "Publishing report to Confluence..." on screen.
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        throw new ApiError('confluence 502', 502)
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(dialog().querySelector('.rb-status')?.textContent).toBe('')
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('confluence 502')
+  })
+
+  it('does not flag Preview out of date on saved-normalized commentary or audience view switches, and clears preview when all blocks are hidden/removed', async () => {
+    await open()
+    await act(async () => setValue(field(header(), 'Prepared by'), '  Alex  '))
+    await click('Preview')
+    await tick()
+    expect(dialog().querySelector('iframe[title="Report preview"]')).not.toBeNull()
+    expect(dialog().textContent).not.toContain('Preview out of date')
+
+    // Switching commentary audience does not alter the report base, so preview remains current.
+    await act(async () => setValue(audienceSelect(), 'audit'))
+    await tick()
+    expect(dialog().textContent).not.toContain('Preview out of date')
+
+    // Hiding every visible block via the left outline clears the stale preview and disables Print.
+    const checkboxes = [...dialog().querySelectorAll<HTMLInputElement>('.rb-tray-item input[type="checkbox"]')]
+    for (const cb of checkboxes) {
+      if (cb.checked) {
+        await act(async () => { cb.click() })
+      }
+    }
+    await tick()
+    expect(dialog().querySelector('iframe[title="Report preview"]')).toBeNull()
+    expect((buttonNamed('Print') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('refreshes publication status after a partial Step-2 Confluence publish failure', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    const failedPub = {
+      test_id: 'run-1',
+      connection_id: 'dc-1',
+      status: 'failed',
+      page_id: '201',
+      page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=201',
+      error: 'attachment rejected by proxy',
+    }
+    let publishStatusCalls = 0
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        throw new ApiError('attachment rejected by proxy', 502)
+      }
+      if (String(url) === '/tests/run-1/publish/confluence') {
+        publishStatusCalls += 1
+        return {
+          connections: [{ id: 'dc-1', name: 'Azure DC 8.5', deployment_type: 'data_center', auth_mode: 'pat_bearer', base_url: 'https://wiki.azure.contoso.com/confluence', space_key: 'PERF', enabled: true }],
+          publications: [failedPub],
+        }
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(publishStatusCalls).toBe(1)
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('attachment rejected by proxy')
+    const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe(failedPub.page_url)
+    expect(dialog().querySelector('.rb-confluence-panel')?.textContent).toContain('Azure DC 8.5: failed')
+  })
+
+  it('marks Preview out of date when editing the Report draft name', async () => {
+    await open()
+    await click('Preview')
+    await tick()
+    expect(dialog().textContent).not.toContain('Preview out of date')
+    await act(async () => setValue(field(dialog(), 'Report draft name'), 'Updated Executive Readout'))
+    await tick()
+    expect(dialog().textContent).toContain('Preview out of date — choose Preview to refresh.')
   })
 })

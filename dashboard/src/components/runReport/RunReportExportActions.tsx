@@ -10,13 +10,14 @@ interface Props {
   lens: ReportLens
   testName?: string
   downloadHTML: (id: string, lens: string) => Promise<Blob>
-  downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
+  downloadFormat: (id: string, lens: string, format: 'light_html' | 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
   downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
   canIncludeHar?: boolean
   embedded?: boolean
 }
 
 const formats = [
+  { id: 'light_html', label: 'Interactive dashboard (Light HTML)', description: 'Self-contained tabbed Run Results view with top transactions and timeline.' },
   { id: 'html', label: 'Navigable HTML', description: 'Browse sections and charts offline.' },
   { id: 'pdf', label: 'Print-ready PDF', description: 'Share a paged review copy.' },
   { id: 'docx', label: 'Editable Word', description: 'Add review notes and sign-off.' },
@@ -29,14 +30,16 @@ export default function RunReportExportActions({ testId, lens, testName, downloa
   const [includeHar, setIncludeHar] = useState(false)
   const [error, setError] = useState('')
 
-  const exportReport = async (format: 'html' | 'pdf' | 'csv' | 'docx' | 'analysis_zip') => {
+  const exportReport = async (format: 'light_html' | 'html' | 'pdf' | 'csv' | 'docx' | 'analysis_zip') => {
     setBusy(format)
     setError('')
     try {
       const blob = format === 'html'
         ? await downloadHTML(testId, lens)
         : await downloadFormat(testId, lens, format)
-      await downloadBlob(blob, `${safeDatasetSlug(testName, testId)}-${lens}.${format === 'analysis_zip' ? 'zip' : format}`)
+      const ext = format === 'analysis_zip' ? 'zip' : format === 'light_html' ? 'light-dashboard.html' : format
+      const sep = format === 'light_html' ? '-' : '.'
+      await downloadBlob(blob, `${safeDatasetSlug(testName, testId)}-${lens}${sep}${ext}`)
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to export report')
     } finally {

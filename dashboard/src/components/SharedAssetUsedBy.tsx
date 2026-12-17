@@ -30,8 +30,8 @@ export default function SharedAssetUsedBy(props: Props) {
   // One entry per scenario: a scenario can bind the same asset under several
   // aliases, and it still counts once, with all its aliases.
   const items = props.kind === 'scenario'
-    ? scenarioEntries(props.uses).map(use => ({ key: use.id, href: use.archived ? '' : scenarioDataStepHref(use.id, projectId), name: use.name, detail: [`as ${use.aliases.join(', ')}`, use.archived ? 'archived' : ''] }))
-    : scriptEntries(props.uses).map(use => ({ key: use.id, href: scriptEditorHref(use.id, projectId), name: use.name, detail: [use.datasets.length ? `as ${use.datasets.join(', ')}` : '', use.archived ? 'archived' : ''] }))
+    ? scenarioEntries(props.uses).map(use => ({ key: use.id, href: use.archived ? '' : scenarioDataStepHref(use.id, projectId), name: use.name, detail: [`as ${use.aliases.join(', ')}`, use.archived ? 'archived' : ''], readColumns: [] as string[] }))
+    : scriptEntries(props.uses).map(use => ({ key: use.id, href: scriptEditorHref(use.id, projectId), name: use.name, detail: [use.datasets.length ? `as ${use.datasets.join(', ')}` : '', use.archived ? 'archived' : ''], readColumns: use.readColumns }))
   const total = items.length
   const noun = props.kind === 'scenario' ? (total === 1 ? 'scenario' : 'scenarios') : (total === 1 ? 'script' : 'scripts')
   const archivedScenario = props.kind === 'scenario' && props.uses.some(use => use.archived)
@@ -43,6 +43,7 @@ export default function SharedAssetUsedBy(props: Props) {
       {shown.map(item => <li key={item.key}>
         {item.href ? <a href={item.href}>{item.name}</a> : <span>{item.name}</span>}
         {detailOf(item.detail) && <span className="shared-asset-used-by-detail">({detailOf(item.detail)})</span>}
+        {item.readColumns.length > 0 && <span className="shared-asset-used-by-detail">{`reads ${item.readColumns.join(', ')}`}</span>}
       </li>)}
     </ul>
     {archivedScenario && <span>Restore an archived scenario from the <a href={scenarioLibraryHref(projectId)}>Scenario library</a> to change it.</span>}
@@ -63,15 +64,21 @@ function scenarioEntries(uses: SharedAssetScenarioUse[]): { id: string; name: st
 }
 
 
-/** The scripts in uses, in first-seen order, each with every dataset that links the asset. */
-function scriptEntries(uses: Array<SharedAssetScriptUse | SharedAssetDataPoolScriptUse>): { id: string; name: string; archived?: boolean; datasets: string[] }[] {
-  const byId = new Map<string, { id: string; name: string; archived?: boolean; datasets: string[] }>()
+/** The scripts in uses, in first-seen order, each with every dataset and read column that links the asset. */
+function scriptEntries(uses: Array<SharedAssetScriptUse | SharedAssetDataPoolScriptUse>): { id: string; name: string; archived?: boolean; datasets: string[]; readColumns: string[] }[] {
+  const byId = new Map<string, { id: string; name: string; archived?: boolean; datasets: string[]; readColumns: string[] }>()
   for (const use of uses) {
     const dataset = 'dataset' in use ? use.dataset : ''
+    const cols = 'read_columns' in use && Array.isArray(use.read_columns) ? use.read_columns : []
     const entry = byId.get(use.id)
     if (entry) {
       if (dataset && !entry.datasets.includes(dataset)) entry.datasets.push(dataset)
-    } else byId.set(use.id, { id: use.id, name: use.name, archived: use.archived, datasets: dataset ? [dataset] : [] })
+      for (const col of cols) {
+        if (col && !entry.readColumns.includes(col)) entry.readColumns.push(col)
+      }
+    } else {
+      byId.set(use.id, { id: use.id, name: use.name, archived: use.archived, datasets: dataset ? [dataset] : [], readColumns: [...cols] })
+    }
   }
   return [...byId.values()]
 }

@@ -1,5 +1,5 @@
 /* DataRowGrid: the shared parameter-data table. */
-.data-grid { display: grid; gap: 8px; min-width: 0; }
+.data-grid { display: grid; gap: 8px; min-width: 0; position: relative; }
 .data-grid-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .data-grid-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
 .data-grid-add-column { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
@@ -7,21 +7,37 @@
 .data-grid-add-column .settings-input { min-width: 200px; }
 .data-grid-error { flex-basis: 100%; font-size: 13px; color: var(--danger-text); }
 .data-grid-scroll { max-height: 480px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); }
+.data-grid-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .data-grid-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 13px; }
 .data-grid-table th, .data-grid-table td { padding: 0; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); text-align: left; vertical-align: middle; }
 .data-grid-table thead th {
-  position: sticky; top: 0; z-index: 1; padding: 8px 10px; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  position: sticky; top: 0; z-index: 2; padding: 8px 14px 8px 10px; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text-muted); font-weight: 700; background: color-mix(in srgb, var(--bg-primary) 92%, var(--bg-card));
 }
+.data-grid-table thead th.data-grid-resized,
+.data-grid-table thead th.data-grid-details-col,
+.data-grid-table tbody td.data-grid-resized,
+.data-grid-table tbody td.data-grid-details { max-width: none; }
+.data-grid-table thead th.data-grid-details-col,
+.data-grid-table tbody td.data-grid-details { min-width: 34ch; }
 .data-grid-table tbody td { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .data-grid-value { padding: 6px 10px !important; }
 .data-grid-table tbody tr:last-child :is(td, th) { border-bottom: none; }
 .data-grid-table :is(th, td):last-child { border-right: none; }
+.data-grid-select { width: 36px; min-width: 36px !important; max-width: 36px !important; text-align: center !important; padding: 4px 6px !important; background: color-mix(in srgb, var(--bg-primary) 92%, var(--bg-card)); }
 .data-grid-number { width: 1%; padding: 6px 10px !important; color: var(--text-muted); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right !important; background: color-mix(in srgb, var(--bg-primary) 92%, var(--bg-card)); }
+.data-grid-table tbody tr.data-grid-row-selected td,
+.data-grid-table tbody tr.data-grid-row-selected th.data-grid-number,
+.data-grid-table tbody tr.data-grid-row-selected td.data-grid-select { background: color-mix(in srgb, var(--accent) 10%, var(--bg-secondary)); }
 .data-grid-status { display: block; margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--warning-text); }
 .data-grid-absent { color: var(--text-muted); }
 .data-grid-empty-columns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--text-secondary); }
 .data-grid-empty-value { color: var(--text-muted); font-style: italic; }
+.data-grid-cell-wrap { display: flex; align-items: center; min-width: 0; }
+.data-grid-cell-wrap .data-grid-input { flex: 1 1 auto; min-width: 10ch; }
+.data-grid-cell-clear { flex: 0 0 auto; margin-right: 4px; padding: 1px 5px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font-size: 13px; line-height: 1.2; cursor: pointer; }
+.data-grid-cell-clear:hover { color: var(--text-primary); background: color-mix(in srgb, var(--bg-primary) 75%, var(--border)); }
+.data-grid-cell-clear:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .data-grid-input {
   box-sizing: border-box; width: 100%; min-width: 14ch; padding: 6px 10px; border: 0; border-radius: 0; font: inherit; color: var(--text-primary); background: transparent;
 }
@@ -31,7 +47,12 @@
 .data-grid-set-empty { display: block; margin: 0 10px 4px; padding: 0; border: 0; color: var(--text-secondary); background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
 .data-grid-set-empty:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .data-grid-cell-failed .data-grid-input { box-shadow: inset 0 0 0 2px var(--danger-text); }
-.data-grid-new-row :is(td, th) { background: var(--subtle-fill); }
+.data-grid-table tfoot td,
+.data-grid-table tfoot th {
+  position: sticky; bottom: 0; z-index: 2; border-top: 1px solid var(--border); border-bottom: none;
+  background: color-mix(in srgb, var(--bg-primary) 94%, var(--bg-secondary));
+}
+.data-grid-new-row :is(td, th) { background: color-mix(in srgb, var(--bg-primary) 94%, var(--bg-secondary)); }
 .data-grid-actions { width: 1%; padding: 4px 8px !important; white-space: nowrap; font-family: inherit !important; }
 .data-grid-actions .settings-inline-actions { flex-wrap: nowrap; }
 .data-grid-details { padding: 6px 10px !important; font-family: inherit !important; white-space: nowrap; color: var(--text-secondary); }
@@ -48,10 +69,42 @@
 .data-grid-search input:focus-visible,
 .data-grid-search select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .data-grid-search-count { margin-left: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.data-grid-head { display: flex; align-items: center; gap: 4px; min-width: 180px; }
+.data-grid-active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--bg-primary) 75%, var(--bg-secondary)); font-size: 12px; }
+.data-grid-active-filters-label { color: var(--text-secondary); font-weight: 600; }
+.data-grid-filter-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-primary); color: var(--text-primary); }
+.data-grid-filter-chip button { padding: 0 2px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; line-height: 1; }
+.data-grid-filter-chip button:hover { color: var(--text-primary); }
+.data-grid-active-filters-actions { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.data-grid-head { display: flex; align-items: center; gap: 4px; min-width: 140px; }
 .data-grid-head-label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .data-grid-head-input { min-width: 0; flex: 1 1 0; padding: 2px 6px; font-weight: 700; }
+.data-grid-col-badge { flex: 0 0 auto; padding: 1px 5px; border-radius: 999px; font-size: 10px; font-weight: 600; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .data-grid-head-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
-.data-grid-sort { min-width: 24px; min-height: 24px; padding: 2px 4px; font-size: 12px; }
-.data-grid-sort.active { color: var(--accent-text); border-color: var(--accent); }
+.data-grid-sort, .data-grid-filter { min-width: 24px; min-height: 24px; padding: 2px 4px; font-size: 12px; }
+.data-grid-sort.active, .data-grid-filter.active { color: var(--accent-text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.data-grid-resize-handle {
+  position: absolute; right: 0; top: 0; bottom: 0; width: 8px; padding: 0; border: 0; background: transparent;
+  cursor: col-resize; touch-action: none; display: flex; align-items: center; justify-content: center;
+}
+.data-grid-resize-handle::after { content: ''; width: 2px; height: 60%; border-radius: 1px; background: transparent; transition: background-color 0.12s ease; }
+.data-grid-resize-handle:hover::after,
+.data-grid-resize-handle:focus-visible::after,
+.data-grid-resize-handle.active::after { background: var(--accent); }
+.data-grid-resize-handle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.data-grid-filter-popover {
+  position: fixed; z-index: var(--z-popover, 120); box-sizing: border-box;
+  width: min(250px, calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1)));
+  max-width: calc((100vw - 16px) * var(--dashboard-zoom-inverse, 1));
+  max-height: calc((100dvh - 16px) * var(--dashboard-zoom-inverse, 1));
+  overflow-x: hidden; overflow-y: auto; padding: 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-primary); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: grid; gap: 8px; font-size: 12px; color: var(--text-primary);
+}
+.data-grid-filter-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.data-grid-filter-popover-controls { display: flex; align-items: center; gap: 8px; }
+.data-grid-filter-list { max-height: 200px; overflow: auto; display: grid; gap: 4px; }
+.data-grid-filter-option { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.data-grid-filter-option:hover { background: var(--subtle-fill); }
+.data-grid-filter-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-grid-filter-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .data-grid-table .data-grid-highlight { background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary)); border-inline: 1px solid var(--accent); }

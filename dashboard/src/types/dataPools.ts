@@ -115,3 +115,69 @@ export interface RunArchiveLiveTableSummary extends LiveTableOperationStats {
   counts: Partial<Record<'seeded' | 'pushed' | 'available' | 'leased' | 'acknowledged' | 'popped' | 'quarantined' | 'discarded' | 'delivery_attempts' | 'redeliveries', number>>
   finalization?: { state?: string; mode?: string; output_pool_id?: string; reason?: string }
 }
+
+export interface DataPoolColumnFacetValue {
+  value: string
+  count: number
+}
+
+export interface DataPoolColumnFacet {
+  values: DataPoolColumnFacetValue[]
+  truncated?: boolean
+}
+
+export interface DataPoolFilterQueryInput {
+  search?: string
+  search_column?: string
+  column_filters?: Record<string, string[]>
+  sort?: string
+  order?: 'asc' | 'desc'
+}
+
+export interface DataPoolCommitRequest {
+  mode: 'replace' | 'copy' | 'filtered_copy'
+  dry_run?: boolean
+  idempotency_key?: string
+  if_updated_at?: string
+  if_rows_revision?: string
+  if_columns?: string[]
+  columns?: string[]
+  has_columns?: boolean
+  removed_columns?: string[]
+  updated_rows?: Record<string, Record<string, string>>
+  deleted_row_ids?: string[]
+  added_rows?: Record<string, string>[]
+  filter_query?: DataPoolFilterQueryInput
+  target_name?: string
+  target_description?: string
+  allow_breaking_script_impact?: boolean
+}
+
+export interface DataPoolScriptImpactItem {
+  script_id: string
+  script_name: string
+  dataset: string
+  archived?: boolean
+  read_columns?: string[]
+  missing_columns?: string[]
+  empty_columns?: string[]
+  problems?: string[]
+  breaking: boolean
+}
+
+export interface DataPoolScriptImpact {
+  linked_script_count: number
+  breaking: boolean
+  has_no_active_rows: boolean
+  affected_scripts: DataPoolScriptImpactItem[]
+}
+
+export interface DataPoolCommitResponse {
+  data_pool: SharedDataPool
+  row_count: number
+  active_row_count: number
+  revision: string
+  replayed: boolean
+  dry_run?: boolean
+  script_impact: DataPoolScriptImpact
+}

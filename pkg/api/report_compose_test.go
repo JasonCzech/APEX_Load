@@ -1000,7 +1000,7 @@ func TestComposeRouteRequestErrors(t *testing.T) {
 	}{
 		// EX6 adds PowerPoint: the error now names pptx, and pptx (rejected
 		// before EX6) renders a deck — a zip, so the body starts "PK".
-		{"unknown format", route + "?format=csv", valid, http.StatusBadRequest, "not html, pdf, docx or pptx"},
+		{"unknown format", route + "?format=csv", valid, http.StatusBadRequest, "not html, light_html, pdf, docx or pptx"},
 		{"pptx renders", route + "?format=pptx", valid, http.StatusOK, "PK"},
 		{"unknown body field", route, map[string]any{"definition": valid.Definition, "actor": "mallory"}, http.StatusBadRequest, "unknown field"},
 		{"stored template id", route, ComposeRequest{Definition: ReportDefinition{ID: "tmpl-1", Name: "T", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.timeline"}}}}, http.StatusNotFound, "not found in the run's project"},

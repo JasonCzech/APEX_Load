@@ -5,13 +5,13 @@
     "source": "pkg/api/server.go"
   },
   "totals": {
-    "routes": 862,
+    "routes": 864,
     "public": 32,
-    "protected": 830,
-    "rbac": 825,
+    "protected": 832,
+    "rbac": 827,
     "handler_authenticated": 5,
     "role_metadata_missing": 0,
-    "green": 862,
+    "green": 864,
     "partial": 0,
     "missing": 0
   },
@@ -4141,6 +4141,31 @@
       "method": "PUT",
       "path": "/api/v1/data-pools/{id}",
       "operation_id": "handleUpdateDataPool",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "scripts:write"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/data-pools/{id}/commit",
+      "operation_id": "handleCommitDataPool",
       "public": false,
       "authenticated": true,
       "state": "GREEN",
@@ -19858,6 +19883,31 @@
       "method": "PUT",
       "path": "/api/v1/tests/{id}/report/draft",
       "operation_id": "handleSaveReportDraft",
+      "public": false,
+      "authenticated": true,
+      "state": "GREEN",
+      "enforcement": "authentication middleware and access catalog",
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run",
+      "anonymous_assertion": "HTTP 401 before handler",
+      "role_assertion": "each listed role allowed; unlisted role denied with HTTP 403",
+      "allowed_roles": {
+        "global": [
+          "editor",
+          "project_admin",
+          "system_admin"
+        ],
+        "project": [
+          "editor",
+          "project_admin"
+        ]
+      },
+      "denied_role": "qa_contract_unlisted",
+      "service_account_scope": "tests:run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tests/{id}/report/publish/confluence",
+      "operation_id": "handlePublishComposedReportToConfluence",
       "public": false,
       "authenticated": true,
       "state": "GREEN",

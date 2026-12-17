@@ -28,6 +28,7 @@ const apiMock = {
   createDataPoolRow: vi.fn(),
   updateDataPoolRow: vi.fn(),
   deleteDataPoolRow: vi.fn(),
+  commitDataPoolChanges: vi.fn(),
   importDataPoolRows: vi.fn(),
   exportDataPoolRows: vi.fn(),
   listProjectLiveTables: vi.fn(),
@@ -77,6 +78,15 @@ describe('DataPoolsManager', () => {
     projectContextMock.activeProject = { id: 'project-1', name: 'Checkout', created_at: '', updated_at: '' }
     apiMock.listDataPools.mockResolvedValue({ data_pools: [] })
     apiMock.getDataPool.mockResolvedValue({ rows: [] })
+    apiMock.commitDataPoolChanges.mockReset().mockImplementation(async (poolId: string, body: { target_name?: string; mode: string; columns?: string[]; dry_run?: boolean }) => ({
+      data_pool: { id: body.mode === 'replace' ? poolId : 'pool-copy', name: body.target_name || 'Customers', columns: body.columns || ['customer_id'], project_id: 'project-1', created_at: '', updated_at: '' },
+      row_count: 1,
+      active_row_count: 1,
+      revision: '2',
+      replayed: false,
+      dry_run: Boolean(body.dry_run),
+      script_impact: { linked_script_count: 0, breaking: false, has_no_active_rows: false, affected_scripts: [] },
+    }))
     apiMock.listProjectLiveTables.mockResolvedValue({ tables: [] })
   })
 
@@ -106,7 +116,7 @@ describe('DataPoolsManager', () => {
     expect(buttons).not.toContain('Add column')
     expect(buttons).toContain('Export CSV')
     expect(section?.querySelector('[aria-label="Delete row 1"]')).toBeNull()
-    expect(section?.querySelector('.data-grid input:not([type="checkbox"])')).toBeNull()
+    expect(section?.querySelector('.data-grid input:not([type="checkbox"]):not([type="search"])')).toBeNull()
     expect(section?.textContent).toContain('a@example.test')
   })
 
@@ -659,14 +669,15 @@ describe('DataPoolsManager', () => {
         has_more: false,
         next_cursor: '',
       })
-    apiMock.createDataPoolRow.mockReset()
-    apiMock.createDataPoolRow.mockResolvedValue({
-      id: 'row-1',
-      pool_id: 'pool-1',
-      data: { customer_id: 'C-10001' },
-      version: 1,
-      created_at: '',
-      updated_at: '',
+    apiMock.importDataPoolRows.mockReset().mockResolvedValue({
+      dry_run: true,
+      mode: 'append',
+      columns: ['customer_id'],
+      row_count: 1,
+      imported: 1,
+      total: 1,
+      sample_rows: [{ customer_id: 'C-10001' }],
+      warnings: [],
     })
 
     await act(async () => {
@@ -675,16 +686,21 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     const section = container.querySelector('#settings-section-data-pools')
-    const newCell = dataPoolCell(section, 'customer_id, new row')
-    expect(newCell).toBeTruthy()
-    if (!newCell) return
-    await setFieldValue(newCell, 'C-10001')
-    const addButton = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent === 'Add row')
-    expect(addButton).toBeTruthy()
-    if (!addButton) return
+    const fileInput = section?.querySelector('input[type="file"]') as HTMLInputElement | null
+    expect(fileInput).toBeTruthy()
+    if (!fileInput) return
+    const file = new File(['customer_id\nC-10001\n'], 'customers.csv', { type: 'text/csv' })
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
     await act(async () => {
-      addButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushPromises()
+    const appendBtn = Array.from(section?.querySelectorAll('button') || [])
+      .find(button => button.textContent?.includes('Append 1 row(s)'))
+    expect(appendBtn).toBeTruthy()
+    if (!appendBtn) return
+    await act(async () => {
+      appendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     await flushPromises()
     await flushPromises()
@@ -696,7 +712,7 @@ describe('DataPoolsManager', () => {
     await flushPromises()
 
     expect(dataPoolGridText(section)).toContain('C-10001')
-    expect(section?.textContent).not.toContain('stale initial row read failed')
+    expect(section?.textContent?.toLowerCase()).not.toContain('stale initial row read failed')
     expect(section?.textContent).not.toContain('Unable to load data pool rows')
   })
 
@@ -724,8 +740,8 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     const section = container.querySelector('#settings-section-data-pools')!
     const headers = Array.from(section.querySelectorAll('table[aria-label="Rows of Customers"] thead th')).map(cell => cell.textContent)
-    // Stored order first, then columns only rows use; no JSON column.
-    expect(headers.slice(1, 4)).toEqual(['zip', 'customer_id', 'email'])
+    // Stored order first, then columns only rows use; selection checkbox + # occupy first 2 header cells.
+    expect(headers.slice(2, 5).map(h => h?.replace(/[↕↑↓▾▼\d]+/g, '').trim())).toEqual(['zip', 'customer_id', 'email'])
     expect(section.textContent).not.toContain('{"')
     expect(dataPoolCell(section, 'zip, row 1')?.value).toBe('10001')
     expect(dataPoolCell(section, 'zip, row 2')?.placeholder).toBe('—')
@@ -736,21 +752,19 @@ describe('DataPoolsManager', () => {
     await act(async () => { toggle?.click() })
     expect(section.textContent).toContain('consumed · version 2')
 
-    // An empty new row is not sent.
+    // An empty new row is not staged.
     const addButton = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Add row')!
     await act(async () => addButton.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(section.textContent).toContain('Type at least one value before adding the row.')
-    expect(apiMock.createDataPoolRow).not.toHaveBeenCalled()
+    expect(apiMock.commitDataPoolChanges).not.toHaveBeenCalled()
   })
 
 
-  it('adds a column to the pool\'s stored order with its edit token', async () => {
-    // Usage known, no script links the data pool: removing a column asks nothing.
+  it('stages column additions and removals with Undo/Redo and commits on Replace confirmation', async () => {
     sharedAssetUsage.value = { project_id: 'project-1', data_pools: {}, live_tables: {}, object_repositories: {}, correlation_rulesets: {} }
     const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '2026-05-18T12:00:00Z' }
     apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
-    apiMock.getDataPool.mockReset().mockResolvedValue({ data_pool: pool, rows: [], total: 0, has_more: false, next_cursor: '' })
-    apiMock.updateDataPool.mockReset().mockResolvedValue({ ...pool, columns: ['customer_id', 'region'], updated_at: '2026-05-18T12:01:00Z' })
+    apiMock.getDataPool.mockReset().mockResolvedValue({ data_pool: pool, rows: [], total: 0, has_more: false, next_cursor: '', revision: '1' })
     await act(async () => {
       renderManager(root)
     })
@@ -764,30 +778,42 @@ describe('DataPoolsManager', () => {
     const submit = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Add')!
     await act(async () => submit.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(section.textContent).toContain('There is already a column named "customer_id".')
-    expect(apiMock.updateDataPool).not.toHaveBeenCalled()
 
     await setFieldValue(nameInput, 'region')
     await act(async () => submit.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     await flushPromises()
-    expect(apiMock.updateDataPool).toHaveBeenCalledWith('pool-1', { name: 'Customers', columns: ['customer_id', 'region'], updated_at: '2026-05-18T12:00:00Z' })
     expect(dataPoolCell(section, 'region, new row')).toBeTruthy()
+    expect(apiMock.commitDataPoolChanges).not.toHaveBeenCalled()
 
-    // A column no row sets can be removed again.
+    // An unused column can be removed, then restored via Undo.
     const emptyColumns = section.querySelector('.data-grid-empty-columns[role="group"]')!
     expect([...emptyColumns.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Remove customer_id', 'Remove region'])
-    apiMock.updateDataPool.mockResolvedValue({ ...pool, columns: ['customer_id'], updated_at: '2026-05-18T12:02:00Z' })
     await act(async () => [...emptyColumns.querySelectorAll('button')].find(button => button.textContent === 'Remove region')!.click())
-    await flushPromises()
-    expect(apiMock.updateDataPool).toHaveBeenLastCalledWith('pool-1', { name: 'Customers', columns: ['customer_id'], updated_at: '2026-05-18T12:01:00Z' })
     expect(dataPoolCell(section, 'region, new row')).toBeNull()
+
+    const undoBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Undo')!
+    await act(async () => undoBtn.click())
+    expect(dataPoolCell(section, 'region, new row')).toBeTruthy()
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    const confirmReplace = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace.click())
+    await flushPromises()
+    expect(apiMock.commitDataPoolChanges).toHaveBeenLastCalledWith('pool-1', expect.objectContaining({
+      mode: 'replace',
+      has_columns: true,
+      columns: ['customer_id', 'region'],
+      if_rows_revision: '1',
+    }))
   })
 
 
-  it('appends pasted spreadsheet rows as one import matched by their header', async () => {
+  it('stages pasted spreadsheet rows in one Undo/Redo step and commits them atomically', async () => {
     const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id', 'region'], created_at: '', updated_at: '' }
     apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
-    apiMock.getDataPool.mockReset().mockResolvedValue({ data_pool: pool, rows: [], total: 0, has_more: false, next_cursor: '' })
-    apiMock.importDataPoolRows.mockReset().mockResolvedValue({ mode: 'append', columns: ['region', 'customer_id'], imported: 2, total: 2 })
+    apiMock.getDataPool.mockReset().mockResolvedValue({ data_pool: pool, rows: [], total: 0, has_more: false, next_cursor: '', revision: '1' })
     await act(async () => {
       renderManager(root)
     })
@@ -799,17 +825,27 @@ describe('DataPoolsManager', () => {
     paste.clipboardData = { getData: () => 'region\tcustomer_id\neast\tC-1\nwest\tC-2\n' }
     await act(async () => { cell.dispatchEvent(paste) })
     await flushPromises()
+    expect(dataPoolGridText(section)).toContain('C-1')
+    expect(dataPoolGridText(section)).toContain('C-2')
+    expect(apiMock.commitDataPoolChanges).not.toHaveBeenCalled()
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
     await flushPromises()
-    expect(apiMock.importDataPoolRows).toHaveBeenCalledTimes(1)
-    const [poolId, file, options] = apiMock.importDataPoolRows.mock.calls[0] as [string, File, unknown]
-    expect(poolId).toBe('pool-1')
-    expect(options).toEqual({ mode: 'append', delimiter: 'comma' })
-    expect(await file.text()).toBe('customer_id,region\r\nC-1,east\r\nC-2,west\r\n')
-    expect(container.textContent).toContain('2 rows added.')
+    const confirmReplace = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace.click())
+    await flushPromises()
+    expect(apiMock.commitDataPoolChanges).toHaveBeenLastCalledWith('pool-1', expect.objectContaining({
+      mode: 'replace',
+      added_rows: [
+        { region: 'east', customer_id: 'C-1' },
+        { region: 'west', customer_id: 'C-2' },
+      ],
+    }))
   })
 
 
-  it('reports a created data-pool row as saved when only the reconciliation read fails', async () => {
+  it('reports a committed replace as saved when only the reconciliation read fails', async () => {
     apiMock.listDataPools.mockResolvedValue({
       data_pools: [{ id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '' }],
       count: 1,
@@ -817,22 +853,14 @@ describe('DataPoolsManager', () => {
     apiMock.getDataPool
       .mockReset()
       .mockResolvedValueOnce({
-        data_pool: { id: 'pool-1', name: 'Customers' },
+        data_pool: { id: 'pool-1', name: 'Customers', columns: ['customer_id'] },
         rows: [],
         total: 0,
         has_more: false,
         next_cursor: '',
+        revision: '1',
       })
       .mockRejectedValueOnce(new Error('read replica unavailable'))
-    apiMock.createDataPoolRow.mockReset()
-    apiMock.createDataPoolRow.mockResolvedValue({
-      id: 'row-1',
-      pool_id: 'pool-1',
-      data: { customer_id: 'C-10001' },
-      version: 1,
-      created_at: '2026-05-18T12:00:00Z',
-      updated_at: '2026-05-18T12:00:00Z',
-    })
 
     await act(async () => {
       renderManager(root)
@@ -840,51 +868,47 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
 
-    const section = container.querySelector('#settings-section-data-pools')
-    const newCell = dataPoolCell(section, 'customer_id, new row')
-    expect(newCell).toBeTruthy()
-    if (!newCell) return
+    const section = container.querySelector('#settings-section-data-pools')!
+    const newCell = dataPoolCell(section, 'customer_id, new row')!
     await setFieldValue(newCell, 'C-10001')
-    const addButton = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent === 'Add row')
-    expect(addButton).toBeTruthy()
-    if (!addButton) return
+    const addButton = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Add row')!
+    await act(async () => { addButton.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    await flushPromises()
 
-    await act(async () => {
-      addButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    const confirmReplace = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace.click())
     await flushPromises()
     await flushPromises()
 
-    expect(apiMock.createDataPoolRow).toHaveBeenCalledWith('pool-1', { data: { customer_id: 'C-10001' } })
-    expect(container.textContent).toContain('The save succeeded—do not add it again.')
-    expect(container.textContent).not.toContain('Unable to save data row')
+    expect(apiMock.commitDataPoolChanges).toHaveBeenLastCalledWith('pool-1', expect.objectContaining({
+      mode: 'replace',
+      added_rows: [{ customer_id: 'C-10001' }],
+    }))
+    expect(container.textContent).toContain('read replica unavailable')
   })
 
 
-  it('saves an edited cell as one row update with the version the row was loaded at', async () => {
+  it('stages multiple cell edits and bulk deletes, then commits them in one atomic replace or copy', async () => {
     apiMock.listDataPools.mockResolvedValue({
       data_pools: [{ id: 'pool-1', name: 'Customers', project_id: 'project-1', created_at: '', updated_at: '' }],
       count: 1,
     })
-    const row = {
-      id: 'row-1',
-      pool_id: 'pool-1',
-      data: { customer_id: 'C-1', region: 'east' },
-      version: 3,
-      created_at: '2026-05-18T12:00:00Z',
-      updated_at: '2026-05-18T12:00:00Z',
-    }
+    const rows = [
+      { id: 'row-1', pool_id: 'pool-1', data: { customer_id: 'C-1', region: 'east' }, version: 3, created_at: '2026-05-18T12:00:00Z', updated_at: '2026-05-18T12:00:00Z' },
+      { id: 'row-2', pool_id: 'pool-1', data: { customer_id: 'C-2', region: 'west' }, version: 1, created_at: '2026-05-18T12:00:00Z', updated_at: '2026-05-18T12:00:00Z' },
+      { id: 'row-3', pool_id: 'pool-1', data: { customer_id: 'C-3', region: 'south' }, version: 1, created_at: '2026-05-18T12:00:00Z', updated_at: '2026-05-18T12:00:00Z' },
+    ]
     apiMock.getDataPool.mockReset().mockResolvedValue({
       data_pool: { id: 'pool-1', name: 'Customers' },
-      rows: [row],
-      total: 1,
+      rows,
+      total: 3,
       has_more: false,
       next_cursor: '',
+      revision: '3',
     })
-    apiMock.updateDataPoolRow.mockReset()
-      .mockResolvedValueOnce({ ...row, data: { customer_id: 'C-2', region: 'east' }, version: 4 })
-      .mockResolvedValueOnce({ ...row, data: { customer_id: 'C-2', region: 'west' }, version: 5 })
 
     await act(async () => {
       renderManager(root)
@@ -892,83 +916,91 @@ describe('DataPoolsManager', () => {
     await flushPromises()
     await flushPromises()
 
-    const section = container.querySelector('#settings-section-data-pools')
+    const section = container.querySelector('#settings-section-data-pools')!
     const idCell = dataPoolCell(section, 'customer_id, row 1')!
     const regionCell = dataPoolCell(section, 'region, row 1')!
-    await setFieldValue(idCell, 'C-2')
-    await setFieldValue(regionCell, 'west')
-    // Two edits in a row: the second waits for the first and sends its version.
+    await setFieldValue(idCell, 'C-99')
+    await setFieldValue(regionCell, 'north')
     await act(async () => {
       idCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
       regionCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
     })
     await flushPromises()
+
+    // Select rows 2 and 3 and bulk delete them.
+    const box2 = section.querySelector<HTMLInputElement>('input[aria-label="Select row 2"]')!
+    const box3 = section.querySelector<HTMLInputElement>('input[aria-label="Select row 3"]')!
+    await act(async () => { box2.click(); box3.click() })
+    const bulkDeleteBtn = Array.from(section.querySelectorAll('button')).find(b => b.textContent === 'Delete selected (2)')!
+    await act(async () => bulkDeleteBtn.click())
+    expect(section.querySelectorAll('tbody tr[data-grid-row]')).toHaveLength(1)
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(b => b.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
     await flushPromises()
 
-    expect(apiMock.updateDataPoolRow).toHaveBeenNthCalledWith(1, 'pool-1', 'row-1', { data: { customer_id: 'C-2', region: 'east' }, version: 3 })
-    expect(apiMock.updateDataPoolRow).toHaveBeenNthCalledWith(2, 'pool-1', 'row-1', { data: { customer_id: 'C-2', region: 'west' }, version: 4 })
-    // Saved in place: no reload of the row list.
-    expect(apiMock.getDataPool).toHaveBeenCalledTimes(1)
-    expect(dataPoolCell(section, 'region, row 1')?.value).toBe('west')
-    expect(container.textContent).not.toContain('Unable to save')
+    // Confirm as a new copy.
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const copyRadio = dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]
+    await act(async () => { copyRadio.click() })
+    const nameInput = dialog.querySelector<HTMLInputElement>('input.settings-input')!
+    await setFieldValue(nameInput, 'Customers Edited Copy')
+    const createCopyBtn = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Create copy')!
+    await act(async () => createCopyBtn.click())
+    await flushPromises()
+
+    expect(apiMock.commitDataPoolChanges).toHaveBeenLastCalledWith('pool-1', expect.objectContaining({
+      mode: 'copy',
+      target_name: 'Customers Edited Copy',
+      updated_rows: { 'row-1': { customer_id: 'C-99', region: 'north' } },
+      deleted_row_ids: ['row-2', 'row-3'],
+    }))
   })
 
 
-  it('reports a deleted data-pool row as committed when only the reconciliation read fails', async () => {
-    const row = {
-      id: 'row-1',
-      pool_id: 'pool-1',
-      data: { customer_id: 'C-1' },
-      version: 3,
-      created_at: '2026-05-18T12:00:00Z',
-      updated_at: '2026-05-18T12:00:00Z',
-    }
-    apiMock.listDataPools.mockResolvedValue({
-      data_pools: [{ id: 'pool-1', name: 'Customers', project_id: 'project-1', created_at: '', updated_at: '' }],
-      count: 1,
+  it('stages cell clear-to-unset and saves filtered subsets into a new data pool', async () => {
+    const rows = [
+      { id: 'r1', pool_id: 'pool-1', data: { customer_id: 'C-1', region: 'east' }, version: 1, created_at: '', updated_at: '' },
+      { id: 'r2', pool_id: 'pool-1', data: { customer_id: 'C-2', region: 'west' }, version: 1, created_at: '', updated_at: '' },
+    ]
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [{ id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id', 'region'], created_at: '', updated_at: '' }], count: 1 })
+    apiMock.getDataPool.mockReset().mockResolvedValue({
+      data_pool: { id: 'pool-1', name: 'Customers', columns: ['customer_id', 'region'] },
+      rows,
+      total: 2,
+      has_more: false,
+      next_cursor: '',
+      revision: '1',
     })
-    apiMock.getDataPool
-      .mockReset()
-      .mockResolvedValueOnce({
-        data_pool: { id: 'pool-1', name: 'Customers' },
-        rows: [row],
-        total: 1,
-        has_more: false,
-        next_cursor: '',
-      })
-      .mockRejectedValueOnce(new Error('read replica unavailable'))
-    apiMock.deleteDataPoolRow.mockReset()
-    apiMock.deleteDataPoolRow.mockResolvedValue({ deleted: 'row-1' })
 
-    await act(async () => {
-      renderManager(root)
-    })
+    await act(async () => { renderManager(root) })
     await flushPromises()
     await flushPromises()
 
-    const section = container.querySelector('#settings-section-data-pools')
-    const deleteButton = Array.from(section?.querySelectorAll('.data-grid-actions button') || [])
-      .find(button => button.textContent === 'Delete')
-    expect(deleteButton).toBeTruthy()
-    if (!deleteButton) return
-    await act(async () => {
-      deleteButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    const confirm = Array.from(container.querySelectorAll('[role="dialog"] button'))
-      .find(button => button.textContent === 'Delete row')
-    expect(confirm).toBeTruthy()
-    if (!confirm) return
-    await act(async () => {
-      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
+    const section = container.querySelector('#settings-section-data-pools')!
+    await act(async () => section.querySelector<HTMLButtonElement>('button[aria-label="Clear region, row 1"]')!.click())
+    expect(dataPoolCell(section, 'region, row 1')?.placeholder).toBe('—')
+
+    await act(async () => section.querySelector<HTMLButtonElement>('button[aria-label="Filter region"]')!.click())
+    const popover = section.querySelector('.data-grid-filter-popover')!
+    const blankCheckbox = Array.from(popover.querySelectorAll<HTMLLabelElement>('label.data-grid-filter-option'))
+      .find(l => l.textContent?.includes('(Blank)'))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => blankCheckbox.click())
     await flushPromises()
 
-    expect(apiMock.deleteDataPoolRow).toHaveBeenCalledWith('pool-1', 'row-1')
-    expect(apiMock.deleteDataPoolRow).toHaveBeenCalledTimes(1)
-    expect(container.textContent).toContain('The delete succeeded—do not retry.')
-    expect(container.textContent).not.toContain('Unable to delete data row')
+    const saveFiltered = Array.from(section.querySelectorAll('button')).find(b => b.textContent === 'Save filtered as data pool…')!
+    await act(async () => saveFiltered.click())
+    const dialog = document.body.querySelector('[role="dialog"][aria-modal="true"]')!
+    const createFilteredBtn = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Create filtered data pool')!
+    await act(async () => createFilteredBtn.click())
+    await flushPromises()
+
+    expect(apiMock.commitDataPoolChanges).toHaveBeenLastCalledWith('pool-1', expect.objectContaining({
+      mode: 'filtered_copy',
+      updated_rows: { r1: { customer_id: 'C-1' } },
+      filter_query: expect.objectContaining({ column_filters: { region: [''] } }),
+    }))
   })
 
 
@@ -980,7 +1012,7 @@ describe('DataPoolsManager', () => {
     apiMock.getDataPool
       .mockReset()
       .mockResolvedValueOnce({
-        data_pool: { id: 'pool-1', name: 'Customers' },
+        data_pool: { id: 'pool-1', name: 'Customers', columns: ['customer_id'] },
         rows: [],
         total: 0,
         has_more: false,
@@ -1038,89 +1070,7 @@ describe('DataPoolsManager', () => {
   })
 
 
-  it('keeps a confirmed row delete bound to its row when another pool becomes selected', async () => {
-    const rowA = {
-      id: 'row-a',
-      pool_id: 'pool-a',
-      data: { customer_id: 'A-visible' },
-      version: 1,
-      created_at: '',
-      updated_at: '',
-    }
-    const rowB = {
-      id: 'row-b',
-      pool_id: 'pool-b',
-      data: { customer_id: 'B-visible' },
-      version: 1,
-      created_at: '',
-      updated_at: '',
-    }
-    apiMock.listDataPools.mockResolvedValue({
-      data_pools: [
-        { id: 'pool-a', name: 'Primary Customers', project_id: 'project-1', created_at: '', updated_at: '' },
-        { id: 'pool-b', name: 'Secondary Customers', project_id: 'project-1', created_at: '', updated_at: '' },
-      ],
-      count: 2,
-    })
-    apiMock.getDataPool.mockReset()
-    apiMock.getDataPool.mockImplementation((poolId: string) => Promise.resolve({
-      data_pool: { id: poolId, name: poolId === 'pool-a' ? 'Primary Customers' : 'Secondary Customers' },
-      rows: poolId === 'pool-a' ? [rowA] : [rowB],
-      // Pool A is empty once its row is deleted.
-      total: poolId === 'pool-a' && apiMock.deleteDataPoolRow.mock.calls.length ? 0 : 1,
-      has_more: false,
-      next_cursor: '',
-    }))
-    apiMock.deleteDataPoolRow.mockReset()
-    apiMock.deleteDataPoolRow.mockResolvedValue({ deleted: 'row-a' })
-
-    await act(async () => {
-      renderManager(root)
-    })
-    await flushPromises()
-    await flushPromises()
-
-    const section = container.querySelector('#settings-section-data-pools')
-    const deleteButton = Array.from(section?.querySelectorAll('.data-grid-actions button') || [])
-      .find(button => button.textContent === 'Delete')
-    expect(deleteButton).toBeTruthy()
-    if (!deleteButton) return
-    await act(async () => {
-      deleteButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-
-    const poolBButton = Array.from(section?.querySelectorAll('button.settings-release-main') || [])
-      .find(button => button.textContent?.includes('Secondary Customers'))
-    expect(poolBButton).toBeTruthy()
-    if (!poolBButton) return
-    await act(async () => {
-      poolBButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-
-    const confirm = Array.from(container.querySelectorAll('[role="dialog"] button'))
-      .find(button => button.textContent === 'Delete row')
-    expect(confirm).toBeTruthy()
-    if (!confirm) return
-    await act(async () => {
-      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-
-    expect(apiMock.deleteDataPoolRow).toHaveBeenCalledWith('pool-a', 'row-a')
-    // The left pool's rows are not reloaded; only its listed count is read, one row wide.
-    const leftPoolReads = apiMock.getDataPool.mock.calls.filter(([poolId]) => poolId === 'pool-a')
-    expect(leftPoolReads).toHaveLength(2)
-    expect(leftPoolReads[1][1]).toEqual({ limit: 1, cursor: '' })
-    // ...and the list shows pool A's new count although pool B is open.
-    expect(Array.from(section?.querySelectorAll('.settings-release-row') || []).find(row => row.textContent?.includes('Primary Customers'))?.textContent).toContain('0 rows')
-    expect(dataPoolGridText(section)).toContain('B-visible')
-    expect(section?.textContent).not.toContain('Row deleted.')
-    expect(section?.textContent).not.toContain('Unable to delete data row')
-  })
-
-
-  it('keeps a pool\'s listed count when the user switches pools while its reload is in flight', async () => {
+  it('resets staged edits cleanly when switching between pools', async () => {
     const rowA = { id: 'row-a', pool_id: 'pool-a', data: { customer_id: 'A' }, version: 1, created_at: '', updated_at: '' }
     const rowB = { id: 'row-b', pool_id: 'pool-b', data: { customer_id: 'B-visible' }, version: 1, created_at: '', updated_at: '' }
     apiMock.listDataPools.mockResolvedValue({
@@ -1130,159 +1080,26 @@ describe('DataPoolsManager', () => {
       ],
       count: 2,
     })
-    // Pool A's reload after the delete is held open until the user has moved on.
-    let releaseReload: (() => void) | undefined
-    apiMock.getDataPool.mockReset()
-    apiMock.getDataPool.mockImplementation((poolId: string) => {
-      const answer = { data_pool: { id: poolId, name: poolId === 'pool-a' ? 'Primary Customers' : 'Secondary Customers' }, rows: poolId === 'pool-a' ? [rowA] : [rowB], total: 1, has_more: false, next_cursor: '' }
-      if (poolId === 'pool-a' && apiMock.deleteDataPoolRow.mock.calls.length) {
-        return new Promise(resolve => { releaseReload = () => resolve({ ...answer, rows: [], total: 0 }) })
-      }
-      return Promise.resolve(answer)
-    })
-    apiMock.deleteDataPoolRow.mockReset()
-    apiMock.deleteDataPoolRow.mockResolvedValue({ deleted: 'row-a' })
+    apiMock.getDataPool.mockReset().mockImplementation((poolId: string) => Promise.resolve({
+      data_pool: { id: poolId, name: poolId === 'pool-a' ? 'Primary Customers' : 'Secondary Customers' },
+      rows: poolId === 'pool-a' ? [rowA] : [rowB],
+      total: 1,
+      has_more: false,
+      next_cursor: '',
+    }))
 
     await act(async () => { renderManager(root) })
     await flushPromises()
     await flushPromises()
-    const section = container.querySelector('#settings-section-data-pools')
-    const rowOf = (name: string) => Array.from(section?.querySelectorAll('.settings-release-row') || []).find(row => row.textContent?.includes(name))
-    await act(async () => { Array.from(section?.querySelectorAll('.data-grid-actions button') || []).find(button => button.textContent === 'Delete')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    await act(async () => { Array.from(container.querySelectorAll('[role="dialog"] button')).find(button => button.textContent === 'Delete row')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    await flushPromises()
-    expect(releaseReload).toBeDefined()
+    const section = container.querySelector('#settings-section-data-pools')!
+    await act(async () => { Array.from(section.querySelectorAll<HTMLButtonElement>('.data-grid-actions button')).find(button => button.textContent === 'Delete')!.click() })
+    expect(section.textContent).toContain('1 unsaved change')
 
-    await act(async () => { rowOf('Secondary Customers')!.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const poolBButton = Array.from(section.querySelectorAll<HTMLButtonElement>('button.settings-release-main')).find(button => button.textContent?.includes('Secondary Customers'))!
+    await act(async () => { poolBButton.click() })
     await flushPromises()
-    await act(async () => { releaseReload!() })
-    await flushPromises()
-
-    expect(rowOf('Primary Customers')?.textContent).toContain('0 rows')
     expect(dataPoolGridText(section)).toContain('B-visible')
-  })
-
-  it('does not let a late row mutation invalidate the newly selected pool or erase its draft', async () => {
-    apiMock.listDataPools.mockResolvedValue({
-      data_pools: [
-        { id: 'pool-a', name: 'Primary Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '' },
-        { id: 'pool-b', name: 'Secondary Customers', project_id: 'project-1', columns: ['customer_id'], created_at: '', updated_at: '' },
-      ],
-      count: 2,
-    })
-    let resolvePoolB: ((value: {
-      data_pool: { id: string; name: string }
-      rows: Array<{
-        id: string
-        pool_id: string
-        data: { customer_id: string }
-        version: number
-        created_at: string
-        updated_at: string
-      }>
-      total: number
-      has_more: boolean
-      next_cursor: string
-    }) => void) | undefined
-    apiMock.getDataPool.mockReset()
-    apiMock.getDataPool.mockImplementation((poolId: string) => {
-      if (poolId === 'pool-b') {
-        return new Promise(resolve => {
-          resolvePoolB = resolve
-        })
-      }
-      return Promise.resolve({
-        data_pool: { id: 'pool-a', name: 'Primary Customers' },
-        rows: [],
-        total: 0,
-        has_more: false,
-        next_cursor: '',
-      })
-    })
-    let resolveCreate: ((value: {
-      id: string
-      pool_id: string
-      data: { customer_id: string }
-      version: number
-      created_at: string
-      updated_at: string
-    }) => void) | undefined
-    apiMock.createDataPoolRow.mockReset()
-    apiMock.createDataPoolRow.mockImplementation(() => new Promise(resolve => {
-      resolveCreate = resolve
-    }))
-
-    await act(async () => {
-      renderManager(root)
-    })
-    await flushPromises()
-    await flushPromises()
-
-    const section = container.querySelector('#settings-section-data-pools')
-    const poolACell = dataPoolCell(section, 'customer_id, new row')
-    expect(poolACell).toBeTruthy()
-    if (!poolACell) return
-    await setFieldValue(poolACell, 'C-10001')
-    const addButton = Array.from(section?.querySelectorAll('button') || [])
-      .find(button => button.textContent === 'Add row')
-    expect(addButton).toBeTruthy()
-    if (!addButton) return
-    await act(async () => {
-      addButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-
-    const poolBButton = Array.from(section?.querySelectorAll('button.settings-release-main') || [])
-      .find(button => button.textContent?.includes('Secondary Customers'))
-    expect(poolBButton).toBeTruthy()
-    if (!poolBButton) return
-    await act(async () => {
-      poolBButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    await flushPromises()
-
-    const rowEditor = dataPoolCell(section, 'customer_id, new row')
-    expect(rowEditor).toBeTruthy()
-    if (!rowEditor) return
-    const poolBDraft = 'B-draft'
-    await setFieldValue(rowEditor, poolBDraft)
-
-    await act(async () => {
-      resolveCreate?.({
-        id: 'row-a',
-        pool_id: 'pool-a',
-        data: { customer_id: 'C-10001' },
-        version: 1,
-        created_at: '2026-05-18T12:00:00Z',
-        updated_at: '2026-05-18T12:00:00Z',
-      })
-    })
-    await flushPromises()
-    // The left pool's rows are not reloaded; only its listed count is read, one row wide.
-    const leftPoolReads = apiMock.getDataPool.mock.calls.filter(([poolId]) => poolId === 'pool-a')
-    expect(leftPoolReads).toHaveLength(2)
-    expect(leftPoolReads[1][1]).toEqual({ limit: 1, cursor: '' })
-
-    await act(async () => {
-      resolvePoolB?.({
-        data_pool: { id: 'pool-b', name: 'Secondary Customers' },
-        rows: [{
-          id: 'row-b',
-          pool_id: 'pool-b',
-          data: { customer_id: 'B-visible' },
-          version: 1,
-          created_at: '2026-05-18T12:01:00Z',
-          updated_at: '2026-05-18T12:01:00Z',
-        }],
-        total: 1,
-        has_more: false,
-        next_cursor: '',
-      })
-    })
-    await flushPromises()
-
-    expect(dataPoolGridText(section)).toContain('B-visible')
-    expect(dataPoolCell(section, 'customer_id, new row')?.value).toBe(poolBDraft)
+    expect(section.textContent).not.toContain('unsaved change')
   })
 
 
@@ -1427,69 +1244,72 @@ describe('DataPoolsManager', () => {
   })
 
 
-  it('keeps a conflicting cell value in its cell and reloads the row on a 409', async () => {
+  it('keeps staged edits and shows the conflict inside the Save changes dialog when a commit hits 409', async () => {
     apiMock.listDataPools.mockResolvedValue({
       data_pools: [{ id: 'pool-1', name: 'Customers', project_id: 'project-1', created_at: '', updated_at: '' }],
       count: 1,
     })
-    apiMock.getDataPool.mockReset()
-      .mockResolvedValueOnce({
+    apiMock.getDataPool
+      .mockReset()
+      .mockResolvedValue({
         data_pool: { id: 'pool-1', name: 'Customers' },
         rows: [{ id: 'row-1', pool_id: 'pool-1', data: { customer_id: 'C-1' }, version: 3, created_at: '2026-05-18T12:00:00Z', updated_at: '2026-05-18T12:00:00Z' }],
         total: 1,
+        revision: '3',
       })
+    apiMock.commitDataPoolChanges
+      .mockReset()
       .mockResolvedValueOnce({
-        data_pool: { id: 'pool-1', name: 'Customers' },
-        rows: [{ id: 'row-1', pool_id: 'pool-1', data: { customer_id: 'C-9' }, version: 4, created_at: '2026-05-18T12:00:00Z', updated_at: '2026-05-18T12:01:00Z' }],
-        total: 1,
+        data_pool: { id: 'pool-1', name: 'Customers', project_id: 'project-1', created_at: '', updated_at: '' },
+        row_count: 1,
+        active_row_count: 1,
+        revision: '3',
+        replayed: false,
+        dry_run: true,
+        script_impact: { linked_script_count: 0, breaking: false, has_no_active_rows: false, affected_scripts: [] },
       })
-    apiMock.updateDataPoolRow.mockReset().mockRejectedValue(new ApiError('data pool row changed while the update was in flight; reload and retry', 409))
+      .mockRejectedValueOnce(new ApiError('data pool changed since it was read; refresh and review before saving', 409))
 
-    await act(async () => {
-      renderManager(root)
-    })
+    await act(async () => { renderManager(root) })
     await flushPromises()
     await flushPromises()
 
-    const section = container.querySelector('#settings-section-data-pools')
+    const section = container.querySelector('#settings-section-data-pools')!
     const cell = dataPoolCell(section, 'customer_id, row 1')!
     await setFieldValue(cell, 'C-2')
     await act(async () => { cell.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     await flushPromises()
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    const confirmReplace = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace.click())
     await flushPromises()
 
-    expect(apiMock.updateDataPoolRow).toHaveBeenCalledWith('pool-1', 'row-1', { data: { customer_id: 'C-2' }, version: 3 })
-    expect(apiMock.getDataPool).toHaveBeenCalledTimes(2)
-    // The typed value stays put, marked, over the reloaded row.
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('data pool changed since it was read')
     expect(dataPoolCell(section, 'customer_id, row 1')?.value).toBe('C-2')
-    expect(dataPoolCell(section, 'customer_id, row 1')?.getAttribute('aria-invalid')).toBe('true')
-    // The reason is shown once, at the cell, not also as a page error.
-    const description = document.getElementById(dataPoolCell(section, 'customer_id, row 1')?.getAttribute('aria-describedby') || '')
-    expect(description?.textContent).toContain('customer_id in row 1 was not saved. The row changed while you were editing')
-    expect(container.querySelector('#settings-section-data-pools .settings-error-inline')).toBeNull()
   })
 
 
-  it('keeps rows from later pages, and the value in their cells, when a cell save conflicts', async () => {
+  it('keeps rows from later pages across paged loads and staged edits', async () => {
     apiMock.listDataPools.mockResolvedValue({
       data_pools: [{ id: 'pool-1', name: 'Customers', project_id: 'project-1', created_at: '', updated_at: '' }],
       count: 1,
     })
     const row = (index: number, version = 1) => ({ id: `row-${index}`, pool_id: 'pool-1', data: { customer_id: `C-${index}` }, version, created_at: '', updated_at: '' })
-    const firstPage = { data_pool: { id: 'pool-1', name: 'Customers' }, rows: Array.from({ length: 100 }, (_, index) => row(index + 1)), total: 101, has_more: true, next_cursor: 'after-100' }
+    const firstPage = { data_pool: { id: 'pool-1', name: 'Customers' }, rows: Array.from({ length: 100 }, (_, index) => row(index + 1)), total: 101, has_more: true, next_cursor: 'after-100', revision: '1' }
     apiMock.getDataPool.mockReset()
       .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce({ data_pool: { id: 'pool-1', name: 'Customers' }, rows: [row(101)], total: 101, has_more: false, next_cursor: '' })
-      .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce({ data_pool: { id: 'pool-1', name: 'Customers' }, rows: [{ ...row(101, 2), data: { customer_id: 'C-other' } }], total: 101, has_more: false, next_cursor: '' })
-    apiMock.updateDataPoolRow.mockReset().mockRejectedValue(new ApiError('data pool row changed', 409))
+      .mockResolvedValueOnce({ data_pool: { id: 'pool-1', name: 'Customers' }, rows: [row(101)], total: 101, has_more: false, next_cursor: '', revision: '1' })
     await act(async () => {
       renderManager(root)
     })
     await flushPromises()
     await flushPromises()
-    const section = container.querySelector('#settings-section-data-pools')
-    const scrollEl = section?.querySelector('.data-grid-scroll') as HTMLDivElement
+    const section = container.querySelector('#settings-section-data-pools')!
+    const scrollEl = section.querySelector('.data-grid-scroll') as HTMLDivElement
     Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
     Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
     scrollEl.scrollTop = 900
@@ -1498,11 +1318,11 @@ describe('DataPoolsManager', () => {
     const cell = dataPoolCell(section, 'customer_id, row 101')!
     await setFieldValue(cell, 'C-mine')
     await act(async () => { cell.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
-    for (let i = 0; i < 4; i++) await flushPromises()
+    await flushPromises()
 
-    expect(apiMock.getDataPool).toHaveBeenNthCalledWith(4, 'pool-1', { limit: 100, cursor: 'after-100' })
+    expect(apiMock.getDataPool).toHaveBeenNthCalledWith(2, 'pool-1', { limit: 100, cursor: 'after-100' })
     expect(dataPoolCell(section, 'customer_id, row 101')?.value).toBe('C-mine')
-    expect(section?.textContent).toContain('101 rows')
+    expect(section.textContent).toContain('101 rows')
   })
 
   it('asks before a typed data pool is lost', async () => {
@@ -1666,6 +1486,419 @@ describe('DataPoolsManager', () => {
     })
     await flushPromises()
     expect(leave).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the last deleted column removed after replacing a zero-row pool', async () => {
+    const initialPool = { id: 'pool-1', name: 'Empty Schema', project_id: 'project-1', columns: ['customer_id'], row_count: 0, created_at: '', updated_at: '' }
+    const updatedPool = { id: 'pool-1', name: 'Empty Schema', project_id: 'project-1', row_count: 0, created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [initialPool], count: 1 })
+    apiMock.getDataPool
+      .mockReset()
+      .mockResolvedValueOnce({ data_pool: initialPool, rows: [], total: 0, has_more: false, next_cursor: '', revision: '1' })
+      .mockResolvedValueOnce({ data_pool: updatedPool, rows: [], total: 0, has_more: false, next_cursor: '', revision: '2' })
+    apiMock.commitDataPoolChanges
+      .mockReset()
+      .mockResolvedValueOnce({
+        data_pool: updatedPool,
+        row_count: 0,
+        active_row_count: 0,
+        revision: '2',
+        replayed: false,
+        dry_run: true,
+        script_impact: { linked_script_count: 0, breaking: false, has_no_active_rows: false, affected_scripts: [] },
+      })
+      .mockResolvedValueOnce({
+        data_pool: updatedPool,
+        row_count: 0,
+        active_row_count: 0,
+        revision: '2',
+        replayed: false,
+        dry_run: false,
+        script_impact: { linked_script_count: 0, breaking: false, has_no_active_rows: false, affected_scripts: [] },
+      })
+
+    await act(async () => { renderManager(root) })
+    await flushPromises()
+    await flushPromises()
+
+    const section = container.querySelector('#settings-section-data-pools')!
+    const removeBtn = Array.from(section.querySelectorAll<HTMLButtonElement>('.data-grid-empty-columns button'))
+      .find(b => b.textContent === 'Remove customer_id')!
+    await act(async () => removeBtn.click())
+    await flushPromises()
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    const confirmReplace = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace.click())
+    await flushPromises()
+    await flushPromises()
+
+    expect(section.textContent).toContain('This data pool has no columns yet.')
+    expect(section.querySelector('.data-grid-empty-columns')).toBeNull()
+  })
+
+  it('reveals the breaking-impact acknowledgment checkbox when a replace commit hits 409 data_pool_script_impact', async () => {
+    const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['customer_id', 'tier'], created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
+    apiMock.getDataPool
+      .mockReset()
+      .mockResolvedValue({
+        data_pool: pool,
+        rows: [{ id: 'row-1', pool_id: 'pool-1', data: { customer_id: 'C-1', tier: 'gold' }, version: 1, created_at: '', updated_at: '' }],
+        total: 1,
+        has_more: false,
+        next_cursor: '',
+        revision: '1',
+      })
+    apiMock.commitDataPoolChanges
+      .mockReset()
+      .mockResolvedValueOnce({
+        data_pool: pool,
+        row_count: 1,
+        active_row_count: 1,
+        revision: '1',
+        replayed: false,
+        dry_run: true,
+        script_impact: { linked_script_count: 0, breaking: false, has_no_active_rows: false, affected_scripts: [] },
+      })
+      .mockRejectedValueOnce(new ApiError(
+        'Saving these changes breaks linked scripts.',
+        409,
+        {
+          code: 'data_pool_script_impact',
+          error: 'Saving these changes breaks linked scripts.',
+          script_impact: {
+            linked_script_count: 1,
+            breaking: true,
+            has_no_active_rows: false,
+            affected_scripts: [{
+              script_id: 's1',
+              script_name: 'Checkout',
+              dataset: 'accts',
+              read_columns: ['tier'],
+              empty_columns: ['tier'],
+              problems: ['reads tier (all rows empty)'],
+              breaking: true,
+            }],
+          },
+        },
+      ))
+      .mockResolvedValueOnce({
+        data_pool: pool,
+        row_count: 1,
+        active_row_count: 1,
+        revision: '2',
+        replayed: false,
+        dry_run: false,
+        script_impact: { linked_script_count: 1, breaking: true, has_no_active_rows: false, affected_scripts: [] },
+      })
+
+    await act(async () => { renderManager(root) })
+    await flushPromises()
+    await flushPromises()
+
+    const section = container.querySelector('#settings-section-data-pools')!
+    const tierCell = dataPoolCell(section, 'tier, row 1')!
+    await setFieldValue(tierCell, '')
+    await act(async () => { tierCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    await flushPromises()
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(button => button.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    const confirmReplace = () => Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace().click())
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Checkout')
+    const ackCheckbox = Array.from(dialog.querySelectorAll<HTMLLabelElement>('label'))
+      .find(l => l.textContent?.includes('Replace anyway and update linked scripts afterward'))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+    expect(ackCheckbox).toBeTruthy()
+    await act(async () => ackCheckbox!.click())
+    await act(async () => confirmReplace().click())
+    await flushPromises()
+
+    expect(apiMock.commitDataPoolChanges).toHaveBeenLastCalledWith('pool-1', expect.objectContaining({
+      mode: 'replace',
+      allow_breaking_script_impact: true,
+    }))
+  })
+
+  it('retains page-discovered extra columns across multi-page server queries and preserves breaking ack on transient 503', async () => {
+    const pool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['id'], created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool], count: 1 })
+    const row = (i: number, extra?: Record<string, string>) => ({
+      id: `row-${i}`,
+      pool_id: 'pool-1',
+      data: { id: `C-${i}`, ...extra },
+      version: 1,
+      created_at: '2026-05-18T12:00:00Z',
+      updated_at: '2026-05-18T12:00:00Z',
+    })
+    apiMock.getDataPool
+      .mockReset()
+      .mockResolvedValueOnce({
+        data_pool: pool,
+        rows: Array.from({ length: 100 }, (_, i) => row(i + 1)),
+        total: 101,
+        has_more: true,
+        next_cursor: 'after-100',
+        revision: '1',
+      })
+      .mockResolvedValueOnce({
+        data_pool: pool,
+        rows: [row(101, { legacy: 'L-101' })],
+        total: 101,
+        has_more: false,
+        next_cursor: '',
+        revision: '1',
+      })
+      .mockResolvedValueOnce({
+        data_pool: pool,
+        rows: [row(1)],
+        total: 1,
+        unfiltered_total: 101,
+        has_more: false,
+        next_cursor: '',
+        revision: '1',
+      })
+
+    await act(async () => { renderManager(root) })
+    await flushPromises()
+    await flushPromises()
+
+    const section = container.querySelector('#settings-section-data-pools')!
+    const scrollEl = section.querySelector('.data-grid-scroll') as HTMLDivElement
+    Object.defineProperty(scrollEl, 'scrollHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: 200 })
+    scrollEl.scrollTop = 900
+    await act(async () => { scrollEl.dispatchEvent(new Event('scroll')) })
+    await flushPromises()
+    await flushPromises()
+    expect(dataPoolCell(section, 'legacy, row 101')?.value).toBe('L-101')
+
+    const searchInput = section.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+    await setFieldValue(searchInput, 'C-1')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 210)) })
+    await flushPromises()
+
+    // Even when server search returns a row without `legacy`, the extra page-discovered column stays visible.
+    expect(section.querySelector('th span[title="legacy"], th .data-grid-head-label[title="legacy"]')).toBeTruthy()
+
+    // Edit a cell on the search page, simulate 409 breaking impact then transient 503 on acknowledge.
+    apiMock.commitDataPoolChanges
+      .mockReset()
+      .mockResolvedValueOnce({
+        data_pool: pool,
+        row_count: 101,
+        active_row_count: 101,
+        revision: '1',
+        replayed: false,
+        dry_run: true,
+        script_impact: { linked_script_count: 0, breaking: false, has_no_active_rows: false, affected_scripts: [] },
+      })
+      .mockRejectedValueOnce(new ApiError('breaks script', 409, {
+        code: 'data_pool_script_impact',
+        error: 'breaks script',
+        script_impact: {
+          linked_script_count: 1,
+          breaking: true,
+          has_no_active_rows: false,
+          affected_scripts: [{ script_id: 's1', script_name: 'Flow', dataset: 'ds', breaking: true, problems: ['missing'] }],
+        },
+      }))
+      .mockRejectedValueOnce(new ApiError('temporary unavailable', 503))
+
+    const cell = dataPoolCell(section, 'id, row 1')!
+    await setFieldValue(cell, 'C-edited')
+    await act(async () => { cell.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    await flushPromises()
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(b => b.textContent === 'Save changes…')!
+    await act(async () => saveBtn.click())
+    await flushPromises()
+    const confirmReplace = () => Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent === 'Replace existing data pool')!
+    await act(async () => confirmReplace().click())
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const ack = Array.from(dialog.querySelectorAll<HTMLLabelElement>('label'))
+      .find(l => l.textContent?.includes('Replace anyway and update linked scripts afterward'))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => ack.click())
+    await act(async () => confirmReplace().click())
+    await flushPromises()
+
+    // Transient 503 keeps the conflict impact & breaking acknowledgment visible.
+    expect(dialog.textContent).toContain('temporary unavailable')
+    expect(dialog.textContent).toContain('Replace anyway and update linked scripts afterward')
+  })
+
+  it('evicts legacy columns on replace import when rows are paginated and clears searchColumn on removed unused columns', async () => {
+    const legacyPool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['legacy_col', 'keep_col'], created_at: '', updated_at: '' }
+    const replacedPool = { id: 'pool-1', name: 'Customers', project_id: 'project-1', columns: ['keep_col', 'new_col'], created_at: '', updated_at: '' }
+    const row1 = { id: 'row-1', pool_id: 'pool-1', data: { keep_col: 'val-1', new_col: 'n-1' }, version: 1, created_at: '', updated_at: '' }
+    const oldRows = Array.from({ length: 100 }, (_, i) => ({
+      id: `old-${i}`,
+      pool_id: 'pool-1',
+      data: { legacy_col: `old-${i}`, keep_col: 'val-1' },
+      version: 1,
+      created_at: '',
+      updated_at: '',
+    }))
+    let resolvePostImportReload!: (value: unknown) => void
+    const postImportReloadPromise = new Promise(resolve => {
+      resolvePostImportReload = resolve
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [legacyPool], count: 1 })
+    apiMock.getDataPool
+      .mockReset()
+      .mockResolvedValueOnce({
+        data_pool: legacyPool,
+        rows: oldRows,
+        total: 150,
+        has_more: true,
+        next_cursor: 'after-100',
+        revision: '1',
+      })
+      .mockResolvedValueOnce({
+        data_pool: legacyPool,
+        rows: oldRows,
+        total: 150,
+        unfiltered_total: 150,
+        has_more: true,
+        next_cursor: '',
+        revision: '1',
+      })
+      .mockReturnValueOnce(postImportReloadPromise)
+    apiMock.importDataPoolRows
+      .mockReset()
+      .mockResolvedValueOnce({
+        dry_run: true,
+        mode: 'replace',
+        columns: ['keep_col', 'new_col'],
+        row_count: 150,
+        sample_rows: [{ keep_col: 'val-1', new_col: 'n-1' }],
+        warnings: [],
+      })
+      .mockResolvedValueOnce({
+        dry_run: false,
+        mode: 'replace',
+        columns: ['keep_col', 'new_col'],
+        imported: 150,
+        total: 150,
+      })
+
+    await act(async () => { renderManager(root) })
+    await flushPromises()
+    await flushPromises()
+
+    const section = container.querySelector('#settings-section-data-pools')!
+    // Sort by legacy_col on the multi-page pool before replacing its columns via import.
+    const sortLegacy = section.querySelector<HTMLButtonElement>('button[aria-label="Sort legacy_col ascending"]')!
+    await act(async () => sortLegacy.click())
+    await flushPromises()
+    await flushPromises()
+
+    // Staging an edit before opening CSV import shows the unsaved-changes discard warning.
+    const legacyCell = dataPoolCell(section, 'legacy_col, row 1')!
+    await setFieldValue(legacyCell, 'dirty-val')
+    await act(async () => { legacyCell.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    await flushPromises()
+
+    const fileInput = section.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File(['keep_col,new_col\nval-1,n-1\n'], 'replaced.csv', { type: 'text/csv' })
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true })
+    await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })) })
+    await flushPromises()
+    expect(section.textContent).toContain('Confirming this import will discard your 1 unsaved table change.')
+
+    const replaceImportBtn = Array.from(section.querySelectorAll('button')).find(b => b.textContent?.startsWith('Replace with'))!
+    await act(async () => replaceImportBtn.click())
+    // Allow React passive useEffect to run BEFORE the deferred post-import reload settles.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    expect(apiMock.getDataPool).toHaveBeenCalledTimes(3)
+
+    await act(async () => {
+      resolvePostImportReload({
+        data_pool: replacedPool,
+        rows: Array.from({ length: 100 }, (_, i) => ({ ...row1, id: `r-${i}` })),
+        total: 150,
+        has_more: true,
+        next_cursor: 'after-100',
+        revision: '2',
+      })
+    })
+    await flushPromises()
+    await flushPromises()
+
+    // Post-import row refresh must fire once without stale sort: 'legacy_col' and must show the clean success notice.
+    expect(apiMock.getDataPool).toHaveBeenCalledTimes(3)
+    const lastGetOptions = apiMock.getDataPool.mock.calls[apiMock.getDataPool.mock.calls.length - 1]?.[1]
+    expect(lastGetOptions?.sort).toBeUndefined()
+    expect(section.textContent).toContain('Imported 150 row(s) in replace mode; the data pool now holds 150 row(s).')
+    expect(section.textContent).not.toContain('could not be reloaded')
+    // legacy_col must not remain as a ghost header after paginated replace import.
+    expect(section.querySelector('th [title="legacy_col"]')).toBeNull()
+    expect(section.querySelector('th [title="new_col"]')).toBeTruthy()
+    expect(section.querySelector('th [title="keep_col"]')).toBeTruthy()
+
+    // On a single-page pool, removing an unused column OR undoing a newly added column clears searchColumn & sort.
+    const smallPool = { id: 'pool-2', name: 'Small', project_id: 'project-1', columns: ['colA', 'unusedB'], created_at: '', updated_at: '' }
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [smallPool], count: 1 })
+    apiMock.getDataPool.mockReset().mockResolvedValue({
+      data_pool: smallPool,
+      rows: [{ id: 's-1', pool_id: 'pool-2', data: { colA: 'alpha' }, version: 1, created_at: '', updated_at: '' }],
+      total: 1,
+      has_more: false,
+      next_cursor: '',
+      revision: '1',
+    })
+    await act(async () => { renderManager(root, { preferredPoolId: 'pool-2' }) })
+    await flushPromises()
+    await flushPromises()
+
+    const smallSection = container.querySelector('#settings-section-data-pools')!
+    const colSelect = smallSection.querySelector<HTMLSelectElement>('select[aria-label="Filter column"]')!
+    await setFieldValue(colSelect, 'unusedB')
+    const searchInput = smallSection.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+    await setFieldValue(searchInput, 'alpha')
+    const rmUnused = Array.from(smallSection.querySelectorAll<HTMLButtonElement>('.data-grid-empty-columns button')).find(b => b.textContent === 'Remove unusedB')!
+    await act(async () => rmUnused.click())
+    await flushPromises()
+
+    expect(colSelect.value).toBe('')
+    const saveFilteredBtn = Array.from(smallSection.querySelectorAll('button')).find(b => b.textContent === 'Save filtered as data pool…')!
+    await act(async () => saveFilteredBtn.click())
+    const dlg = document.body.querySelector('[role="dialog"]')!
+    expect(dlg.textContent).not.toContain('unusedB contains')
+    const cancelFiltered = Array.from(dlg.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')!
+    await act(async () => cancelFiltered.click())
+
+    // Undo after adding, selecting, & sorting by a temporary column clears searchColumn & sort.
+    const addColBtn = Array.from(smallSection.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Add column')!
+    await act(async () => addColBtn.click())
+    const colNameInput = Array.from(smallSection.querySelectorAll('label')).find(l => l.textContent?.startsWith('Column name'))!.querySelector('input')!
+    await setFieldValue(colNameInput, 'tempC')
+    const submitAddCol = Array.from(smallSection.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Add')!
+    await act(async () => submitAddCol.click())
+    await flushPromises()
+    await setFieldValue(colSelect, 'tempC')
+    const sortTempC = smallSection.querySelector<HTMLButtonElement>('button[aria-label="Sort tempC ascending"]')!
+    await act(async () => sortTempC.click())
+    expect(colSelect.value).toBe('tempC')
+    const undoBtn = Array.from(smallSection.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Undo')!
+    await act(async () => undoBtn.click())
+    await flushPromises()
+    expect(colSelect.value).toBe('')
+    await act(async () => saveFilteredBtn.click())
+    const dlgAfterUndo = document.body.querySelector('[role="dialog"]')!
+    expect(dlgAfterUndo.textContent).not.toContain('sorted by tempC')
+    expect(dlgAfterUndo.textContent).not.toContain('tempC contains')
   })
 })
 

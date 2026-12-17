@@ -91,6 +91,9 @@ type Server struct {
 	prometheusClient   func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
 	// elasticHTTPClient replaces the allowlisted Elasticsearch query client in tests.
 	elasticHTTPClient *http.Client
+	// confluenceTestAllowLoopbackTLS permits dialing 127.0.0.1 HTTPS mock servers
+	// inside unit/integration tests while still running full certificate validation.
+	confluenceTestAllowLoopbackTLS bool
 
 	// clientRenderReports rate-limits client render evidence per tab (C5).
 	clientRenderReports clientRenderLimiter
@@ -1668,6 +1671,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("GET /api/v1/data-pools/{id}/rows/export", cors(log(s.withOwnerRouting("GET /api/v1/data-pools/{id}/rows/export", auth(http.HandlerFunc(s.handleExportDataPoolRows))))))
 	s.mux.Handle("POST /api/v1/data-pools/{id}/rows", cors(log(s.withOwnerRouting("POST /api/v1/data-pools/{id}/rows", auth(http.HandlerFunc(s.handleCreateDataPoolRow))))))
 	s.mux.Handle("POST /api/v1/data-pools/{id}/rows/import", cors(log(s.withOwnerRouting("POST /api/v1/data-pools/{id}/rows/import", auth(http.HandlerFunc(s.handleImportDataPoolRows))))))
+	s.mux.Handle("POST /api/v1/data-pools/{id}/commit", cors(log(s.withOwnerRouting("POST /api/v1/data-pools/{id}/commit", auth(http.HandlerFunc(s.handleCommitDataPool))))))
 	s.mux.Handle("PUT /api/v1/data-pools/{id}/rows/{row_id}", cors(log(s.withOwnerRouting("PUT /api/v1/data-pools/{id}/rows/{row_id}", auth(http.HandlerFunc(s.handleUpdateDataPoolRow))))))
 	s.mux.Handle("DELETE /api/v1/data-pools/{id}/rows/{row_id}", cors(log(s.withOwnerRouting("DELETE /api/v1/data-pools/{id}/rows/{row_id}", auth(http.HandlerFunc(s.handleDeleteDataPoolRow))))))
 
