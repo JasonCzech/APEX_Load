@@ -203,4 +203,20 @@ describe('ConfluenceSystemSettingsCard', () => {
     })
     expect(onBlur).toHaveBeenCalledWith('confluence.ca_cert_file')
   })
+
+  it('shows a neutral system admin notice when system settings are unavailable to the caller', async () => {
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={baseSettings()}
+          onChange={vi.fn()}
+          canEdit={false}
+          unavailable
+        />,
+      ),
+    )
+    expect(container.textContent).toContain('System Admin Policy')
+    expect(container.textContent).toContain('Deployment governance summary requires system settings read access.')
+    expect(container.textContent).not.toContain('Enabled')
+  })
 })

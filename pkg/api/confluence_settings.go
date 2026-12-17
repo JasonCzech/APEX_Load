@@ -32,10 +32,10 @@ const (
 	confluenceMaxAllowedHosts        = 64
 	confluenceMaxPrivateCIDRs        = 32
 
-	confluenceAllowedHostsEnv = "APEXLOAD_CONFLUENCE_ALLOWED_HOSTS"
+	confluenceAllowedHostsEnv  = "APEXLOAD_CONFLUENCE_ALLOWED_HOSTS"
 	confluenceApprovedCIDRsEnv = "APEXLOAD_CONFLUENCE_APPROVED_CIDRS"
-	confluenceCACertFileEnv   = "APEXLOAD_CONFLUENCE_CA_CERT_FILE"
-	confluencePublicURLEnv    = "APEXLOAD_CONFLUENCE_PUBLIC_URL"
+	confluenceCACertFileEnv    = "APEXLOAD_CONFLUENCE_CA_CERT_FILE"
+	confluencePublicURLEnv     = "APEXLOAD_CONFLUENCE_PUBLIC_URL"
 )
 
 var (

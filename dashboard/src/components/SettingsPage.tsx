@@ -6702,6 +6702,7 @@ export default function SettingsPage({
                     allow_html_attachments: true,
                   }}
                   canEdit={!formDisabled}
+                  unavailable={!hasReadableSystemSettings}
                   hasUnsavedChanges={JSON.stringify(settings.confluence) !== JSON.stringify(savedSettings.confluence)}
                   saving={settingsMutationBusy}
                   onSave={() => void saveSettings()}

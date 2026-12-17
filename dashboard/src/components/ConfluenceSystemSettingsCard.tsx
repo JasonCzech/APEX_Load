@@ -7,6 +7,7 @@ interface Props {
   value: DashboardConfluenceSystemSettings
   onChange: (next: DashboardConfluenceSystemSettings) => void
   canEdit?: boolean
+  unavailable?: boolean
   hasUnsavedChanges?: boolean
   saving?: boolean
   onSave?: () => void
@@ -25,6 +26,7 @@ export default function ConfluenceSystemSettingsCard({
   value,
   onChange,
   canEdit = false,
+  unavailable = false,
   hasUnsavedChanges = false,
   saving = false,
   onSave,
@@ -71,6 +73,24 @@ export default function ConfluenceSystemSettingsCard({
   }
 
   if (!canEdit) {
+    if (unavailable) {
+      return (
+        <section className="settings-subsection" aria-label="Confluence system governance summary">
+          <div className="settings-manager-summary">
+            <div>
+              <span className="setting-label">Confluence Deployment Governance</span>
+              <span className="setting-desc">
+                System administrators govern allowed Data Center hostnames, Azure VNet private CIDR ranges, Root CA certificates, and attachment limits.
+              </span>
+            </div>
+            <strong>System Admin Policy</strong>
+          </div>
+          <p className="capture-help">
+            Deployment governance summary requires system settings read access.
+          </p>
+        </section>
+      )
+    }
     return (
       <section className="settings-subsection" aria-label="Confluence system governance summary">
         <div className="settings-manager-summary">

@@ -115,6 +115,74 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 	if automatic && !c.AutoPublish {
 		return nil, errors.New("automatic publishing is disabled for this connection")
 	}
+	var (
+		link        string
+		client      *http.Client
+		token       string
+		report      *RunArchiveReport
+		body        string
+		attachments []confluenceAttachment
+		cfg         ConfluenceSystemSettings
+	)
+	prepare := func() error {
+		var pErr error
+		link, pErr = s.confluenceReportURL(r, testID)
+		if pErr != nil {
+			return pErr
+		}
+		client, pErr = s.confluenceHTTPClient(c)
+		if pErr != nil {
+			return pErr
+		}
+		token, pErr = s.confluenceToken(ctx, c)
+		if pErr != nil {
+			return pErr
+		}
+		record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, testID)
+		if !ok {
+			return errors.New("archived run is unavailable")
+		}
+		lease, pErr := acquireArchiveMaterialized(ctx, record)
+		if pErr != nil {
+			return fmt.Errorf("materialize run archive: %w", pErr)
+		}
+		report, pErr = s.archiveReadCaches().cachedRunArchiveReport(record)
+		lease.Release()
+		if pErr != nil {
+			return fmt.Errorf("build archived report: %w", pErr)
+		}
+		if report.Manifest == nil {
+			return errors.New("archived report manifest is missing")
+		}
+		attachReportVerdictAndSLA(report)
+		applyPowerBIVerdictOverride(s.store, report, testID)
+
+		var (
+			charts         []reportDocumentChart
+			chartFilenames map[string]string
+		)
+		if includeCharts {
+			charts, pErr = buildReportDocumentCharts(report)
+			if pErr != nil {
+				return fmt.Errorf("render Confluence charts: %w", pErr)
+			}
+			attachments, chartFilenames = buildConfluenceChartAttachments(charts)
+		}
+		cfg = s.effectiveConfluenceSettings()
+		if pErr = validateConfluenceAttachments(attachments, cfg.MaxAttachmentMB, cfg.AllowHTMLAttachments); pErr != nil {
+			return pErr
+		}
+		body = confluencePageBodyWithCharts(report, link, charts, chartFilenames)
+		return nil
+	}
+	if !automatic {
+		if existing, getErr := store.GetConfluencePublication(testID, connectionID); getErr == nil && existing != nil && existing.Status == "publishing" && time.Since(existing.UpdatedAt) < 10*time.Minute {
+			return existing, errors.New("Confluence publication is already in progress or complete")
+		}
+		if err := prepare(); err != nil {
+			return nil, err
+		}
+	}
 	previous, claimed, err := store.ClaimConfluencePublication(testID, test.ProjectID, connectionID, actor, automatic)
 	if err != nil {
 		return nil, err
@@ -139,52 +207,11 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 	fail := func(cause error) (*storage.ConfluencePublication, error) {
 		return failWithPage("", "", cause)
 	}
-	link, err := s.confluenceReportURL(r, testID)
-	if err != nil {
-		return fail(err)
-	}
-	client, err := s.confluenceHTTPClient(c)
-	if err != nil {
-		return fail(err)
-	}
-	token, err := s.confluenceToken(ctx, c)
-	if err != nil {
-		return fail(err)
-	}
-	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, testID)
-	if !ok {
-		return fail(errors.New("archived run is unavailable"))
-	}
-	lease, err := acquireArchiveMaterialized(ctx, record)
-	if err != nil {
-		return fail(fmt.Errorf("materialize run archive: %w", err))
-	}
-	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
-	lease.Release()
-	if err != nil {
-		return fail(fmt.Errorf("build archived report: %w", err))
-	}
-	if report.Manifest == nil {
-		return fail(errors.New("archived report manifest is missing"))
-	}
-	attachReportVerdictAndSLA(report)
-	applyPowerBIVerdictOverride(s.store, report, testID)
-
-	var (
-		charts         []reportDocumentChart
-		attachments    []confluenceAttachment
-		chartFilenames map[string]string
-	)
-	if includeCharts {
-		var chartErr error
-		charts, chartErr = buildReportDocumentCharts(report)
-		if chartErr != nil {
-			return fail(fmt.Errorf("render Confluence charts: %w", chartErr))
+	if automatic {
+		if err := prepare(); err != nil {
+			return fail(err)
 		}
-		attachments, chartFilenames = buildConfluenceChartAttachments(charts)
 	}
-	body := confluencePageBodyWithCharts(report, link, charts, chartFilenames)
-	cfg := s.effectiveConfluenceSettings()
 	pageID, pageURL, err := publishConfluencePageContentWithPolicy(
 		ctx, client, c, token, reusablePageID,
 		confluencePageTitle(report, report.Manifest.TestID),

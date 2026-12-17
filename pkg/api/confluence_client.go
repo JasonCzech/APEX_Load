@@ -578,11 +578,13 @@ func publishConfluencePageContentDC(ctx context.Context, client *http.Client, c 
 		}
 		if found != nil {
 			existing = &confluenceDCContent{
-				ID:        found.ID,
-				Title:     found.Title,
-				Version:   found.Version,
-				Links:     found.Links,
-				Ancestors: []struct{ ID string `json:"id"` }{{ID: found.ParentID}},
+				ID:      found.ID,
+				Title:   found.Title,
+				Version: found.Version,
+				Links:   found.Links,
+				Ancestors: []struct {
+					ID string `json:"id"`
+				}{{ID: found.ParentID}},
 			}
 			existing.Space.Key = found.SpaceID
 		}

@@ -111,9 +111,9 @@ type systemSettingsUpdateAdminSupport struct {
 }
 
 type decodedSystemSettingsUpdate struct {
-	Settings               SystemSettings
-	ExpectedRevision       string
-	ClearConfluenceCAPEM   bool
+	Settings             SystemSettings
+	ExpectedRevision     string
+	ClearConfluenceCAPEM bool
 }
 
 func decodeSystemSettingsUpdate(body []byte) (decodedSystemSettingsUpdate, error) {

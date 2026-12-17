@@ -91,11 +91,17 @@ func TestConfluenceDataCenter85PATAndAttachments(t *testing.T) {
 			writeJSON(w, http.StatusOK, p)
 		case r.Method == http.MethodPost && rel == "/content":
 			var req struct {
-				Title     string `json:"title"`
-				Space     struct{ Key string `json:"key"` } `json:"space"`
-				Ancestors []struct{ ID string `json:"id"` } `json:"ancestors"`
-				Body      struct {
-					Storage struct{ Value string `json:"value"` } `json:"storage"`
+				Title string `json:"title"`
+				Space struct {
+					Key string `json:"key"`
+				} `json:"space"`
+				Ancestors []struct {
+					ID string `json:"id"`
+				} `json:"ancestors"`
+				Body struct {
+					Storage struct {
+						Value string `json:"value"`
+					} `json:"storage"`
 				} `json:"body"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -124,9 +130,13 @@ func TestConfluenceDataCenter85PATAndAttachments(t *testing.T) {
 			}
 			var req struct {
 				Title   string `json:"title"`
-				Version struct{ Number int `json:"number"` } `json:"version"`
-				Body    struct {
-					Storage struct{ Value string `json:"value"` } `json:"storage"`
+				Version struct {
+					Number int `json:"number"`
+				} `json:"version"`
+				Body struct {
+					Storage struct {
+						Value string `json:"value"`
+					} `json:"storage"`
 				} `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
@@ -430,9 +440,13 @@ func TestConfluenceComposedReportPublishAndWAFDiagnostics(t *testing.T) {
 			writeJSON(w, http.StatusOK, storedPage)
 		case r.Method == http.MethodPost && r.URL.Path == "/rest/api/content":
 			var req struct {
-				Title     string `json:"title"`
-				Space     struct{ Key string `json:"key"` } `json:"space"`
-				Ancestors []struct{ ID string `json:"id"` } `json:"ancestors"`
+				Title string `json:"title"`
+				Space struct {
+					Key string `json:"key"`
+				} `json:"space"`
+				Ancestors []struct {
+					ID string `json:"id"`
+				} `json:"ancestors"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			p := confluenceDCContent{ID: "500", Type: "page", Title: req.Title, Ancestors: req.Ancestors}
@@ -443,9 +457,13 @@ func TestConfluenceComposedReportPublishAndWAFDiagnostics(t *testing.T) {
 		case r.Method == http.MethodPut && r.URL.Path == "/rest/api/content/500":
 			var req struct {
 				Title   string `json:"title"`
-				Version struct{ Number int `json:"number"` } `json:"version"`
-				Body    struct {
-					Storage struct{ Value string `json:"value"` } `json:"storage"`
+				Version struct {
+					Number int `json:"number"`
+				} `json:"version"`
+				Body struct {
+					Storage struct {
+						Value string `json:"value"`
+					} `json:"storage"`
 				} `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
@@ -794,7 +812,9 @@ func TestConfluenceSecurityHardeningPartialPublishAndXMLEscaping(t *testing.T) {
 			postCount++
 			var req struct {
 				Title     string `json:"title"`
-				Ancestors []struct{ ID string `json:"id"` } `json:"ancestors"`
+				Ancestors []struct {
+					ID string `json:"id"`
+				} `json:"ancestors"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			p := confluenceDCContent{ID: "777", Type: "page", Title: req.Title, Ancestors: req.Ancestors}
@@ -923,7 +943,10 @@ func TestConfluenceRound2SecurityRedirectCloudURLAndGovernance(t *testing.T) {
 					Title:    "Release — APEX Load run round2-run",
 					SpaceID:  "42",
 					ParentID: "100",
-					Links:    struct{ Base string `json:"base"`; WebUI string `json:"webui"` }{WebUI: "/spaces/PERF/pages/202/Release"},
+					Links: struct {
+						Base  string `json:"base"`
+						WebUI string `json:"webui"`
+					}{WebUI: "/spaces/PERF/pages/202/Release"},
 				}},
 				"_links": map[string]string{"base": "https://tenant.atlassian.net/wiki"},
 			})
@@ -1467,5 +1490,44 @@ func TestConfluenceRound5PreDecodeConcurrencyBracketedHostAndNoAutoClobber(t *te
 	server.mux.ServeHTTP(badScopeRec, badScopeReq)
 	if badScopeRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid intervalScope on composed publish, got %d %s", badScopeRec.Code, badScopeRec.Body.String())
+	}
+
+	// 5. Manual publish/confluence preflight rejection preserves existing "complete" and "queued" publication rows.
+	if err := store.FinishConfluencePublicationWithTarget("r5-run", c.ID, "complete", "200", "https://wiki.azure.contoso.com/confluence/pages/200", c.ComputeTargetFingerprint(), ""); err != nil {
+		t.Fatalf("restore complete status: %v", err)
+	}
+	sys := server.runner.GetSystemSettings()
+	sys.Confluence.AllowedHosts = []string{"other.corp.internal"}
+	sys.Confluence.Enabled = true
+	sys.Confluence.AllowDataCenter = true
+	if _, err := server.runner.UpdateSystemSettings(sys); err != nil {
+		t.Fatalf("tighten allowed_hosts: %v", err)
+	}
+	server.confluenceTestAllowLoopbackTLS = false
+	manualPreErrBody, _ := json.Marshal(map[string]any{"connection_id": c.ID})
+	manualPreErrReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/r5-run/publish/confluence", bytes.NewReader(manualPreErrBody))
+	manualPreErrReq.Header.Set("Content-Type", "application/json")
+	manualPreErrRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(manualPreErrRec, manualPreErrReq)
+	if manualPreErrRec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on preflight host rejection, got %d %s", manualPreErrRec.Code, manualPreErrRec.Body.String())
+	}
+	preservedPub, err := store.GetConfluencePublication("r5-run", c.ID)
+	if err != nil || preservedPub.Status != "complete" || preservedPub.PageID != "200" {
+		t.Fatalf("expected completed publication row untouched after manual preflight failure, got %+v (err=%v)", preservedPub, err)
+	}
+	// Seed a queued automatic publication (attempts=0) on c for a fresh archive run and confirm manual preflight failure leaves it queued with attempts=0.
+	comparisonArchiveFixture(t, server, store, "r5-queued-run", 100, 100)
+	queuedBody, _ := json.Marshal(map[string]any{"connection_id": c.ID})
+	queuedReq := httptest.NewRequest(http.MethodPost, "/api/v1/tests/r5-queued-run/publish/confluence", bytes.NewReader(queuedBody))
+	queuedReq.Header.Set("Content-Type", "application/json")
+	queuedRec := httptest.NewRecorder()
+	server.mux.ServeHTTP(queuedRec, queuedReq)
+	if queuedRec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on queued manual preflight rejection, got %d %s", queuedRec.Code, queuedRec.Body.String())
+	}
+	queuedPub, err := store.GetConfluencePublication("r5-queued-run", c.ID)
+	if err != nil || queuedPub.Status != "queued" || queuedPub.Attempts != 0 {
+		t.Fatalf("expected queued row with attempts=0 untouched after manual preflight failure, got %+v (err=%v)", queuedPub, err)
 	}
 }

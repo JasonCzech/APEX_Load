@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	confluenceAttachmentListLimit     = 200
-	confluenceAttachmentMaxListPages  = 10
-	confluenceMaxTotalAttachBytes     = 64 << 20
+	confluenceAttachmentListLimit    = 200
+	confluenceAttachmentMaxListPages = 10
+	confluenceMaxTotalAttachBytes    = 64 << 20
 )
 
 type confluenceAttachment struct {
