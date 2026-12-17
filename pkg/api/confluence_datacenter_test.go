@@ -1452,7 +1452,7 @@ func TestConfluenceRound5PreDecodeConcurrencyBracketedHostAndNoAutoClobber(t *te
 	if err := store.CreateConfluenceConnection(c); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := server.publishRunConfluence(t.Context(), "r5-run", c.ID, "system", true, false, nil); err != nil {
+	if _, err := server.publishRunConfluence(t.Context(), "r5-run", c.ID, "system", true, false, false, nil); err != nil {
 		t.Fatalf("initial auto publish: %v", err)
 	}
 	failFailsafe.Store(true)

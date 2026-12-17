@@ -7,7 +7,7 @@ import { settingsHref } from '../../settingsNavigation'
 interface Props {
   testId: string
   disabled?: boolean
-  onPublish: (connectionId: string, options: { includeCharts: boolean }) => Promise<ConfluencePublication | null>
+  onPublish: (connectionId: string, options: { includeCharts: boolean; includeLightHtml: boolean }) => Promise<ConfluencePublication | null>
   onClose: () => void
 }
 
@@ -17,6 +17,8 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
   const [publications, setPublications] = useState<ConfluencePublication[]>([])
   const [selected, setSelected] = useState('')
   const [includeCharts, setIncludeCharts] = useState(true)
+  const [includeLightHtml, setIncludeLightHtml] = useState(false)
+  const [allowHtmlAttachments, setAllowHtmlAttachments] = useState(true)
   const [loading, setLoading] = useState(true)
   const [publishing, setPublishing] = useState(false)
   const [error, setError] = useState('')
@@ -29,6 +31,9 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
       const list = result.connections || []
       setConnections(list)
       setPublications(result.publications || [])
+      const allowed = result.allow_html_attachments ?? true
+      setAllowHtmlAttachments(allowed)
+      if (!allowed) setIncludeLightHtml(false)
       setSelected(current => (list.some(c => c.id === current) ? current : list[0]?.id || ''))
       setError('')
     } catch (cause) {
@@ -52,7 +57,7 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
     setPublishing(true)
     setError('')
     try {
-      const saved = await onPublish(selected, { includeCharts })
+      const saved = await onPublish(selected, { includeCharts, includeLightHtml: allowHtmlAttachments && includeLightHtml })
       if (saved) {
         setPublications(current => {
           const next = current.filter(item => item.connection_id !== saved.connection_id)
@@ -66,6 +71,9 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
         const list = result.connections || []
         setConnections(list)
         setPublications(result.publications || [])
+        const allowed = result.allow_html_attachments ?? true
+        setAllowHtmlAttachments(allowed)
+        if (!allowed) setIncludeLightHtml(false)
         setSelected(current => (list.some(c => c.id === current) ? current : list[0]?.id || ''))
       } catch {
         // Keep the publish failure message below if status refresh also fails.
@@ -117,6 +125,15 @@ export default function ReportBuilderConfluencePublish({ testId, disabled = fals
               onChange={event => setIncludeCharts(event.target.checked)}
             />{' '}
             Include inline chart PNGs
+          </label>
+          <label className="rb-confluence-checkbox">
+            <input
+              type="checkbox"
+              checked={includeLightHtml}
+              disabled={publishing || disabled || !allowHtmlAttachments}
+              onChange={event => setIncludeLightHtml(event.target.checked)}
+            />{' '}
+            Attach interactive Light HTML dashboard{!allowHtmlAttachments ? ' (disabled by admin)' : ''}
           </label>
           <button
             type="button"

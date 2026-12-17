@@ -53,6 +53,18 @@ describe('RunReportExportActions', () => {
     expect(container.textContent).toContain('section and metric values')
   })
 
+  it('downloads interactive Light HTML dashboard for the selected lens', async () => {
+    const htmlBlob = new Blob(['<html></html>'], { type: 'text/html' })
+    const downloadFormat = vi.fn().mockResolvedValue(htmlBlob)
+    await act(async () => {
+      root.render(<RunReportExportActions testId="run-1" lens="engineer" testName="Checkout" downloadHTML={vi.fn()} downloadFormat={downloadFormat} />)
+    })
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(candidate => candidate.textContent?.includes('Interactive dashboard (Light HTML)'))!
+    await act(async () => button.click())
+    expect(downloadFormat).toHaveBeenCalledWith('run-1', 'engineer', 'light_html')
+    expect(downloadBlob).toHaveBeenCalledWith(htmlBlob, 'Checkout-engineer-light-dashboard.html')
+  })
+
   it('downloads analysis tables as a ZIP bundle for the selected lens', async () => {
     const bundle = new Blob(['PK'], { type: 'application/zip' })
     const downloadFormat = vi.fn().mockResolvedValue(bundle)

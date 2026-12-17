@@ -3,7 +3,7 @@ import { downloadFilenameFromDisposition } from '../../../utils/fileUtils'
 import type { ComposeRequest } from '../blocks/types'
 
 /** The compose route's formats (`format=` on POST …/report/compose). */
-export type ComposeFormat = 'html' | 'pdf' | 'docx' | 'pptx'
+export type ComposeFormat = 'html' | 'light_html' | 'pdf' | 'docx' | 'pptx'
 
 /** The compose route refused because another compose is in flight (429). */
 export class ComposeBusyError extends Error {
@@ -16,14 +16,16 @@ export class ComposeBusyError extends Error {
 }
 
 /**
- * Composes a report: the HTML preview, or the PDF, Word or PowerPoint file,
- * from one request shape (EX2.4), so the file is the preview.
+ * Composes a report: the HTML preview, interactive Light HTML dashboard, or the
+ * PDF, Word or PowerPoint file, from one request shape (EX2.4), so the file is
+ * the preview.
  */
 export async function composeReport(
   testId: string,
   format: ComposeFormat,
   body: ComposeRequest,
   options: {
+    preview?: boolean
     comparisonId?: string
     from?: string
     to?: string
@@ -34,6 +36,7 @@ export async function composeReport(
   } = {},
 ): Promise<{ blob: Blob; filename: string }> {
   const query = new URLSearchParams({ format })
+  if (options.preview) query.set('preview', '1')
   if (options.comparisonId) query.set('comparison_id', options.comparisonId)
   if (options.from) query.set('from', options.from)
   if (options.to) query.set('to', options.to)
@@ -44,15 +47,16 @@ export async function composeReport(
       if (group) query.append('vuser_group', group)
     }
   }
+  const ext = format === 'light_html' ? 'html' : format
   const response = await apiFetch(`/tests/${encodeURIComponent(testId)}/report/compose?${query.toString()}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: format === 'html' ? 'text/html' : '*/*' },
+    headers: { 'Content-Type': 'application/json', Accept: format === 'html' || format === 'light_html' ? 'text/html' : '*/*' },
     body: JSON.stringify(body),
     signal: options.signal,
   })
   if (response.ok) {
     // The server names the file ("apexload-archive-report-<run>-<profile>.pdf").
-    const filename = downloadFilenameFromDisposition(response.headers.get('Content-Disposition'), `apexload-report-${testId}.${format}`)
+    const filename = downloadFilenameFromDisposition(response.headers.get('Content-Disposition'), `apexload-report-${testId}.${ext}`)
     return { blob: await response.blob(), filename }
   }
   const payload = await response.json().catch(() => undefined) as { error?: string } | undefined

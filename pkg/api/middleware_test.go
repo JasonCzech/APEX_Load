@@ -87,6 +87,7 @@ func TestSecurityHeadersAllowLoopbackRecordingBridgeConnections(t *testing.T) {
 
 	csp := resp.Header().Get("Content-Security-Policy")
 	for _, want := range []string{
+		"script-src 'self' " + LightDashboardScriptCSPSource(),
 		"connect-src",
 		"http://127.0.0.1:*",
 		"http://localhost:*",
@@ -96,6 +97,9 @@ func TestSecurityHeadersAllowLoopbackRecordingBridgeConnections(t *testing.T) {
 		if !strings.Contains(csp, want) {
 			t.Fatalf("Content-Security-Policy = %q, want %q for local recording bridge access", csp, want)
 		}
+	}
+	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("unexpected unsafe-inline in script-src: %q", csp)
 	}
 }
 

@@ -28,6 +28,9 @@ func reportDocumentFormat(format string) string {
 	if format == "pptx" {
 		return "docx"
 	}
+	if format == "light_html" {
+		return "html"
+	}
 	return format
 }
 
@@ -122,7 +125,7 @@ func reportProfileReadsServerSeries(profile RunArchiveReportProfile) bool {
 
 // reportArchiveRouteSeriesFormats are the formats the archive report route
 // attaches the archive series for; it answers html with the JSON report.
-var reportArchiveRouteSeriesFormats = []string{"csv", "pdf", "docx", "pptx"}
+var reportArchiveRouteSeriesFormats = []string{"csv", "pdf", "docx", "pptx", "light_html"}
 
 func reportFormatIn(format string, formats []string) bool {
 	for _, candidate := range formats {

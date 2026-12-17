@@ -32,6 +32,7 @@ export interface ReportCommentaryState {
   removeFinding: (index: number) => void
   appendNote: (note: TestNote, target: 'narrative' | `comment:${string}`) => void
   noteToFinding: (note: TestNote) => void
+  getLatestValue: () => ReportCommentary
   /** Saves the commentary; a save already in flight is joined, never sent twice. */
   save: () => Promise<boolean>
   /**
@@ -347,6 +348,8 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     setStatus('Inserted the note as an info finding.')
   }, [])
 
+  const getLatestValue = useCallback(() => valueRef.current, [])
+
   return useMemo(() => ({
     profile,
     value,
@@ -368,8 +371,9 @@ export function useReportCommentary({ testId, profile, population, canSave, onSa
     removeFinding,
     appendNote,
     noteToFinding,
+    getLatestValue,
     save,
     settle,
     reload,
-  }), [addFinding, appendNote, conflict, dirty, error, loadError, loadedAnnotations, noteToFinding, notes, notesError, profile, reload, removeFinding, save, saving, sections, setComment, settle, status, update, updateFinding, value])
+  }), [addFinding, appendNote, conflict, dirty, error, getLatestValue, loadError, loadedAnnotations, noteToFinding, notes, notesError, profile, reload, removeFinding, save, saving, sections, setComment, settle, status, update, updateFinding, value])
 }

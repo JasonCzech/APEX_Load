@@ -579505,6 +579505,9 @@ paths:
             text/csv:
               schema:
                 type: string
+            text/html:
+              schema:
+                type: string
         "400":
           description: Bad Request
           content:
@@ -706996,6 +706999,9 @@ paths:
                 include_charts:
                   type: boolean
                   nullable: true
+                include_light_html:
+                  type: boolean
+                  nullable: true
       responses:
         "200":
           description: OK
@@ -707260,6 +707266,12 @@ paths:
           schema:
             type: string
         - name: comparison_id
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: format
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -708085,6 +708097,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: preview
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: to
           in: query
           description: Handler-defined query parameter.
@@ -708469,6 +708487,9 @@ paths:
                       type: integer
                       format: int64
                 include_charts:
+                  type: boolean
+                  nullable: true
+                include_light_html:
                   type: boolean
                   nullable: true
                 snapshots:

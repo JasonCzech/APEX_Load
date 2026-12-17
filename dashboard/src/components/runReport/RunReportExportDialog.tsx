@@ -24,7 +24,7 @@ interface Props {
   /** Opens the report builder: choose and arrange blocks, edit the commentary, preview, export. */
   onOpenBuilder?: () => void
   downloadHTML: (id: string, lens: string) => Promise<Blob>
-  downloadFormat: (id: string, lens: string, format: 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
+  downloadFormat: (id: string, lens: string, format: 'light_html' | 'pdf' | 'csv' | 'docx' | 'analysis_zip') => Promise<Blob>
   downloadDataset?: (id: string, options?: { includeHar?: boolean }) => Promise<Blob>
   publishPowerBI: (id: string, options?: { force?: boolean }) => Promise<PowerBIPublishResponse>
   getPowerBIStatus: (id: string) => Promise<PowerBIPublishStatusResponse>

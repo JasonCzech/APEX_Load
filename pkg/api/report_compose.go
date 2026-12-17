@@ -93,9 +93,9 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		format = "html"
 	}
 	switch format {
-	case "html", "pdf", "docx", "pptx":
+	case "html", "light_html", "pdf", "docx", "pptx":
 	default:
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("format %q is not html, pdf, docx or pptx", truncateComposeText(format)))
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("format %q is not html, light_html, pdf, docx or pptx", truncateComposeText(format)))
 		return
 	}
 	// The body is read (bounded by the route's 8 MiB cap) before a slot is
@@ -161,7 +161,7 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if format != "html" && !runArchiveReportProfileSupportsFormat(profile, reportDocumentFormat(format)) {
+	if format != "html" && format != "light_html" && !runArchiveReportProfileSupportsFormat(profile, reportDocumentFormat(format)) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("report profile %q does not support %s export", profile.ID, format))
 		return
 	}
@@ -226,7 +226,7 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	// they are written. The deck is laid out from the same sections and
 	// snapshots (report_pptx.go).
 	var htmlReport []byte
-	if format != "pptx" {
+	if format != "pptx" && format != "light_html" {
 		htmlReport, err = renderRunArchiveHTMLReportForProfile(report, profile, annotations, manifest)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to render report: "+err.Error())
@@ -239,6 +239,7 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	}
 	document := &composeLimitWriter{limit: int(maxArchiveReportBatchBytes)}
 	contentType := ""
+	downloadExt := format
 	var writeErr error
 	// The deck returns the list it states, so its header needs no second
 	// render; the other formats compute it below.
@@ -249,6 +250,29 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 		_, writeErr = document.Write(htmlReport)
 		contentType = "text/html; charset=utf-8"
 		w.Header().Set("Content-Security-Policy", reportComposeContentSecurityPolicy)
+	case "light_html":
+		fullReportURL, _ := s.confluenceReportURL(r, testID)
+		previewEditable := strings.TrimSpace(r.URL.Query().Get("preview")) == "1"
+		lightHTML, lightCSP, renderErr := renderLightDashboardHTML(report, profile, annotations, manifest, lightDashboardRenderOptions{
+			Definition:      &definition,
+			Snapshots:       snapshots,
+			Provenance:      &provenance,
+			FullReportURL:   fullReportURL,
+			PreviewEditable: previewEditable,
+		})
+		if renderErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to render light dashboard: "+renderErr.Error())
+			return
+		}
+		if len(lightHTML) > reportComposeMaxHTMLBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "the composed report is too large to convert")
+			return
+		}
+		_, writeErr = document.Write(lightHTML)
+		contentType = "text/html; charset=utf-8"
+		downloadExt = "html"
+		filename = "apexload-light-dashboard-" + sanitizeFilename(testID) + "-" + profile.ID
+		w.Header().Set("Content-Security-Policy", lightCSP)
 	case "pdf":
 		// Prefer printing the composed HTML so the PDF matches it; without
 		// Chromium, fall back to the built-in text renderer, which embeds the
@@ -305,7 +329,7 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	}
 	setReportNotCaptured(w, notCaptured)
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"."+format+"\"")
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"."+downloadExt+"\"")
 	w.Header().Set("Content-Length", strconv.Itoa(document.buf.Len()))
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)

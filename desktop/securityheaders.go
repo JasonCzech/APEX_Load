@@ -1,14 +1,18 @@
 package main
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/jasonczech/apexload/pkg/api"
+)
 
 // desktopAssetSecurityHeaders protects the privileged renderer that owns the
 // window.go.main.App bridge. The HTTP API applies a similar policy, but Wails
 // serves its embedded assets through a separate asset server and therefore must
 // set the policy independently.
 func desktopAssetSecurityHeaders(next http.Handler) http.Handler {
-	const csp = "default-src 'self'; " +
-		"script-src 'self'; " +
+	csp := "default-src 'self'; " +
+		"script-src 'self' " + api.LightDashboardScriptCSPSource() + "; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
 		"img-src 'self' data: blob:; " +
 		"font-src 'self' data: https://fonts.gstatic.com; " +
