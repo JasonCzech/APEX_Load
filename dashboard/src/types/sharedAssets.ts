@@ -17,6 +17,8 @@ export interface SharedAssetScriptUse {
 export interface SharedAssetDataPoolScriptUse extends SharedAssetScriptUse {
   /** The script's dataset name for the link. */
   dataset: string
+  /** Columns read by the script from this dataset. */
+  read_columns?: string[]
 }
 
 /** Where a correlation rule set was learned, and the scripts it was applied to (copies). */

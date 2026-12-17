@@ -1835,6 +1835,16 @@
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/data-pools/{id}/commit",
+      "operationId": "handleCommitDataPool",
+      "summary": "Commit Data Pool",
+      "category": "Data \u0026 Parameters",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/data-pools/{id}/rows",
       "operationId": "handleListDataPoolRows",

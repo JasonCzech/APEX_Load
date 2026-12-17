@@ -321,7 +321,7 @@ func splitEnvCSV(envName string) []string {
 func (s *Server) effectiveConfluenceSettings() ConfluenceSystemSettings {
 	var cfg ConfluenceSystemSettings
 	if s != nil && s.runner != nil {
-		cfg = normalizeConfluenceSystemSettings(s.runner.GetSystemSettings().Confluence, true)
+		cfg = normalizeConfluenceSystemSettings(s.runner.GetSystemSettingsDurable().Confluence, true)
 	} else {
 		cfg = defaultConfluenceSystemSettings()
 	}

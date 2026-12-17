@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -271,5 +272,75 @@ func TestDataPoolDeleteIgnoresTextThatOnlyMentionsLinks(t *testing.T) {
 	}
 	if err := store.SaveScript(linkedScript("default-foreign", "", poolLink("users", "pool-b"))); !errors.Is(err, ErrScriptDataPoolLink) {
 		t.Fatalf("a default-project script linking another project's pool: %v", err)
+	}
+}
+
+func TestListProjectDataPoolAndLiveTableScriptLinksIncludeReadColumns(t *testing.T) {
+	store := newDataPoolLinkStore(t)
+	poolScript := &dsl.Script{
+		ID:        "reads-pool-cols",
+		ProjectID: "links-a",
+		Name:      "Reads pool columns",
+		Version:   "1",
+		Protocol:  "http",
+		Config:    dsl.ScriptConfig{BaseURL: "https://example.test"},
+		DataSources: []dsl.DataSource{
+			poolLink("users", "pool-a"),
+		},
+		Parameters: []dsl.Parameter{
+			{Name: "Region", Type: "file", DataSource: "users", Column: "region"},
+		},
+		Actions: []dsl.Action{
+			{Name: "get", Type: "request", Method: "GET", Target: "/u/{{data.users.customer_id}}"},
+		},
+	}
+	if err := store.SaveScript(poolScript); err != nil {
+		t.Fatal(err)
+	}
+
+	poolLinks, err := store.ListProjectDataPoolScriptLinks("links-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(poolLinks) != 1 || strings.Join(poolLinks[0].ReadColumns, ",") != "customer_id,region" {
+		t.Fatalf("poolLinks = %#v, want ReadColumns=[customer_id region]", poolLinks)
+	}
+
+	liveStore := newHAFencingStore(t)
+	input, term := projectTableFixture(t, liveStore)
+	if _, err := liveStore.CreateProjectLiveTable(context.Background(), input, term); err != nil {
+		t.Fatal(err)
+	}
+	liveScript := &dsl.Script{
+		ID:        "reads-live-cols",
+		ProjectID: DefaultProjectID,
+		Name:      "Reads live columns",
+		Version:   "1",
+		Protocol:  "http",
+		Config:    dsl.ScriptConfig{BaseURL: "https://example.test"},
+		DataSources: []dsl.DataSource{
+			{
+				Name: "work",
+				Type: dsl.DataSourceTypeLiveTable,
+				LiveTable: &dsl.LiveTableLink{
+					Scope:          dsl.LiveTableScopeProject,
+					ProjectTableID: "project-table",
+				},
+			},
+		},
+		Actions: []dsl.Action{
+			{Name: "get", Type: "request", Method: "GET", Target: "/jobs/{{data.work.job_id}}"},
+		},
+	}
+	if err := liveStore.SaveScript(liveScript); err != nil {
+		t.Fatal(err)
+	}
+
+	liveLinks, err := liveStore.ListProjectLiveTableScriptLinks(DefaultProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(liveLinks) != 1 || strings.Join(liveLinks[0].ReadColumns, ",") != "job_id" {
+		t.Fatalf("liveLinks = %#v, want ReadColumns=[job_id]", liveLinks)
 	}
 }

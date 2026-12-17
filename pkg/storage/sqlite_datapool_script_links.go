@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -17,11 +18,12 @@ var ErrScriptDataPoolLink = errors.New("invalid data pool link")
 
 // DataPoolScriptLink is one script dataset that links a data pool.
 type DataPoolScriptLink struct {
-	PoolID     string
-	ScriptID   string
-	ScriptName string
-	Dataset    string
-	Archived   bool
+	PoolID      string
+	ScriptID    string
+	ScriptName  string
+	Dataset     string
+	Archived    bool
+	ReadColumns []string
 }
 
 // validateScriptSharedAssetReferencesTx checks, inside a script write, that
@@ -202,16 +204,58 @@ func (s *SQLiteStore) ListProjectDataPoolScriptLinks(projectID string) ([]DataPo
 	}
 	defer rows.Close()
 	links := []DataPoolScriptLink{}
+	refsByScript := map[string]map[string][]string{}
 	for rows.Next() {
 		var link DataPoolScriptLink
 		var archivedAt *time.Time
-		if err := rows.Scan(&link.PoolID, &link.ScriptID, &link.ScriptName, &link.Dataset, &archivedAt); err != nil {
+		var configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON string
+		if err := rows.Scan(&link.PoolID, &link.ScriptID, &link.ScriptName, &link.Dataset, &archivedAt, &configJSON, &parametersJSON, &initJSON, &actionsJSON, &teardownJSON); err != nil {
 			return nil, err
 		}
 		link.Archived = archivedAt != nil
+		byAlias, cached := refsByScript[link.ScriptID]
+		if !cached {
+			byAlias = scriptReadColumnsByAlias(link.ScriptID, configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON)
+			refsByScript[link.ScriptID] = byAlias
+		}
+		if cols := byAlias[strings.ToLower(strings.TrimSpace(link.Dataset))]; len(cols) > 0 {
+			link.ReadColumns = append([]string(nil), cols...)
+		}
 		links = append(links, link)
 	}
 	return links, rows.Err()
+}
+
+func scriptReadColumnsByAlias(scriptID, configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON string) map[string][]string {
+	var script dsl.Script
+	if configJSON == "" {
+		configJSON = "{}"
+	}
+	if initJSON == "" {
+		initJSON = "[]"
+	}
+	if actionsJSON == "" {
+		actionsJSON = "[]"
+	}
+	if teardownJSON == "" {
+		teardownJSON = "[]"
+	}
+	if err := decodeStoredScriptJSON(&script, "", "", configJSON, "[]", parametersJSON, initJSON, actionsJSON, teardownJSON); err != nil {
+		slog.Warn("script references could not be decoded while listing shared asset links", "script_id", scriptID, "error", err)
+		return nil
+	}
+	refs := dsl.ScriptDataReferences(&script)
+	byAlias := make(map[string][]string, len(refs))
+	for _, ref := range refs {
+		aliasKey := strings.ToLower(strings.TrimSpace(ref.Alias))
+		if aliasKey == "" || len(ref.ColumnSpellings) == 0 {
+			continue
+		}
+		cols := append([]string(nil), ref.ColumnSpellings...)
+		sort.Strings(cols)
+		byAlias[aliasKey] = cols
+	}
+	return byAlias
 }
 
 // projectDataPoolScriptLinksQuery is ListProjectDataPoolScriptLinks' read:
@@ -219,7 +263,44 @@ func (s *SQLiteStore) ListProjectDataPoolScriptLinks(projectID string) ([]DataPo
 // script name, id and dataset order.
 func projectDataPoolScriptLinksQuery(dialect storeDialect) string {
 	return `SELECT l.pool_id, s.id, COALESCE(s.name, ''), l.alias,
-		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=s.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "s.created_at") + `)
+		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=s.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "s.created_at") + `),
+		COALESCE(s.config, ''), COALESCE(s.parameters, ''), COALESCE(s.init, ''), COALESCE(s.actions, ''), COALESCE(s.teardown, '')
 		FROM script_data_pool_links l JOIN scripts s ON s.id = l.script_id
 		WHERE l.project_id = ? ORDER BY s.name, s.id, l.ordinal`
+}
+
+// listDataPoolScriptLinksTx lists every script dataset referencing poolID inside
+// an active storage transaction using idx_script_data_pool_links_pool_id.
+func listDataPoolScriptLinksTx(tx *storeTx, dialect storeDialect, poolID string) ([]DataPoolScriptLink, error) {
+	query := `SELECT l.pool_id, s.id, COALESCE(s.name, ''), l.alias,
+		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=s.id AND ` + archiveIncarnationMatch(dialect, "a.incarnation", "s.created_at") + `),
+		COALESCE(s.config, ''), COALESCE(s.parameters, ''), COALESCE(s.init, ''), COALESCE(s.actions, ''), COALESCE(s.teardown, '')
+		FROM script_data_pool_links l JOIN scripts s ON s.id = l.script_id
+		WHERE l.pool_id = ? ORDER BY s.name, s.id, l.ordinal`
+	rows, err := tx.Query(query, poolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	links := []DataPoolScriptLink{}
+	refsByScript := map[string]map[string][]string{}
+	for rows.Next() {
+		var link DataPoolScriptLink
+		var archivedAt *time.Time
+		var configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON string
+		if err := rows.Scan(&link.PoolID, &link.ScriptID, &link.ScriptName, &link.Dataset, &archivedAt, &configJSON, &parametersJSON, &initJSON, &actionsJSON, &teardownJSON); err != nil {
+			return nil, err
+		}
+		link.Archived = archivedAt != nil
+		byAlias, cached := refsByScript[link.ScriptID]
+		if !cached {
+			byAlias = scriptReadColumnsByAlias(link.ScriptID, configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON)
+			refsByScript[link.ScriptID] = byAlias
+		}
+		if cols := byAlias[strings.ToLower(strings.TrimSpace(link.Dataset))]; len(cols) > 0 {
+			link.ReadColumns = append([]string(nil), cols...)
+		}
+		links = append(links, link)
+	}
+	return links, rows.Err()
 }

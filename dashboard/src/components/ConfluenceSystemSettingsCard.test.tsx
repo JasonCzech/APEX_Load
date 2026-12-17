@@ -219,4 +219,38 @@ describe('ConfluenceSystemSettingsCard', () => {
     expect(container.textContent).toContain('Deployment governance summary requires system settings read access.')
     expect(container.textContent).not.toContain('Enabled')
   })
+
+  it('keeps the editable form mounted with fieldset disabled while saving and shows loading state neutrally', async () => {
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={baseSettings()}
+          onChange={vi.fn()}
+          onSave={vi.fn()}
+          canEdit
+          hasUnsavedChanges
+          saving
+        />,
+      ),
+    )
+    const section = container.querySelector('section[aria-label="Confluence system governance"]')
+    expect(section).toBeTruthy()
+    const fieldset = section?.querySelector('fieldset')
+    expect(fieldset?.disabled).toBe(true)
+    expect(section?.querySelector('button')?.textContent).toBe('Saving governance…')
+
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={baseSettings()}
+          onChange={vi.fn()}
+          canEdit={false}
+          loading
+        />,
+      ),
+    )
+    expect(container.textContent).toContain('Loading deployment governance…')
+    expect(container.textContent).not.toContain('requires system settings read access')
+    expect(container.textContent).not.toContain('Enabled')
+  })
 })

@@ -1531,3 +1531,32 @@ func TestConfluenceRound5PreDecodeConcurrencyBracketedHostAndNoAutoClobber(t *te
 		t.Fatalf("expected queued row with attempts=0 untouched after manual preflight failure, got %+v (err=%v)", queuedPub, err)
 	}
 }
+
+func TestConfluenceHADurableGovernanceRefreshAcrossReplicas(t *testing.T) {
+	replicaA, store := baselineTestServer(t)
+	replicaB := NewServer(ServerConfig{Store: store})
+
+	// Warm replicaB's 2-second system-settings cache so subsequent throttled reads would be stale.
+	initial := replicaB.runner.GetSystemSettings()
+	if !initial.Confluence.AllowDataCenter {
+		t.Fatalf("expected default AllowDataCenter=true, got %+v", initial.Confluence)
+	}
+
+	// Replica A commits new Confluence governance to shared storage.
+	next := replicaA.runner.GetSystemSettingsDurable()
+	next.Confluence.Enabled = true
+	next.Confluence.AllowDataCenter = false
+	next.Confluence.AllowedHosts = []string{"dc-ha.corp.internal"}
+	if _, err := replicaA.runner.UpdateSystemSettings(next); err != nil {
+		t.Fatalf("replicaA UpdateSystemSettings: %v", err)
+	}
+
+	// Replica B must observe Replica A's committed governance immediately (within the 2s window).
+	eff := replicaB.effectiveConfluenceSettings()
+	if eff.AllowDataCenter {
+		t.Fatalf("expected replicaB effectiveConfluenceSettings to observe AllowDataCenter=false immediately, got %+v", eff)
+	}
+	if len(eff.AllowedHosts) != 1 || eff.AllowedHosts[0] != "dc-ha.corp.internal" {
+		t.Fatalf("expected replicaB AllowedHosts=[dc-ha.corp.internal], got %v", eff.AllowedHosts)
+	}
+}

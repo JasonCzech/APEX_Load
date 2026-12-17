@@ -376,6 +376,15 @@ func (o *sqliteStoreOverlay) AppendTelemetryPolicySegmentIfLeaseHeld(a0 storage.
 	return o.base().AppendTelemetryPolicySegmentIfLeaseHeld(a0, a1, a2, a3)
 }
 
+func (o *sqliteStoreOverlay) ApplyDataPoolCommit(a0 storage.DataPoolCommitSpec) (storage.DataPoolCommitResult, error) {
+	if fake, ok := o.fake.(interface {
+		ApplyDataPoolCommit(storage.DataPoolCommitSpec) (storage.DataPoolCommitResult, error)
+	}); ok {
+		return fake.ApplyDataPoolCommit(a0)
+	}
+	return o.base().ApplyDataPoolCommit(a0)
+}
+
 func (o *sqliteStoreOverlay) ApproveCapacityReservationWithCapacityFence(a0 string, a1 time.Time, a2 string, a3 func(target *storage.CapacityReservation, approved []*storage.CapacityReservation, settingValue string) (bool, error)) (bool, bool, error) {
 	if fake, ok := o.fake.(interface {
 		ApproveCapacityReservationWithCapacityFence(string, time.Time, string, func(target *storage.CapacityReservation, approved []*storage.CapacityReservation, settingValue string) (bool, error)) (bool, bool, error)
@@ -8200,6 +8209,15 @@ func (o *sqliteStoreOverlay) SaveDataPoolRowIfValid(a0 *storage.SharedDataPoolRo
 	return o.base().SaveDataPoolRowIfValid(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) SaveDataPoolRowWithPoolValidator(a0 *storage.SharedDataPoolRow, a1 storage.DataPoolSchemaRowsMutationValidator) error {
+	if fake, ok := o.fake.(interface {
+		SaveDataPoolRowWithPoolValidator(*storage.SharedDataPoolRow, storage.DataPoolSchemaRowsMutationValidator) error
+	}); ok {
+		return fake.SaveDataPoolRowWithPoolValidator(a0, a1)
+	}
+	return o.base().SaveDataPoolRowWithPoolValidator(a0, a1)
+}
+
 func (o *sqliteStoreOverlay) SaveDomain(a0 *storage.Domain) error {
 	if fake, ok := o.fake.(interface{ SaveDomain(*storage.Domain) error }); ok {
 		return fake.SaveDomain(a0)
@@ -9556,6 +9574,15 @@ func (o *sqliteStoreOverlay) UpdateDataPoolRowIfVersionAndValid(a0 string, a1 *s
 		return fake.UpdateDataPoolRowIfVersionAndValid(a0, a1, a2, a3)
 	}
 	return o.base().UpdateDataPoolRowIfVersionAndValid(a0, a1, a2, a3)
+}
+
+func (o *sqliteStoreOverlay) UpdateDataPoolRowIfVersionWithPoolValidator(a0 string, a1 *storage.SharedDataPoolRow, a2 int, a3 storage.DataPoolSchemaRowsMutationValidator) (bool, error) {
+	if fake, ok := o.fake.(interface {
+		UpdateDataPoolRowIfVersionWithPoolValidator(string, *storage.SharedDataPoolRow, int, storage.DataPoolSchemaRowsMutationValidator) (bool, error)
+	}); ok {
+		return fake.UpdateDataPoolRowIfVersionWithPoolValidator(a0, a1, a2, a3)
+	}
+	return o.base().UpdateDataPoolRowIfVersionWithPoolValidator(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) UpdateDomainFeaturePolicyIfRevision(a0 string, a1 []string, a2 string) (*storage.DomainFeaturePolicy, bool, error) {

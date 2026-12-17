@@ -114,6 +114,10 @@ export function useAnchoredPopover<Trigger extends HTMLElement = HTMLButtonEleme
     setPosition(current => current ? null : placement())
   }, [placement])
 
+  const openAnchor = useCallback(() => {
+    setPosition(placement())
+  }, [placement])
+
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent) => {
@@ -170,5 +174,5 @@ export function useAnchoredPopover<Trigger extends HTMLElement = HTMLButtonEleme
     }
   }, [close, open, placement])
 
-  return { open, position, toggle, close, containerRef, triggerRef, panelRef, portalTarget }
+  return { open, position, toggle, openAnchor, close, containerRef, triggerRef, panelRef, portalTarget }
 }

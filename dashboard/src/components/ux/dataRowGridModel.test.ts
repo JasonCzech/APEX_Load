@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  collectColumnFacets,
   compareGridValues,
   gridRowMatches,
   gridView,
+  hasActiveGridFilters,
   isTabularText,
   newColumnError,
   orderedGridColumns,
@@ -98,5 +100,43 @@ describe('dataRowGridModel', () => {
       { row: rows[1], rowIndex: 1, column: 'b', columnIndex: 1, value: 'n2' },
     ])
     expect(plan.added).toEqual([{ a: 'n3', b: 'n4' }])
+  })
+
+  it('filters across multi-select columns and computes cross-column facets', () => {
+    const rows = [
+      { id: '1', values: { region: 'east', tier: 'gold' } },
+      { id: '2', values: { region: 'west', tier: 'gold' } },
+      { id: '3', values: { region: 'east' } },
+    ]
+    const filters = { region: ['east'], tier: [''] }
+    expect(hasActiveGridFilters('', filters)).toBe(true)
+    expect(hasActiveGridFilters('', { region: [] })).toBe(false)
+    expect(gridView(rows, ['region', 'tier'], '', '', null, filters).map(e => e.row.id)).toEqual(['3'])
+
+    const facets = collectColumnFacets(rows, ['region', 'tier'], '', '', { region: ['east'] })
+    // Region facet ignores region filter (cross-column); tier facet respects region=['east'].
+    expect(facets.region.values).toEqual([
+      { value: 'east', count: 2 },
+      { value: 'west', count: 1 },
+    ])
+    expect(facets.tier.values).toEqual([
+      { value: 'gold', count: 1 },
+      { value: '', count: 1 },
+    ])
+  })
+
+  it('folds whitespace-only cell values into the blank facet and matches empty filter values', () => {
+    const rows = [
+      { id: '1', values: { region: '   ', tier: 'gold' } },
+      { id: '2', values: { region: 'east', tier: 'silver' } },
+      { id: '3', values: { region: '', tier: 'bronze' } },
+    ]
+    const facets = collectColumnFacets(rows, ['region', 'tier'], '', '', { region: [''] })
+    expect(facets.region.values).toEqual([
+      { value: 'east', count: 1 },
+      { value: '', count: 2 },
+    ])
+    const filtered = gridView(rows, ['region', 'tier'], '', '', null, { region: [''] })
+    expect(filtered.map(r => r.row.id)).toEqual(['1', '3'])
   })
 })

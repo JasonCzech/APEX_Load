@@ -7,7 +7,9 @@ interface Props {
   value: DashboardConfluenceSystemSettings
   onChange: (next: DashboardConfluenceSystemSettings) => void
   canEdit?: boolean
+  loading?: boolean
   unavailable?: boolean
+  unavailableReason?: string
   hasUnsavedChanges?: boolean
   saving?: boolean
   onSave?: () => void
@@ -26,7 +28,9 @@ export default function ConfluenceSystemSettingsCard({
   value,
   onChange,
   canEdit = false,
+  loading = false,
   unavailable = false,
+  unavailableReason,
   hasUnsavedChanges = false,
   saving = false,
   onSave,
@@ -72,6 +76,25 @@ export default function ConfluenceSystemSettingsCard({
     )
   }
 
+  if (loading) {
+    return (
+      <section className="settings-subsection" aria-label="Confluence system governance summary">
+        <div className="settings-manager-summary">
+          <div>
+            <span className="setting-label">Confluence Deployment Governance</span>
+            <span className="setting-desc">
+              System administrators govern allowed Data Center hostnames, Azure VNet private CIDR ranges, Root CA certificates, and attachment limits.
+            </span>
+          </div>
+          <strong>Loading…</strong>
+        </div>
+        <p className="capture-help" role="status">
+          Loading deployment governance…
+        </p>
+      </section>
+    )
+  }
+
   if (!canEdit) {
     if (unavailable) {
       return (
@@ -86,7 +109,7 @@ export default function ConfluenceSystemSettingsCard({
             <strong>System Admin Policy</strong>
           </div>
           <p className="capture-help">
-            Deployment governance summary requires system settings read access.
+            {unavailableReason || 'Deployment governance summary requires system settings read access.'}
           </p>
         </section>
       )
@@ -123,7 +146,8 @@ export default function ConfluenceSystemSettingsCard({
         <strong>{value.enabled ? 'Enabled' : 'Disabled'}</strong>
       </div>
 
-      <div className="capture-form-grid">
+      <fieldset className="settings-fieldset" disabled={saving}>
+        <div className="capture-form-grid">
         <label className="capture-checkbox">
           <input
             id={domId('enabled')}
@@ -279,7 +303,8 @@ export default function ConfluenceSystemSettingsCard({
           />
           {renderIssues('confluence.max_attachment_mb')}
         </label>
-      </div>
+        </div>
+      </fieldset>
 
       {onSave && (
         <div className="capture-actions">

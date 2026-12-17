@@ -513,7 +513,7 @@ describe('DataRowGrid', () => {
     await type(container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!, '1')
     await act(async () => { cell('a, row 1').dispatchEvent(makePaste('9,8\n7,6')) })
     expect(onPaste).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Clear the search filter and column sort before pasting a block of cells.')
+    expect(container.textContent).toContain('Clear the search, column filters, and column sort before pasting a block of cells.')
     await type(container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!, '')
 
     // Overflow blocks paste.
@@ -1076,6 +1076,216 @@ describe('DataRowGrid', () => {
       <DataRowGrid label="Paged rows" columns={['name']} rows={rows.slice(0, 3)} onScrollNearBottom={onScrollNearBottom} />,
     ))
     expect(onScrollNearBottom).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the new-row entry in tfoot, provides + Add blank row, resizes columns including details, clears cells, filters values, and bulk deletes selected rows', async () => {
+    const onCellCommit = vi.fn().mockResolvedValue(true)
+    const onCellClear = vi.fn().mockResolvedValue(true)
+    const onAddRows = vi.fn().mockResolvedValue(true)
+    const onAddBlankRow = vi.fn().mockResolvedValue(true)
+    const onRowsDelete = vi.fn().mockResolvedValue(true)
+    const rows: DataGridRow[] = [
+      { id: 'r1', values: { name: 'Alice', region: 'east' }, details: 'Active · v1 · just now' },
+      { id: 'r2', values: { name: 'Bob', region: 'west' }, details: 'Active · v2 · 2m ago' },
+      { id: 'r3', values: { name: 'Carol' }, details: 'Active · v1 · 5m ago' },
+    ]
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Interactive dataset"
+        columns={['name', 'region']}
+        rows={rows}
+        detailsLabel="Status, version and last update"
+        searchable
+        sortable
+        filterable
+        clearCellToUnset
+        selectableRows
+        columnBadges={{ name: 'Script' }}
+        filterActions={<button type="button" className="btn btn-sm btn-primary">Save filtered as data pool</button>}
+        onCellCommit={onCellCommit}
+        onCellClear={onCellClear}
+        onAddRows={onAddRows}
+        onAddBlankRow={onAddBlankRow}
+        onRowsDelete={onRowsDelete}
+      />,
+    ))
+
+    // Sticky new row lives inside tfoot, while + Add blank row sits in the top toolbar.
+    expect(container.querySelector('tfoot tr.data-grid-new-row')).not.toBeNull()
+    expect(container.textContent).toContain('Script')
+    const addBlankBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '+ Add blank row')!
+    await act(async () => addBlankBtn.click())
+    expect(onAddBlankRow).toHaveBeenCalledTimes(1)
+
+    // Enable Show row details and resize the details column via keyboard ArrowRight.
+    const showDetailsCheckbox = container.querySelector<HTMLInputElement>('.data-grid-toggle input[type="checkbox"]')!
+    await act(async () => showDetailsCheckbox.click())
+    const detailsResize = container.querySelector<HTMLButtonElement>('button[aria-label="Resize Status, version and last update column"]')!
+    await act(async () => {
+      detailsResize.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+    })
+    const detailsHeader = detailsResize.closest('th')!
+    expect(detailsHeader.className).toContain('data-grid-resized')
+    expect(detailsHeader.style.width).toBe('328px')
+
+    // Column filter popover filters to region = (Blank) and reveals Save filtered action.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter region"]')!.click())
+    const popover = container.querySelector('.data-grid-filter-popover')!
+    const blankCheckbox = Array.from(popover.querySelectorAll<HTMLLabelElement>('label.data-grid-filter-option'))
+      .find(l => l.textContent?.includes('(Blank)'))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => blankCheckbox.click())
+    expect(container.querySelectorAll('tbody tr[data-grid-row]')).toHaveLength(1)
+    expect(container.textContent).toContain('Save filtered as data pool')
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove region filter"]')!.click())
+    expect(container.querySelectorAll('tbody tr[data-grid-row]')).toHaveLength(3)
+
+    // Inline clear button unsets the cell via onCellClear.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Clear region, row 1"]')!.click())
+    expect(onCellClear).toHaveBeenCalledWith(rows[0], 'region')
+
+    // Range Shift+Click selects rows 1..3 and bulk deletes them.
+    const row1Box = container.querySelector<HTMLInputElement>('input[aria-label="Select row 1"]')!
+    const row3Box = container.querySelector<HTMLInputElement>('input[aria-label="Select row 3"]')!
+    await act(async () => row1Box.click())
+    await act(async () => {
+      row3Box.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    })
+    const bulkBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Delete selected (3)')!
+    await act(async () => bulkBtn.click())
+    expect(onRowsDelete).toHaveBeenCalledWith(['r1', 'r2', 'r3'])
+  })
+
+  it('guards block paste during column filters/controlled sort, suppresses column removal during external filter, and prunes hidden selections', async () => {
+    const onPasteCells = vi.fn().mockResolvedValue(true)
+    const onRemoveColumn = vi.fn().mockResolvedValue(true)
+    const rows: DataGridRow[] = [
+      { id: 'r1', values: { name: 'Alice', region: 'east' } },
+      { id: 'r2', values: { name: 'Bob', region: 'west' } },
+    ]
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Guarded grid"
+        columns={['name', 'region', 'unused']}
+        rows={rows}
+        searchable
+        filterable
+        externalFilter
+        sort={{ column: 'name', direction: 'asc' }}
+        onSortChange={() => {}}
+        selectableRows
+        onCellCommit={vi.fn()}
+        onRowsDelete={vi.fn()}
+        onPasteCells={onPasteCells}
+        onRemoveColumn={onRemoveColumn}
+      />,
+    ))
+
+    // externalFilter=true suppresses Remove unused column button.
+    expect(container.textContent).not.toContain('Remove unused')
+
+    // Controlled sort blocks block paste.
+    const cell = container.querySelector<HTMLInputElement>('input[aria-label="name, row 1"]')!
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: { getData: (type: string) => string } }
+    paste.clipboardData = { getData: () => 'name\tregion\nX\tY\n' }
+    await act(async () => { cell.dispatchEvent(paste) })
+    expect(onPasteCells).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Clear the search, column filters, and column sort before pasting')
+
+    // Filter popover sets data-escape-closes-menu="true" for outer modal safety.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter region"]')!.click())
+    expect(container.querySelector('.data-grid-filter-popover')?.getAttribute('data-escape-closes-menu')).toBe('true')
+
+    // Selecting row 1 then hiding it via external rows update prunes Delete selected.
+    await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Select row 1"]')!.click())
+    expect(container.textContent).toContain('Delete selected (1)')
+    await act(async () => root.render(
+      <DataRowGrid
+        label="Guarded grid"
+        columns={['name', 'region']}
+        rows={[rows[1]]}
+        searchable
+        filterable
+        selectableRows
+        onRowsDelete={vi.fn()}
+      />,
+    ))
+    expect(container.textContent).not.toContain('Delete selected')
+  })
+
+  it('keeps focus inside the filter popover search input after Clear so Escape closes only the popover', async () => {
+    const onParentKeyDown = vi.fn()
+    container.addEventListener('keydown', onParentKeyDown)
+    try {
+      await act(async () => {
+        root.render(
+          <DataRowGrid
+            label="Filter focus grid"
+            rows={[
+              { id: 'r1', values: { tier: 'gold' } },
+              { id: 'r2', values: { tier: 'silver' } },
+            ]}
+            columns={['tier']}
+            filterable
+            columnFilters={{ tier: ['gold'] }}
+            onColumnFiltersChange={() => {}}
+          />,
+        )
+      })
+
+      const filterBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Filter tier"]')
+      expect(filterBtn).toBeTruthy()
+      await act(async () => {
+        filterBtn?.click()
+      })
+
+      const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.data-grid-filter-popover button')).find(
+        (b) => b.textContent?.trim() === 'Clear',
+      )
+      expect(clearBtn).toBeTruthy()
+      await act(async () => {
+        clearBtn?.click()
+      })
+
+      const searchInput = container.querySelector<HTMLInputElement>('.data-grid-filter-popover input[type="search"]')
+      expect(searchInput).toBeTruthy()
+      expect(document.activeElement).toBe(searchInput)
+
+      await act(async () => {
+        searchInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+
+      expect(container.querySelector('.data-grid-filter-popover')).toBeNull()
+      expect(onParentKeyDown).not.toHaveBeenCalled()
+    } finally {
+      container.removeEventListener('keydown', onParentKeyDown)
+    }
+  })
+
+  it('switches cleanly to another column filter popover on synthetic click without closing', async () => {
+    await act(async () => {
+      root.render(
+        <DataRowGrid
+          label="Multi filter switch grid"
+          rows={[
+            { id: 'r1', values: { region: 'east', tier: 'gold' } },
+            { id: 'r2', values: { region: 'west', tier: 'silver' } },
+          ]}
+          columns={['region', 'tier']}
+          filterable
+          onColumnFiltersChange={() => {}}
+        />,
+      )
+    })
+
+    const regionBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Filter region"]')!
+    const tierBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Filter tier"]')!
+    await act(async () => { regionBtn.click() })
+    expect(container.querySelector('.data-grid-filter-popover')?.getAttribute('aria-label')).toBe('Filter region')
+
+    // Synthetic click (e.g., keyboard Enter/Space on another column's filter button) must open tier rather than closing.
+    await act(async () => { tierBtn.click() })
+    expect(container.querySelector('.data-grid-filter-popover')?.getAttribute('aria-label')).toBe('Filter tier')
   })
 })
 

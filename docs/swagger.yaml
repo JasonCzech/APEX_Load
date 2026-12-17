@@ -70122,6 +70122,28 @@ paths:
                       - name
                       - updated_at
                     nullable: true
+                  facets:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        truncated:
+                          type: boolean
+                        values:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              count:
+                                type: integer
+                                format: int64
+                              value:
+                                type: string
+                            required:
+                              - count
+                              - value
+                      required:
+                        - values
                   has_more:
                     type: boolean
                   limit:
@@ -70281,6 +70303,18 @@ paths:
           required: false
           schema:
             type: string
+        - name: facets
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: filters
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: limit
           in: query
           description: Handler-defined query parameter.
@@ -70314,6 +70348,12 @@ paths:
           schema:
             type: string
         - name: search
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: search_column
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -70459,6 +70499,379 @@ paths:
       tags:
         - Data Pools
       x-handler: handleUpdateDataPool
+  /api/v1/data-pools/{id}/commit:
+    post:
+      summary: Commit Data Pool
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
+      operationId: handleCommitDataPool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                added_rows:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties:
+                      type: string
+                allow_breaking_script_impact:
+                  type: boolean
+                columns:
+                  type: array
+                  items:
+                    type: string
+                deleted_row_ids:
+                  type: array
+                  items:
+                    type: string
+                dry_run:
+                  type: boolean
+                filter_query:
+                  type: object
+                  properties:
+                    column_filters:
+                      type: object
+                      additionalProperties:
+                        type: array
+                        items:
+                          type: string
+                    order:
+                      type: string
+                    search:
+                      type: string
+                    search_column:
+                      type: string
+                    sort:
+                      type: string
+                  nullable: true
+                has_columns:
+                  type: boolean
+                idempotency_key:
+                  type: string
+                if_columns:
+                  type: array
+                  items:
+                    type: string
+                if_rows_revision:
+                  type: string
+                if_updated_at:
+                  type: string
+                mode:
+                  type: string
+                removed_columns:
+                  type: array
+                  items:
+                    type: string
+                target_description:
+                  type: string
+                target_name:
+                  type: string
+                updated_rows:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    additionalProperties:
+                      type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  active_row_count:
+                    type: integer
+                    format: int64
+                  data_pool:
+                    type: object
+                    properties:
+                      archived_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      columns:
+                        type: array
+                        description: Display and export order of the pool's columns.
+                        items:
+                          type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      description:
+                        type: string
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      project_id:
+                        type: string
+                      schema:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - created_at
+                      - id
+                      - name
+                      - updated_at
+                    nullable: true
+                  dry_run:
+                    type: boolean
+                  replayed:
+                    type: boolean
+                  revision:
+                    type: string
+                  row_count:
+                    type: integer
+                    format: int64
+                  script_impact:
+                    type: object
+                    properties:
+                      affected_scripts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            archived:
+                              type: boolean
+                            breaking:
+                              type: boolean
+                            dataset:
+                              type: string
+                            empty_columns:
+                              type: array
+                              items:
+                                type: string
+                            missing_columns:
+                              type: array
+                              items:
+                                type: string
+                            problems:
+                              type: array
+                              items:
+                                type: string
+                            read_columns:
+                              type: array
+                              items:
+                                type: string
+                            script_id:
+                              type: string
+                            script_name:
+                              type: string
+                          required:
+                            - breaking
+                            - dataset
+                            - script_id
+                            - script_name
+                      breaking:
+                        type: boolean
+                      has_no_active_rows:
+                        type: boolean
+                      linked_script_count:
+                        type: integer
+                        format: int64
+                    required:
+                      - affected_scripts
+                      - breaking
+                      - has_no_active_rows
+                      - linked_script_count
+                required:
+                  - active_row_count
+                  - data_pool
+                  - replayed
+                  - revision
+                  - row_count
+                  - script_impact
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  active_row_count:
+                    type: integer
+                    format: int64
+                  data_pool:
+                    type: object
+                    properties:
+                      archived_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      columns:
+                        type: array
+                        description: Display and export order of the pool's columns.
+                        items:
+                          type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      description:
+                        type: string
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      project_id:
+                        type: string
+                      schema:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - created_at
+                      - id
+                      - name
+                      - updated_at
+                    nullable: true
+                  dry_run:
+                    type: boolean
+                  replayed:
+                    type: boolean
+                  revision:
+                    type: string
+                  row_count:
+                    type: integer
+                    format: int64
+                  script_impact:
+                    type: object
+                    properties:
+                      affected_scripts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            archived:
+                              type: boolean
+                            breaking:
+                              type: boolean
+                            dataset:
+                              type: string
+                            empty_columns:
+                              type: array
+                              items:
+                                type: string
+                            missing_columns:
+                              type: array
+                              items:
+                                type: string
+                            problems:
+                              type: array
+                              items:
+                                type: string
+                            read_columns:
+                              type: array
+                              items:
+                                type: string
+                            script_id:
+                              type: string
+                            script_name:
+                              type: string
+                          required:
+                            - breaking
+                            - dataset
+                            - script_id
+                            - script_name
+                      breaking:
+                        type: boolean
+                      has_no_active_rows:
+                        type: boolean
+                      linked_script_count:
+                        type: integer
+                        format: int64
+                    required:
+                      - affected_scripts
+                      - breaking
+                      - has_no_active_rows
+                      - linked_script_count
+                required:
+                  - active_row_count
+                  - data_pool
+                  - replayed
+                  - revision
+                  - row_count
+                  - script_impact
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "501":
+          description: Not Implemented
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Data Pools
+      x-handler: handleCommitDataPool
   /api/v1/data-pools/{id}/rows:
     get:
       summary: List Data Pool Rows
@@ -70475,6 +70888,28 @@ paths:
                   count:
                     type: integer
                     format: int64
+                  facets:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        truncated:
+                          type: boolean
+                        values:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              count:
+                                type: integer
+                                format: int64
+                              value:
+                                type: string
+                            required:
+                              - count
+                              - value
+                      required:
+                        - values
                   has_more:
                     type: boolean
                   limit:
@@ -70602,6 +71037,18 @@ paths:
           required: false
           schema:
             type: string
+        - name: facets
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: filters
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
         - name: limit
           in: query
           description: Handler-defined query parameter.
@@ -70629,6 +71076,12 @@ paths:
           schema:
             type: string
         - name: search
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: search_column
           in: query
           description: Handler-defined query parameter.
           required: false
@@ -96476,6 +96929,25 @@ paths:
                 expected_instance_id:
                   type: string
                   description: Instance to save. A reset table's former instance can be saved while it is retained.
+                filter_query:
+                  type: object
+                  description: Optional search, column filter, and sort selection applied to the snapshot before creating the pool.
+                  properties:
+                    column_filters:
+                      type: object
+                      additionalProperties:
+                        type: array
+                        items:
+                          type: string
+                    order:
+                      type: string
+                    search:
+                      type: string
+                    search_column:
+                      type: string
+                    sort:
+                      type: string
+                  additionalProperties: false
                 idempotency_key:
                   type: string
                   format: uuid
@@ -108045,6 +108517,10 @@ paths:
                             type: string
                           name:
                             type: string
+                          read_columns:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - dataset
                           - id
@@ -108085,6 +108561,10 @@ paths:
                             type: string
                           name:
                             type: string
+                          read_columns:
+                            type: array
+                            items:
+                              type: string
                         required:
                           - dataset
                           - id

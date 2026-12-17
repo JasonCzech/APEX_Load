@@ -6701,8 +6701,14 @@ export default function SettingsPage({
                     max_attachment_mb: 15,
                     allow_html_attachments: true,
                   }}
-                  canEdit={!formDisabled}
-                  unavailable={!hasReadableSystemSettings}
+                  canEdit={canManageSystem && hasReadableSystemSettings}
+                  loading={effectiveAuthAccessLoading || loading}
+                  unavailable={!effectiveAuthAccessLoading && !loading && (!canReadSystemSettings || loadFailed)}
+                  unavailableReason={
+                    !canReadSystemSettings
+                      ? 'Deployment governance summary requires system settings read access.'
+                      : 'Deployment governance summary is unavailable until system settings load.'
+                  }
                   hasUnsavedChanges={JSON.stringify(settings.confluence) !== JSON.stringify(savedSettings.confluence)}
                   saving={settingsMutationBusy}
                   onSave={() => void saveSettings()}

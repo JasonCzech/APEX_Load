@@ -51,10 +51,11 @@ type SharedAssetScriptUse struct {
 
 // SharedAssetDataPoolScriptUse is one script dataset that links a data pool.
 type SharedAssetDataPoolScriptUse struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Dataset  string `json:"dataset"`
-	Archived bool   `json:"archived,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Dataset     string   `json:"dataset"`
+	Archived    bool     `json:"archived,omitempty"`
+	ReadColumns []string `json:"read_columns,omitempty"`
 }
 
 // SharedAssetRulesetUse is a correlation rule set's provenance and reach.
@@ -140,7 +141,7 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			for _, link := range links {
-				linked[link.PoolID] = append(linked[link.PoolID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived})
+				linked[link.PoolID] = append(linked[link.PoolID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived, ReadColumns: slices.Clone(link.ReadColumns)})
 			}
 			response.DataPoolScripts = &linked
 		}
@@ -154,7 +155,7 @@ func (s *Server) handleSharedAssetUsage(w http.ResponseWriter, r *http.Request) 
 					return
 				}
 				for _, link := range links {
-					linked[link.TableID] = append(linked[link.TableID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived})
+					linked[link.TableID] = append(linked[link.TableID], SharedAssetDataPoolScriptUse{ID: link.ScriptID, Name: link.ScriptName, Dataset: link.Dataset, Archived: link.Archived, ReadColumns: slices.Clone(link.ReadColumns)})
 				}
 			}
 			response.LiveTableScripts = &linked

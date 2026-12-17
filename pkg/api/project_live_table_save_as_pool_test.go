@@ -437,3 +437,46 @@ func TestProjectLiveTableSaveAsPoolRequiresItsAudit(t *testing.T) {
 		t.Fatalf("no successful replay audit among %d events", len(events))
 	}
 }
+
+func TestProjectLiveTableSaveAsPoolWithFilterQuery(t *testing.T) {
+	server, store, d := newProjectOperatorServer(t)
+	svc := server.runner.projectLiveTableService()
+	enableTrustedHeaderAuth(t, server)
+	for i, val := range []string{"east-2", "west-1", "east-1"} {
+		input := projectOperatorInput(d.CurrentInstanceID)
+		input.ExpectedRevision = fmt.Sprint(i)
+		input.Values = map[string]string{"value": val}
+		if _, err := svc.ExecuteOperator(context.Background(), d.ProjectID, d.ID, "seed-op", input, projectOperatorAudit(d, "seed-op")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := uuid.NewString()
+	reqBody := `{"idempotency_key":"` + key + `","expected_instance_id":"` + d.CurrentInstanceID + `","output_pool_name":"East subset","filter_query":{"search":"east","sort":"value","order":"asc"}}`
+	resp := saveProjectTableAsPool(t, server, d, d.ProjectID+"="+RoleEditor, reqBody)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("filtered save status = %d %s, want 201", resp.Code, resp.Body.String())
+	}
+	saved := decodeSaved(t, resp)
+	if saved.RowCount != 2 || saved.DataPool == nil {
+		t.Fatalf("filtered saved = %+v, want RowCount=2", saved)
+	}
+	rows, err := store.ListDataPoolRows(saved.DataPool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Data["value"] != "east-1" || rows[1].Data["value"] != "east-2" {
+		t.Fatalf("saved rows = %+v, want [east-1, east-2]", rows)
+	}
+
+	// Same key + same filter replays cleanly.
+	replay := saveProjectTableAsPool(t, server, d, d.ProjectID+"="+RoleEditor, reqBody)
+	if replay.Code != http.StatusOK || !decodeSaved(t, replay).Replayed {
+		t.Fatalf("filtered replay = %d %s, want 200 replayed", replay.Code, replay.Body.String())
+	}
+
+	// Same key + different filter is refused with 409.
+	otherFilter := strings.Replace(reqBody, `"search":"east"`, `"search":"west"`, 1)
+	if mismatch := saveProjectTableAsPool(t, server, d, d.ProjectID+"="+RoleEditor, otherFilter); mismatch.Code != http.StatusConflict {
+		t.Fatalf("mismatched filter replay = %d %s, want 409", mismatch.Code, mismatch.Body.String())
+	}
+}
