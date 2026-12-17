@@ -87,7 +87,8 @@ import { slaMarginRows } from './runReport/charts/slaMarginModel'
 import RunShapeStrip from './runReport/charts/RunShapeStrip'
 import GoalTargetComparisonChart from './GoalTargetComparisonChart'
 import GoalAttainmentGroupTable from './GoalAttainmentGroupTable'
-import { REPORT_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
+import { goalHistoryInWindow, REPORT_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
+import { groupsPhrase, isoWindowPhrase, vusersPhrase } from './runReport/blocks/filterScope'
 import ScalabilityCurve from './runReport/charts/ScalabilityCurve'
 import { reportScalability } from './runReport/charts/scalabilityCurveModel'
 import TimeAnatomyStack from './runReport/charts/TimeAnatomyStack'
@@ -795,12 +796,6 @@ export default function RunReportPage({
     [archiveSummaryHistory, archiveSummarySampled, scriptTransactionNames, timelineBasis],
   )
 
-  // The goal chart judges what the archive judged: the raw interval
-  // summaries, whose tps is passed business transactions. The timeline's
-  // history is rebased to the selected population and joined with resource
-  // samples, which would disagree with the attainment figures beside it.
-  const goalComparisonHistory = archiveSummaryHistory
-
   const baseTimelineHistory = useMemo(() => {
     // Lost intervals are marked before the resource samples join, so the
     // marking reads the summaries' own spacing.
@@ -1092,6 +1087,32 @@ export default function RunReportPage({
     () => resolveArchiveProvenanceConfig(scopedReport?.manifest, test?.groups),
     [scopedReport?.manifest, test?.groups],
   )
+  // The goal chart judges what the archive judged: the raw interval
+  // summaries, whose tps is passed business transactions (the timeline's
+  // history is rebased to the selected population and joined with resource
+  // samples, which would disagree with the attainment figures beside it),
+  // narrowed to the interval scope the report's figures really cover, so the
+  // chart, its tiles and the group table read the same window.
+  const goalIntervalScope = scopedReport?.interval_scope
+  const goalComparisonHistory = useMemo(() => {
+    const fromMs = goalIntervalScope?.from ? Date.parse(goalIntervalScope.from) : Number.NaN
+    const toMs = goalIntervalScope?.to ? Date.parse(goalIntervalScope.to) : Number.NaN
+    // Absolute bounds: an origin of 0 makes the elapsed bounds the instants themselves.
+    return goalHistoryInWindow(archiveSummaryHistory, {
+      originMs: 0,
+      fromMs: Number.isFinite(fromMs) ? fromMs : undefined,
+      toMs: Number.isFinite(toMs) ? toMs : undefined,
+      vusersMin: goalIntervalScope?.vusers_min,
+      vusersMax: goalIntervalScope?.vusers_max,
+    })
+  }, [archiveSummaryHistory, goalIntervalScope])
+  const goalIntervalLabel = goalIntervalScope
+    ? [
+        isoWindowPhrase({ runStartMs: scopeOriginMs, history: [], startedAt: test?.started_at }, goalIntervalScope.from, goalIntervalScope.to),
+        vusersPhrase(goalIntervalScope.vusers_min, goalIntervalScope.vusers_max),
+        groupsPhrase(goalIntervalScope.vuser_groups),
+      ].filter(Boolean).join(' · ') || undefined
+    : undefined
   const effectiveSlaResults = useMemo(() => {
     if (isReportScoped) return scopedReport?.transaction_response_time_sla_results
     if (scopedReport?.transaction_response_time_sla_results?.length) {
@@ -2089,6 +2110,11 @@ export default function RunReportPage({
     setViewState(viewStateRef.current)
     setArea('Performance')
   }
+  // The verdict's goal card opens the Performance card on the same window.
+  const openGoalAttainmentCard = () => {
+    setArea('Performance')
+    setPendingFocus('[data-report-focus="goal-attainment"]')
+  }
   // "View as table" on the scalability curve: the load impact heatmap, opened and focused.
   const openLoadImpactTable = () => {
     setTimelineTabChoice('heatmap')
@@ -2481,7 +2507,20 @@ export default function RunReportPage({
                     </div>
                     {report.overview?.goal_attainment && (
                       <div data-help-topic="goal-attainment">
-                        {frameCard('card.goal_attainment', <GoalTargetComparisonChart history={goalComparisonHistory} archived={report.overview.goal_attainment} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} surface="run-report" compact height={200} />)}
+                        {frameCard('card.goal_attainment', <GoalTargetComparisonChart
+                          history={goalComparisonHistory}
+                          archived={report.overview.goal_attainment}
+                          tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT}
+                          surface="run-report"
+                          compact
+                          height={200}
+                          originMs={scopeOriginMs}
+                          intervalLabel={goalIntervalLabel}
+                          sampled={Boolean(archiveSummaryDownsampled)}
+                          calibration={goalConfig ? goalConfig.calibration ?? null : undefined}
+                          onOpenDetails={openGoalAttainmentCard}
+                          openDetailsLabel="Open in Performance"
+                        />)}
                       </div>
                     )}
                   </div>
@@ -2588,10 +2627,20 @@ export default function RunReportPage({
                   />)}
                 </div>}
                 {report?.overview?.goal_attainment && (
-                  <div data-help-topic="goal-attainment">
+                  <div data-help-topic="goal-attainment" data-report-focus="goal-attainment">
                     {frameCard('card.goal_attainment', (
                       <>
-                        <GoalTargetComparisonChart history={goalComparisonHistory} archived={report.overview.goal_attainment} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} surface="run-report" />
+                        <GoalTargetComparisonChart
+                          history={goalComparisonHistory}
+                          archived={report.overview.goal_attainment}
+                          tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT}
+                          surface="run-report"
+                          originMs={scopeOriginMs}
+                          intervalLabel={goalIntervalLabel}
+                          sampled={Boolean(archiveSummaryDownsampled)}
+                          calibration={goalConfig ? goalConfig.calibration ?? null : undefined}
+                          onSelectWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
+                        />
                         <GoalAttainmentGroupTable groups={report.overview.goal_attainment.by_group} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} />
                       </>
                     ))}

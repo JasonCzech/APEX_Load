@@ -1,46 +1,63 @@
+import { useId } from 'react'
 import type { GoalConfig } from '../types/goals'
 import './GoalCalibrationReceipt.css'
-import { goalCalibrationRows } from './goalCalibrationModel'
+import { goalCalibrationEnabled, goalCalibrationTable, type GoalCalibrationTableContext } from './goalCalibrationModel'
+
+interface Props {
+  goalConfig?: GoalConfig
+  /** Where the receipts are shown: a run's report (default) or the scenario editor. */
+  context?: GoalCalibrationTableContext
+  /** Only these groups' receipts (the editor's current groups); all when unset. */
+  groupNames?: readonly string[]
+}
+
+function introduction(context: GoalCalibrationTableContext, enabled: boolean): string {
+  if (context === 'worksheet') {
+    return enabled
+      ? 'What each group’s probe measured. Runs reuse these receipts until a group’s script, target or VUser limit changes.'
+      : 'Calibration is off, so these stored receipts are not used. Turn calibration on to use them.'
+  }
+  return enabled
+    ? 'Each group’s script ran briefly at a small, capped fraction of its peak target, before load started or earlier in the scenario editor. The cycle is the iteration interval pacing holds each VUser to; VUser figures include the controller’s warm reserve.'
+    : 'Calibration was off for this run. These receipts were stored with the scenario but not used: no calibrated pacing or VUsers were applied.'
+}
 
 /**
- * A goal run's calibration receipts: what the pre-run probe measured for
- * each group, and the cycle and VUsers it derived. Nothing renders for a run
- * that was not calibrated.
+ * Goal calibration receipts: what the probe measured for each group, and the
+ * cycle and VUsers it derived, one column per group. Nothing renders when
+ * there are no receipts.
  */
-export default function GoalCalibrationReceipt({ goalConfig }: { goalConfig?: GoalConfig }) {
-  const rows = goalCalibrationRows(goalConfig)
-  if (rows.length === 0) return null
+export default function GoalCalibrationReceipt({ goalConfig, context = 'run', groupNames }: Props) {
+  const titleId = useId()
+  const table = goalCalibrationTable(goalConfig, context, groupNames)
+  if (table.columns.length === 0) return null
+  const enabled = goalCalibrationEnabled(goalConfig)
+  const title = context === 'worksheet' ? 'Calibration results' : 'Goal calibration'
+  const Heading = context === 'worksheet' ? 'h6' : 'h3'
   return (
-    <section className="goal-calibration-receipt" aria-labelledby="goal-calibration-receipt-title">
-      <h3 id="goal-calibration-receipt-title">Goal calibration</h3>
-      <p className="run-report-muted">Before load started, each group&apos;s script ran briefly at a small, capped fraction of its peak target. The cycle is the iteration interval its pacing holds each VUser to; peak VUsers include the controller&apos;s warm reserve.</p>
+    <section className={`goal-calibration-receipt goal-calibration-receipt-${context}`} aria-labelledby={titleId} data-calibration-used={enabled ? 'true' : 'false'}>
+      <Heading id={titleId}>{title}{!enabled && <span className="goal-calibration-receipt-off"> · stored, not used</span>}</Heading>
+      <p className="run-report-muted">{introduction(context, enabled)}</p>
       <div className="run-report-table-wrap">
-        <table className="run-report-table" data-table-pagination="off">
+        <table className="run-report-table goal-calibration-receipt-table" data-table-pagination="off" aria-labelledby={titleId}>
           <thead>
             <tr>
-              <th scope="col">Group</th>
-              <th scope="col">Transactions / iteration</th>
-              <th scope="col">Unloaded iteration</th>
-              <th scope="col">Projected at peak</th>
-              <th scope="col">Cycle</th>
-              <th scope="col">Peak VUsers</th>
-              <th scope="col">Pacing</th>
+              <th scope="col">Measure</th>
+              {table.columns.map(column => (
+                <th key={column.group} scope="col">
+                  {column.group}
+                  {column.status === 'deferred' && <span className="run-report-muted"> · not calibrated</span>}
+                  {column.measuredBy && <small className="goal-calibration-receipt-note">{column.measuredBy}</small>}
+                  {column.notes.map(note => <small key={note} className="goal-calibration-receipt-note">{note}</small>)}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map(row => (
-              <tr key={row.group}>
-                <th scope="row">
-                  {row.group}
-                  {row.status === 'deferred' && <span className="run-report-muted"> · not calibrated</span>}
-                  {row.note && <small className="goal-calibration-receipt-note">{row.note}</small>}
-                </th>
-                <td>{row.transactionsPerIteration}</td>
-                <td>{row.unloadedIteration}</td>
-                <td>{row.projectedPeakIteration}</td>
-                <td>{row.cycle}</td>
-                <td>{row.peakVUsers}</td>
-                <td>{row.pacing}</td>
+            {table.rows.map(row => (
+              <tr key={row.label}>
+                <th scope="row">{row.label}</th>
+                {row.cells.map((cell, index) => <td key={table.columns[index].group}>{cell}</td>)}
               </tr>
             ))}
           </tbody>

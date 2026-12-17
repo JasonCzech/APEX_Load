@@ -20,7 +20,7 @@ import {
 } from './scenarioFormModel'
 import { effectiveRuntimeSection, resolveRuntimeRowsValue, runtimeOverrideFieldPaths, setOverrideField } from './runtimeSettingsModel'
 import { scenarioDraftFromForm, scenarioUpsertPayload } from './scenarioAssembly'
-import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
+import { buildGoalConfigPayload, buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { scenarioSeedFromTemplate } from './scenarioTemplateSeed'
 
 describe('reseedScenarioGroups', () => {
@@ -579,5 +579,16 @@ describe('Choose script on a group with masked credentials', () => {
     expect(payload?.base_url).toBe('https://a.example.test')
     expect(payload?.env).toEqual({ API_TOKEN: '', REGION: 'east' })
     expect(scenarioGroupWithoutMaskedCredentials({ ...form.groups[0], runtimeSettings: undefined }).cleared).toBe(false)
+  })
+})
+
+describe('goal calibration round trip', () => {
+  it('loads a stored scenario\'s calibration headroom and pacing switch into the form and back', () => {
+    const calibration = { pre_run_mode: 'disabled' as const, headroom_pct: 60, apply_cycle_pacing: false, groups: { Shop: { group: 'Shop', transactions_per_iter: 2, step1_tps: 5, step1_iter_ms: 400, step1_art_ms: 180, warmup_iter_ms: 700, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1200, baseline_think_cushion_ms: 800, recommended_peak_vusers: 60, recommended_min_vusers: 10, recommended_max_vusers: 80, headroom_pct: 60 } } }
+    const scenario = { id: 'scenario', created_at: '', updated_at: '', script_count: 0, name: 'Goal', duration: '1m', scenario_mode: 'goal_oriented', scripts: [], goal_config: { target_average_tps: 10, calibration } } as unknown as Parameters<typeof scenarioFormStateFromStoredScenario>[0]
+    const form = scenarioFormStateFromStoredScenario(scenario, 'script')
+    expect(form.goal_config?.calibration).toEqual(calibration)
+    expect(form.goal_config?.calibration).not.toBe(calibration)
+    expect(buildGoalConfigPayload('goal_oriented', form.goal_config)?.calibration).toEqual(calibration)
   })
 })

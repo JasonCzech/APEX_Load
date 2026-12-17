@@ -191,8 +191,12 @@ export interface GoalTargetStatus {
 
 /** A goal run's load calibration: whether to probe before load, and receipts. */
 export interface GoalCalibrationConfig {
-  pre_run_mode?: 'auto' | 'always' | 'disabled'
+  /** When to calibrate; unset (or empty) means auto. */
+  pre_run_mode?: '' | 'auto' | 'always' | 'disabled'
+  /** Applies the calibrated cycle as pacing where pacing is unset; unset means true. */
   apply_cycle_pacing?: boolean
+  /** Percent the cycle exceeds the projected peak iteration time (0-200; unset means 25). */
+  headroom_pct?: number
   groups?: Record<string, GoalGroupCalibration>
 }
 
@@ -204,6 +208,8 @@ export interface GoalGroupCalibration {
   step1_tps: number
   step1_iter_ms: number
   step1_art_ms: number
+  /** A 1-VUser, 1-iteration warm-up before step 1. */
+  warmup_iter_ms?: number
   step2_tps?: number
   step2_iter_ms?: number
   step2_art_ms?: number
@@ -212,6 +218,17 @@ export interface GoalGroupCalibration {
   calibrated_cycle_ms: number
   baseline_think_cushion_ms: number
   recommended_peak_vusers: number
+  /** VUsers for the starting target at the calibrated cycle, with the 12% reserve. */
+  recommended_start_vusers?: number
+  /** Suggested VUser guardrails for the group. */
+  recommended_min_vusers?: number
+  recommended_max_vusers?: number
+  /** The starting VUsers the run applied, when calibration changed them. */
+  applied_start_vusers?: number
+  /** The headroom the cycle was fitted with. */
+  headroom_pct?: number
+  /** Where the receipt was measured: the scenario editor's probe, or a run's pre-run calibration. */
+  measured_by?: 'editor' | 'run'
   capacity_limited?: boolean
   peak_tps?: number
   max_vusers?: number
@@ -229,7 +246,7 @@ export interface GoalCalibrationProgress {
   group: string
   index: number
   groups: number
-  state: 'probing' | 'reused' | 'calibrated' | 'deferred'
+  state: 'warming' | 'probing' | 'reused' | 'calibrated' | 'deferred'
   step?: number
   step_tps?: number
   step_vusers?: number
@@ -242,6 +259,8 @@ export interface GoalCalibrationProbeRequest {
   group?: string
   peak_tps: number
   max_vusers?: number
+  /** The scenario's calibration headroom (0-200); omitted means 25. */
+  headroom_pct?: number
   dry_run?: boolean
   /** The content_revision a dry run returned; required for a probe. */
   expected_content_revision?: string

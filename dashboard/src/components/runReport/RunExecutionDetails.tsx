@@ -15,6 +15,8 @@ import { runTime, scriptRevisionText } from './runSetupModel'
 import type { CardFrame } from './blocks/cardFrame'
 import { OTHER_TARGETS, reportTargets, targetLabel } from './reportTargetsModel'
 import { formatNumber, formatPct } from './runReportModel'
+import { plannedThroughput, type PlannedThroughput } from './plannedThroughputModel'
+import { formatElapsed } from './blocks/timelineView'
 import { formatTimeLong } from '../../utils/timeUtils'
 import { copyTextToClipboard } from '../../utils/clipboardUtils'
 import { EffectiveRuntimeSettingsView } from '../runtime-settings/EffectiveRuntimeSettingsView'
@@ -25,6 +27,36 @@ import { formatGroupInitialization } from '../testExecutionScenarioModel'
 import EmptyState from '../ux/EmptyState'
 import LoadingState from '../ux/LoadingState'
 import { parseAppViewFromHash, scopeAppViewToWorkspace, viewToLocationHash, workspaceScopeForAppView } from '../../appRouting'
+
+const PLANNED_STAGE_ROWS = 12
+const plannedTps = (value: number | undefined) => value === undefined || !Number.isFinite(value) ? '—' : value >= 100 ? value.toFixed(0) : value.toFixed(1)
+
+/** A goal or traffic-profile run's planned TPS: its average, peak and staircase. */
+export function PlannedThroughputSummary({ plan }: { plan: PlannedThroughput }) {
+  const source = plan.source === 'recorded'
+    ? 'the targets the run recorded'
+    : plan.source === 'traffic_profile'
+      ? 'the traffic profile the run replayed'
+      : 'the goal\u2019s target average'
+  const shown = plan.stages.slice(0, PLANNED_STAGE_ROWS)
+  return <div className="run-execution-planned-throughput" data-testid="planned-throughput">
+    <h3>Planned throughput</h3>
+    <p>
+      This run was planned in transactions per second, from {source}: target average <strong>{plannedTps(plan.averageTps)} TPS</strong>
+      {plan.peakTps !== undefined && plan.peakTps !== plan.averageTps ? <>, peak <strong>{plannedTps(plan.peakTps)} TPS</strong></> : null}. The VUsers above are what the run used to reach it.
+    </p>
+    {plan.stages.length > 1 && <div className="run-report-table-wrap"><table className="run-report-table" data-table-pagination="off">
+      <caption className="sr-only">Planned throughput by stage</caption>
+      <thead><tr><th scope="col">From (elapsed)</th><th scope="col">To (elapsed)</th><th scope="col">Target (TPS)</th></tr></thead>
+      <tbody>{shown.map((stage, index) => <tr key={`${stage.fromSecond}-${index}`}>
+        <th scope="row">{formatElapsed(Math.max(0, stage.fromSecond) * 1000)}</th>
+        <td>{stage.toSecond === undefined ? 'Run end' : formatElapsed(Math.max(0, stage.toSecond) * 1000)}</td>
+        <td>{plannedTps(stage.targetTps)}</td>
+      </tr>)}</tbody>
+    </table></div>}
+    {plan.stages.length > shown.length && <p className="run-report-muted">And {(plan.stages.length - shown.length).toLocaleString('en-US')} more stages; the Performance tab's Target vs. achieved throughput card draws every one.</p>}
+  </div>
+}
 
 /** Names the zone of a card's run times once, as of the first one recorded. */
 function RunTimeZoneNote({ times, imported = false }: { times: (string | undefined)[]; imported?: boolean }) {
@@ -174,6 +206,9 @@ export default function RunExecutionDetails({
   const points = executionLoadPoints(history)
   const plan = executionLoadPlan(test, manifest)
   const observed = executionObservedLoad(points, facts.started)
+  // A goal or traffic-profile run is planned in TPS: its VUsers follow the target.
+  const startedMs = facts.started ? Date.parse(facts.started) : Number.NaN
+  const throughputPlan = plannedThroughput(test, history, Number.isFinite(startedMs) ? startedMs : undefined)
   // The plan's steps and the observed samples, each at its own elapsed second.
   const exportRows = [
     ...plan.points.map(point => ({ second: point.second, planned: point.total })),
@@ -221,7 +256,8 @@ export default function RunExecutionDetails({
           </SeriesChartExport>
         </div>}
         {!historyLoading && !historyError && observed.length === 0 && <EmptyState compact title="No interval history was retained." hint="Planned workload completion cannot be inferred from the final controller sample." />}
-      </section>, plan.points.length === 0 && observed.length === 0)}
+        {throughputPlan && <PlannedThroughputSummary plan={throughputPlan} />}
+      </section>, plan.points.length === 0 && observed.length === 0 && !throughputPlan)}
       {hasTargets && framed('card.targets', <ReportTargetsCard report={report} />, false)}
       {framed('card.setup', <section className="run-report-panel" aria-label="Execution groups">
         <h2>Groups and configuration</h2>

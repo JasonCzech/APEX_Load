@@ -102,6 +102,12 @@ export function networkPhaseHistoryValues(metric: NetworkPhaseFields): Partial<M
   }
 }
 
+/** Whether a sample carries a TPS target, its own or a group's: a goal or traffic-profile run. */
+function isGoalSample(metric: LiveMetrics): boolean {
+  if (typeof metric.target_tps === 'number' && Number.isFinite(metric.target_tps)) return true
+  return Object.values(metric.groups ?? {}).some(group => typeof group?.target_tps === 'number' && Number.isFinite(group.target_tps))
+}
+
 function roundedHistoryValues(values: Partial<MetricsHistoryPoint>) {
   return Object.entries(values).reduce((acc, [key, value]) => {
     if (typeof value === 'number') {
@@ -112,6 +118,7 @@ function roundedHistoryValues(values: Partial<MetricsHistoryPoint>) {
 }
 
 export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHistoryPoint {
+  const goalRun = isGoalSample(metric)
   const point: MetricsHistoryPoint = {
     time: new Date(metric.timestamp).toLocaleTimeString(),
     timestampMs: Date.parse(metric.timestamp),
@@ -120,6 +127,9 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
     requestRate: rounded(metric.request_rate),
     targetTps: metric.target_tps,
     ...(typeof metric.attempted_tps === 'number' && metric.attempted_tps > 0 ? { attemptedTps: metric.attempted_tps } : {}),
+    // A goal run is judged on the TPS as measured: tps is rounded to 0.1 for
+    // display, which reads 0.54 against a 0.54 target as 7 % under.
+    ...(goalRun && typeof metric.tps === 'number' && Number.isFinite(metric.tps) ? { exactTps: metric.tps } : {}),
     // A response time the point did not carry is unknown, not 0 ms. A present
     // 0 is kept: the Test execution charts carry it forward as before.
     avgMs: roundedOrNull(metric.avg_response_ms),
@@ -196,6 +206,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
   if (metric.groups) {
     Object.entries(metric.groups).forEach(([name, groupMetric]) => {
       point[`${name}_tps`] = rounded(groupMetric.tps)
+      if (goalRun && typeof groupMetric.tps === 'number' && Number.isFinite(groupMetric.tps)) point[`${name}_exactTps`] = groupMetric.tps
       point[`${name}_requestRate`] = rounded(groupMetric.request_rate)
       // A running total, kept exact: journeys per minute come from its change.
       if (typeof groupMetric.completed_iterations === 'number') point[`${name}_iterations`] = groupMetric.completed_iterations

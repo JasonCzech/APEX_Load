@@ -149,7 +149,7 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	tr.mu.Unlock()
 	// Goal calibration probes the system under test before the load clock
 	// starts; a probe that fails only defers its group.
-	if err := tr.runPreRunGoalCalibration(executionCtx, test); err != nil {
+	if err := tr.runPreRunGoalCalibration(executionCtx, test, false); err != nil {
 		tr.failTestBeforeRunAndLog(test, "goal calibration: "+err.Error())
 		return
 	}

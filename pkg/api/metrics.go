@@ -236,6 +236,10 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 			iterations := gm.CompletedIterations
 			live.GroupMetrics[name].CompletedIterations = &iterations
 		}
+		if gm.ThroughputCapWaitingReported {
+			waiting := gm.ThroughputCapWaiting
+			live.GroupMetrics[name].CapWaitingVUsers = &waiting
+		}
 	}
 
 	live.JavaHTTP = nil

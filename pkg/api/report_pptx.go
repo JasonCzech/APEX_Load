@@ -61,8 +61,8 @@ type pptxTable struct {
 	FigureID string
 	Caption  string
 	Columns  []string
-	Numeric []bool
-	Rows    [][]string
+	Numeric  []bool
+	Rows     [][]string
 	// NumericCells, when a row has them, align that row's cells by their
 	// own values (a transposed table's Run ID row beside numbers) in place
 	// of their columns' Numeric.
@@ -106,12 +106,12 @@ type pptxBlock struct {
 	// scope, a server section's window).
 	Subtitle string
 	// Scope is the provenance line at the foot of the slide.
-	Scope   string
+	Scope     string
 	Notes     []string
 	Figures   []reportDocumentChart
 	FigureIDs []string
 	Tables    []pptxTable
-	Facts   []SnapshotFact
+	Facts     []SnapshotFact
 	// FactsCaption says what the stat cards count ("Headline metrics:
 	// Transactions · whole run"); it is drawn above them.
 	FactsCaption string

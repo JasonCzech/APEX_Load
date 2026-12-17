@@ -7329,6 +7329,10 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 	}
 	scaledAny := false
 	appliedTargets := make(map[string]int)
+	groupVUsersBefore := make(map[string]int, len(groupVUsers))
+	for name, vusers := range groupVUsers {
+		groupVUsersBefore[name] = vusers
+	}
 	scaleFailureReason := ""
 	for _, group := range groups {
 		target, exists := targets[group.Name]
@@ -7356,12 +7360,22 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 				continue
 			}
 		}
+		if update.ScaleDirection == "down" && freshFound && fresh <= target {
+			// A scale-down is a ceiling: a traffic-profile step down may have
+			// trimmed the group below it since it was planned, and applying it
+			// then would raise the group, restarting the VUsers just released.
+			continue
+		}
 		var err error
 		if preferProvidedScaler && scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)
 		} else if managed {
 			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(test.ID)
-			err = tr.scaleVUsersNow(test.ID, group.Name, target, false)
+			if update.ScaleDirection == "up" {
+				err = tr.scaleVUsersNowWithAdmissionGuard(test.ID, group.Name, target, false, goalMaxVUsersGuard(group.Name, target))
+			} else {
+				err = tr.scaleVUsersNow(test.ID, group.Name, target, false)
+			}
 			unlockRuntimeAdj()
 		} else if scaleVUsers != nil {
 			err = scaleVUsers(group.Name, target)
@@ -7397,6 +7411,7 @@ func applyGoalControllerUpdateWithScaler(tr *TestRunner, test *ManagedTest, live
 		test.goalControl = &goalControllerState{}
 	}
 	if scaledAny && scaleFailureReason == "" {
+		recordGoalGroupScaleUps(test.goalControl, update, groupVUsersBefore, appliedTargets, now)
 		test.goalControl.lastScaleAt = &now
 		test.goalControl.lastScaleDirection = update.ScaleDirection
 		test.goalControl.lastScaleReason = update.ScaleReason

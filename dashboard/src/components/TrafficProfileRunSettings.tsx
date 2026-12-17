@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { GoalConfig, TrafficProfile } from '../types'
 import { formatUpTo } from '../utils/numberFormat'
 import { parseDurationToSeconds } from '../utils/timeUtils'
@@ -11,6 +12,11 @@ interface Props {
   onGoalConfigChange: <K extends keyof GoalConfig>(field: K, value: GoalConfig[K]) => void
   protocols?: readonly string[]
   onChangeProfile: () => void
+  /**
+   * Calibration before load (a TPS profile's goal controller sizes each
+   * group at its profile peak); not offered for a VUser profile.
+   */
+  calibration?: ReactNode
 }
 
 function sourceLabel(source: TrafficProfile['source']): string {
@@ -32,7 +38,7 @@ function scaleLabel(profile: TrafficProfile, unit: string): string {
  * controller keeps while following it. There is no throughput target to
  * enter; the profile is the target.
  */
-export default function TrafficProfileRunSettings({ profile, goalConfig, onGoalConfigChange, protocols, onChangeProfile }: Props) {
+export default function TrafficProfileRunSettings({ profile, goalConfig, onGoalConfigChange, protocols, onChangeProfile, calibration }: Props) {
   const unit = profile.runtime_target === 'tps' ? 'TPS' : 'VUsers'
   const sizing = profile.sizing?.complete ? profile.sizing : undefined
   const replaySeconds = parseDurationToSeconds(profile.target_duration)
@@ -55,6 +61,13 @@ export default function TrafficProfileRunSettings({ profile, goalConfig, onGoalC
         <div><dt>Source</dt><dd>{sourceLabel(profile.source)}</dd></div>
         {sizing && <div><dt>Estimated peak VUsers</dt><dd>{(sizing.estimated_peak_vusers ?? 0).toLocaleString()} (suggested limits {(sizing.suggested_min_vusers ?? 0).toLocaleString()}–{(sizing.suggested_max_vusers ?? 0).toLocaleString()})</dd></div>}
       </dl>
+      {calibration && profile.runtime_target === 'tps' && (
+        <section className="scenario-profile-calibration" aria-labelledby="traffic-profile-calibration-title">
+          <h5 id="traffic-profile-calibration-title">Calibration</h5>
+          <p>Measure each mapped group&apos;s script so the controller paces and sizes it for its profile peak. No ART series is needed: calibration measures response times directly.</p>
+          {calibration}
+        </section>
+      )}
       {goalConfig && <CreateTestGoalSettings profileManaged protocols={protocols} goalConfig={goalConfig} onGoalConfigChange={onGoalConfigChange} />}
     </div>
   )

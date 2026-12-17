@@ -2190,6 +2190,80 @@ describe('TestHub', () => {
     expect(findControlByLabel<HTMLInputElement>(container, 'Max VUsers', 'input')?.value).toBe('99')
   })
 
+  it('drops a worksheet calibration receipt that lands after another scenario is opened', async () => {
+    const goalScenario = (id: string, name: string) => ({
+      id,
+      name,
+      workload_shape_id: 'open-arrival-rate',
+      duration: '60m',
+      scenario_mode: 'goal_oriented',
+      goal_config: {
+        target_average_tps: 25,
+        min_vusers: 3,
+        max_vusers: 99,
+        workload_shape_config: { goal_driven: { groups: { group_0: { target_tps: 25, art: { basis: 'manual', art_ms: 400 } } } } },
+      },
+      scripts: [{ order: 0, script_id: 'script-1', script_name: 'Checkout Flow', name: 'Checkout', vusers: 10 }],
+      data_pools: [],
+      associated_releases: [],
+      result_count: 0,
+      created_at: '2026-05-12T00:00:00Z',
+      updated_at: '2026-05-12T00:00:00Z',
+      script_count: 1,
+    })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [goalScenario('goal-a', 'Scenario A'), goalScenario('goal-b', 'Scenario B')], count: 2 })
+    const probeSignals: AbortSignal[] = []
+    let releaseProbe: (() => void) | undefined
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.includes('/calibrate-goal')) throw new Error(`unexpected request ${url}`)
+      const payload = JSON.parse(String(init?.body || '{}')) as { dry_run?: boolean; group?: string }
+      if (payload.dry_run) return json({ script_id: 'script-1', content_revision: 'rev-1', target_hosts: ['shop.example.test'], steps: [{ step: 1, tps: 1, seconds: 4 }] })
+      if (init?.signal) probeSignals.push(init.signal)
+      // The slow probe answers even after the request was abandoned.
+      return new Promise<Response>(resolve => {
+        releaseProbe = () => resolve(json({ script_id: 'script-1', target_hosts: ['shop.example.test'], receipt: { group: payload.group, transactions_per_iter: 2, step1_tps: 1, step1_iter_ms: 400, step1_art_ms: 180, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1200, baseline_think_cushion_ms: 800, recommended_peak_vusers: 30 } }))
+      })
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calibrationToggle = () => Array.from(container.querySelectorAll('label')).find(label => label.textContent?.includes('Calibrate scripts before load starts'))?.querySelector('input') as HTMLInputElement | undefined
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} />))
+      await flushPromises()
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Scenario A"]')?.click())
+      await flushPromises()
+      await clickWizardStep('Run settings')
+      expect(calibrationToggle()?.checked).toBe(false)
+
+      await clickButton('Auto-calibrate scripts now')
+      await flushPromises()
+      expect(calibrationToggle()?.checked).toBe(true)
+      const send = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent === 'Send traffic and calibrate')
+      expect(send).toBeTruthy()
+      await act(async () => send?.click())
+      await flushPromises()
+      expect(probeSignals).toHaveLength(1)
+
+      await clickButton('Scenario library')
+      await flushPromises()
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Edit Scenario B"]')?.click())
+      await flushPromises()
+      await clickWizardStep('Run settings')
+      expect(probeSignals[0].aborted).toBe(true)
+
+      await act(async () => { releaseProbe?.() })
+      await flushPromises()
+      expect(calibrationToggle()?.checked).toBe(false)
+      expect(container.textContent).not.toContain('Calibration results')
+      expect(container.textContent).not.toContain('Calibrated 1 group')
+    } finally {
+      confirmSpy.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('uses the mode chosen by the load model without offering a second selector', async () => {
     await act(async () => {
       root.render(<TestHub initialView="builder" testStatuses={{}} onSelectTest={vi.fn()} />)
@@ -4988,6 +5062,42 @@ describe('TestHub', () => {
     const [, payload] = apiMock.updateScenario.mock.calls[0]
     expect(payload.traffic_profile).toBeUndefined()
     expect(payload.scenario_mode).toBe('vuser_driven')
+  })
+
+  it('offers calibration for a TPS traffic profile, probing each group at its profile peak', async () => {
+    const stored = {
+      id: 'profile-calibrate', name: 'Profile calibrate', duration: '10m', workload_shape_id: 'production-replay', scenario_mode: 'goal_oriented',
+      goal_config: { min_vusers: 1, max_vusers: 20 },
+      scripts: [{ order: 0, name: 'Checkout', script_id: 'script-1', vusers: 5 }],
+      traffic_profile: { version: 1, runtime_target: 'tps', interpolation: 'step', value_semantics: 'tps', source_duration: '10m0s', target_duration: '10m0s', source: { kind: 'file', file: { filename: 'traffic.csv', timestamp_column: 'timestamp', value_columns: ['checkout'] } }, mappings: [{ series_key: 'checkout', series_name: 'checkout', group_name: 'Checkout', points: [{ offset_ms: 0, target: 12 }], peak_target: 12 }] },
+      created_at: '', updated_at: '', script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    const bodies: Array<Record<string, unknown>> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.includes('/scripts/script-1/calibrate-goal')) throw new Error(`unexpected request ${url}`)
+      bodies.push(JSON.parse(String(init?.body || '{}')))
+      return new Response(JSON.stringify({ script_id: 'script-1', target_hosts: ['shop.example.test'], steps: [{ step: 1, tps: 0.6, seconds: 4 }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    try {
+      await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+      await flushPromises()
+      await clickButton('Edit')
+      await flushPromises()
+      await clickWizardStep('Run settings')
+      await clickScenarioSettingsSection('Target load')
+      const section = container.querySelector('.scenario-profile-calibration')
+      expect(section?.textContent).toContain('Calibrate scripts before load starts')
+      expect(section?.textContent).toContain('profile peak')
+      expect(section?.querySelector<HTMLInputElement>('input[type="number"]')?.labels?.[0]?.textContent).toBe('Calibration headroom')
+      await clickButton('Auto-calibrate scripts now')
+      await flushPromises()
+      expect(bodies[0]).toMatchObject({ group: 'Checkout', peak_tps: 12, max_vusers: 20, dry_run: true })
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('shop.example.test')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('drops an applied profile when the author switches to another profile source', async () => {

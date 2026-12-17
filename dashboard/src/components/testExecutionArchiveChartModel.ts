@@ -144,7 +144,7 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
     return []
   }
 
-  return summaries
+  const mapped = summaries
     .map((summary, index) => {
       const timestampMs = Date.parse(summary.timestamp)
       // The controller writes 0 ms for an interval that completed nothing: no
@@ -261,6 +261,24 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
       return point
     })
     .filter(point => typeof point.timestampMs === 'number')
+  return withPausedTargets(mapped)
+}
+
+/**
+ * A goal run's target between its first and last target, where an interval
+ * carries none: the profile paused at 0 TPS (the archive leaves a 0 target
+ * out). The Target line then drops to 0 instead of breaking or bridging.
+ */
+function withPausedTargets(points: MetricsHistoryPoint[]): MetricsHistoryPoint[] {
+  const first = points.findIndex(point => finiteNumber(point.targetTps) && point.targetTps > 0)
+  if (first < 0) return points
+  let last = first
+  points.forEach((point, index) => { if (finiteNumber(point.targetTps) && point.targetTps > 0) last = index })
+  for (let index = first + 1; index < last; index++) {
+    const point = points[index]
+    if (point.targetTps === undefined && finiteNumber(point.tps)) point.targetTps = 0
+  }
+  return points
 }
 
 export function mergeArchiveResourceHistory(

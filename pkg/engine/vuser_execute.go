@@ -183,6 +183,7 @@ func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.E
 		// BusinessTransaction in RecordResult, so also calling TransactionSink here
 		// would duplicate their transaction records.
 		vu.Metrics.RecordTransactionResult(metricResult)
+		vu.noteIterationTransaction(metricResult)
 	} else {
 		vu.Metrics.Record(metricResult)
 	}
@@ -440,6 +441,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 	tx.EndsIteration = vu.endingIteration && !tx.Interrupted
 	if vu.Metrics != nil {
 		vu.Metrics.RecordTransactionResult(vu.metricResultWithDeclaredIdentity(tx, name))
+		vu.noteIterationTransaction(tx)
 	}
 	if sink, ok := vu.ResultSink.(TransactionSink); ok {
 		_ = sink.RecordTransaction(tx)
@@ -1192,8 +1194,15 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 			// Adapters are permitted to return diagnostic Result data alongside an
 			// error. The caller intentionally discards that result, so detach and zero
 			// the replay-only raw exchange before an adapter-retained pointer can outlive
-			// this execution boundary.
+			// this execution boundary. A discarded business transaction (a
+			// transport failure: a timeout, a reset) was still an attempt on the
+			// target, so the error says so and the caller records it as a failed
+			// transaction (see erroredBusinessTransaction).
+			businessTransaction := result != nil && result.BusinessTransaction
 			discardCorrelationEvidence(result)
+			if businessTransaction {
+				err = &erroredBusinessTransaction{err: err}
+			}
 			return nil, err
 		}
 		if result == nil {

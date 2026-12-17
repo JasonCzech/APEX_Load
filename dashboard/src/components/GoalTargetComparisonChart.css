@@ -94,3 +94,58 @@
 .goal-comparison-table th[scope='row'] {
   text-align: left;
 }
+
+.goal-comparison-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm, 13px);
+}
+
+.goal-comparison-scope {
+  font-weight: 600;
+}
+
+.goal-comparison-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 700;
+}
+
+.goal-comparison-chip.good {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--text-primary);
+}
+
+.goal-comparison-chip.warning {
+  border-color: var(--warning-border, var(--border));
+  background: var(--warning-bg, var(--bg-card));
+  color: var(--text-primary);
+}
+
+.goal-comparison-hint {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs, 12px);
+}
+
+.goal-comparison-chart.selectable {
+  cursor: crosshair;
+  user-select: none;
+}
+
+.goal-comparison-table tr[data-standing='over'] td:last-child {
+  color: var(--warning-text, var(--text-primary));
+}
+
+.goal-comparison-table tr[data-standing='under'] td:last-child {
+  color: var(--danger-text, var(--danger));
+}

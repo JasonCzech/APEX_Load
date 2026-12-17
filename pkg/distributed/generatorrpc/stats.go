@@ -120,6 +120,8 @@ func firstNonZeroInt32(values ...int32) int32 {
 func mergeGeneratorStats(left GeneratorStats, right GeneratorStats) GeneratorStats {
 	left.ActiveVUsers += right.ActiveVUsers
 	left.CompletedIterations += right.CompletedIterations
+	left.ThroughputCapWaiting += right.ThroughputCapWaiting
+	left.ThroughputCapWaitingReported = left.ThroughputCapWaitingReported || right.ThroughputCapWaitingReported
 	left.CPUPercent = maxFloat64(left.CPUPercent, right.CPUPercent)
 	left.CPUFreePct = maxFloat64(left.CPUFreePct, right.CPUFreePct)
 	left.MemoryBytes = maxInt64(left.MemoryBytes, right.MemoryBytes)

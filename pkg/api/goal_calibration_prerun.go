@@ -23,10 +23,30 @@ import (
 // before. With one, auto (the default) reuses a stored receipt whose script
 // is unchanged and probes the rest; always probes every group.
 
+// validateGoalCalibrationConfig refuses a calibration block a run could
+// misread: an unknown pre_run_mode (which would otherwise count as on and
+// send probe traffic) or a headroom outside 0–200 %.
+func validateGoalCalibrationConfig(config *runcontract.GoalCalibrationConfig) error {
+	if config == nil {
+		return nil
+	}
+	if !config.PreRunMode.Valid() {
+		return fmt.Errorf("goal_config.calibration.pre_run_mode must be auto, always or disabled, not %q", config.PreRunMode)
+	}
+	if config.HeadroomPct != nil {
+		headroom := *config.HeadroomPct
+		if math.IsNaN(headroom) || headroom < 0 || headroom > goalCalibrationMaxHeadroomPct {
+			return fmt.Errorf("goal_config.calibration.headroom_pct must be between 0 and %g", goalCalibrationMaxHeadroomPct)
+		}
+	}
+	return nil
+}
+
 // goalCalibrationEnabled reports whether a test asks for pre-run calibration.
 func goalCalibrationEnabled(test *ManagedTest) bool {
 	return test != nil && test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil &&
-		test.GoalConfig.Calibration != nil && test.GoalConfig.Calibration.PreRunMode != runcontract.GoalCalibrationDisabled
+		test.GoalConfig.Calibration != nil && test.GoalConfig.Calibration.PreRunMode.Valid() &&
+		test.GoalConfig.Calibration.PreRunMode != runcontract.GoalCalibrationDisabled
 }
 
 // goalCalibrationPeakTargetsLocked is each goal group's peak target: its
@@ -79,14 +99,16 @@ type goalCalibrationJob struct {
 
 // runPreRunGoalCalibration calibrates a goal run's groups before its engine is
 // built. A probe that fails defers its group, which then runs as it would
-// have without calibration; only cancellation stops the run.
-func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *ManagedTest) error {
+// have without calibration; only cancellation stops the run. distributed is
+// set for a run whose groups run on generators.
+func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *ManagedTest, distributed bool) error {
 	tr.mu.RLock()
 	if !goalCalibrationEnabled(test) {
 		tr.mu.RUnlock()
 		return nil
 	}
 	config := cloneGoalCalibrationConfig(test.GoalConfig.Calibration)
+	headroom := goalCalibrationHeadroomPct(config)
 	maxVUsers := 0
 	if test.GoalConfig.MaxVUsers != nil {
 		maxVUsers = *test.GoalConfig.MaxVUsers
@@ -143,7 +165,7 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	// to the latest one from an earlier run of the same scenario.
 	for index := range jobs {
 		job := &jobs[index]
-		if goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) {
+		if goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) && goalCalibrationReceiptHeadroomMatches(job.stored, headroom) {
 			continue
 		}
 		if earlier, ok := tr.earlierGoalCalibrationLocked(test, job.group.Name); ok {
@@ -155,6 +177,9 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	if len(jobs) == 0 {
 		return nil
 	}
+	// A calibration that stops early (a cancelled run) leaves no progress
+	// behind; the normal end clears it under the lock below.
+	defer tr.setGoalCalibrationProgress(test, nil)
 	// The worksheet probed with the script's own secret binding; a run that
 	// resolves secrets from another project or application may reach other
 	// hosts, so its group is probed again.
@@ -176,7 +201,8 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 			return err
 		}
 		progress := goalCalibrationProgress{Group: job.group.Name, Index: position + 1, Groups: len(jobs)}
-		if config.PreRunMode != runcontract.GoalCalibrationAlways && goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) {
+		if config.PreRunMode != runcontract.GoalCalibrationAlways && goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) &&
+			goalCalibrationReceiptHeadroomMatches(job.stored, headroom) {
 			receipts[job.group.Name] = *job.stored
 			progress.State = "reused"
 			tr.broadcastGoalCalibrationProgress(test, progress)
@@ -184,18 +210,26 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		}
 		group := job.group
 		group.SecretResolver = engine.CacheSecretResolverForRun(job.resolver)
-		receipt, err := calibrateGoalGroup(ctx, group, testID, job.peakTPS, job.maxVUsers, time.Now, func(step int, tps float64, vusers int, length time.Duration) {
+		timing := goalCalibrationPreRunTiming()
+		timing.HeadroomPct = headroom
+		timing.Distributed = distributed
+		receipt, err := calibrateGoalGroupWithTiming(ctx, group, testID, job.peakTPS, job.maxVUsers, time.Now, func(step int, tps float64, vusers int, length time.Duration) {
 			stepProgress := progress
 			stepProgress.State = "probing"
+			if step == 0 {
+				// The warm-up iteration before step 1.
+				stepProgress.State = "warming"
+			}
 			stepProgress.Step = step
 			stepProgress.StepTPS = tps
 			stepProgress.StepVUsers = vusers
 			stepProgress.StepSeconds = int(length.Round(time.Second) / time.Second)
 			tr.broadcastGoalCalibrationProgress(test, stepProgress)
-		})
+		}, timing)
 		if err != nil {
 			return err
 		}
+		receipt.MeasuredBy = "run"
 		progress.State = "calibrated"
 		if receipt.Deferred {
 			progress.State = "deferred"
@@ -207,12 +241,18 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	}
 
 	tr.mu.Lock()
+	tr.clearGoalCalibrationProgressLocked(test)
 	defer tr.mu.Unlock()
 	if isTerminalTestStatus(test.Status) || test.GoalConfig == nil {
 		return nil
 	}
 	applyPacing := config.ApplyCyclePacing == nil || *config.ApplyCyclePacing
 	initialCaps := goalThroughputCapsLocked(test, time.Now().UTC())
+	room := goalCalibrationStartVUserRoomLocked(test)
+	shares := make(map[string]int, len(jobs))
+	for _, job := range jobs {
+		shares[job.group.Name] = job.maxVUsers
+	}
 	for index := range test.groupSpecs {
 		spec := &test.groupSpecs[index]
 		receipt, ok := receipts[spec.Name]
@@ -223,8 +263,22 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		receipt.AppliedCycleMs = 0
 		receipt.PacingNote = ""
 		receipt.PacingSkippedReason = ""
+		receipt.AppliedStartVUsers = 0
 		if !receipt.Deferred {
 			spec.ThroughputCapInitialCost = receipt.TransactionsPerIter
+			setGoalCalibrationVUserGuardrails(&receipt, initialCaps[spec.Name])
+			// Start the group with the VUsers its starting target needs at
+			// the calibrated cycle, so the cycle need not be shortened and
+			// the controller does not spend its first windows catching up.
+			// Only within max_vusers, which admission reserved for the run.
+			if raised := goalCalibrationStartVUsers(spec.VUsers, receipt.RecommendedStartVUsers, shares[spec.Name], room); raised > spec.VUsers {
+				room -= raised - spec.VUsers
+				spec.VUsers = raised
+				receipt.AppliedStartVUsers = raised
+				if index < len(test.Groups) && test.Groups[index].Name == spec.Name {
+					test.Groups[index].VUsers = raised
+				}
+			}
 			applyGoalCalibrationPacing(spec, &receipt, applyPacing, initialCaps[spec.Name])
 			// A distributed run stages each group's script and cap from
 			// test.Groups: give it the same paced script and cost.
@@ -250,6 +304,48 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		slog.Warn("persist goal calibration receipts", "test", testID, "error", err)
 	}
 	return nil
+}
+
+// goalCalibrationStartVUserRoomLocked is how many VUsers calibration may add
+// to a run's starting VUsers: what max_vusers leaves (admission reserves
+// max_vusers for a goal run), none without it. Caller holds tr.mu.
+func goalCalibrationStartVUserRoomLocked(test *ManagedTest) int {
+	if test.GoalConfig == nil || test.GoalConfig.MaxVUsers == nil {
+		return 0
+	}
+	total := 0
+	for _, spec := range test.groupSpecs {
+		total += max(spec.VUsers, 0)
+	}
+	return max(0, *test.GoalConfig.MaxVUsers-total)
+}
+
+// goalCalibrationStartVUsers is a group's starting VUsers raised toward the
+// recommended start, within its share of max_vusers (0: no share) and the
+// run's room. It never lowers them: the author may start high on purpose.
+func goalCalibrationStartVUsers(current, recommended, share, room int) int {
+	if recommended <= current || room <= 0 {
+		return current
+	}
+	target := recommended
+	if share > 0 {
+		target = min(target, share)
+	}
+	return max(current, min(target, current+room))
+}
+
+// goalCalibrationReceiptHeadroomMatches reports whether a stored receipt was
+// fitted with the headroom the run asks for; a receipt from before headroom
+// was recorded used the default.
+func goalCalibrationReceiptHeadroomMatches(stored *runcontract.GoalGroupCalibration, headroom float64) bool {
+	if stored == nil {
+		return false
+	}
+	recorded := goalCalibrationDefaultHeadroomPct
+	if stored.HeadroomPct != nil {
+		recorded = *stored.HeadroomPct
+	}
+	return math.Abs(recorded-headroom) < 1e-9
 }
 
 // applyGoalCalibrationPacing applies a receipt's cycle as a group's pacing
@@ -369,7 +465,7 @@ type goalCalibrationProgress struct {
 	Group       string  `json:"group"`
 	Index       int     `json:"index"`
 	Groups      int     `json:"groups"`
-	State       string  `json:"state"` // probing, reused, calibrated, deferred
+	State       string  `json:"state"` // warming, probing, reused, calibrated, deferred
 	Step        int     `json:"step,omitempty"`
 	StepTPS     float64 `json:"step_tps,omitempty"`
 	StepVUsers  int     `json:"step_vusers,omitempty"`
@@ -380,12 +476,21 @@ type goalCalibrationProgress struct {
 // broadcastGoalCalibrationProgress tells the run's viewers how pre-run
 // calibration is going while the run is INITIALIZING.
 func (tr *TestRunner) broadcastGoalCalibrationProgress(test *ManagedTest, progress goalCalibrationProgress) {
-	if tr == nil || tr.hub == nil || test == nil {
+	if tr == nil || test == nil {
 		return
 	}
+	// The run keeps the latest message too, so a page opened mid-step
+	// shows it at once instead of waiting for the next one.
+	tr.setGoalCalibrationProgress(test, &GoalCalibrationProgressSnapshot{
+		Group: progress.Group, Index: progress.Index, Groups: progress.Groups, State: progress.State, Step: progress.Step,
+		StepTPS: progress.StepTPS, StepVUsers: progress.StepVUsers, StepSeconds: progress.StepSeconds, Detail: progress.Detail,
+	})
 	tr.mu.RLock()
 	testID, projectID, testName := test.ID, normalizeProjectID(test.ProjectID), test.Name
 	tr.mu.RUnlock()
+	if tr.hub == nil {
+		return
+	}
 	tr.hub.BroadcastScopedJSON(testID, projectID, map[string]any{
 		"type":       "goal_calibration_progress",
 		"test_id":    testID,

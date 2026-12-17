@@ -1570,12 +1570,16 @@ and the next change, and states the VUser guardrail once for the whole run. The
 run report's scorecard then shows the throughput delivered against its target and how
 many 10-second windows were within ±10%, over or under it.
 
-**Calibrate scripts before load starts** (step 2 of the goal worksheet) probes each
+**Calibrate scripts before load starts** (step 2 of the goal worksheet, or the
+**Calibration** section of a TPS traffic profile's run settings) probes each
 group before the load clock starts. This sends real traffic to the system under
-test: the group's script runs for about 20 seconds at roughly 5% of its peak target
-(one or two VUsers; up to a minute for a script with long iterations), then about
-30 seconds at roughly 18% (at most 25 VUsers), always held to that rate by the
-throughput cap. Groups are probed one after another, so the run stays
+test: the group's script first runs one warm-up iteration with one VUser, then
+about 20 seconds at roughly 5% of its peak target (one or two VUsers; up to a
+minute for a script with long iterations), then about 30 seconds at roughly 18%
+(at most 25 VUsers), always held to that rate by the throughput cap. A goal
+worksheet group's peak is its target TPS; a traffic-profile group's peak is the
+highest point of its mapping, so a TPS profile can be calibrated without an
+uploaded ART series. Groups are probed one after another, so the run stays
 INITIALIZING for about a minute per group before the load clock starts; Command
 Center's status line shows which group and step is running. From the two steps the controller
 measures the transactions one iteration records, the iteration time unloaded and how
@@ -1583,40 +1587,66 @@ fast it slows with load, and projects the iteration time at the peak. It then:
 
 - seeds the throughput cap with the measured transactions per iteration, so the
   first iterations are spaced correctly;
-- applies a calibrated cycle (at least 1.25× the projected peak iteration time and
-  2.5× the unloaded one) as `random_interval` pacing, ±10%, to groups whose pacing
-  you left unset. Pacing you set yourself is never replaced. When a group's starting
-  VUsers cannot hold its starting target at that cycle, the cycle is shortened until
-  they can (the controller adds VUsers as the target rises); a group that would be
-  left with less than a quarter of an iteration idle runs unpaced. **Max VUsers** bounds the whole
-  run, so each group's cycle is fitted to its share of it, by peak target; when the
-  share cannot carry the cycle, the cycle is shortened to fit and the receipt says
-  pacing can no longer absorb rising latency.
+- fits a calibrated cycle at least (1 + headroom) times the projected peak
+  iteration time and 2.5× the unloaded one. **Calibration headroom** (next to the
+  toggle, 0–200%, default 25%) sets how much longer than the projected iteration
+  the cycle is: more headroom absorbs more latency growth but needs more VUsers;
+- with **Apply the calibrated cycle as pacing** on (the default), applies that cycle
+  as `random_interval` pacing, ±10%, to groups whose pacing you left unset. Pacing
+  you set yourself is never replaced. When a group's starting VUsers cannot hold
+  its starting target at that cycle, the run raises them to the recommended
+  starting VUsers or shortens the cycle until they can (the controller adds VUsers
+  as the target rises); a group that would be left with less than a quarter of an
+  iteration idle runs unpaced. **Max VUsers** bounds the whole run, so each group's
+  cycle is fitted to its share of it, by peak target; when the share cannot carry
+  the cycle, the cycle is shortened to fit and the receipt says pacing can no
+  longer absorb rising latency (capacity limited).
 
 A group that cannot be probed runs as it would without calibration: open workloads,
 scripts with rendezvous points or live tables, scripts that fail (the receipt keeps
-the error, with secrets removed), and scripts that record no business transaction.
-Calibration is off unless you turn it on. The probes always run on the controller,
-also for distributed runs, whose generators then receive each group's calibrated
-pacing and transactions per iteration; when the controller's network path to the
-system under test differs from the generators', the measured iteration times may
-too. A later run of the same scenario reuses a group's receipt, while the
-controller still holds the earlier run, if the script, the group's peak target and
-its share of **Max VUsers** are unchanged. The run report's **Groups and
-configuration** card lists each group's receipt under **Goal calibration**.
+the error, with secrets removed), scripts that record no business transaction, and
+Java and browser groups of distributed runs. Calibration is off unless you turn it
+on. The probes always run on the controller, also for distributed runs, whose
+generators then receive each group's calibrated pacing and transactions per
+iteration; when the controller's network path to the system under test differs
+from the generators', the measured iteration times may too. A later run of the same
+scenario reuses a group's receipt, while the controller still holds the earlier
+run, if the script, the group's peak target and its share of **Max VUsers** are
+unchanged.
+
+The run report's **Groups and configuration** card lists the receipts under **Goal
+calibration**, one column per group: transactions per iteration, the warm-up
+iteration, each step's rate, iteration time and response time, how much the
+iteration grew between the steps, the latency slope, the projected peak iteration,
+the headroom, the calibrated cycle and think-time cushion, the recommended peak and
+starting VUsers and VUser bounds, the starting VUsers the run applied and the
+pacing it applied, with capacity-limited warnings and the reason a group was not
+calibrated. A receipt says whether it was measured in the scenario editor or by
+the run when the controller records it. When calibration was off for the run, the
+card says the stored receipts were not used.
 
 **Auto-calibrate scripts now**, under the toggle, measures each group's saved script
-from the worksheet instead, with shorter steps (about 4 and 5 seconds a group). It
-first lists the hosts the probes would contact and asks you to confirm before any
-traffic is sent. If the script is saved again before you confirm, the probe is
-refused and you plan it again, so traffic goes only to the hosts you saw. A script
-whose hosts are known only while it runs, and Browser and Java VUser scripts, are
-calibrated only when a run starts. The receipts are saved with the scenario and
-turn calibration on, so its runs reuse them and start without probing while the
-library script, the peak target and the **Max VUsers** share are unchanged, and the
-run sets no runtime settings or parameter overrides for that group. In **Always**
-mode every run probes again. The controller runs at most two such probes at a
-time.
+from the editor instead, with shorter steps. Clicking it turns calibration on; if
+you turn calibration off afterwards, it stays off, and receipts that arrive later
+are stored without turning it back on. It first lists the hosts the probes would
+contact and asks you to confirm before any traffic is sent. If the script is saved
+again before you confirm, the probe is refused and you plan it again, so traffic
+goes only to the hosts you saw. A script whose hosts are known only while it runs,
+and Browser and Java VUser scripts, are calibrated only when a run starts. Opening
+another scenario, starting over or leaving the builder cancels a probe in progress,
+and nothing it measured is written into the other scenario; one probe runs at a
+time. The controller runs a limited number of probes at a time, overall and per
+project; when it is busy the worksheet says so and you try again shortly.
+
+After probing, **Calibration results** shows the same per-group table as the run
+report (without the run-only rows), or says the receipts are stored but not used
+while calibration is off. The receipts are saved with the scenario, so its runs
+reuse them and start without probing while the library script, the peak target and
+the **Max VUsers** share are unchanged, and the run sets no runtime settings or
+parameter overrides for that group. In **Always** mode every run probes again.
+When the receipts suggest VUser bounds, **Use recommended VUser bounds** sets **Min
+VUsers** and **Max VUsers** to the sum of the groups' suggestions; nothing changes
+until you click it, and the worksheet then states the old and new values.
 
 When a goal run's consumers find a live table empty, more VUsers cannot raise its
 throughput. If every iteration draws from the table (next, pop or lease), the

@@ -164,6 +164,17 @@ type TransactionSLARule struct {
 // GoalCalibrationMode says when a goal run calibrates its groups before load.
 type GoalCalibrationMode string
 
+// Valid reports whether the mode is one a goal config may carry: empty
+// (auto) or one of the named modes. Anything else is refused rather than
+// read as on, since calibration sends traffic to the system under test.
+func (mode GoalCalibrationMode) Valid() bool {
+	switch mode {
+	case "", GoalCalibrationAuto, GoalCalibrationAlways, GoalCalibrationDisabled:
+		return true
+	}
+	return false
+}
+
 const (
 	// GoalCalibrationAuto calibrates a group whose script has no receipt, or
 	// changed since its receipt. It is the default.
@@ -182,6 +193,9 @@ type GoalCalibrationConfig struct {
 	// to groups whose pacing the author left unset; nil means true. Pacing an
 	// author set is never replaced.
 	ApplyCyclePacing *bool `json:"apply_cycle_pacing,omitempty"`
+	// HeadroomPct is how much longer than the projected peak iteration the
+	// calibrated cycle is, in percent (0–200); nil means 25.
+	HeadroomPct *float64 `json:"headroom_pct,omitempty"`
 	// Groups are the receipts by group name.
 	Groups map[string]GoalGroupCalibration `json:"groups,omitempty"`
 }
@@ -206,6 +220,13 @@ type GoalGroupCalibration struct {
 	Step1TPS    float64 `json:"step1_tps"`
 	Step1IterMs float64 `json:"step1_iter_ms"`
 	Step1ARTMs  float64 `json:"step1_art_ms"`
+	// WarmupIterMs is the iteration time of the single warm-up iteration
+	// run before step 1 (connections, caches, the target's own warm-up); it
+	// is reported, not fitted.
+	WarmupIterMs float64 `json:"warmup_iter_ms,omitempty"`
+	// HeadroomPct is the headroom the cycle was fitted with.
+	// A pointer: 0 is a headroom, and an older receipt has none (25).
+	HeadroomPct *float64 `json:"headroom_pct,omitempty"`
 	// Step 2: a capped micro-ramp at a fraction of the peak target.
 	Step2TPS    float64 `json:"step2_tps,omitempty"`
 	Step2IterMs float64 `json:"step2_iter_ms,omitempty"`
@@ -221,6 +242,15 @@ type GoalGroupCalibration struct {
 	// RecommendedPeakVUsers carries the cycle at the peak target, with the
 	// controller's warm reserve.
 	RecommendedPeakVUsers int `json:"recommended_peak_vusers"`
+	// RecommendedStartVUsers are the VUsers that hold the group's starting
+	// target at the calibrated cycle, with the controller's reserve; the
+	// run starts the group with at least these (AppliedStartVUsers says
+	// when it raised them). RecommendedMinVUsers and RecommendedMaxVUsers
+	// are guardrails the worksheet offers for min_vusers and max_vusers.
+	RecommendedStartVUsers int `json:"recommended_start_vusers,omitempty"`
+	RecommendedMinVUsers   int `json:"recommended_min_vusers,omitempty"`
+	RecommendedMaxVUsers   int `json:"recommended_max_vusers,omitempty"`
+	AppliedStartVUsers     int `json:"applied_start_vusers,omitempty"`
 	// CapacityLimited is set when max_vusers forced a cycle shorter than the
 	// projected iteration time: the pacing cannot absorb rising latency.
 	CapacityLimited bool `json:"capacity_limited,omitempty"`
@@ -237,4 +267,7 @@ type GoalGroupCalibration struct {
 	Deferred       bool   `json:"deferred,omitempty"`
 	DeferredReason string `json:"deferred_reason,omitempty"`
 	CalibratedAt   string `json:"calibrated_at,omitempty"`
+	// MeasuredBy says where the probe ran: "editor" (the goal worksheet,
+	// before the run) or "run" (the run's own pre-run calibration).
+	MeasuredBy string `json:"measured_by,omitempty"`
 }

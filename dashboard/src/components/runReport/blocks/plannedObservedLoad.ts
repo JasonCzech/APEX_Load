@@ -6,6 +6,7 @@ import { formatElapsed } from '../metricVocabulary'
 import type { FigureLegendItem } from './captureFigure'
 import { captureStageFigures, DRILLDOWN_ROW_CAP, finishSnapshot, snapshotFact, snapshotTable, truncationNote, waitForStageCharts, type StageSnapshotOptions } from './stageCapture'
 import { historyScope, scopeLead } from './filterScope'
+import { plannedThroughput } from '../plannedThroughputModel'
 import type { BlockContext, BlockSnapshot, ReportBlock, SnapshotFact, SnapshotFigure } from './types'
 
 /**
@@ -145,6 +146,14 @@ export async function snapshotPlannedObservedLoad(ctx: BlockContext, host: HTMLE
     snapshotFact('Observed samples', observed.length.toLocaleString('en-US')),
     snapshotFact('Configuration', run.immutable ? 'Preserved (immutable)' : 'Retained record; may reflect later changes'),
   ]
+  // A goal or traffic-profile run is planned in TPS, as the card says.
+  const startedMs = run.started ? Date.parse(run.started) : Number.NaN
+  const throughput = plannedThroughput(ctx.test as TestSummary, ctx.recordedHistory ?? ctx.history, Number.isFinite(startedMs) ? startedMs : undefined)
+  if (throughput?.averageTps !== undefined) {
+    const tps = (value: number) => value >= 100 ? value.toFixed(0) : value.toFixed(1)
+    const peak = throughput.peakTps !== undefined && throughput.peakTps !== throughput.averageTps ? `, peak ${tps(throughput.peakTps)} TPS` : ''
+    facts.push(snapshotFact('Planned throughput', `Target average ${tps(throughput.averageTps)} TPS${peak}`))
+  }
   const notes = [
     `The plan is the engine's schedule for ${run.immutable ? 'the preserved configuration' : 'the retained configuration, which may reflect later changes'}: ${recordedNumber(run.vusers)} VUsers, started and stopped as each group ramps. Observed samples cover only the captured intervals.`,
     pauseNote,

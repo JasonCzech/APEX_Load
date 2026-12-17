@@ -73,6 +73,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/handlers_recorder_import.go` | `requireExecutionLeader` | `session` | Recorder conversion replay allowed on held slot. |
 | `pkg/api/handlers_replay.go` | `requireExecutionLeader` | `session` | Scripted HTTP replay allowed on held slot (`0` or `>= 1`). |
 | `pkg/api/handlers_schedule_occurrence_resolution.go` | `requirePrimaryExecutionLeader` | `primary` | Schedule occurrence resolution on slot 0. |
+| `pkg/api/goal_calibration_authoring.go` | `requireExecutionLeader` | `session` | Goal-worksheet calibration probe, like the script debugger: a short rate-capped run allowed on a held slot (`0` or `>= 1`). |
 | `pkg/api/handlers_script_debug.go` | `requireExecutionLeader` | `session` | Interactive script debug/concurrency preflight allowed on held slot (`0` or `>= 1`). |
 | `pkg/api/handlers_system_restart.go` | `requirePrimaryExecutionLeader` | `primary` | System controller/generator restart on slot 0. |
 | `pkg/api/handlers_test_group_settings.go` | `isExecutionLeader`, `requireExecutionLeader` | `slot` | Per-test group settings mutations on owning slot. |

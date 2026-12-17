@@ -3,7 +3,7 @@ import TabList from './ux/TabList'
 import SlideOverDrawer from './ux/SlideOverDrawer'
 import { handleTabKey } from './tabKeyboard'
 import { settingsHref } from './settingsNavigation'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Area,
@@ -70,6 +70,8 @@ import {
   isLiveWaterfallChart,
   isPanelChart,
   isPhaseShareHeatmapChart,
+  isGoalTargetComparisonChart,
+  goalTargetComparisonChart,
   isLoadImpactPercentilesChart,
   isImportedDashboardChart,
   isOverlayMetricAvailable,
@@ -132,6 +134,7 @@ import {
   type RouteLatencyMode,
 } from './testExecutionChartModel'
 import { carryForwardPositiveResponseTimes } from './testExecutionArchiveChartModel'
+import { hasGoalTarget } from './goalTargetComparisonModel'
 import {
   isRouteLatencyTotalSeriesKey,
   latencySeriesKeyForTarget,
@@ -230,6 +233,11 @@ interface Props {
    * pinned to a target by name still finds its series once live metrics are gone.
    */
   routeLatencyTargetNames?: ReadonlyMap<string, string>
+  /**
+   * The Graph Wall's target vs. achieved throughput card: shown, as a card of
+   * its own, once the history carries a TPS target. Renders the card's body.
+   */
+  renderGoalComparison?: (history: MetricsHistoryPoint[]) => ReactNode
 }
 
 type ChartDropPosition = 'before' | 'after'
@@ -602,6 +610,7 @@ export default function TestExecutionCharts({
   slaPoliciesByGroup,
   metricSlaLines,
   routeLatencyTargetNames,
+  renderGoalComparison,
 }: Props) {
   // Some callers provide already-built archive or scoped histories instead of
   // going through buildExecutionChartData. Normalize at the rendering boundary
@@ -833,7 +842,9 @@ export default function TestExecutionCharts({
     [filteredData, latestMetrics],
   )
   const llmCharts = useMemo(() => buildLLMCharts(hasLLMData), [hasLLMData])
-  const allChartConfigs = useMemo(() => [...chartConfigs, ...llmCharts, ...prometheusGraphCharts, ...importedDashboardCharts, ...loadImpactGraphCharts], [llmCharts, loadImpactGraphCharts, prometheusGraphCharts, importedDashboardCharts])
+  const showGoalComparisonCard = Boolean(renderGoalComparison) && hasGoalTarget(filteredData)
+  const goalComparisonCharts = useMemo(() => showGoalComparisonCard ? [goalTargetComparisonChart] : [], [showGoalComparisonCard])
+  const allChartConfigs = useMemo(() => [...goalComparisonCharts, ...chartConfigs, ...llmCharts, ...prometheusGraphCharts, ...importedDashboardCharts, ...loadImpactGraphCharts], [goalComparisonCharts, llmCharts, loadImpactGraphCharts, prometheusGraphCharts, importedDashboardCharts])
   const allChartIds = useMemo(() => allChartConfigs.map(chart => chart.id), [allChartConfigs])
   const allChartIdSignature = allChartIds.join('|')
   const visibleLoadImpactChartIdSignature = visibleLoadImpactChartIds.join('|')
@@ -3688,6 +3699,38 @@ export default function TestExecutionCharts({
                 </LazyLoadBoundary>
               )
             }
+            if (isGoalTargetComparisonChart(chart)) {
+              if (!renderGoalComparison) return null
+              return (
+                <section
+                  key={chart.id}
+                  ref={element => {
+                    chartCardRefs.current[chart.id] = element
+                  }}
+                  className={`chart-card goal-comparison-card ${commandCenterSurface ? 'command-center-chart-card' : ''}`}
+                  data-chart-id={chart.id}
+                  aria-label={chart.title}
+                  onContextMenu={event => openChartMenu(event, chart.id)}
+                  onMouseEnter={() => setHoveredChartId(chart.id)}
+                  onMouseLeave={() => handleChartMouseLeave(chart.id)}
+                >
+                  <div className="chart-card-header">
+                    <div className="chart-title-wrap"><h3 className="chart-title">{chart.title}</h3></div>
+                    <button
+                      className="btn btn-sm btn-ghost chart-actions-button"
+                      type="button"
+                      aria-label={`${chart.title} actions`}
+                      aria-haspopup="menu"
+                      aria-expanded={chartMenu?.chartId === chart.id}
+                      onClick={event => openChartMenuFromButton(event, chart.id)}
+                    >
+                      Actions
+                    </button>
+                  </div>
+                  {renderGoalComparison(filteredData)}
+                </section>
+              )
+            }
             if (isLiveWaterfallChart(chart)) {
               const liveWaterfallClassName = `${commandCenterSurface ? 'command-center-chart-card' : ''} ${expandedChart === chart.id ? 'expanded' : ''}`
               const liveWaterfallCardRef = (element: HTMLElement | null) => {
@@ -4207,7 +4250,8 @@ export default function TestExecutionCharts({
                     )
                   })}
                 {showTargetTpsLine && (
-                  <Line yAxisId={metricAxisIdForChart} type="monotone" dataKey="targetTps" name="Target" stroke="var(--text-secondary)" dot={false} strokeWidth={1.75} strokeDasharray="5 3" connectNulls isAnimationActive={false} />
+                  // A stepped line that breaks where the run had no target: a pause at 0 TPS must not be bridged.
+                  <Line yAxisId={metricAxisIdForChart} type="stepAfter" dataKey="targetTps" name="Target" stroke="var(--text-secondary)" dot={false} strokeWidth={1.75} strokeDasharray="5 3" connectNulls={false} isAnimationActive={false} />
                 )}
                 {slaBreachBudget && (
                   <ReferenceLine

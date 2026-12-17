@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import GoalAttainmentSummaryList from './GoalAttainmentSummaryList'
 import { formatDateTime } from '../utils/dateTime'
 import { formatElapsedSeconds } from './runReport/executionPresentation'
 import type { TestSummary } from '../types'
@@ -541,6 +542,7 @@ export default function ResultsDetailsPanel({
           {test.scenario_mode && <div><dt>Execution mode</dt><dd>{scenarioModeLabel}</dd></div>}
           {pauseSeconds > 0 && <div><dt>Paused duration</dt><dd>{formatElapsedSeconds(pauseSeconds)}</dd></div>}
         </dl>
+        <GoalAttainmentSummaryList attainment={test.goal_attainment} />
         {(test.groups || []).length > 0 && (
           <ul className="workspace-details-list">
             {(test.groups || []).map((group, idx) => {

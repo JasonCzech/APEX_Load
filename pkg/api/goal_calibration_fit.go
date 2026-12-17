@@ -29,11 +29,15 @@ const (
 	// goalCalibrationGrowthCeiling bounds the projection: a steep slope over
 	// a short probe would otherwise project an iteration minutes long.
 	goalCalibrationGrowthCeiling = 6.0
-	goalCalibrationCycleHeadroom = 1.25
-	goalCalibrationCycleBaseline = 2.5
-	goalCalibrationMinCycle      = 250 * time.Millisecond
-	goalCalibrationFloorCycle    = 100 * time.Millisecond
-	goalCalibrationPacingJitter  = 0.10
+	// goalCalibrationDefaultHeadroomPct is how much longer than the
+	// projected peak iteration the cycle is when the goal config does not
+	// say; goalCalibrationMaxHeadroomPct bounds what it may say.
+	goalCalibrationDefaultHeadroomPct = 25.0
+	goalCalibrationMaxHeadroomPct     = 200.0
+	goalCalibrationCycleBaseline      = 2.5
+	goalCalibrationMinCycle           = 250 * time.Millisecond
+	goalCalibrationFloorCycle         = 100 * time.Millisecond
+	goalCalibrationPacingJitter       = 0.10
 )
 
 // goalCalibrationStepRates are the two probe rates for a group's peak target.
@@ -70,11 +74,28 @@ func (p goalCalibrationProbe) transactionsPerIteration() float64 {
 	return float64(p.Attempted) / float64(p.Iterations)
 }
 
-// fitGoalCalibration derives a group's receipt from its two probe steps.
-// maxVUsers bounds the group's VUsers at the peak (0: none): a cycle that
-// would need more is shortened to fit, and the receipt says so.
+// fitGoalCalibration derives a group's receipt from its two probe steps with
+// the default headroom.
 func fitGoalCalibration(group string, peakTPS float64, step1, step2 goalCalibrationProbe, maxVUsers int, now time.Time) runcontract.GoalGroupCalibration {
-	receipt := runcontract.GoalGroupCalibration{Group: group, CalibratedAt: now.UTC().Format(time.RFC3339)}
+	return fitGoalCalibrationWithHeadroom(group, peakTPS, step1, step2, maxVUsers, goalCalibrationDefaultHeadroomPct, now)
+}
+
+// goalCalibrationHeadroomPct is a calibration config's headroom, or the
+// default.
+func goalCalibrationHeadroomPct(config *runcontract.GoalCalibrationConfig) float64 {
+	if config == nil || config.HeadroomPct == nil {
+		return goalCalibrationDefaultHeadroomPct
+	}
+	return math.Min(math.Max(*config.HeadroomPct, 0), goalCalibrationMaxHeadroomPct)
+}
+
+// fitGoalCalibrationWithHeadroom derives a group's receipt from its two
+// probe steps. The cycle is at least headroomPct percent longer than the
+// projected peak iteration. maxVUsers bounds the group's VUsers at the peak
+// (0: none): a cycle that would need more is shortened to fit, and the
+// receipt says so.
+func fitGoalCalibrationWithHeadroom(group string, peakTPS float64, step1, step2 goalCalibrationProbe, maxVUsers int, headroomPct float64, now time.Time) runcontract.GoalGroupCalibration {
+	receipt := runcontract.GoalGroupCalibration{Group: group, CalibratedAt: now.UTC().Format(time.RFC3339), HeadroomPct: &headroomPct}
 	k := step1.transactionsPerIteration()
 	if step2.Iterations > 0 {
 		// Both steps count: more iterations, a steadier ratio.
@@ -102,7 +123,7 @@ func fitGoalCalibration(group string, peakTPS float64, step1, step2 goalCalibrat
 	projected = math.Min(projected, w1*goalCalibrationGrowthCeiling)
 	receipt.ProjectedPeakIterMs = projected
 
-	cycle := math.Max(math.Max(math.Ceil(goalCalibrationCycleHeadroom*projected), math.Ceil(goalCalibrationCycleBaseline*w1)), float64(goalCalibrationMinCycle.Milliseconds()))
+	cycle := math.Max(math.Max(math.Ceil((1+headroomPct/100)*projected), math.Ceil(goalCalibrationCycleBaseline*w1)), float64(goalCalibrationMinCycle.Milliseconds()))
 	if maxVUsers > 0 {
 		// N = peak × cycle / K × (1 + reserve) must fit under maxVUsers.
 		limit := float64(maxVUsers) * k * 1000 / (peakTPS * (1 + goalWarmReserve))
@@ -114,7 +135,32 @@ func fitGoalCalibration(group string, peakTPS float64, step1, step2 goalCalibrat
 	receipt.CalibratedCycleMs = int(cycle)
 	receipt.BaselineThinkCushionMs = math.Max(0, cycle-w1)
 	receipt.RecommendedPeakVUsers = goalVUsersForTPS(peakTPS, k*1000/cycle)
+	setGoalCalibrationVUserGuardrails(&receipt, peakTPS)
 	return receipt
+}
+
+// setGoalCalibrationVUserGuardrails sets a receipt's recommended VUsers for
+// a group that starts at startTPS:
+//
+//   - start: what holds startTPS at the calibrated cycle, with the
+//     controller's reserve;
+//   - min: the fewest that could deliver startTPS at all, unpaced at the
+//     unloaded iteration time;
+//   - max: room for the peak if an iteration took twice as long as
+//     projected with no idle time left, and never less than twice the
+//     recommended peak, so the controller can answer a latency rise.
+func setGoalCalibrationVUserGuardrails(receipt *runcontract.GoalGroupCalibration, startTPS float64) {
+	k := receipt.TransactionsPerIter
+	if receipt.Deferred || !(k > 0) || receipt.CalibratedCycleMs <= 0 || !(receipt.Step1IterMs > 0) {
+		return
+	}
+	receipt.RecommendedStartVUsers = goalVUsersForTPS(startTPS, k*1000/float64(receipt.CalibratedCycleMs))
+	receipt.RecommendedMinVUsers = max(1, int(math.Ceil(startTPS*receipt.Step1IterMs/(1000*k)-1e-9)))
+	saturated := 0
+	if receipt.ProjectedPeakIterMs > 0 && receipt.PeakTPS > 0 {
+		saturated = goalVUsersForTPS(receipt.PeakTPS, k*1000/(2*receipt.ProjectedPeakIterMs))
+	}
+	receipt.RecommendedMaxVUsers = max(2*receipt.RecommendedPeakVUsers, saturated, receipt.RecommendedStartVUsers)
 }
 
 // goalCalibrationPacing is the random_interval pacing that holds each VUser
@@ -132,11 +178,30 @@ func goalCalibrationPacing(receipt runcontract.GoalGroupCalibration) (dsl.Pacing
 }
 
 // goalCalibrationPerVUserTPS is the attempted TPS one VUser delivers at a
-// receipt's cycle: the rate the controller sizes with before it has measured
-// the group itself.
+// receipt's calibrated cycle: what the receipt's VUser recommendations and
+// the starting cycle are sized with. The controller seeds its own sizing
+// from goalCalibrationSeedRate, which follows what the run applied.
 func goalCalibrationPerVUserTPS(receipt runcontract.GoalGroupCalibration) float64 {
 	if receipt.Deferred || receipt.CalibratedCycleMs <= 0 || !(receipt.TransactionsPerIter > 0) {
 		return 0
 	}
 	return receipt.TransactionsPerIter * 1000 / float64(receipt.CalibratedCycleMs)
+}
+
+// goalCalibrationSeedRate is the attempted TPS one VUser delivers under a
+// receipt as the run applied it: at the applied cycle when calibration paced
+// the group, otherwise unpaced at the unloaded iteration time. The
+// controller wakes or pre-sizes a group with it until it has measured the
+// group itself.
+func goalCalibrationSeedRate(receipt runcontract.GoalGroupCalibration) float64 {
+	if receipt.Deferred || !(receipt.TransactionsPerIter > 0) {
+		return 0
+	}
+	switch {
+	case receipt.PacingApplied && receipt.AppliedCycleMs > 0:
+		return receipt.TransactionsPerIter * 1000 / float64(receipt.AppliedCycleMs)
+	case !receipt.PacingApplied && receipt.Step1IterMs > 0:
+		return receipt.TransactionsPerIter * 1000 / receipt.Step1IterMs
+	}
+	return 0
 }

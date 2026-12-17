@@ -5000,8 +5000,12 @@ type GroupMetric struct {
 	// controller can say which groups ran each transaction (see
 	// MetricsBatch.group_transactions_version). Sent without duration digests.
 	TransactionMetrics []*MetricAggregate `protobuf:"bytes,7,rep,name=transaction_metrics,json=transactionMetrics,proto3" json:"transaction_metrics,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// throughput_cap_waiting is the mean number of the group's VUsers that
+	// waited on its throughput cap over the window. Unset for a group without
+	// a cap and from a generator that predates it, which is not zero.
+	ThroughputCapWaiting *float64 `protobuf:"fixed64,8,opt,name=throughput_cap_waiting,json=throughputCapWaiting,proto3,oneof" json:"throughput_cap_waiting,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *GroupMetric) Reset() {
@@ -5081,6 +5085,13 @@ func (x *GroupMetric) GetTransactionMetrics() []*MetricAggregate {
 		return x.TransactionMetrics
 	}
 	return nil
+}
+
+func (x *GroupMetric) GetThroughputCapWaiting() float64 {
+	if x != nil && x.ThroughputCapWaiting != nil {
+		return *x.ThroughputCapWaiting
+	}
+	return 0
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,
@@ -11285,7 +11296,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x1ftest_dropped_subscriber_batches\x18\t \x01(\x03H\x00R\x1ctestDroppedSubscriberBatches\x88\x01\x01\x12/\n" +
 	"\x13collection_sequence\x18\n" +
 	" \x01(\x04R\x12collectionSequenceB\"\n" +
-	" _test_dropped_subscriber_batches\"\xe1\x02\n" +
+	" _test_dropped_subscriber_batches\"\xb7\x03\n" +
 	"\vGroupMetric\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\ractive_vusers\x18\x02 \x01(\x05R\factiveVusers\x126\n" +
@@ -11293,8 +11304,10 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\brequests\x18\x04 \x01(\x03R\brequests\x12%\n" +
 	"\x0erequest_errors\x18\x05 \x01(\x03R\rrequestErrors\x126\n" +
 	"\x14completed_iterations\x18\x06 \x01(\x03H\x00R\x13completedIterations\x88\x01\x01\x12M\n" +
-	"\x13transaction_metrics\x18\a \x03(\v2\x1c.apexload.v1.MetricAggregateR\x12transactionMetricsB\x17\n" +
-	"\x15_completed_iterations\"\xb6\x06\n" +
+	"\x13transaction_metrics\x18\a \x03(\v2\x1c.apexload.v1.MetricAggregateR\x12transactionMetrics\x129\n" +
+	"\x16throughput_cap_waiting\x18\b \x01(\x01H\x01R\x14throughputCapWaiting\x88\x01\x01B\x17\n" +
+	"\x15_completed_iterationsB\x19\n" +
+	"\x17_throughput_cap_waiting\"\xb6\x06\n" +
 	"\x0eHTTPVersionMix\x12\x18\n" +
 	"\aactions\x18\x01 \x01(\x03R\aactions\x12I\n" +
 	"\n" +

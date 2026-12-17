@@ -1,1 +1,0 @@
-import{lt as e}from"./vendor-D87kGJ0s.js";import{t}from"./SectionTimelineStageBody-DWDF1m60.js";var n=e();function r({ctx:e,view:r}){return(0,n.jsx)(t,{ctx:e,view:r,section:`time`})}export{r as default};

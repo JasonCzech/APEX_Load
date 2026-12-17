@@ -870,11 +870,13 @@ export function useScriptApi() {
   )
 
   const calibrateGoalScript = useCallback(
-    (id: string, payload: GoalCalibrationProbeRequest) =>
-      request<GoalCalibrationProbeResponse>(`/scripts/${encodeURIComponent(id)}/calibrate-goal`, {
+    // A 503 (with Retry-After) means the controller's global or per-project
+    // probe limit is reached; callers tell the author to try again shortly.
+    (id: string, payload: GoalCalibrationProbeRequest, options?: ApiCallOptions) =>
+      request<GoalCalibrationProbeResponse>(`/scripts/${encodeURIComponent(id)}/calibrate-goal`, withCallOptions({
         method: 'POST',
         body: JSON.stringify(payload),
-      }),
+      }, options)),
     [],
   )
 

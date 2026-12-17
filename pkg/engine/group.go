@@ -668,11 +668,9 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		mge.metrics.SetMaxSnapshots(cfg.MaxRetainedSnapshots)
 	}
 	for i := range mge.groups {
-		name := mge.groups[i].Name
-		throughputCap := newGroupThroughputCap(
-			func() int64 { return mge.metrics.GroupAttemptedTransactions(name) },
-			func() int64 { return mge.metrics.GroupCompletedIterations(name) },
-		)
+		// The cap counts its group's main-iteration transactions itself, as
+		// its VUsers note them (see VUser.noteIterationTransaction).
+		throughputCap := newGroupThroughputCap(nil)
 		initialCost := mge.groups[i].ThroughputCapInitialCost
 		if !(initialCost > 0) {
 			initialCost = EstimateScriptTransactionsPerIteration(mge.groups[i].Script)
@@ -684,6 +682,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		throughputCap.Set(mge.groups[i].ThroughputCapTPS, mge.groups[i].ThroughputCapEnabled)
 		mge.groups[i].throughputCap = throughputCap
 	}
+	mge.metrics.setGroupThroughputCapWaitProvider(mge.throughputCapWaitReadings)
 	slaJudges := make(map[string]*dsl.TransactionSLAJudge)
 	for _, group := range cfg.Groups {
 		var slaCfg *dsl.TransactionSLAConfig
@@ -4036,4 +4035,67 @@ func (mge *MultiGroupEngine) GroupCompletedIterations(group string) int64 {
 // so far, passed and failed.
 func (mge *MultiGroupEngine) GroupAttemptedTransactions(group string) int64 {
 	return mge.metrics.GroupAttemptedTransactions(group)
+}
+
+// GroupIterationAttemptedTransactions is the group's business transactions
+// attempted so far, passed and failed, while its VUsers ran their main
+// iterations: everything from the first iteration to the last, callbacks,
+// parallel branches and an init re-run inside an iteration included, but not
+// the init before the iterations or the teardown after them. Divided by
+// GroupEndedIterations it is the script's transactions per iteration,
+// unskewed by a login per VUser or by iterations that ended before
+// completing.
+func (mge *MultiGroupEngine) GroupIterationAttemptedTransactions(group string) int64 {
+	if throughputCap := mge.groupThroughputCap(group); throughputCap != nil {
+		return throughputCap.IterationAttempts()
+	}
+	return 0
+}
+
+// GroupEndedIterations is the group's main iterations that started and have
+// ended so far, however they ended (completed, failed, aborted or stopped).
+func (mge *MultiGroupEngine) GroupEndedIterations(group string) int64 {
+	if throughputCap := mge.groupThroughputCap(group); throughputCap != nil {
+		return throughputCap.EndedIterations()
+	}
+	return 0
+}
+
+// GroupThroughputCapWaiting returns the mean number of the group's VUsers that
+// waited for a throughput cap slot over the latest metrics snapshot's window,
+// and whether the group reported it (its cap was enabled). VUsers waiting mean
+// the cap, not the VUser count, limits the group: more VUsers cannot raise its
+// rate.
+func (mge *MultiGroupEngine) GroupThroughputCapWaiting(group string) (float64, bool) {
+	snapshot, ok := mge.metrics.LatestSnapshot()
+	if !ok {
+		return 0, false
+	}
+	metrics := snapshot.ByGroup[group]
+	if metrics == nil || !metrics.ThroughputCapWaitingReported {
+		return 0, false
+	}
+	return metrics.ThroughputCapWaiting, true
+}
+
+// groupThroughputCap returns the named group's throughput cap, or nil.
+func (mge *MultiGroupEngine) groupThroughputCap(group string) *GroupThroughputCap {
+	for i := range mge.groups {
+		if mge.groups[i].Name == group {
+			return mge.groups[i].throughputCap
+		}
+	}
+	return nil
+}
+
+// throughputCapWaitReadings reads every group's cap waiting for the metrics
+// snapshot. The groups slice and each cap pointer are fixed at construction.
+func (mge *MultiGroupEngine) throughputCapWaitReadings() map[string]throughputCapWaitReading {
+	readings := make(map[string]throughputCapWaitReading, len(mge.groups))
+	for i := range mge.groups {
+		if mge.groups[i].throughputCap != nil {
+			readings[mge.groups[i].Name] = mge.groups[i].throughputCap.slotWaitReading()
+		}
+	}
+	return readings
 }

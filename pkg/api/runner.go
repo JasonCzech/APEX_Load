@@ -798,7 +798,14 @@ type ManagedTest struct {
 	// run's evidence. Secret-store values stay redacted regardless.
 	ScriptSourcedRedactionDroppedGroups []string               `json:"script_sourced_redaction_dropped_groups,omitempty"`
 	Activity                            *ObjectActivitySummary `json:"activity,omitempty"`
-	preparationID                       string
+	// GoalAttainment is a finished goal run's attainment for the results
+	// list, set when its archive is finalized and read back from the
+	// archive's trend point for a run loaded from storage.
+	GoalAttainment *TestGoalAttainmentSummary `json:"goal_attainment,omitempty" openapi:"readonly"`
+	// GoalCalibrationProgress is how pre-run goal calibration is going while
+	// the run is INITIALIZING; live state only, never stored.
+	GoalCalibrationProgress *GoalCalibrationProgressSnapshot `json:"goal_calibration_progress,omitempty" openapi:"readonly"`
+	preparationID           string
 	// preparedWaiting is set while the prepared run waits in the ready loop
 	// for its consume; preparedWaitAbort, when set, makes that loop fail the
 	// run and its preparation with this reason (an HA-20 rotation that must
@@ -1952,6 +1959,12 @@ type goalControllerState struct {
 	// suspends at zero can be woken, and a profile step pre-sized, at the
 	// VUsers the new target needs rather than one.
 	groupRates map[string]float64
+	// groupScaleUps is each goal group's last per-group scale-up, so one that
+	// added VUsers without adding attempts is not repeated.
+	groupScaleUps map[string]goalGroupScaleUp
+	// groupShortSince is when each goal group's current shortfall began
+	// (see trackGoalGroupShortfall).
+	groupShortSince map[string]goalShortfallSpell
 }
 
 type telemetryDiagnosticState struct {
@@ -1979,6 +1992,9 @@ type goalControllerUpdate struct {
 	GroupTargets map[string]int
 	// GroupTargetTPS is the TPS target each of GroupTargets was sized for.
 	GroupTargetTPS map[string]float64
+	// GroupAttempted is each of GroupTargets' attempted TPS when it was
+	// sized, to judge whether the scale-up helped (goalScaleUpWasIneffective).
+	GroupAttempted map[string]float64
 }
 
 type TxMetrics struct {
@@ -2145,7 +2161,13 @@ type GroupLiveMetrics struct {
 	// CompletedIterations is the group's iterations completed so far in the
 	// run (a running total); nil when a source does not count them, as a
 	// generator that predates it does not.
-	CompletedIterations *int64   `json:"completed_iterations,omitempty"`
+	CompletedIterations *int64 `json:"completed_iterations,omitempty"`
+	// CapWaitingVUsers is the mean number of the group's VUsers that waited
+	// on its throughput cap over the sample's window (summed across
+	// generators); nil when the group has no cap or a source does not report
+	// it. VUsers waiting on the cap are spare: goal sizing does not count
+	// them as delivering.
+	CapWaitingVUsers    *float64 `json:"cap_waiting_vusers,omitempty"`
 	GoalWindowTPS       float64  `json:"goal_window_tps,omitempty"`        // goal run: TPS over goalThroughputWindow
 	GoalWindowTargetTPS float64  `json:"goal_window_target_tps,omitempty"` // the targets in force over that window, averaged
 	GoalGapPct          *float64 `json:"goal_gap_pct,omitempty"`           // signed: + under target, - over

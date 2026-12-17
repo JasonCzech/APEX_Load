@@ -21,7 +21,7 @@ import (
 // on the controller like the script debugger, under the same script
 // preparation, outbound policy and secrets, at most a few at a time.
 var (
-	goalCalibrationAuthoringTiming = goalCalibrationTiming{Step1: 4 * time.Second, Step1Max: 10 * time.Second, Step2: 5 * time.Second}
+	goalCalibrationAuthoringTiming = goalCalibrationTiming{Step1: 4 * time.Second, Step1Max: 10 * time.Second, Step2: 5 * time.Second, HeadroomPct: goalCalibrationDefaultHeadroomPct}
 	// goalCalibrationAuthoringSlots bounds concurrent authoring probes on a
 	// controller; a full controller answers 503 with Retry-After.
 	goalCalibrationAuthoringSlots = make(chan struct{}, 2)
@@ -41,6 +41,9 @@ type GoalCalibrationProbeRequest struct {
 	PeakTPS float64 `json:"peak_tps"`
 	// MaxVUsers is the group's share of the run's VUser limit (0: none).
 	MaxVUsers int `json:"max_vusers,omitempty"`
+	// HeadroomPct is the scenario's calibration headroom (0–200; omitted:
+	// 25), so the receipt fits the run that will use it.
+	HeadroomPct *float64 `json:"headroom_pct,omitempty"`
 	// DryRun returns what the probe would do, and which hosts it would send
 	// traffic to, without sending any.
 	DryRun bool `json:"dry_run,omitempty"`
@@ -78,7 +81,7 @@ type GoalCalibrationProbeResponse struct {
 	Receipt        *runcontract.GoalGroupCalibration `json:"receipt,omitempty"`
 }
 
-func (s *Server) handleCalibrateGoalScript(w http.ResponseWriter, r *http.Request) {
+func (s *Server) runGoalCalibrationProbe(w http.ResponseWriter, r *http.Request) {
 	if !s.requireExecutionLeader(w) {
 		return
 	}
@@ -92,6 +95,10 @@ func (s *Server) handleCalibrateGoalScript(w http.ResponseWriter, r *http.Reques
 	}
 	if !(req.PeakTPS > 0) || math.IsInf(req.PeakTPS, 0) || req.PeakTPS > goalCalibrationAuthoringMaxPeakTPS {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("peak_tps must be greater than 0 and at most %d", goalCalibrationAuthoringMaxPeakTPS))
+		return
+	}
+	if err := validateGoalCalibrationConfig(&runcontract.GoalCalibrationConfig{HeadroomPct: req.HeadroomPct}); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.MaxVUsers < 0 {
@@ -170,7 +177,12 @@ func (s *Server) handleCalibrateGoalScript(w http.ResponseWriter, r *http.Reques
 	}
 	group := engine.GroupConfig{Name: groupName, Script: prepared.Script, SecretResolver: engine.CacheSecretResolverForRun(prepared.SecretResolver)}
 	step1TPS, step2TPS := goalCalibrationStepRates(req.PeakTPS)
+	timing := goalCalibrationAuthoringTiming
+	timing.HeadroomPct = goalCalibrationHeadroomPct(&runcontract.GoalCalibrationConfig{HeadroomPct: req.HeadroomPct})
 	response.Steps = []GoalCalibrationProbeStep{
+		// Step 0 is the single warm-up iteration; it ends sooner when the
+		// iteration does.
+		{Step: 0, TPS: step1TPS, Seconds: int(max(timing.Step1Max, goalCalibrationStep1Length(prepared.Script, step1TPS, timing)).Round(time.Second) / time.Second)},
 		{Step: 1, TPS: step1TPS, Seconds: int(goalCalibrationStep1Length(prepared.Script, step1TPS, goalCalibrationAuthoringTiming).Round(time.Second) / time.Second)},
 		{Step: 2, TPS: step2TPS, Seconds: int(goalCalibrationAuthoringTiming.Step2 / time.Second)},
 	}
@@ -191,13 +203,14 @@ func (s *Server) handleCalibrateGoalScript(w http.ResponseWriter, r *http.Reques
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	receipt, err := calibrateGoalGroupWithTiming(ctx, group, "authoring-calibration/"+stored.ID, req.PeakTPS, req.MaxVUsers, time.Now, nil, goalCalibrationAuthoringTiming)
+	receipt, err := calibrateGoalGroupWithTiming(ctx, group, "authoring-calibration/"+stored.ID, req.PeakTPS, req.MaxVUsers, time.Now, nil, timing)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "calibration was interrupted: "+err.Error())
 		return
 	}
 	// Runs match a worksheet receipt by the library script it measured.
 	receipt.ScriptFingerprint = goalCalibrationScriptFingerprint(stored.Script)
+	receipt.MeasuredBy = "editor"
 	response.Receipt = &receipt
 	response.DeferredReason = receipt.DeferredReason
 	s.recordAuditEvent(r, "goal_calibration.probe", "success", "script", stored.ID, normalizeProjectID(stored.ProjectID), map[string]any{

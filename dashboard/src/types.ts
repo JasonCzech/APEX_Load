@@ -885,6 +885,14 @@ export interface TestSummary {
   generator_shards?: GeneratorShardSummary[]
   vuser_ramps?: Record<string, VUserRampStatus>
   goal_targets?: Record<string, GoalTargetStatus>
+  /**
+   * The latest goal_calibration_progress payload, while the run is
+   * INITIALIZING and calibrating its load: a page opened mid-step shows the
+   * current step before the next WebSocket message.
+   */
+  goal_calibration_progress?: import('./types/goals').GoalCalibrationProgress & { updated_at?: string }
+  /** A goal run's TPS goal against what it delivered, set once its archive is final. */
+  goal_attainment?: TestGoalAttainmentSummary
   /** HA run continuity; absent for fail-policy runs that never failed over. */
   continuity?: RunContinuityStatus
   /** Structured quarantine diagnostics while a run is held STOPPING awaiting generator stop/fence proof (REC-B1). */
@@ -2235,6 +2243,19 @@ export interface RunArchiveOverview {
     /** Each group that carried its own target, judged the same way. */
     by_group?: Record<string, RunArchiveGroupGoalAttainment>
   }
+}
+
+/** TestSummary.goal_attainment: the archive's run-wide judgement of a goal run, for result lists. */
+export interface TestGoalAttainmentSummary {
+  tolerance_pct: number
+  window_seconds: number
+  target_average_tps: number
+  achieved_average_tps: number
+  attempted_average_tps?: number
+  windows: number
+  within_windows: number
+  over_windows: number
+  under_windows: number
 }
 
 export interface RunArchiveGroupGoalAttainment {
@@ -3807,6 +3828,8 @@ export interface GroupLiveMetrics {
   target_tps?: number
   /** Goal run: attempted (passed + failed) transactions/s, the rate the throughput cap holds to the target; present only when the sample recorded failures. */
   attempted_tps?: number
+  /** Goal run: VUsers waiting on the throughput cap in this sample. */
+  cap_waiting_vusers?: number
   throughput_gap_pct?: number
   throughput_target_missed?: boolean
   /** Goal run: TPS over the goal window (10 s), the figure its gap is judged on. */
@@ -3963,6 +3986,11 @@ export interface MetricsHistoryPoint {
   targetTps?: number
   /** Goal run: attempted (passed + failed) transactions/s, when the point recorded failures. */
   attemptedTps?: number
+  /**
+   * Goal run: passed transactions/s unrounded (tps is rounded for display), so
+   * a goal is judged on the figure the engine measured.
+   */
+  exactTps?: number
   /** Response times and percentiles: null when the interval measured no response (a gap, never 0 ms). */
   avgMs: number | null
   /** Errors over attempts; null when the interval had no attempts. */

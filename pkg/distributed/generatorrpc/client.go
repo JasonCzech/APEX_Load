@@ -396,6 +396,10 @@ type GroupMetric struct {
 	// CompletedIterations is the group's iterations completed so far in the
 	// run (a running total); nil from a generator that predates it.
 	CompletedIterations *int64
+	// ThroughputCapWaiting is the mean number of the group's VUsers that
+	// waited on its throughput cap over the window; nil for a group without
+	// a cap and from a generator that predates it.
+	ThroughputCapWaiting *float64
 	// TransactionMetrics are the group's business transactions in the window,
 	// by name; none from a generator that predates them.
 	TransactionMetrics []MetricAggregate
@@ -758,8 +762,13 @@ const FeatureMessageDetailControlParallelV1 = "message_detail_control_parallel_v
 
 type GeneratorStats struct {
 	CompletedIterations int64
-	ActiveVUsers        int32
-	CPUPercent          float64
+	// ThroughputCapWaiting is the mean number of the group's VUsers that
+	// waited on its throughput cap over the window; reported only for a
+	// group with a cap. Per group only: not sent in the batch's stats.
+	ThroughputCapWaiting         float64
+	ThroughputCapWaitingReported bool
+	ActiveVUsers                 int32
+	CPUPercent                   float64
 	// CPUProcessPctMax is the worst-pod process CPU% across the fleet. It is
 	// populated controller-side during multi-generator aggregation; per a single
 	// generator it is left zero (the per-pod value is CPUPercent).
@@ -3101,6 +3110,11 @@ func groupMetricsFromProto(in []*pb.GroupMetric) []GroupMetric {
 		if group.CompletedIterations != nil {
 			iterations := max(group.GetCompletedIterations(), 0)
 			groups[len(groups)-1].CompletedIterations = &iterations
+		}
+		if group.ThroughputCapWaiting != nil {
+			if waiting := group.GetThroughputCapWaiting(); waiting >= 0 && !math.IsInf(waiting, 0) && !math.IsNaN(waiting) {
+				groups[len(groups)-1].ThroughputCapWaiting = &waiting
+			}
 		}
 	}
 	return groups

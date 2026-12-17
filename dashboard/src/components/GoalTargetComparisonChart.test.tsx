@@ -7,17 +7,29 @@ import GoalTargetComparisonChart from './GoalTargetComparisonChart'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const chart = vi.hoisted(() => ({ data: [] as Array<Record<string, number | undefined>>, lines: [] as string[], areas: [] as string[] }))
+type Handler = (event: { activeTooltipIndex?: number }) => void
+const chart = vi.hoisted(() => ({
+  data: [] as Array<Record<string, number | undefined>>,
+  lines: [] as Array<{ dataKey: string; connectNulls?: boolean }>,
+  areas: [] as string[],
+  references: [] as Array<{ x1: number; x2: number; fill: string }>,
+  handlers: {} as Record<string, Handler | undefined>,
+}))
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  ComposedChart: ({ children, data }: { children?: ReactNode; data: Array<Record<string, number | undefined>> }) => { chart.data = data; return <div>{children}</div> },
+  ComposedChart: ({ children, data, onMouseDown, onMouseMove, onMouseUp }: { children?: ReactNode; data: Array<Record<string, number | undefined>>; onMouseDown?: Handler; onMouseMove?: Handler; onMouseUp?: Handler }) => {
+    chart.data = data
+    chart.handlers = { onMouseDown, onMouseMove, onMouseUp }
+    return <div>{children}</div>
+  },
+  ReferenceArea: (props: { x1: number; x2: number; fill: string }) => { chart.references.push(props); return null },
   CartesianGrid: () => null,
   Tooltip: () => null,
   XAxis: () => null,
   YAxis: () => null,
   Area: ({ dataKey }: { dataKey: string }) => { chart.areas.push(dataKey); return null },
-  Line: ({ dataKey }: { dataKey: string }) => { chart.lines.push(dataKey); return null },
+  Line: ({ dataKey, connectNulls }: { dataKey: string; connectNulls?: boolean }) => { chart.lines.push({ dataKey, connectNulls }); return null },
 }))
 
 const point = (second: number, values: Record<string, unknown>): MetricsHistoryPoint => ({
@@ -28,7 +40,7 @@ describe('GoalTargetComparisonChart', () => {
   let container: HTMLDivElement
   let root: Root
   beforeEach(() => {
-    Object.assign(chart, { data: [], lines: [], areas: [] })
+    Object.assign(chart, { data: [], lines: [], areas: [], references: [], handlers: {} })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -49,7 +61,9 @@ describe('GoalTargetComparisonChart', () => {
     expect(text).toContain('10.0% under')
     expect(text).toContain('Windows on target')
     expect(text).toContain('Attempted (with failures)')
-    expect(chart.lines).toEqual(expect.arrayContaining(['target', 'achieved', 'attempted']))
+    expect(chart.lines.map(line => line.dataKey)).toEqual(expect.arrayContaining(['target', 'achieved', 'attempted']))
+    // The target never bridges a stage without one.
+    expect(chart.lines.find(line => line.dataKey === 'target')?.connectNulls).toBe(false)
     expect(chart.areas).toEqual(expect.arrayContaining(['bandLow', 'bandSpan', 'vusers']))
     expect(container.querySelector('select')?.textContent).toContain('checkout')
   })
@@ -59,6 +73,32 @@ describe('GoalTargetComparisonChart', () => {
     const toggle = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Show table')
     act(() => toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(container.querySelectorAll('table tbody tr')).toHaveLength(20)
+    // The table carries each row's window standing, as the chart shades it.
+    expect(Array.from(container.querySelectorAll('table thead th')).map(cell => cell.textContent)).toContain('Window')
+    expect(container.querySelector('table tbody tr td:last-child')?.textContent).toBe('Under')
+  })
+
+  it('shades off-target windows, names the calibration and the span, and selects a dragged window', () => {
+    const onSelectWindow = vi.fn()
+    const calibration = { groups: { checkout: { group: 'checkout', transactions_per_iter: 1, step1_tps: 1, step1_iter_ms: 1, step1_art_ms: 1, projected_peak_iter_ms: 1, calibrated_cycle_ms: 800, baseline_think_cushion_ms: 0, recommended_peak_vusers: 4 } } }
+    act(() => root.render(<GoalTargetComparisonChart history={history} tolerancePct={5} surface="run-report" originMs={1_700_000_000_000} intervalLabel="Window 0:00:00–0:00:19 from run start" calibration={calibration} sampled onSelectWindow={onSelectWindow} />))
+    // 9 against 10 is 10% under: both windows shade as one band.
+    expect(chart.references).toEqual([expect.objectContaining({ x1: 0, x2: 19, fill: 'var(--danger)' })])
+    expect(container.querySelector('[data-testid="goal-comparison-scope"]')?.textContent).toBe('Window 0:00:00–0:00:19 from run start')
+    expect(container.querySelector('[data-testid="goal-calibration-chip"]')?.textContent).toContain('Calibrated · 800 ms cycle')
+    expect(container.textContent).toContain('Sampled')
+    act(() => chart.handlers.onMouseDown?.({ activeTooltipIndex: 2 }))
+    act(() => chart.handlers.onMouseMove?.({ activeTooltipIndex: 8 }))
+    act(() => chart.handlers.onMouseUp?.({}))
+    expect(onSelectWindow).toHaveBeenCalledWith({ from: 2000, to: 8000 })
+  })
+
+  it('labels a trimmed live history by the span it still holds', () => {
+    act(() => root.render(<GoalTargetComparisonChart history={history} tolerancePct={5} surface="command-center" originMs={1_700_000_000_000} windowAnchor="origin" historyTrimmed calibration={null} />))
+    expect(container.querySelector('[data-testid="goal-comparison-scope"]')?.textContent).toBe('Last 19 s')
+    expect(container.querySelector('[data-testid="goal-calibration-chip"]')?.textContent).toContain('Uncalibrated')
+    // The first window may be partial: only the second is judged.
+    expect(container.textContent).toContain('0 of 1')
   })
 
   it('says so when nothing was measured against a target', () => {

@@ -3,8 +3,10 @@ package api
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,12 +19,18 @@ import (
 const reportSectionGoalAttainment = "goal_attainment"
 
 // Goal attainment chart colours: the target in the report's second accent,
-// its tolerance band a tint of it, the achieved TPS in the first accent and
-// the attempted TPS (passed and failed) in slate.
+// its tolerance band a tint of it, the achieved TPS in the first accent, the
+// attempted TPS (passed and failed) in slate and the windows off target in a
+// pale slate behind everything, so the band still reads over them.
 const (
 	reportGoalBandFill       = "#f6dfc6"
 	reportGoalAttemptedColor = "#64748b"
+	reportGoalOffTargetFill  = "#e2e8f0"
 )
+
+// reportGoalOffTargetSpanLimit bounds how many shaded spans the section
+// lists in words; the rest are counted.
+const reportGoalOffTargetSpanLimit = 10
 
 // reportGoalAttainmentApply says the run has a goal attainment to report.
 func reportGoalAttainmentApply(d *runArchiveHTMLReportData) bool {
@@ -93,6 +101,11 @@ func buildGoalAttainmentView(d *runArchiveHTMLReportData) reportSeriesSectionVie
 	}
 	if spec, ok := reportGoalAttainmentChartSpec(points, tolerance); ok {
 		view.Charts = append(view.Charts, spec)
+		// The shading carries meaning a reader of the PDF or a screen
+		// reader cannot see, so the same spans are stated in words.
+		if note := reportGoalOffTargetNote(points, tolerance); note != "" {
+			view.Notes = append(view.Notes, note)
+		}
 	} else if len(points) < 2 {
 		view.Notes = append(view.Notes, "Too few intervals were recorded"+reportWindowSuffix(window)+" to draw the target over time.")
 	}
@@ -231,11 +244,116 @@ func reportGoalAttainmentCSV(attainment *RunArchiveGoalAttainment, tolerance flo
 	return rows
 }
 
+// reportGoalOffTargetSpan is a run of consecutive chart points, by index,
+// whose goal windows were all over (verdict 1) or all under (-1) target.
+type reportGoalOffTargetSpan struct {
+	from, to int
+	verdict  int
+}
+
+// reportGoalPointVerdicts judges the chart's points the way the attainment
+// judges a run's intervals: grouped into goal windows from the first point
+// with a target, each window's mean TPS against its mean target. Each point
+// gets its window's verdict (-1 under, 1 over, 0 within); a point without a
+// target (a profile paused at zero) is not judged and reads 0. It judges the
+// TPS the chart draws, every group's included.
+func reportGoalPointVerdicts(points []RunArchiveSummaryPoint, tolerance float64) []int {
+	type window struct {
+		members     []int
+		tps, target float64
+	}
+	var windows []*window
+	var first int64
+	firstSet := false
+	lastIndex := int64(-1)
+	for index, point := range points {
+		if !(point.TargetTPS > 0) || math.IsInf(point.TargetTPS, 0) || !finiteTPS(point.TPS) || point.Timestamp.IsZero() {
+			continue
+		}
+		at := point.Timestamp.UnixNano()
+		if !firstSet {
+			first, firstSet = at, true
+		}
+		windowIndex := (at - first) / int64(goalThroughputWindow)
+		if len(windows) == 0 || windowIndex != lastIndex {
+			windows = append(windows, &window{})
+			lastIndex = windowIndex
+		}
+		current := windows[len(windows)-1]
+		current.members = append(current.members, index)
+		current.tps += max(point.TPS, 0)
+		current.target += point.TargetTPS
+	}
+	verdicts := make([]int, len(points))
+	for _, current := range windows {
+		samples := float64(len(current.members))
+		gap, ok := goalWindowGapPct(current.tps/samples, current.target/samples)
+		if !ok {
+			continue
+		}
+		verdict := goalWindowVerdict(gap, tolerance)
+		for _, member := range current.members {
+			verdicts[member] = verdict
+		}
+	}
+	return verdicts
+}
+
+// reportGoalOffTargetSpans are the runs of points the chart shades: the
+// points of each window over or under target, consecutive points of the same
+// verdict joined.
+func reportGoalOffTargetSpans(points []RunArchiveSummaryPoint, tolerance float64) []reportGoalOffTargetSpan {
+	var spans []reportGoalOffTargetSpan
+	for index, verdict := range reportGoalPointVerdicts(points, tolerance) {
+		if verdict == 0 {
+			continue
+		}
+		if n := len(spans); n > 0 && spans[n-1].to == index-1 && spans[n-1].verdict == verdict {
+			spans[n-1].to = index
+			continue
+		}
+		spans = append(spans, reportGoalOffTargetSpan{from: index, to: index, verdict: verdict})
+	}
+	return spans
+}
+
+// reportGoalOffTargetNote states the chart's shaded spans in words, from the
+// span's first point to the point after its last (where the shading ends).
+// It is empty when no window was off target.
+func reportGoalOffTargetNote(points []RunArchiveSummaryPoint, tolerance float64) string {
+	if !(tolerance > 0) {
+		tolerance = goalAttainmentTolerancePct
+	}
+	spans := reportGoalOffTargetSpans(points, tolerance)
+	if len(spans) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, min(len(spans), reportGoalOffTargetSpanLimit)+1)
+	for _, span := range spans[:min(len(spans), reportGoalOffTargetSpanLimit)] {
+		direction := "under target"
+		if span.verdict > 0 {
+			direction = "over target"
+		}
+		end := min(span.to+1, len(points)-1)
+		from, to := formatChartClock(points[span.from].Timestamp), formatChartClock(points[end].Timestamp)
+		if from == to {
+			parts = append(parts, fmt.Sprintf("%s at %s", direction, from))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s from %s to %s", direction, from, to))
+	}
+	if more := len(spans) - reportGoalOffTargetSpanLimit; more > 0 {
+		parts = append(parts, fmt.Sprintf("and %s more", formatReportCount(int64(more))))
+	}
+	return fmt.Sprintf("Shaded on the chart: windows more than ±%s off their target, judged on the TPS the chart draws: %s.", reportGoalPct(tolerance), strings.Join(parts, "; "))
+}
+
 // reportGoalAttainmentChartSpec is the target-versus-achieved chart over the
 // points: the target as a step line inside its ±tolerance band, the achieved
 // TPS, and the attempted TPS only when some interval attempted more than it
-// passed. It draws the run's total series (every group's TPS); ok is false
-// with fewer than two points or no target among them.
+// passed, with the windows off target shaded behind them. It draws the run's
+// total series (every group's TPS); ok is false with fewer than two points or
+// no target among them.
 func reportGoalAttainmentChartSpec(points []RunArchiveSummaryPoint, tolerance float64) (reportDocumentChartSpec, bool) {
 	if len(points) < 2 {
 		return reportDocumentChartSpec{}, false
@@ -271,6 +389,25 @@ func reportGoalAttainmentChartSpec(points []RunArchiveSummaryPoint, tolerance fl
 		return reportDocumentChartSpec{}, false
 	}
 	down := func(values []float64) []float64 { return reportPeakDownsample(values, reportSeriesMaxPoints) }
+	// The shading is a range from zero to the chart's top over each point
+	// of an off-target window, so it fills the plot's height there and
+	// names itself in the legend. It comes first: it is drawn first, behind
+	// the tolerance band.
+	var ranges []reportChartRange
+	if verdicts := reportGoalPointVerdicts(points, tolerance); slices.ContainsFunc(verdicts, func(verdict int) bool { return verdict != 0 }) {
+		top := 0.0
+		for index := range points {
+			top = max(top, upper[index], achieved[index], attempted[index])
+		}
+		floor, shade := make([]float64, n), make([]float64, n)
+		for index, verdict := range verdicts {
+			if verdict != 0 {
+				shade[index] = top
+			}
+		}
+		ranges = append(ranges, reportChartRange{Label: "Off target", Color: reportGoalOffTargetFill, Lower: reportTroughDownsample(floor, reportSeriesMaxPoints), Upper: down(shade), Step: true})
+	}
+	ranges = append(ranges, reportChartRange{Label: "±" + reportGoalPct(tolerance) + " band", Color: reportGoalBandFill, Lower: reportTroughDownsample(lower, reportSeriesMaxPoints), Upper: down(upper), Step: true})
 	series := []reportChartSeries{
 		{Label: "Target TPS", Color: reportChartAccent2, Values: down(target), Step: true},
 		{Label: "Achieved TPS", Color: reportChartAccent, Values: down(achieved)},
@@ -279,10 +416,12 @@ func reportGoalAttainmentChartSpec(points []RunArchiveSummaryPoint, tolerance fl
 		series = append(series, reportChartSeries{Label: "Attempted TPS", Color: reportGoalAttemptedColor, Values: down(attempted)})
 	}
 	return reportDocumentChartSpec{
-		ID: "goal-attainment", Title: "Target vs. achieved throughput (TPS)", Unit: "TPS",
+		// The title is short so the legend, which can hold five entries,
+		// stays clear of it in the inline SVG.
+		ID: "goal-attainment", Title: "Target vs. achieved TPS", Unit: "TPS",
 		StartLabel: formatChartClock(points[0].Timestamp), EndLabel: formatChartClock(points[n-1].Timestamp),
 		Series: series,
-		Ranges: []reportChartRange{{Label: "±" + reportGoalPct(tolerance) + " band", Color: reportGoalBandFill, Lower: reportTroughDownsample(lower, reportSeriesMaxPoints), Upper: down(upper), Step: true}},
+		Ranges: ranges,
 		Height: reportChartHeight,
 	}, true
 }

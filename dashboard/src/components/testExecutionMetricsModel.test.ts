@@ -25,6 +25,21 @@ import { groupTransactionTpsSeriesKey, transactionChartSeriesKey, transactionCha
 import type { MetricsHistoryPoint, LiveMetrics } from '../types'
 
 describe('testExecutionMetricsModel', () => {
+  it('keeps a goal run\'s TPS unrounded beside the rounded display value (live rounding)', () => {
+    const goal = mapExecutionMetricToHistoryPoint({
+      timestamp: '2026-11-09T12:00:00Z',
+      tps: 0.54,
+      target_tps: 0.54,
+      groups: { checkout: { tps: 100.3333, target_tps: 100 } },
+    } as unknown as LiveMetrics)
+    expect(goal.tps).toBe(0.5)
+    expect(goal.exactTps).toBe(0.54)
+    expect(goal.checkout_exactTps).toBe(100.3333)
+    const plain = mapExecutionMetricToHistoryPoint({ timestamp: '2026-11-09T12:00:00Z', tps: 0.54, groups: { a: { tps: 1.23 } } } as unknown as LiveMetrics)
+    expect(plain.exactTps).toBeUndefined()
+    expect(plain.a_exactTps).toBeUndefined()
+  })
+
   it('stacks network phases that add up to the average duration instead of double-counting TTFB', () => {
     // TTFB is measured from request start, so it already contains DNS + connect + TLS.
     const metric = {
@@ -1011,6 +1026,18 @@ describe('missing values are gaps, not zeros', () => {
     const [plain] = mapArchiveSummarySamples([summary()])
     expect(plain.targetTps).toBeUndefined()
     expect(plain.attemptedTps).toBeUndefined()
+  })
+
+  it('draws a paused goal stage at a 0 target between the run\'s targets, and invents none after the last', () => {
+    const at = (second: number, values: Partial<Summary>) => summary({ timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(), ...values })
+    const points = mapArchiveSummarySamples([
+      at(0, { tps: 2 }),
+      at(1, { target_tps: 100, tps: 100 }),
+      at(2, { tps: 0 }),
+      at(3, { target_tps: 100, tps: 100 }),
+      at(4, { tps: 3 }),
+    ])
+    expect(points.map(point => point.targetTps)).toEqual([undefined, 100, 0, 100, undefined])
   })
 
   it('keeps a present zero where the interval measured responses', () => {

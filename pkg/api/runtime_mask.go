@@ -913,6 +913,11 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 	masked.RuntimeSettings = maskRuntimeSettings(test.RuntimeSettings)
 	masked.Archive = maskRunArchiveRecord(test.Archive)
 	masked.ImportedFrom = cloneRunArchiveImportProvenance(test.ImportedFrom)
+	if masked.GoalAttainment == nil && test.Archive != nil {
+		// A run loaded from storage carries its goal attainment only in its
+		// archive's trend point.
+		masked.GoalAttainment = goalAttainmentSummaryFromArchive(test.Archive.TrendPointJSON)
+	}
 	if len(test.Groups) > 0 {
 		groups := make([]TestGroup, len(test.Groups))
 		copy(groups, test.Groups)
