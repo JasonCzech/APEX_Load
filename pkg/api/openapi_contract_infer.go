@@ -413,7 +413,8 @@ var explicitRouteContractTypes = map[string]struct {
 	"GET /api/v1/tests/{id}/sla-status": {responseTypes: map[int]string{200: "SLABreachReport"}},
 	// The compose handler reads the bounded body (io.ReadAll) before taking a
 	// render slot, then decodes it strictly as JSON (decodeComposeRequest).
-	"POST /api/v1/tests/{id}/report/compose": {requestType: "ComposeRequest"},
+	"POST /api/v1/tests/{id}/report/compose":            {requestType: "ComposeRequest"},
+	"POST /api/v1/tests/{id}/report/publish/confluence": {requestType: "ConfluenceComposedPublishRequest", responseTypes: map[int]string{200: "ConfluencePublishResponse"}},
 	// The report template and draft writes decode strictly through
 	// decodeStrictReportJSON (no unknown field), which the walker does not
 	// follow.
@@ -914,6 +915,7 @@ func addSystemSettingsResponseProjectionFields(schema *oasSchema) {
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, false)
 	addSystemSettingsAdminSupportProjectionFields(schema, false)
+	addSystemSettingsConfluenceProjectionFields(schema, false)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -935,6 +937,7 @@ func addSystemSettingsUpdateCompatibilityFields(schema *oasSchema) {
 	)
 	addSystemSettingsAIAgentProjectionFields(schema, true)
 	addSystemSettingsAdminSupportProjectionFields(schema, true)
+	addSystemSettingsConfluenceProjectionFields(schema, true)
 	if schema.Properties == nil {
 		schema.Properties = map[string]oasSchema{}
 	}
@@ -1147,6 +1150,34 @@ func addSystemSettingsAdminSupportProjectionFields(schema *oasSchema, compatibil
 		Description: "True when controller key wrapping is available to store write-only credentials." + suffix,
 	}
 	schema.Properties["admin_support"] = adminSupport
+}
+
+func addSystemSettingsConfluenceProjectionFields(schema *oasSchema, compatibilityOnly bool) {
+	if schema == nil {
+		return
+	}
+	confluence, ok := schema.Properties["confluence"]
+	if !ok {
+		return
+	}
+	if confluence.Properties == nil {
+		confluence.Properties = map[string]oasSchema{}
+	}
+	suffix := ""
+	if compatibilityOnly {
+		suffix = " (Response projection accepted and ignored when echoing system settings.)"
+	}
+	confluence.Properties["has_ca_cert_pem"] = oasSchema{
+		Type:        "boolean",
+		Description: "True when an inline custom Root CA PEM bundle is stored for Confluence connections." + suffix,
+	}
+	if compatibilityOnly {
+		confluence.Properties["clear_ca_cert_pem"] = oasSchema{
+			Type:        "boolean",
+			Description: "When true, clears the stored inline custom Root CA PEM bundle.",
+		}
+	}
+	schema.Properties["confluence"] = confluence
 }
 
 // closeStructuredOpenAPISchema mirrors json.Decoder.DisallowUnknownFields for

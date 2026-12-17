@@ -28,6 +28,7 @@ const SETTINGS_SEARCH_TERMS: Record<string, string> = {
   analysis: 'client render evidence telemetry rca root cause',
   'test-data': 'data pool parameter csv dataset',
   'ai-agent': 'llm openai anthropic gemini model assistant companion prompt',
+  confluence: 'atlassian wiki data center cloud pat bearer ca cidr report publish',
 }
 
 export function matchesSettingsSearch(item: SettingsDestination, query: string): boolean {
@@ -62,6 +63,7 @@ const VALIDATION_ISSUE_FIELD_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/^prometheus\./, 'prometheus'],
   [/^opensearch\./, 'opensearch'],
   [/^powerbi\./, 'powerbi'],
+  [/^confluence\./, 'confluence'],
   [/^ai_agent\./, 'ai-agent'],
   [/^admin_support\./, 'admin-support'],
   [/^notifications\./, 'notifications'],

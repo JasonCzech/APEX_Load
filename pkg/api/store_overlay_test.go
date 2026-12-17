@@ -3433,6 +3433,15 @@ func (o *sqliteStoreOverlay) FinishConfluencePublication(a0 string, a1 string, a
 	return o.base().FinishConfluencePublication(a0, a1, a2, a3, a4, a5)
 }
 
+func (o *sqliteStoreOverlay) FinishConfluencePublicationWithTarget(a0 string, a1 string, a2 string, a3 string, a4 string, a5 string, a6 string) error {
+	if fake, ok := o.fake.(interface {
+		FinishConfluencePublicationWithTarget(string, string, string, string, string, string, string) error
+	}); ok {
+		return fake.FinishConfluencePublicationWithTarget(a0, a1, a2, a3, a4, a5, a6)
+	}
+	return o.base().FinishConfluencePublicationWithTarget(a0, a1, a2, a3, a4, a5, a6)
+}
+
 func (o *sqliteStoreOverlay) FinishEntraGraphSync(a0 context.Context, a1 storage.EntraDirectory, a2 time.Time, a3 string, a4 string, a5 uint64) error {
 	if fake, ok := o.fake.(interface {
 		FinishEntraGraphSync(context.Context, storage.EntraDirectory, time.Time, string, string, uint64) error

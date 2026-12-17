@@ -116,7 +116,11 @@ func (s *Server) projectSecretUsage(projectID, name string) (projectSecretUsage,
 	if err != nil {
 		return usage, err
 	}
-	return s.appendElasticSecretUsage(usage)
+	usage, err = s.appendElasticSecretUsage(usage)
+	if err != nil {
+		return usage, err
+	}
+	return s.appendConfluenceSecretUsage(usage)
 }
 
 func projectSecretUsageFromScripts(projectID, name string, scripts []*dsl.Script) projectSecretUsage {

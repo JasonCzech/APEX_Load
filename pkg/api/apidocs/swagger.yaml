@@ -95225,8 +95225,22 @@ paths:
             schema:
               type: object
               properties:
+                approved_cidrs:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                auth_mode:
+                  type: string
                 auto_publish:
                   type: boolean
+                ca_pem:
+                  type: string
+                  nullable: true
+                clear_custom_ca:
+                  type: boolean
+                deployment_type:
+                  type: string
                 email:
                   type: string
                 enabled:
@@ -95239,12 +95253,16 @@ paths:
                   type: string
                 space_id:
                   type: string
+                space_key:
+                  type: string
                 token_secret_name:
                   type: string
                   nullable: true
                 updated_at:
                   type: string
                   format: date-time
+                username:
+                  type: string
       responses:
         "201":
           description: Created
@@ -95253,14 +95271,26 @@ paths:
               schema:
                 type: object
                 properties:
+                  approved_cidrs:
+                    type: array
+                    items:
+                      type: string
+                  auth_mode:
+                    type: string
                   auto_publish:
                     type: boolean
                   created_at:
                     type: string
                     format: date-time
+                  deployment_type:
+                    type: string
                   email:
                     type: string
                   enabled:
+                    type: boolean
+                  has_approved_private_networks:
+                    type: boolean
+                  has_custom_ca:
                     type: boolean
                   has_token:
                     type: boolean
@@ -95284,16 +95314,24 @@ paths:
                     type: string
                   space_id:
                     type: string
+                  space_key:
+                    type: string
                   status:
                     type: string
                   updated_at:
                     type: string
                     format: date-time
+                  username:
+                    type: string
                 required:
+                  - auth_mode
                   - auto_publish
                   - created_at
+                  - deployment_type
                   - email
                   - enabled
+                  - has_approved_private_networks
+                  - has_custom_ca
                   - has_token
                   - id
                   - name
@@ -95333,6 +95371,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -95385,6 +95429,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: ProjectAdmin, SystemAdmin; project roles: ProjectAdmin; service-account scope: write'
@@ -95413,8 +95463,22 @@ paths:
             schema:
               type: object
               properties:
+                approved_cidrs:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                auth_mode:
+                  type: string
                 auto_publish:
                   type: boolean
+                ca_pem:
+                  type: string
+                  nullable: true
+                clear_custom_ca:
+                  type: boolean
+                deployment_type:
+                  type: string
                 email:
                   type: string
                 enabled:
@@ -95427,12 +95491,16 @@ paths:
                   type: string
                 space_id:
                   type: string
+                space_key:
+                  type: string
                 token_secret_name:
                   type: string
                   nullable: true
                 updated_at:
                   type: string
                   format: date-time
+                username:
+                  type: string
       responses:
         "200":
           description: OK
@@ -95441,14 +95509,26 @@ paths:
               schema:
                 type: object
                 properties:
+                  approved_cidrs:
+                    type: array
+                    items:
+                      type: string
+                  auth_mode:
+                    type: string
                   auto_publish:
                     type: boolean
                   created_at:
                     type: string
                     format: date-time
+                  deployment_type:
+                    type: string
                   email:
                     type: string
                   enabled:
+                    type: boolean
+                  has_approved_private_networks:
+                    type: boolean
+                  has_custom_ca:
                     type: boolean
                   has_token:
                     type: boolean
@@ -95472,16 +95552,24 @@ paths:
                     type: string
                   space_id:
                     type: string
+                  space_key:
+                    type: string
                   status:
                     type: string
                   updated_at:
                     type: string
                     format: date-time
+                  username:
+                    type: string
                 required:
+                  - auth_mode
                   - auto_publish
                   - created_at
+                  - deployment_type
                   - email
                   - enabled
+                  - has_approved_private_networks
+                  - has_custom_ca
                   - has_token
                   - id
                   - name
@@ -95521,6 +95609,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -478020,6 +478114,47 @@ paths:
                         type: boolean
                     required:
                       - enabled
+                  confluence:
+                    type: object
+                    properties:
+                      allow_cloud:
+                        type: boolean
+                      allow_data_center:
+                        type: boolean
+                      allow_html_attachments:
+                        type: boolean
+                      allowed_hosts:
+                        type: array
+                        items:
+                          type: string
+                      approved_private_cidrs:
+                        type: array
+                        items:
+                          type: string
+                      ca_cert_file:
+                        type: string
+                      ca_cert_pem:
+                        type: string
+                      enabled:
+                        type: boolean
+                      has_ca_cert_pem:
+                        type: boolean
+                        description: True when an inline custom Root CA PEM bundle is stored for Confluence connections.
+                      max_attachment_mb:
+                        type: integer
+                        format: int64
+                      public_base_url:
+                        type: string
+                      timeout_seconds:
+                        type: integer
+                        format: int64
+                    required:
+                      - allow_cloud
+                      - allow_data_center
+                      - allow_html_attachments
+                      - enabled
+                      - max_attachment_mb
+                      - timeout_seconds
                   controller_scaling:
                     type: object
                     properties:
@@ -478404,6 +478539,7 @@ paths:
                   - capacity_planning
                   - client_app
                   - client_downloads
+                  - confluence
                   - controller_scaling
                   - general
                   - github
@@ -478738,6 +478874,44 @@ paths:
                   properties:
                     enabled:
                       type: boolean
+                  additionalProperties: false
+                confluence:
+                  type: object
+                  properties:
+                    allow_cloud:
+                      type: boolean
+                    allow_data_center:
+                      type: boolean
+                    allow_html_attachments:
+                      type: boolean
+                    allowed_hosts:
+                      type: array
+                      items:
+                        type: string
+                    approved_private_cidrs:
+                      type: array
+                      items:
+                        type: string
+                    ca_cert_file:
+                      type: string
+                    ca_cert_pem:
+                      type: string
+                    clear_ca_cert_pem:
+                      type: boolean
+                      description: When true, clears the stored inline custom Root CA PEM bundle.
+                    enabled:
+                      type: boolean
+                    has_ca_cert_pem:
+                      type: boolean
+                      description: True when an inline custom Root CA PEM bundle is stored for Confluence connections. (Response projection accepted and ignored when echoing system settings.)
+                    max_attachment_mb:
+                      type: integer
+                      format: int64
+                    public_base_url:
+                      type: string
+                    timeout_seconds:
+                      type: integer
+                      format: int64
                   additionalProperties: false
                 controller_scaling:
                   type: object
@@ -479402,6 +479576,47 @@ paths:
                         type: boolean
                     required:
                       - enabled
+                  confluence:
+                    type: object
+                    properties:
+                      allow_cloud:
+                        type: boolean
+                      allow_data_center:
+                        type: boolean
+                      allow_html_attachments:
+                        type: boolean
+                      allowed_hosts:
+                        type: array
+                        items:
+                          type: string
+                      approved_private_cidrs:
+                        type: array
+                        items:
+                          type: string
+                      ca_cert_file:
+                        type: string
+                      ca_cert_pem:
+                        type: string
+                      enabled:
+                        type: boolean
+                      has_ca_cert_pem:
+                        type: boolean
+                        description: True when an inline custom Root CA PEM bundle is stored for Confluence connections.
+                      max_attachment_mb:
+                        type: integer
+                        format: int64
+                      public_base_url:
+                        type: string
+                      timeout_seconds:
+                        type: integer
+                        format: int64
+                    required:
+                      - allow_cloud
+                      - allow_data_center
+                      - allow_html_attachments
+                      - enabled
+                      - max_attachment_mb
+                      - timeout_seconds
                   controller_scaling:
                     type: object
                     properties:
@@ -479786,6 +480001,7 @@ paths:
                   - capacity_planning
                   - client_app
                   - client_downloads
+                  - confluence
                   - controller_scaling
                   - general
                   - github
@@ -706777,6 +706993,9 @@ paths:
               properties:
                 connection_id:
                   type: string
+                include_charts:
+                  type: boolean
+                  nullable: true
       responses:
         "200":
           description: OK
@@ -706784,7 +707003,51 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: {}
+                properties:
+                  publication:
+                    type: object
+                    properties:
+                      attempts:
+                        type: integer
+                        format: int64
+                      automatic:
+                        type: boolean
+                      connection_id:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      error:
+                        type: string
+                      page_id:
+                        type: string
+                      page_url:
+                        type: string
+                      project_id:
+                        type: string
+                      requested_by:
+                        type: string
+                      status:
+                        type: string
+                      target_fingerprint:
+                        type: string
+                      test_id:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - attempts
+                      - automatic
+                      - connection_id
+                      - created_at
+                      - project_id
+                      - status
+                      - test_id
+                      - updated_at
+                    nullable: true
+                required:
+                  - publication
         "400":
           description: Bad Request
           content:
@@ -708120,6 +708383,328 @@ paths:
       tags:
         - Tests
       x-handler: handleSaveReportDraft
+  /api/v1/tests/{id}/report/publish/confluence:
+    post:
+      summary: Publish Composed Report To Confluence
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      operationId: handlePublishComposedReportToConfluence
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comparison_id:
+                  type: string
+                connection_id:
+                  type: string
+                definition:
+                  type: object
+                  properties:
+                    auto:
+                      type: object
+                      properties:
+                        confluence:
+                          type: boolean
+                        formats:
+                          type: array
+                          items:
+                            type: string
+                        on_run_end:
+                          type: boolean
+                      nullable: true
+                    base_profile:
+                      type: string
+                    blocks:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          block:
+                            type: string
+                          hidden:
+                            type: boolean
+                          id:
+                            type: string
+                          note:
+                            type: string
+                          title:
+                            type: string
+                          view:
+                            type: object
+                            properties:
+                              filter:
+                                type: string
+                              graphs:
+                                type: array
+                                items:
+                                  type: string
+                              mode:
+                                type: string
+                              sort:
+                                type: object
+                                description: 'Go type: ReportViewSort'
+                                additionalProperties: true
+                                nullable: true
+                              transactions:
+                                type: array
+                                items:
+                                  type: string
+                              window:
+                                type: object
+                                description: 'Go type: ReportViewWindow'
+                                additionalProperties: true
+                                nullable: true
+                            nullable: true
+                    header_unit:
+                      type: string
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    population:
+                      type: string
+                    schema_version:
+                      type: integer
+                      format: int64
+                include_charts:
+                  type: boolean
+                  nullable: true
+                snapshots:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      captured_at:
+                        type: string
+                      facts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            label:
+                              type: string
+                            tone:
+                              type: string
+                            value:
+                              type: string
+                      figures:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            alt:
+                              type: string
+                            height:
+                              type: integer
+                              format: int64
+                            id:
+                              type: string
+                            png_b64:
+                              type: string
+                            svg_b64:
+                              type: string
+                            title:
+                              type: string
+                            width:
+                              type: integer
+                              format: int64
+                      notes:
+                        type: array
+                        items:
+                          type: string
+                      ref:
+                        type: string
+                      scope:
+                        type: string
+                      tables:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            caption:
+                              type: string
+                            columns:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: SnapshotColumn'
+                                additionalProperties: true
+                            figure_id:
+                              type: string
+                            rows:
+                              type: array
+                              items:
+                                type: array
+                                items:
+                                  type: string
+                time_zone:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publication:
+                    type: object
+                    properties:
+                      attempts:
+                        type: integer
+                        format: int64
+                      automatic:
+                        type: boolean
+                      connection_id:
+                        type: string
+                      created_at:
+                        type: string
+                        format: date-time
+                      error:
+                        type: string
+                      page_id:
+                        type: string
+                      page_url:
+                        type: string
+                      project_id:
+                        type: string
+                      requested_by:
+                        type: string
+                      status:
+                        type: string
+                      target_fingerprint:
+                        type: string
+                      test_id:
+                        type: string
+                      updated_at:
+                        type: string
+                        format: date-time
+                    required:
+                      - attempts
+                      - automatic
+                      - connection_id
+                      - created_at
+                      - project_id
+                      - status
+                      - test_id
+                      - updated_at
+                    nullable: true
+                required:
+                  - publication
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "502":
+          description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: tests:run'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: population
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: to
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: vuser_group
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: vusers_max
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: vusers_min
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+      tags:
+        - Tests
+      x-handler: handlePublishComposedReportToConfluence
   /api/v1/tests/{id}/resume:
     post:
       summary: Resume Test

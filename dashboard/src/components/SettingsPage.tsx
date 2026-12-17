@@ -131,6 +131,7 @@ import PowerBIIntegrationPanel from './PowerBIIntegrationPanel'
 import AIAgentIntegrationPanel from './AIAgentIntegrationPanel'
 import { notifyAdminSupportStatusChanged } from '../hooks/AdminSupportContext'
 import ConfluenceConnectionsCard from './ConfluenceConnectionsCard'
+import ConfluenceSystemSettingsCard from './ConfluenceSystemSettingsCard'
 import PersonalSettings from './PersonalSettings'
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { useTopbarContribution } from '../hooks/TopbarContributionProvider'
@@ -6689,7 +6690,44 @@ export default function SettingsPage({
             {activeSection === 'integrations' && activeIntegrationSubsection === 'elk-capture' && <section aria-label="Elastic test capture settings"><ELKConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} canApprovePrivateNetworks={canManageSystem} /></section>}
             {activeSection === 'integrations' && activeIntegrationSubsection === 'dynatrace-capture' && <section aria-label="Dynatrace test capture settings"><DynatraceConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} /></section>}
             {activeSection === 'integrations' && activeIntegrationSubsection === 'prometheus-capture' && <section aria-label="Prometheus test monitoring settings"><PrometheusConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} canApprovePrivateNetworks={canManageSystem} /></section>}
-            {activeSection === 'integrations' && activeIntegrationSubsection === 'confluence' && <section aria-label="Confluence publishing settings"><ConfluenceConnectionsCard projectId={activeProject?.id} canManage={canManageSystem || canManageProjects} /></section>}
+            {activeSection === 'integrations' && activeIntegrationSubsection === 'confluence' && (
+              <section aria-label="Confluence publishing settings">
+                <ConfluenceSystemSettingsCard
+                  value={settings.confluence || {
+                    enabled: true,
+                    allow_data_center: true,
+                    allow_cloud: true,
+                    timeout_seconds: 30,
+                    max_attachment_mb: 15,
+                    allow_html_attachments: true,
+                  }}
+                  canEdit={canManageSystem && hasReadableSystemSettings}
+                  loading={effectiveAuthAccessLoading || loading}
+                  unavailable={!effectiveAuthAccessLoading && !loading && (!canReadSystemSettings || loadFailed)}
+                  unavailableReason={
+                    !canReadSystemSettings
+                      ? 'Deployment governance summary requires system settings read access.'
+                      : 'Deployment governance summary is unavailable until system settings load.'
+                  }
+                  hasUnsavedChanges={JSON.stringify(settings.confluence) !== JSON.stringify(savedSettings.confluence)}
+                  saving={settingsMutationBusy}
+                  onSave={() => void saveSettings()}
+                  fieldIssues={field => (touchedFields[field] || saveAttempted) ? settingsIssuesForField(validationIssues, field) : []}
+                  onFieldBlur={field => markFieldsTouched(field)}
+                  onChange={(next) => {
+                    setSettings(prev => ({ ...prev, confluence: next }))
+                    setSaveMessage('')
+                    setRequestError('')
+                  }}
+                />
+                <ConfluenceConnectionsCard
+                  projectId={activeProject?.id}
+                  canManage={canManageSystem || canManageProjects}
+                  canApprovePrivateNetworks={canManageSystem}
+                  governanceKey={JSON.stringify(savedSettings.confluence ?? null)}
+                />
+              </section>
+            )}
             <section
               id="settings-integrations-panel-library"
               className="settings-subpanel"

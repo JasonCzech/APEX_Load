@@ -124,6 +124,27 @@ async function fakeRequest(url: string, init?: RequestInit): Promise<unknown> {
     return { ...server.draft, updated_by: 'analyst' }
   }
   if (url.endsWith('/report/draft')) return server.draft
+  if (url === '/tests/run-1/publish/confluence' && method === 'GET') {
+    return {
+      connections: [{ id: 'dc-1', project_id: 'proj-1', name: 'Azure DC 8.5', enabled: true, deployment_type: 'data_center', site_url: '', auth_mode: 'bearer_pat', email: '', space_id: '', parent_page_id: '', has_token: false, auto_publish: false, status: 'connected', created_at: '', updated_at: '' }],
+      publications: [],
+    }
+  }
+  if (url.startsWith('/tests/run-1/report/publish/confluence') && method === 'POST') {
+    return {
+      publication: {
+        test_id: 'run-1',
+        project_id: 'proj-1',
+        connection_id: String(body?.connection_id || 'dc-1'),
+        page_id: '200',
+        page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200',
+        status: 'complete',
+        attempts: 1,
+        created_at: '',
+        updated_at: '',
+      },
+    }
+  }
   throw new Error(`unexpected request ${method} ${url}`)
 }
 
@@ -628,10 +649,10 @@ describe('ReportBuilder commentary', () => {
 
   const onSaved = vi.fn()
   const onClose = vi.fn()
-  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit' } = {}) => {
+  const open = async (options: { canSave?: boolean; canEditAssessment?: boolean; commentaryLens?: 'executive' | 'engineer' | 'audit'; getContext?: () => BlockContext } = {}) => {
     await act(async () => root.render(
       <NavigationGuardProvider>
-        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
+        <ReportBuilder testId="run-1" testName="Checkout load" projectId="proj-1" lens="engineer" commentaryLens={options.commentaryLens} sectionLabel="Performance" liveBlocks={liveBlocks} getContext={options.getContext ?? context} canSave={options.canSave ?? true} canEditAssessment={options.canEditAssessment ?? true} onAnnotationsSaved={onSaved} onClose={onClose} />
       </NavigationGuardProvider>,
     ))
     await tick()
@@ -961,5 +982,96 @@ describe('ReportBuilder commentary', () => {
     expect((document.activeElement as HTMLInputElement).value).toBe('Second')
     await click('Remove finding 1')
     expect(document.activeElement).toBe(buttonNamed('Add finding'))
+  })
+
+  it('publishes the composed report and captured snapshots to Confluence from Report Builder', async () => {
+    await open({ getContext: () => ({ ...context(), intervalScope: { from: '10s', to: '40s', vuserGroups: ['checkout'] } }) })
+    await click('Publish to Confluence')
+    await tick()
+    expect(dialog().textContent).toContain('Azure DC 8.5 (Data Center)')
+    await click('Publish page')
+    await tick()
+    const pubCall = api.request.mock.calls.find(([url, init]) => String(url).startsWith('/tests/run-1/report/publish/confluence') && (init as RequestInit | undefined)?.method === 'POST')
+    expect(pubCall).toBeTruthy()
+    expect(String(pubCall![0])).toContain('population=transaction')
+    expect(String(pubCall![0])).toContain('from=10s')
+    expect(String(pubCall![0])).toContain('to=40s')
+    expect(String(pubCall![0])).toContain('vuser_group=checkout')
+    const payload = JSON.parse(String((pubCall![1] as RequestInit).body)) as { connection_id: string; include_charts: boolean }
+    expect(payload.connection_id).toBe('dc-1')
+    expect(payload.include_charts).toBe(true)
+    const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe('https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=200')
+  })
+
+  it('forwards AbortSignal during Confluence publish and clears stale status on failure', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    let seenSignal: AbortSignal | undefined
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        seenSignal = init.signal ?? undefined
+        return await new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(seenSignal).toBeTruthy()
+    expect(dialog().querySelector('.rb-status')?.textContent).toContain('Publishing report to Confluence')
+    await click('Cancel')
+    await tick()
+    expect(dialog().querySelector('.rb-status')?.textContent).toBe('Cancelled. The report had already been sent to Confluence.')
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')).toBeNull()
+
+    // Non-cancel failure clears stale status instead of leaving "Publishing report to Confluence..." on screen.
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        throw new ApiError('confluence 502', 502)
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(dialog().querySelector('.rb-status')?.textContent).toBe('')
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('confluence 502')
+  })
+
+  it('refreshes publication status after a partial Step-2 Confluence publish failure', async () => {
+    await open()
+    await click('Publish to Confluence')
+    await tick()
+    const failedPub = {
+      test_id: 'run-1',
+      connection_id: 'dc-1',
+      status: 'failed',
+      page_id: '201',
+      page_url: 'https://wiki.azure.contoso.com/confluence/pages/viewpage.action?pageId=201',
+      error: 'attachment rejected by proxy',
+    }
+    let publishStatusCalls = 0
+    api.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/tests/run-1/report/publish/confluence') && init?.method === 'POST') {
+        throw new ApiError('attachment rejected by proxy', 502)
+      }
+      if (String(url) === '/tests/run-1/publish/confluence') {
+        publishStatusCalls += 1
+        return {
+          connections: [{ id: 'dc-1', name: 'Azure DC 8.5', deployment_type: 'data_center', auth_mode: 'pat_bearer', base_url: 'https://wiki.azure.contoso.com/confluence', space_key: 'PERF', enabled: true }],
+          publications: [failedPub],
+        }
+      }
+      return fakeRequest(url, init)
+    })
+    await click('Publish page')
+    await tick()
+    expect(publishStatusCalls).toBe(1)
+    expect(dialog().querySelector('.rb-confluence-panel [role="alert"]')?.textContent).toContain('attachment rejected by proxy')
+    const link = dialog().querySelector('.rb-confluence-panel a') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe(failedPub.page_url)
+    expect(dialog().querySelector('.rb-confluence-panel')?.textContent).toContain('Azure DC 8.5: failed')
   })
 })

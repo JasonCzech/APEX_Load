@@ -181,6 +181,19 @@ export const DEFAULT_SETTINGS: DashboardSystemSettings = {
     scope: '',
     timeout_seconds: 30,
   },
+  confluence: {
+    enabled: true,
+    allow_data_center: true,
+    allow_cloud: true,
+    allowed_hosts: [],
+    approved_private_cidrs: [],
+    ca_cert_file: '',
+    ca_cert_pem: '',
+    public_base_url: '',
+    timeout_seconds: 30,
+    max_attachment_mb: 15,
+    allow_html_attachments: true,
+  },
   ai_agent: {
     enabled: false,
     provider: 'openai_compatible',
@@ -967,6 +980,157 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
       push('integrations', 'powerbi', 'powerbi.timeout_seconds', 'Power BI timeout must be an integer between 1 and 60 seconds.')
     }
   }
+  if (settings.confluence) {
+    const conf = settings.confluence
+    const timeout = conf.timeout_seconds ?? 30
+    if (!Number.isInteger(timeout) || timeout < 5 || timeout > 120) {
+      push('integrations', 'confluence', 'confluence.timeout_seconds', 'Confluence timeout must be an integer between 5 and 120 seconds.')
+    }
+    const maxMB = conf.max_attachment_mb ?? 15
+    if (!Number.isInteger(maxMB) || maxMB < 1 || maxMB > 50) {
+      push('integrations', 'confluence', 'confluence.max_attachment_mb', 'Confluence max attachment size must be an integer between 1 and 50 MB.')
+    }
+    const publicBase = conf.public_base_url?.trim() || ''
+    if (publicBase) {
+      try {
+        const parsed = new URL(publicBase)
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password || parsed.search || parsed.hash) {
+          push('integrations', 'confluence', 'confluence.public_base_url', 'Confluence public base URL must use http or https without credentials, query strings, or fragments.')
+        }
+      } catch {
+        push('integrations', 'confluence', 'confluence.public_base_url', 'Confluence public base URL must be a valid http or https URL.')
+      }
+    }
+    const nonEmptyHosts = (conf.allowed_hosts || []).filter(entry => entry.trim() !== '')
+    if (nonEmptyHosts.length > 64) {
+      push('integrations', 'confluence', 'confluence.allowed_hosts', 'Allowed hosts cannot exceed 64 entries.')
+    }
+    const invalidHost = nonEmptyHosts.find(entry => {
+      const raw = entry.trim().toLowerCase()
+      if (!raw) return false
+      if (raw.includes('[') || raw.includes(']')) {
+        return true
+      }
+      let host = raw
+      const portMatch = /^([^:]+):(\d+)$/.exec(raw)
+      if (portMatch) {
+        const port = Number(portMatch[2])
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || portMatch[2].startsWith('0')) {
+          return true
+        }
+        host = portMatch[1]
+      }
+      if (/[*/:@\s\\?[\]]/.test(host) || host.startsWith('.') || host.endsWith('.') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+        return true
+      }
+      return false
+    })
+    if (invalidHost) {
+      push('integrations', 'confluence', 'confluence.allowed_hosts', `Allowed host "${invalidHost}" must be a plain hostname (or host:port) without scheme, wildcard, or IP literal.`)
+    }
+    const parseIPv4 = (rawAddr: string): number | null => {
+      const m = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(rawAddr)
+      if (!m) return null
+      const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+      if (octets.some(o => o > 255)) return null
+      return (((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0)
+    }
+    const isAllowedIPv4 = (ip: number, bits: number): boolean => {
+      if (bits < 8 || bits > 32) return false
+      const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0
+      const net = (ip & mask) >>> 0
+      const inRange = (base: number, minBits: number) => {
+        const superMask = (~0 << (32 - minBits)) >>> 0
+        return bits >= minBits && (net & superMask) >>> 0 === base >>> 0
+      }
+      return (
+        inRange((10 << 24) >>> 0, 8) ||
+        inRange(((172 << 24) | (16 << 16)) >>> 0, 12) ||
+        inRange(((192 << 24) | (168 << 16)) >>> 0, 16) ||
+        inRange(((100 << 24) | (64 << 16)) >>> 0, 10)
+      )
+    }
+    const parseIPv6Hextets = (rawAddr: string): number[] | null => {
+      if (!rawAddr || rawAddr.includes('%')) return null
+      if ((rawAddr.startsWith(':') && !rawAddr.startsWith('::')) || (rawAddr.endsWith(':') && !rawAddr.endsWith('::'))) {
+        return null
+      }
+      const doubleParts = rawAddr.split('::')
+      if (doubleParts.length > 2) return null
+      const parseSide = (side: string, allowIPv4Tail: boolean): number[] | null => {
+        if (!side) return []
+        const parts = side.split(':')
+        const out: number[] = []
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i]
+          if (part.includes('.')) {
+            if (!allowIPv4Tail || i !== parts.length - 1) return null
+            const v4 = parseIPv4(part)
+            if (v4 === null) return null
+            out.push((v4 >>> 16) & 0xffff, v4 & 0xffff)
+          } else {
+            if (!/^[0-9a-fA-F]{1,4}$/.test(part)) return null
+            out.push(Number.parseInt(part, 16))
+          }
+        }
+        return out
+      }
+      if (doubleParts.length === 1) {
+        const groups = parseSide(doubleParts[0], true)
+        return groups && groups.length === 8 ? groups : null
+      }
+      const left = parseSide(doubleParts[0], false)
+      const right = parseSide(doubleParts[1], true)
+      if (!left || !right) return null
+      const zerosNeeded = 8 - left.length - right.length
+      if (zerosNeeded < 1) return null
+      return [...left, ...new Array<number>(zerosNeeded).fill(0), ...right]
+    }
+    const maskHextets = (hextets: number[], bits: number): number[] => {
+      const masked = [...hextets]
+      for (let i = 0; i < 8; i++) {
+        const keep = Math.max(0, Math.min(16, bits - i * 16))
+        const mask = keep === 0 ? 0 : (0xffff << (16 - keep)) & 0xffff
+        masked[i] = masked[i] & mask
+      }
+      return masked
+    }
+    const isPrivateOrCGNATCIDR = (raw: string): boolean => {
+      const parts = raw.split('/')
+      if (parts.length !== 2) return false
+      const [addrStr, bitsStr] = parts
+      if (!/^(?:0|[1-9]\d{0,2})$/.test(bitsStr)) return false
+      const bits = Number(bitsStr)
+      const v4 = parseIPv4(addrStr)
+      if (v4 !== null) {
+        return isAllowedIPv4(v4, bits)
+      }
+      const h = parseIPv6Hextets(addrStr)
+      if (!h || bits < 1 || bits > 128) return false
+      if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+        if (bits < 96) return false
+        return isAllowedIPv4(((h[6] << 16) | h[7]) >>> 0, bits - 96)
+      }
+      const masked = maskHextets(h, bits)
+      if (bits < 7 || (masked[0] & 0xfe00) !== 0xfc00) {
+        return false
+      }
+      const imdsMasked = maskHextets([0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254], bits)
+      return !masked.every((val, idx) => val === imdsMasked[idx])
+    }
+    const nonEmptyCIDRs = (conf.approved_private_cidrs || []).filter(entry => entry.trim() !== '')
+    if (nonEmptyCIDRs.length > 32) {
+      push('integrations', 'confluence', 'confluence.approved_private_cidrs', 'Approved private CIDRs cannot exceed 32 entries.')
+    }
+    const invalidCIDR = nonEmptyCIDRs.find(entry => !isPrivateOrCGNATCIDR(entry.trim()))
+    if (invalidCIDR) {
+      push('integrations', 'confluence', 'confluence.approved_private_cidrs', `Approved CIDR "${invalidCIDR}" must be a private RFC 1918, RFC 6598 (100.64.0.0/10), or RFC 4193 CIDR prefix.`)
+    }
+    const caFile = conf.ca_cert_file?.trim() || ''
+    if (caFile && (caFile.length > 1024 || /[\r\n\0]/.test(caFile) || caFile.split(/[\\/]+/).includes('..'))) {
+      push('integrations', 'confluence', 'confluence.ca_cert_file', 'Confluence CA certificate file path is invalid or contains parent directory references.')
+    }
+  }
   if (settings.ai_agent) {
     const ai = settings.ai_agent
     const provider = normalizeAIAgentProviderId(ai.provider)
@@ -1215,6 +1379,18 @@ export function normalizeDashboardSystemSettings(settings: DashboardSystemSettin
       ...settings.powerbi,
       enabled: Boolean(settings.powerbi?.enabled),
       timeout_seconds: Number(settings.powerbi?.timeout_seconds || DEFAULT_SETTINGS.powerbi!.timeout_seconds),
+    },
+    confluence: {
+      ...DEFAULT_SETTINGS.confluence!,
+      ...settings.confluence,
+      enabled: settings.confluence?.enabled ?? true,
+      allow_data_center: settings.confluence?.allow_data_center ?? true,
+      allow_cloud: settings.confluence?.allow_cloud ?? true,
+      allow_html_attachments: settings.confluence?.allow_html_attachments ?? true,
+      allowed_hosts: settings.confluence?.allowed_hosts ? [...settings.confluence.allowed_hosts] : [],
+      approved_private_cidrs: settings.confluence?.approved_private_cidrs ? [...settings.confluence.approved_private_cidrs] : [],
+      timeout_seconds: Number(settings.confluence?.timeout_seconds ?? DEFAULT_SETTINGS.confluence!.timeout_seconds),
+      max_attachment_mb: Number(settings.confluence?.max_attachment_mb ?? DEFAULT_SETTINGS.confluence!.max_attachment_mb),
     },
     ai_agent: {
       ...DEFAULT_SETTINGS.ai_agent!,

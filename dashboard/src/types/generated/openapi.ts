@@ -44285,15 +44285,22 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
+          "approved_cidrs"?: (Array<string>) | null;
+          "auth_mode"?: string;
           "auto_publish"?: boolean;
+          "ca_pem"?: (string) | null;
+          "clear_custom_ca"?: boolean;
+          "deployment_type"?: string;
           "email"?: string;
           "enabled"?: boolean;
           "name"?: string;
           "parent_page_id"?: string;
           "site_url"?: string;
           "space_id"?: string;
+          "space_key"?: string;
           "token_secret_name"?: (string) | null;
           "updated_at"?: string;
+          "username"?: string;
         };
       };
     };
@@ -44301,10 +44308,15 @@ export interface operations {
       "201": {
         content: {
           "application/json": {
+            "approved_cidrs"?: Array<string>;
+            "auth_mode": string;
             "auto_publish": boolean;
             "created_at": string;
+            "deployment_type": string;
             "email": string;
             "enabled": boolean;
+            "has_approved_private_networks": boolean;
+            "has_custom_ca": boolean;
             "has_token": boolean;
             "id": string;
             "last_check_message"?: string;
@@ -44315,8 +44327,10 @@ export interface operations {
             "project_id": string;
             "site_url": string;
             "space_id": string;
+            "space_key"?: string;
             "status": string;
             "updated_at": string;
+            "username"?: string;
           };
         };
       };
@@ -44341,6 +44355,11 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -67259,6 +67278,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -119485,6 +119509,20 @@ export interface operations {
             };
             "client_downloads": {
               "enabled": boolean;
+            };
+            "confluence": {
+              "allow_cloud": boolean;
+              "allow_data_center": boolean;
+              "allow_html_attachments": boolean;
+              "allowed_hosts"?: Array<string>;
+              "approved_private_cidrs"?: Array<string>;
+              "ca_cert_file"?: string;
+              "ca_cert_pem"?: string;
+              "enabled": boolean;
+              "has_ca_cert_pem"?: boolean;
+              "max_attachment_mb": number;
+              "public_base_url"?: string;
+              "timeout_seconds": number;
             };
             "controller_scaling": {
               "max_active_metric_streams_per_slot": number;
@@ -173278,6 +173316,156 @@ export interface operations {
       };
     };
   };
+  "handlePublishComposedReportToConfluence": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+      "query"?: {
+        "from"?: string;
+        "population"?: string;
+        "to"?: string;
+        "vuser_group"?: Array<string>;
+        "vusers_max"?: number;
+        "vusers_min"?: number;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "comparison_id"?: string;
+          "connection_id"?: string;
+          "definition"?: {
+            "auto"?: ({
+              "confluence"?: boolean;
+              "formats"?: Array<string>;
+              "on_run_end"?: boolean;
+            }) | null;
+            "base_profile"?: string;
+            "blocks"?: Array<{
+              "block"?: string;
+              "hidden"?: boolean;
+              "id"?: string;
+              "note"?: string;
+              "title"?: string;
+              "view"?: ({
+                "filter"?: string;
+                "graphs"?: Array<string>;
+                "mode"?: string;
+                "sort"?: (Record<string, unknown>) | null;
+                "transactions"?: Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }) | null;
+            }>;
+            "header_unit"?: string;
+            "id"?: string;
+            "name"?: string;
+            "population"?: string;
+            "schema_version"?: number;
+          };
+          "include_charts"?: (boolean) | null;
+          "snapshots"?: Array<{
+            "captured_at"?: string;
+            "facts"?: Array<{
+              "label"?: string;
+              "tone"?: string;
+              "value"?: string;
+            }>;
+            "figures"?: Array<{
+              "alt"?: string;
+              "height"?: number;
+              "id"?: string;
+              "png_b64"?: string;
+              "svg_b64"?: string;
+              "title"?: string;
+              "width"?: number;
+            }>;
+            "notes"?: Array<string>;
+            "ref"?: string;
+            "scope"?: string;
+            "tables"?: Array<{
+              "caption"?: string;
+              "columns"?: Array<Record<string, unknown>>;
+              "figure_id"?: string;
+              "rows"?: Array<Array<string>>;
+            }>;
+          }>;
+          "time_zone"?: string;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "publication": ({
+              "attempts": number;
+              "automatic": boolean;
+              "connection_id": string;
+              "created_at": string;
+              "error"?: string;
+              "page_id"?: string;
+              "page_url"?: string;
+              "project_id": string;
+              "requested_by"?: string;
+              "status": string;
+              "target_fingerprint"?: string;
+              "test_id": string;
+              "updated_at": string;
+            }) | null;
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "502": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handlePublishGitHubCheckRun": {
     parameters: {
       "path": {
@@ -173345,13 +173533,30 @@ export interface operations {
       content: {
         "application/json": {
           "connection_id"?: string;
+          "include_charts"?: (boolean) | null;
         };
       };
     };
     responses: {
       "200": {
         content: {
-          "application/json": Record<string, unknown>;
+          "application/json": {
+            "publication": ({
+              "attempts": number;
+              "automatic": boolean;
+              "connection_id": string;
+              "created_at": string;
+              "error"?: string;
+              "page_id"?: string;
+              "page_url"?: string;
+              "project_id": string;
+              "requested_by"?: string;
+              "status": string;
+              "target_fingerprint"?: string;
+              "test_id": string;
+              "updated_at": string;
+            }) | null;
+          };
         };
       };
       "400": {
@@ -246230,15 +246435,22 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
+          "approved_cidrs"?: (Array<string>) | null;
+          "auth_mode"?: string;
           "auto_publish"?: boolean;
+          "ca_pem"?: (string) | null;
+          "clear_custom_ca"?: boolean;
+          "deployment_type"?: string;
           "email"?: string;
           "enabled"?: boolean;
           "name"?: string;
           "parent_page_id"?: string;
           "site_url"?: string;
           "space_id"?: string;
+          "space_key"?: string;
           "token_secret_name"?: (string) | null;
           "updated_at"?: string;
+          "username"?: string;
         };
       };
     };
@@ -246246,10 +246458,15 @@ export interface operations {
       "200": {
         content: {
           "application/json": {
+            "approved_cidrs"?: Array<string>;
+            "auth_mode": string;
             "auto_publish": boolean;
             "created_at": string;
+            "deployment_type": string;
             "email": string;
             "enabled": boolean;
+            "has_approved_private_networks": boolean;
+            "has_custom_ca": boolean;
             "has_token": boolean;
             "id": string;
             "last_check_message"?: string;
@@ -246260,8 +246477,10 @@ export interface operations {
             "project_id": string;
             "site_url": string;
             "space_id": string;
+            "space_key"?: string;
             "status": string;
             "updated_at": string;
+            "username"?: string;
           };
         };
       };
@@ -246286,6 +246505,11 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -258864,6 +259088,21 @@ export interface operations {
           "client_downloads"?: {
             "enabled"?: boolean;
           };
+          "confluence"?: {
+            "allow_cloud"?: boolean;
+            "allow_data_center"?: boolean;
+            "allow_html_attachments"?: boolean;
+            "allowed_hosts"?: Array<string>;
+            "approved_private_cidrs"?: Array<string>;
+            "ca_cert_file"?: string;
+            "ca_cert_pem"?: string;
+            "clear_ca_cert_pem"?: boolean;
+            "enabled"?: boolean;
+            "has_ca_cert_pem"?: boolean;
+            "max_attachment_mb"?: number;
+            "public_base_url"?: string;
+            "timeout_seconds"?: number;
+          };
           "controller_scaling"?: {
             "max_active_metric_streams_per_slot"?: number;
             "max_hosted_sessions_per_slot"?: number;
@@ -259133,6 +259372,20 @@ export interface operations {
             };
             "client_downloads": {
               "enabled": boolean;
+            };
+            "confluence": {
+              "allow_cloud": boolean;
+              "allow_data_center": boolean;
+              "allow_html_attachments": boolean;
+              "allowed_hosts"?: Array<string>;
+              "approved_private_cidrs"?: Array<string>;
+              "ca_cert_file"?: string;
+              "ca_cert_pem"?: string;
+              "enabled": boolean;
+              "has_ca_cert_pem"?: boolean;
+              "max_attachment_mb": number;
+              "public_base_url"?: string;
+              "timeout_seconds": number;
             };
             "controller_scaling": {
               "max_active_metric_streams_per_slot": number;
@@ -267897,6 +268150,9 @@ export interface paths {
   "/api/v1/tests/{id}/report/draft": {
     "get": operations["handleGetReportDraft"];
     "put": operations["handleSaveReportDraft"];
+  };
+  "/api/v1/tests/{id}/report/publish/confluence": {
+    "post": operations["handlePublishComposedReportToConfluence"];
   };
   "/api/v1/tests/{id}/resume": {
     "post": operations["handleResumeTest"];

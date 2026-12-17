@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 121,
-  "fingerprint": "3296b149dbbd0c48801f8a6bd2150c916091ce7db9941c30ffecf1ff243281cb",
+  "version": 122,
+  "fingerprint": "4b5aae7af9c2a8fe9c242750dd0e80649c7832f36792f25616dd4087b9dd5c83",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -812,8 +812,12 @@
       "name": "confluence_connections",
       "primary_key": ["id"],
       "columns": [
+        {"name":"approved_cidrs_json","type":"TEXT","not_null":true,"default":"'[]'"},
+        {"name":"auth_mode","type":"TEXT","not_null":true,"default":"'basic'"},
         {"name":"auto_publish","type":"BOOLEAN","not_null":true,"default":"FALSE"},
+        {"name":"ca_pem","type":"TEXT","not_null":true,"default":"''"},
         {"name":"created_at","type":"DATETIME","not_null":true},
+        {"name":"deployment_type","type":"TEXT","not_null":true,"default":"'cloud'"},
         {"name":"email","type":"TEXT","not_null":true,"default":"''"},
         {"name":"enabled","type":"BOOLEAN","not_null":true,"default":"FALSE"},
         {"name":"id","type":"TEXT"},
@@ -825,8 +829,11 @@
         {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"site_url","type":"TEXT","not_null":true,"default":"''"},
         {"name":"space_id","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"space_key","type":"TEXT","not_null":true,"default":"''"},
+        {"name":"target_fingerprint","type":"TEXT","not_null":true,"default":"''"},
         {"name":"token_secret_name","type":"TEXT","not_null":true,"default":"''"},
-        {"name":"updated_at","type":"DATETIME","not_null":true}
+        {"name":"updated_at","type":"DATETIME","not_null":true},
+        {"name":"username","type":"TEXT","not_null":true,"default":"''"}
       ],
       "foreign_keys": [
         {"columns":["project_id"],"parent_table":"projects","parent_columns":["id"],"on_delete":"CASCADE"}
@@ -851,6 +858,7 @@
         {"name":"project_id","type":"TEXT","not_null":true},
         {"name":"requested_by","type":"TEXT","not_null":true,"default":"''"},
         {"name":"status","type":"TEXT","not_null":true},
+        {"name":"target_fingerprint","type":"TEXT","not_null":true,"default":"''"},
         {"name":"test_id","type":"TEXT","not_null":true},
         {"name":"updated_at","type":"DATETIME","not_null":true}
       ],

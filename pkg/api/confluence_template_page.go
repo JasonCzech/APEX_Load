@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -24,7 +22,7 @@ import (
 // again by its title on a retry, so the first attempt's title is kept on the
 // row and reused (a template renamed between attempts keeps its page).
 func confluenceTemplatePageTitle(report *RunArchiveReport, testID, templateName, templateID string) string {
-	name := strings.TrimSpace(templateName)
+	name := strings.Join(strings.Fields(sanitizeDOCXText(templateName)), " ")
 	if runes := []rune(name); len(runes) > 60 {
 		name = strings.TrimSpace(string(runes[:60]))
 	}
@@ -94,6 +92,13 @@ const confluenceStorageMaxSpan = 1000
 // escaped as it is written, so nothing from the report reaches the page as
 // markup.
 func confluenceStorageFromReportHTML(document []byte) (string, error) {
+	return confluenceStorageFromReportHTMLWithCharts(document, nil)
+}
+
+// confluenceStorageFromReportHTMLWithCharts extends confluenceStorageFromReportHTML
+// by turning any matched <svg> or <img data-chart-id="..."> node into an
+// <ac:image><ri:attachment ... /></ac:image> referencing the uploaded chart PNG.
+func confluenceStorageFromReportHTMLWithCharts(document []byte, chartFilenames map[string]string) (string, error) {
 	root, err := xhtml.Parse(bytes.NewReader(document))
 	if err != nil {
 		return "", fmt.Errorf("read the rendered report: %w", err)
@@ -103,12 +108,25 @@ func confluenceStorageFromReportHTML(document []byte) (string, error) {
 	walk = func(n *xhtml.Node) {
 		switch n.Type {
 		case xhtml.TextNode:
-			b.WriteString(html.EscapeString(n.Data))
+			b.WriteString(confluenceEscapeXML(n.Data))
 			return
 		case xhtml.CommentNode, xhtml.DoctypeNode:
 			return
 		case xhtml.ElementNode:
 			tag := strings.ToLower(n.Data)
+			if len(chartFilenames) > 0 && (tag == "svg" || tag == "img") {
+				var chartKey string
+				if id := strings.TrimSpace(attr(n, "data-chart-id")); id != "" {
+					chartKey = docxChartIDKey(id)
+				} else if tag == "svg" {
+					chartKey = strings.TrimSpace(attr(n, "aria-label"))
+				}
+				if filename := chartFilenames[chartKey]; filename != "" {
+					alt := firstNonEmptyReportText(strings.TrimSpace(attr(n, "aria-label")), strings.TrimSpace(attr(n, "alt")), strings.TrimSpace(attr(n, "title")), "Chart")
+					fmt.Fprintf(&b, `<p><ac:image ac:alt="%s"><ri:attachment ri:filename="%s"/></ac:image></p>`, confluenceEscapeXML(alt), confluenceEscapeXML(filename))
+					return
+				}
+			}
 			if confluenceStorageDropped[tag] || hasClass(n, "back-link") || hasClass(n, "skip-link") {
 				return
 			}
@@ -116,7 +134,7 @@ func confluenceStorageFromReportHTML(document []byte) (string, error) {
 				for child := n.FirstChild; child != nil; child = child.NextSibling {
 					if child.Type == xhtml.ElementNode && strings.EqualFold(child.Data, "caption") {
 						if text := nodeText(child); text != "" {
-							b.WriteString("<p><strong>" + html.EscapeString(text) + "</strong></p>")
+							b.WriteString("<p><strong>" + confluenceEscapeXML(text) + "</strong></p>")
 						}
 					}
 				}
@@ -179,7 +197,7 @@ var reportAutoConfluencePageLookup = func(ctx context.Context, s *Server, c *sto
 	if err != nil || page == nil || page.ID == "" {
 		return "", false, err
 	}
-	return c.SiteURL + "/wiki/spaces/" + url.PathEscape(c.SpaceID) + "/pages/" + url.PathEscape(page.ID), true, nil
+	return confluenceCanonicalPageURL(c, page.ID, page.Links.Base, page.Links.WebUI), true, nil
 }
 
 // findReportAutoConfluencePages looks a template's run-end page up by the

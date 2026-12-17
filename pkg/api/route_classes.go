@@ -906,6 +906,7 @@ var routeClassificationAnySet = map[string]bool{
 	"POST /api/v1/tests/{id}/publish/confluence":                                                   true,
 	"POST /api/v1/tests/{id}/publish/powerbi":                                                      true,
 	"POST /api/v1/tests/{id}/report/compose":                                                       true,
+	"POST /api/v1/tests/{id}/report/publish/confluence":                                            true,
 	"POST /internal/v1/commands/{command}":                                                         true,
 	"PUT /api/v1/analysis/business-key-mappings/{id}":                                              true,
 	"PUT /api/v1/analysis/comparisons/{id}":                                                        true,
