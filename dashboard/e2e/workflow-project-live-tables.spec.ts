@@ -262,3 +262,50 @@ test('a project table is saved as a new data pool from its detail, and the pool 
   expect(current.stats?.counts?.available).toBe(1)
 })
 
+test('a project live table filters preview rows and saves only the filtered subset as a data pool', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const collection = `/api/v1/projects/${workspace.projectId}/live-tables`
+  const table = await json(await request.post(collection, {
+    data: { name: 'Regional accounts', profile: 'native_queue', columns: ['id', 'region'], limits: { max_rows: 10, max_bytes: 8192 } },
+  })) as unknown as ProjectLiveTableView
+  for (const row of [{ id: 'L-east', region: 'east' }, { id: 'L-west', region: 'west' }]) {
+    const latest = await json(await request.get(`${collection}/${table.id}`)) as unknown as ProjectLiveTableView
+    await json(await request.post(`${collection}/${table.id}/mutations`, {
+      data: { idempotency_key: randomUUID(), issued_at: new Date().toISOString(), expected_instance_id: table.instance_id, expected_revision: latest.stats!.revision, operation: 'append', values: row },
+    }))
+  }
+
+  await page.goto(`/#/shared-assets?section=test-data&resourceId=${table.id}&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+  const detail = page.getByRole('region', { name: 'Project live table details' })
+  await detail.getByRole('button', { name: 'Preview up to 100 rows', exact: true }).click()
+  await expect(detail.getByText('L-east')).toBeVisible()
+  await expect(detail.getByText('L-west')).toBeVisible()
+
+  await detail.getByRole('button', { name: 'Filter region', exact: true }).click()
+  const popover = detail.getByRole('dialog', { name: 'Filter region', exact: true })
+  await popover.getByLabel(/east/).check()
+  await detail.getByRole('button', { name: 'Close region filter', exact: true }).click()
+  await expect(detail.locator('.data-grid-search-count')).toHaveText('1/2 rows')
+
+  await detail.getByRole('button', { name: 'Save filtered as data pool…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Save filtered as data pool', exact: true })
+  await dialog.getByLabel('New data pool name', { exact: true }).fill('East live rows')
+  const saved = mutation(page, 'POST', `${collection}/${table.id}/save-as-pool`)
+  await dialog.getByRole('button', { name: 'Create filtered data pool', exact: true }).click()
+  expect((await saved).status()).toBe(201)
+  await expect(dialog).toBeHidden()
+  await expect(detail).toContainText('Saved 1 filtered row as data pool "East live rows"')
+
+  const newPoolRow = page.locator('.settings-release-row').filter({ hasText: 'East live rows' })
+  await expect(newPoolRow).toContainText('1 row')
+  await newPoolRow.locator('.test-data-row-main').click()
+  await expect(page.getByText('Rows of East live rows').first()).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'id, row 1', exact: true })).toHaveValue('L-east')
+
+  const current = await json(await request.get(`${collection}/${table.id}`)) as unknown as ProjectLiveTableView
+  expect(current.stats?.counts?.available).toBe(2)
+})
+

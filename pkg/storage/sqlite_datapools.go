@@ -547,6 +547,22 @@ func (s *SQLiteStore) deleteDataPool(id string, expect *DataPoolExpectation) err
 // inside the same parent-locked transaction as a direct row mutation.
 type DataPoolRowsMutationValidator func(rows []*SharedDataPoolRow) error
 
+// DataPoolSchemaRowsMutationValidator validates a candidate pool snapshot
+// together with the pool's locked declared Columns inside the mutation tx.
+type DataPoolSchemaRowsMutationValidator func(declaredColumns []string, rows []*SharedDataPoolRow) error
+
+func readLockedDataPoolColumnsTx(tx *storeTx, poolID string) ([]string, error) {
+	poolHeader := SharedDataPool{ID: poolID}
+	var colsJSON string
+	if err := tx.QueryRow(`SELECT COALESCE(columns_json, '') FROM shared_data_pools WHERE id = ?`, poolID).Scan(&colsJSON); err != nil {
+		return nil, err
+	}
+	if err := decodeDataPoolColumns(&poolHeader, colsJSON); err != nil {
+		return nil, err
+	}
+	return poolHeader.Columns, nil
+}
+
 func (s *SQLiteStore) SaveDataPoolRow(row *SharedDataPoolRow) error {
 	return s.saveDataPoolRow(row, nil)
 }
@@ -558,10 +574,21 @@ func (s *SQLiteStore) SaveDataPoolRowIfValid(row *SharedDataPoolRow, validate Da
 	if validate == nil {
 		return errors.New("data pool row validator is required")
 	}
+	return s.saveDataPoolRow(row, func(_ []string, rows []*SharedDataPoolRow) error {
+		return validate(rows)
+	})
+}
+
+// SaveDataPoolRowWithPoolValidator validates the candidate snapshot against the
+// pool's authoritative locked Columns inside the same transaction.
+func (s *SQLiteStore) SaveDataPoolRowWithPoolValidator(row *SharedDataPoolRow, validate DataPoolSchemaRowsMutationValidator) error {
+	if validate == nil {
+		return errors.New("data pool row validator is required")
+	}
 	return s.saveDataPoolRow(row, validate)
 }
 
-func (s *SQLiteStore) saveDataPoolRow(row *SharedDataPoolRow, validate DataPoolRowsMutationValidator) error {
+func (s *SQLiteStore) saveDataPoolRow(row *SharedDataPoolRow, validate DataPoolSchemaRowsMutationValidator) error {
 	if row == nil {
 		return errors.New("data pool row is required")
 	}
@@ -641,11 +668,15 @@ func (s *SQLiteStore) saveDataPoolRow(row *SharedDataPoolRow, validate DataPoolR
 		return fmt.Errorf("data pool row %q belongs to another pool", row.ID)
 	}
 	if validate != nil {
+		declaredCols, err := readLockedDataPoolColumnsTx(tx, row.PoolID)
+		if err != nil {
+			return err
+		}
 		rows, err := listDataPoolRowsTx(tx, row.PoolID)
 		if err != nil {
 			return err
 		}
-		if err := validate(rows); err != nil {
+		if err := validate(declaredCols, rows); err != nil {
 			return fmt.Errorf("validate data pool runtime shape: %w", err)
 		}
 	}
@@ -673,10 +704,21 @@ func (s *SQLiteStore) UpdateDataPoolRowIfVersionAndValid(poolID string, row *Sha
 	if validate == nil {
 		return false, errors.New("data pool row validator is required")
 	}
+	return s.updateDataPoolRowIfVersion(poolID, row, expectedVersion, func(_ []string, rows []*SharedDataPoolRow) error {
+		return validate(rows)
+	})
+}
+
+// UpdateDataPoolRowIfVersionWithPoolValidator validates the updated snapshot
+// against the pool's authoritative locked Columns inside the mutation tx.
+func (s *SQLiteStore) UpdateDataPoolRowIfVersionWithPoolValidator(poolID string, row *SharedDataPoolRow, expectedVersion int, validate DataPoolSchemaRowsMutationValidator) (bool, error) {
+	if validate == nil {
+		return false, errors.New("data pool row validator is required")
+	}
 	return s.updateDataPoolRowIfVersion(poolID, row, expectedVersion, validate)
 }
 
-func (s *SQLiteStore) updateDataPoolRowIfVersion(poolID string, row *SharedDataPoolRow, expectedVersion int, validate DataPoolRowsMutationValidator) (bool, error) {
+func (s *SQLiteStore) updateDataPoolRowIfVersion(poolID string, row *SharedDataPoolRow, expectedVersion int, validate DataPoolSchemaRowsMutationValidator) (bool, error) {
 	if row == nil {
 		return false, errors.New("data pool row is required")
 	}
@@ -725,11 +767,15 @@ func (s *SQLiteStore) updateDataPoolRowIfVersion(poolID string, row *SharedDataP
 		return false, err
 	}
 	if validate != nil {
+		declaredCols, err := readLockedDataPoolColumnsTx(tx, poolID)
+		if err != nil {
+			return false, err
+		}
 		rows, err := listDataPoolRowsTx(tx, poolID)
 		if err != nil {
 			return false, err
 		}
-		if err := validate(rows); err != nil {
+		if err := validate(declaredCols, rows); err != nil {
 			return false, fmt.Errorf("validate data pool runtime shape: %w", err)
 		}
 	}

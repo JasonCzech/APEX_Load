@@ -796,6 +796,7 @@ var routeClassificationAnySet = map[string]bool{
 	"POST /api/v1/correlations/diagnose":                                                           true,
 	"POST /api/v1/correlations/diff":                                                               true,
 	"POST /api/v1/data-pools":                                                                      true,
+	"POST /api/v1/data-pools/{id}/commit":                                                          true,
 	"POST /api/v1/data-pools/{id}/rows":                                                            true,
 	"POST /api/v1/data-pools/{id}/rows/import":                                                     true,
 	"POST /api/v1/desktop/browser-downloads":                                                       true,

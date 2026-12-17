@@ -16,15 +16,16 @@ import (
 )
 
 type dataPoolRowQueryPayload struct {
-	Rows            []*storage.SharedDataPoolRow `json:"rows"`
-	Count           int                          `json:"count"`
-	Total           int                          `json:"total"`
-	UnfilteredTotal int                          `json:"unfiltered_total"`
-	Limit           int                          `json:"limit"`
-	Offset          int                          `json:"offset"`
-	Revision        string                       `json:"revision"`
-	HasMore         bool                         `json:"has_more"`
-	NextCursor      string                       `json:"next_cursor"`
+	Rows            []*storage.SharedDataPoolRow           `json:"rows"`
+	Count           int                                    `json:"count"`
+	Total           int                                    `json:"total"`
+	UnfilteredTotal int                                    `json:"unfiltered_total"`
+	Limit           int                                    `json:"limit"`
+	Offset          int                                    `json:"offset"`
+	Revision        string                                 `json:"revision"`
+	HasMore         bool                                   `json:"has_more"`
+	NextCursor      string                                 `json:"next_cursor"`
+	Facets          map[string]storage.DataPoolColumnFacet `json:"facets"`
 }
 
 func (p dataPoolRowQueryPayload) ids() string {
@@ -419,5 +420,46 @@ func TestPlainDataPoolRowsPageWithoutPageStateIsServedUnfenced(t *testing.T) {
 	}
 	if resp, _ := getDataPoolRowQuery(t, server, "/api/v1/data-pools/"+pool.ID+"/rows?limit=2&revision=3"); resp.Code != http.StatusInternalServerError {
 		t.Fatalf("fenced page without page state = %d, want 500", resp.Code)
+	}
+}
+
+func TestDataPoolRowsSearchColumnFiltersAndFacets(t *testing.T) {
+	store, pool := newDataPoolRowQueryFixture(t, storage.DefaultProjectID)
+	server := NewServer(ServerConfig{Store: store})
+	for _, route := range []string{"/api/v1/data-pools/" + pool.ID, "/api/v1/data-pools/" + pool.ID + "/rows"} {
+		t.Run(route, func(t *testing.T) {
+			// Scoped search on amount="10" keeps Berlin (10) and Boston (100), not Basel (blank).
+			resp, page := getDataPoolRowQuery(t, server, route+"?search=10&search_column=amount&facets=true")
+			if resp.Code != http.StatusOK || page.ids() != "r0,r4" {
+				t.Fatalf("scoped search = %d %+v, want r0,r4", resp.Code, page)
+			}
+			if len(page.Facets["city"].Values) == 0 || len(page.Facets["amount"].Values) == 0 {
+				t.Fatalf("expected facets when facets=true, got %+v", page.Facets)
+			}
+
+			// Multi-select column filter including blank ("") on amount.
+			filterParam := url.QueryEscape(`{"amount":["2",""]}`)
+			resp, filtered := getDataPoolRowQuery(t, server, route+"?filters="+filterParam+"&facets=true&sort=city&order=asc")
+			if resp.Code != http.StatusOK || filtered.ids() != "r1,r5" || filtered.Total != 2 || filtered.UnfilteredTotal != 6 {
+				t.Fatalf("filtered = %d %+v, want r1,r5", resp.Code, filtered)
+			}
+
+			// Malformed filters, invalid facets, and cursor+filters are rejected with 400.
+			for _, bad := range []string{
+				route + "?filters=not-json",
+				route + "?facets=not-a-bool",
+				route + "?cursor=&filters=" + filterParam,
+				route + "?cursor=&facets=true",
+			} {
+				if badResp, _ := getDataPoolRowQuery(t, server, bad); badResp.Code != http.StatusBadRequest {
+					t.Fatalf("GET %s = %d %s, want 400", bad, badResp.Code, badResp.Body.String())
+				}
+			}
+		})
+	}
+
+	normalized, problem := normalizeColumnFilterMap(map[string][]string{"city": {"", "   ", "Berlin"}})
+	if problem != "" || len(normalized["city"]) != 2 || normalized["city"][0] != "" || normalized["city"][1] != "Berlin" {
+		t.Fatalf("normalizeColumnFilterMap = %#v (%q), want [\"\" Berlin]", normalized, problem)
 	}
 }

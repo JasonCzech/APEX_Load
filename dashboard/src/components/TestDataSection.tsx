@@ -153,7 +153,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
   const poolScriptUses = useCallback((id: string) => usage ? usage.data_pool_scripts?.[id] || [] : undefined, [usage])
   const tableUses = useCallback((id: string) => usage ? usage.live_tables?.[id] || [] : undefined, [usage])
   const tableScriptUses = useCallback((id: string) => usage ? usage.live_table_scripts?.[id] || [] : undefined, [usage])
-  const c = useDataPoolsController({ activeProject: project, poolUses, poolScriptUses, refreshUsage })
+  const c = useDataPoolsController({ activeProject: project, poolUses, poolScriptUses, refreshUsage, canManage })
   const live = useLiveTableList(project.id)
   const [liveSelected, setLiveSelected] = useState('')
   const [filter, setFilter] = useState<Filter>(initialKind ?? 'all')
@@ -446,6 +446,7 @@ export default function TestDataSection({ project, canManage, resourceId, initia
           projectId={project.id}
           tableId={selected.id}
           uses={tableUses(selected.id)}
+          scriptUses={tableScriptUses(selected.id)}
           archived={selectedRow?.kind === 'live' && selectedRow.archived}
           onChanged={() => { void live.load(); refreshUsage(); announceProjectLiveTablesChanged(project.id) }}
           onTable={table => { live.patchTable(table); setLiveUnservable(false) }}

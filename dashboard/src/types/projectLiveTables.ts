@@ -55,6 +55,7 @@ export interface ProjectLiveTableSaveAsPool {
   idempotency_key: string
   expected_instance_id: string
   output_pool_name: string
+  filter_query?: import('./dataPools').DataPoolFilterQueryInput
 }
 export interface ProjectLiveTableSaveAsPoolResponse {
   data_pool: import('./dataPools').SharedDataPool

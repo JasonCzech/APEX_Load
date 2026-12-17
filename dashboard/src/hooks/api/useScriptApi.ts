@@ -14,6 +14,9 @@ import type { LibraryAssignment, ScenarioAuthoringBaseline, ScriptAuthoringBasel
 import type { ScenarioGroupPayload, ScenarioUpsertPayload } from '../../components/scenarioPayloadUtils'
 import type { PartialRuntimeSettingsOverride, RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type {
+  DataPoolColumnFacet,
+  DataPoolCommitRequest,
+  DataPoolCommitResponse,
   DataPoolRunColumns,
   ScenarioDataPoolBinding,
   SharedDataPool,
@@ -170,6 +173,7 @@ type DataPoolDetailsResponse = {
   rows: SharedDataPoolRow[]
   /** With runColumns: what a run reads of the data pool's columns. */
   run_columns?: DataPoolRunColumns
+  facets?: Record<string, DataPoolColumnFacet>
   count?: number
   /** Rows the request matches: every row without a search. */
   total?: number
@@ -183,12 +187,13 @@ type DataPoolDetailsResponse = {
 }
 
 /**
- * One page of a data pool's rows. Search and sort run on the server and use
- * offset paging (they cannot be combined with a cursor); a sorted read pages
- * up to row 10,000. Send back the first page's revision to have the server
- * refuse a later page (409) when the rows changed in between; an empty
- * revision fences nothing. An empty `cursor` is left out when search, sort
- * or revision is set; a non-empty one is refused by the server (400).
+ * One page of a data pool's rows. Search, filter, facets, and sort run on the
+ * server and use offset paging (they cannot be combined with a cursor); a sorted
+ * read pages up to row 10,000. Send back the first page's revision to have
+ * the server refuse a later page (409) when the rows changed in between; an
+ * empty revision fences nothing. An empty `cursor` is left out when search,
+ * filters, facets, sort, or revision is set; a non-empty one is refused by the
+ * server (400).
  */
 export type DataPoolRowsPageOptions = {
   limit?: number
@@ -196,6 +201,9 @@ export type DataPoolRowsPageOptions = {
   cursor?: string
   runColumns?: boolean
   search?: string
+  searchColumn?: string
+  filters?: Record<string, string[]>
+  facets?: boolean
   sort?: string
   order?: 'asc' | 'desc'
   revision?: string
@@ -1901,9 +1909,16 @@ export function useScriptApi() {
     if (page?.limit !== undefined) query.set('limit', String(page.limit))
     if (page?.offset !== undefined) query.set('offset', String(page.offset))
     const search = page?.search?.trim() ?? ''
+    const searchColumn = page?.searchColumn?.trim() ?? ''
+    const filterEntries = Object.entries(page?.filters ?? {}).filter(([, vals]) => Array.isArray(vals) && vals.length > 0)
+    const hasFilters = filterEntries.length > 0
+    const facets = Boolean(page?.facets)
     const sort = page?.sort?.trim() ?? ''
-    const queries = search !== '' || sort !== '' || !!page?.revision
+    const queries = search !== '' || searchColumn !== '' || hasFilters || facets || sort !== '' || !!page?.revision
     if (search) query.set('search', search)
+    if (searchColumn) query.set('search_column', searchColumn)
+    if (hasFilters) query.set('filters', JSON.stringify(Object.fromEntries(filterEntries)))
+    if (facets) query.set('facets', 'true')
     if (sort) {
       query.set('sort', sort)
       if (page?.order) query.set('order', page.order)
@@ -1911,8 +1926,8 @@ export function useScriptApi() {
     if (page?.revision) query.set('revision', page.revision)
     // An explicitly empty cursor selects the first keyset page. Omitting the
     // field preserves the legacy bounded details request for other consumers.
-    // The server refuses a cursor beside search, sort or revision, so an
-    // empty (first-page) cursor is left out when any of them is set. A real
+    // The server refuses a cursor beside search, filters, facets, sort or revision,
+    // so an empty (first-page) cursor is left out when any of them is set. A real
     // cursor is sent anyway: the server's 400 beats silently restarting at
     // the first page.
     if (page?.cursor !== undefined && (!queries || page.cursor !== '')) query.set('cursor', page.cursor)
@@ -1940,6 +1955,11 @@ export function useScriptApi() {
   )
 
   const deleteDataPoolRow = useCallback((poolId: string, rowId: string) => request<DataPoolDeleteResponse>(`/data-pools/${encodeURIComponent(poolId)}/rows/${encodeURIComponent(rowId)}`, { method: 'DELETE' }), [])
+
+  const commitDataPoolChanges = useCallback(
+    (poolId: string, body: DataPoolCommitRequest) => request<DataPoolCommitResponse>(`/data-pools/${encodeURIComponent(poolId)}/commit`, { method: 'POST', body: JSON.stringify(body) }),
+    [],
+  )
 
   const importDataPoolRows = useCallback(
     async (poolId: string, file: File, options?: DataPoolImportOptions): Promise<DataPoolImportResult> => {
@@ -2116,6 +2136,7 @@ export function useScriptApi() {
       createDataPoolRow,
       updateDataPoolRow,
       deleteDataPoolRow,
+      commitDataPoolChanges,
       importDataPoolRows,
       exportDataPoolRows,
       listScenarioDataPools,
@@ -2256,6 +2277,7 @@ export function useScriptApi() {
       createDataPoolRow,
       updateDataPoolRow,
       deleteDataPoolRow,
+      commitDataPoolChanges,
       importDataPoolRows,
       exportDataPoolRows,
       listScenarioDataPools,

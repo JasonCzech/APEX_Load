@@ -16,9 +16,10 @@ import (
 // ProjectLiveTableSaveAsPoolRequest saves one consistent snapshot of a project
 // live table as a new data pool. The table is not changed.
 type ProjectLiveTableSaveAsPoolRequest struct {
-	IdempotencyKey     string `json:"idempotency_key"`
-	ExpectedInstanceID string `json:"expected_instance_id"`
-	OutputPoolName     string `json:"output_pool_name"`
+	IdempotencyKey     string                      `json:"idempotency_key"`
+	ExpectedInstanceID string                      `json:"expected_instance_id"`
+	OutputPoolName     string                      `json:"output_pool_name"`
+	FilterQuery        ProjectLiveTableFilterQuery `json:"filter_query,omitempty"`
 }
 
 // ProjectLiveTableSaveAsPoolResponse names the pool. Replayed is true when an
@@ -90,6 +91,15 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 		return
 	}
 	table := definition.ID
+	filterSpec, filterProblem := parseFilterQueryInput(&input.FilterQuery)
+	if filterProblem != "" {
+		writeError(w, 400, filterProblem)
+		return
+	}
+	expectedDescription := "Saved from a project live table"
+	if filterSpec != nil {
+		expectedDescription = "Saved from a project live table (filtered: " + filterSpecDigest(filterSpec) + ")"
+	}
 	poolID := projectTableSnapshotPoolID(table, input.ExpectedInstanceID, input.IdempotencyKey)
 	writeAccess := withServiceAccountScope(editorProjectAccess(resolveProjectIDFromPath), liveTablePersistenceServiceAccountScope)
 	readAccess := withServiceAccountScope(viewerProjectAccess(resolveProjectIDFromPath), "read")
@@ -102,7 +112,11 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	// A retry of a request that already committed answers from the pool it made,
 	// whatever the table holds now.
 	if existing, getErr := s.store.GetDataPool(poolID); getErr == nil && existing != nil {
-		if normalizeProjectID(existing.ProjectID) != normalizeProjectID(project) || existing.Name != name {
+		existingDesc := strings.TrimSpace(existing.Description)
+		if existingDesc == "" {
+			existingDesc = "Saved from a project live table"
+		}
+		if normalizeProjectID(existing.ProjectID) != normalizeProjectID(project) || existing.Name != name || existingDesc != expectedDescription {
 			writeError(w, 409, "this idempotency key was already used with different options")
 			return
 		}
@@ -172,6 +186,21 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 		return
 	}
 	poolRows, leasedRows := poolRowsFromLiveTable(rows)
+	if filterSpec != nil {
+		leasedByRow := make(map[*storage.SharedDataPoolRow]bool, len(rows))
+		for i, row := range rows {
+			if row.State == "leased" && i < len(poolRows) {
+				leasedByRow[poolRows[i]] = true
+			}
+		}
+		poolRows = storage.FilterAndSortDataPoolRows(poolRows, filterSpec)
+		leasedRows = 0
+		for _, poolRow := range poolRows {
+			if leasedByRow[poolRow] {
+				leasedRows++
+			}
+		}
+	}
 	if err := validateExecutableDataPoolRows(poolRows); err != nil {
 		if fail("invalid_rows", nil) {
 			writeError(w, 409, "the table's rows exceed executable data pool limits")
@@ -197,7 +226,7 @@ func (s *Server) handleSaveProjectLiveTableAsPool(w http.ResponseWriter, r *http
 	}
 	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer saveCancel()
-	result, err := seeds.SaveLiveTableSnapshotAsPool(saveCtx, storage.LiveTableSnapshotPoolRequest{PoolID: poolID, ProjectID: project, Name: name, Columns: columns, Rows: poolRows}, s.runner.liveStorageTerm(term))
+	result, err := seeds.SaveLiveTableSnapshotAsPool(saveCtx, storage.LiveTableSnapshotPoolRequest{PoolID: poolID, ProjectID: project, Name: name, Description: expectedDescription, Columns: columns, Rows: poolRows}, s.runner.liveStorageTerm(term))
 	if err != nil {
 		if fail("storage", nil) {
 			if errors.Is(err, storage.ErrLiveTableConflict) {

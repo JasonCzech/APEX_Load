@@ -384,3 +384,124 @@ func TestQueryDataPoolRowsLegacyMonotonicTimestamps(t *testing.T) {
 	}
 	assertQueryReadsStoredOrder(t, store, pool.ID, 3)
 }
+
+func TestQueryDataPoolRowsColumnFiltersSearchScopeAndFacets(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "facets.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	pool := &SharedDataPool{
+		ID:        "pool-facets",
+		Name:      "Facets",
+		ProjectID: DefaultProjectID,
+		Columns:   []string{"region", "tier", "note"},
+	}
+	if err := store.SaveDataPool(pool); err != nil {
+		t.Fatal(err)
+	}
+	rows := []*SharedDataPoolRow{
+		{ID: "r1", Data: map[string]string{"region": "east", "tier": "gold", "note": "east-vip"}},
+		{ID: "r2", Data: map[string]string{"region": "west", "tier": "gold", "note": "west-std"}},
+		{ID: "r3", Data: map[string]string{"region": "east", "tier": "silver", "note": ""}},
+		{ID: "r4", Data: map[string]string{"region": "", "tier": "gold", "note": "missing-region"}},
+		{ID: "r5", Data: map[string]string{"tier": "bronze", "note": "unset-region"}},
+	}
+	if err := store.BulkReplaceDataPoolRows(pool.ID, rows, true); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	// Scoped search on "note" matches "east-vip" but ignores region="east" on r3.
+	scoped, err := store.QueryDataPoolRows(ctx, pool.ID, DataPoolRowQuery{
+		Search:       "east",
+		SearchColumn: "note",
+		Limit:        50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scoped.Matched != 1 || len(scoped.Rows) != 1 || scoped.Rows[0].ID != "r1" {
+		t.Fatalf("scoped search = matched %d rows %v, want [r1]", scoped.Matched, scoped.Rows)
+	}
+
+	// Multi-select column filter: region in [east, ""] AND tier in [gold, bronze]
+	// Cross-column facets: region facet still lists "west" (because r2 matches tier=gold),
+	// while tier facet only counts rows matching region in [east, ""].
+	filtered, err := store.QueryDataPoolRows(ctx, pool.ID, DataPoolRowQuery{
+		ColumnFilters: map[string][]string{
+			"region": {"east", ""},
+			"tier":   {"gold", "bronze"},
+		},
+		IncludeFacets: true,
+		KnownColumns:  pool.Columns,
+		Limit:         50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filtered.Matched != 3 || len(filtered.Rows) != 3 {
+		t.Fatalf("filtered matched=%d len=%d, want 3 (r1, r4, r5)", filtered.Matched, len(filtered.Rows))
+	}
+	gotIDs := []string{filtered.Rows[0].ID, filtered.Rows[1].ID, filtered.Rows[2].ID}
+	if strings.Join(gotIDs, ",") != "r1,r4,r5" {
+		t.Fatalf("filtered IDs = %v, want [r1 r4 r5]", gotIDs)
+	}
+	regionFacet := filtered.Facets["region"].Values
+	wantRegion := []DataPoolColumnValueCount{
+		{Value: "east", Count: 1},
+		{Value: "west", Count: 1},
+		{Value: "", Count: 2},
+	}
+	if fmt.Sprintf("%+v", regionFacet) != fmt.Sprintf("%+v", wantRegion) {
+		t.Fatalf("region facet = %+v, want %+v", regionFacet, wantRegion)
+	}
+	tierFacet := filtered.Facets["tier"].Values
+	wantTier := []DataPoolColumnValueCount{
+		{Value: "bronze", Count: 1},
+		{Value: "gold", Count: 2},
+		{Value: "silver", Count: 1},
+	}
+	if fmt.Sprintf("%+v", tierFacet) != fmt.Sprintf("%+v", wantTier) {
+		t.Fatalf("tier facet = %+v, want %+v", tierFacet, wantTier)
+	}
+	noteFacet := filtered.Facets["note"].Values
+	if len(noteFacet) != 3 || noteFacet[0] != (DataPoolColumnValueCount{Value: "east-vip", Count: 1}) {
+		t.Fatalf("note facet = %+v", noteFacet)
+	}
+
+	// Whitespace-only values fold into (Blank) and facet lists cap at MaxDataPoolFacetValuesPerColumn.
+	wsPool := &SharedDataPool{ID: "pool-facets-cap", Name: "Cap", Columns: []string{"k"}, ProjectID: DefaultProjectID}
+	if err := store.SaveDataPool(wsPool); err != nil {
+		t.Fatal(err)
+	}
+	capRows := make([]*SharedDataPoolRow, 0, MaxDataPoolFacetValuesPerColumn+6)
+	capRows = append(capRows, &SharedDataPoolRow{ID: "ws-1", Data: map[string]string{"k": "   "}, Status: "active"})
+	for i := 0; i < MaxDataPoolFacetValuesPerColumn+5; i++ {
+		capRows = append(capRows, &SharedDataPoolRow{ID: fmt.Sprintf("cap-%03d", i), Data: map[string]string{"k": fmt.Sprintf("val-%03d", i)}, Status: "active"})
+	}
+	if err := store.BulkReplaceDataPoolRows(wsPool.ID, capRows, true); err != nil {
+		t.Fatal(err)
+	}
+	capped, err := store.QueryDataPoolRows(ctx, wsPool.ID, DataPoolRowQuery{IncludeFacets: true, KnownColumns: wsPool.Columns, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kFacet := capped.Facets["k"]
+	if !kFacet.Truncated || len(kFacet.Values) != MaxDataPoolFacetValuesPerColumn {
+		t.Fatalf("capped facet truncated=%v len=%d, want true and %d", kFacet.Truncated, len(kFacet.Values), MaxDataPoolFacetValuesPerColumn)
+	}
+	// Whitespace-only cells normalize to "" in both facets and ColumnFilters: {"k": [""]} queries.
+	blankMatch, err := store.QueryDataPoolRows(ctx, wsPool.ID, DataPoolRowQuery{
+		ColumnFilters: map[string][]string{"k": {""}},
+		KnownColumns:  wsPool.Columns,
+		Limit:         10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blankMatch.Matched != 1 || len(blankMatch.Rows) != 1 || blankMatch.Rows[0].ID != "ws-1" {
+		t.Fatalf("blank filter query on whitespace cell got matched=%d rows=%+v, want [ws-1]", blankMatch.Matched, blankMatch.Rows)
+	}
+}

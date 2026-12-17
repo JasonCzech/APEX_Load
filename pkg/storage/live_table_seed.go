@@ -69,11 +69,12 @@ type LiveTableSeedStore interface {
 // table, instance and request identity, so a retried request finds the pool
 // its first attempt created instead of making a second one.
 type LiveTableSnapshotPoolRequest struct {
-	PoolID    string
-	ProjectID string
-	Name      string
-	Columns   []string
-	Rows      []*SharedDataPoolRow
+	PoolID      string
+	ProjectID   string
+	Name        string
+	Description string
+	Columns     []string
+	Rows        []*SharedDataPoolRow
 }
 
 // LiveTableSnapshotPoolResult is the created pool, or the one an earlier
@@ -409,11 +410,15 @@ func (s *SQLiteStore) SaveLiveTableSnapshotAsPool(ctx context.Context, in LiveTa
 	if _, err := lockProjectForOwnedMutationContext(ctx, tx, in.ProjectID); err != nil {
 		return nil, err
 	}
-	var existingProject, existingName string
-	err = tx.QueryRowContext(ctx, `SELECT project_id,name FROM shared_data_pools WHERE id=?`, in.PoolID).Scan(&existingProject, &existingName)
+	description := strings.TrimSpace(in.Description)
+	if description == "" {
+		description = "Saved from a project live table"
+	}
+	var existingProject, existingName, existingDescription string
+	err = tx.QueryRowContext(ctx, `SELECT project_id,name,COALESCE(description,'') FROM shared_data_pools WHERE id=?`, in.PoolID).Scan(&existingProject, &existingName, &existingDescription)
 	switch {
 	case err == nil:
-		if normalizeProjectID(existingProject) != normalizeProjectID(in.ProjectID) || existingName != name {
+		if normalizeProjectID(existingProject) != normalizeProjectID(in.ProjectID) || existingName != name || existingDescription != description {
 			return nil, ErrLiveTableConflict
 		}
 		if err := tx.Commit(); err != nil {
@@ -443,7 +448,7 @@ func (s *SQLiteStore) SaveLiveTableSnapshotAsPool(ctx context.Context, in LiveTa
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO shared_data_pools(id,name,description,schema_json,columns_json,project_id,rows_revision,row_count,created_at,updated_at) VALUES(?,?,'Saved from a project live table',?,?,?,0,0,?,?)`, in.PoolID, name, string(schemaJSON), columns, in.ProjectID, now, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO shared_data_pools(id,name,description,schema_json,columns_json,project_id,rows_revision,row_count,created_at,updated_at) VALUES(?,?,?,?,?,?,0,0,?,?)`, in.PoolID, name, description, string(schemaJSON), columns, in.ProjectID, now, now); err != nil {
 		return nil, err
 	}
 	if err := replaceLiveActiveRowsTx(ctx, tx, in.PoolID, in.Rows, now); err != nil {

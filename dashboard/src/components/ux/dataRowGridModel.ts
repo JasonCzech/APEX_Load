@@ -121,6 +121,18 @@ export interface GridSort {
   direction: 'asc' | 'desc'
 }
 
+export type ColumnValueFilters = Record<string, string[]>
+
+export interface ColumnFacetValue {
+  value: string
+  count: number
+}
+
+export interface ColumnFacet {
+  values: ColumnFacetValue[]
+  truncated?: boolean
+}
+
 export interface GridRowLike {
   values: Record<string, string | undefined>
   status?: string
@@ -132,20 +144,69 @@ export interface GridViewEntry<Row extends GridRowLike = GridRowLike> {
   index: number
 }
 
-/** Whether a row matches a case-insensitive grid search across all columns or one selected column. */
+export function hasActiveColumnFilters(columnFilters?: Readonly<ColumnValueFilters>): boolean {
+  if (!columnFilters) return false
+  return Object.values(columnFilters).some(values => Array.isArray(values) && values.length > 0)
+}
+
+export function hasActiveGridFilters(query: string, columnFilters?: Readonly<ColumnValueFilters>): boolean {
+  return query.trim().length > 0 || hasActiveColumnFilters(columnFilters)
+}
+
+function normalizeFilterValue(value: string | undefined): string {
+  const raw = value ?? ''
+  return raw.trim() === '' ? '' : raw
+}
+
+export function normalizeColumnFilters(
+  columnFilters?: Readonly<ColumnValueFilters>,
+  allowedColumns?: readonly string[],
+): ColumnValueFilters {
+  if (!columnFilters) return {}
+  const allowedSet = allowedColumns !== undefined ? new Set(allowedColumns) : null
+  const next: ColumnValueFilters = {}
+  for (const [column, values] of Object.entries(columnFilters)) {
+    if (!column.trim() || !Array.isArray(values) || values.length === 0) continue
+    if (allowedSet && !allowedSet.has(column)) continue
+    next[column] = Array.from(new Set(values.map(v => normalizeFilterValue(v))))
+  }
+  return next
+}
+
+function rowMatchesColumnFilters(
+  row: GridRowLike,
+  columnFilters?: Readonly<ColumnValueFilters>,
+  columns?: readonly string[],
+): boolean {
+  if (!columnFilters) return true
+  const allowedSet = columns !== undefined ? new Set(columns) : null
+  for (const [column, allowed] of Object.entries(columnFilters)) {
+    if (allowedSet && !allowedSet.has(column)) continue
+    if (!Array.isArray(allowed) || allowed.length === 0) continue
+    const raw = normalizeFilterValue(row.values[column])
+    if (!allowed.some(v => normalizeFilterValue(v) === raw)) return false
+  }
+  return true
+}
+
+/** Whether a row matches a case-insensitive grid search and active multi-select column filters. */
 export function gridRowMatches(
   row: GridRowLike,
   columns: readonly string[],
   query: string,
   filterColumn = '',
+  columnFilters?: Readonly<ColumnValueFilters>,
 ): boolean {
+  if (!rowMatchesColumnFilters(row, columnFilters, columns)) return false
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  if (filterColumn) return (row.values[filterColumn] ?? '').toLowerCase().includes(needle)
+  const effectiveColumn = filterColumn && columns.includes(filterColumn) ? filterColumn : ''
+  if (effectiveColumn) return (row.values[effectiveColumn] ?? '').toLowerCase().includes(needle)
   return columns.some(column => (row.values[column] ?? '').toLowerCase().includes(needle))
 }
 
 const NUMERIC_VALUE_PATTERN = /^-?\d+(?:\.\d+)?$/
+const GRID_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** Orders grid cell strings naturally (numbers numerically, text locale-aware, blanks last). */
 export function compareGridValues(a: string | undefined, b: string | undefined): number {
@@ -158,7 +219,53 @@ export function compareGridValues(a: string | undefined, b: string | undefined):
     const diff = Number(left) - Number(right)
     if (diff !== 0) return diff
   }
-  return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' })
+  return GRID_COLLATOR.compare(left, right)
+}
+
+/** Computes cross-column faceted value counts respecting search and other column filters. */
+export function collectColumnFacets<Row extends GridRowLike>(
+  rows: readonly Row[],
+  columns: readonly string[],
+  query = '',
+  filterColumn = '',
+  columnFilters?: Readonly<ColumnValueFilters>,
+  maxValues = 250,
+): Record<string, ColumnFacet> {
+  const effectiveFilter = filterColumn && columns.includes(filterColumn) ? filterColumn : ''
+  const needle = query.trim().toLowerCase()
+  const normalizedFilters = normalizeColumnFilters(columnFilters, columns)
+  const out: Record<string, ColumnFacet> = {}
+
+  for (const column of columns) {
+    const counts = new Map<string, number>()
+    for (const row of rows) {
+      let otherMatches = true
+      for (const [filterCol, allowed] of Object.entries(normalizedFilters)) {
+        if (filterCol === column) continue
+        if (!allowed.includes(normalizeFilterValue(row.values[filterCol]))) {
+          otherMatches = false
+          break
+        }
+      }
+      if (!otherMatches) continue
+      if (needle) {
+        const textMatch = effectiveFilter
+          ? (row.values[effectiveFilter] ?? '').toLowerCase().includes(needle)
+          : columns.some(col => (row.values[col] ?? '').toLowerCase().includes(needle))
+        if (!textMatch) continue
+      }
+      const val = normalizeFilterValue(row.values[column])
+      counts.set(val, (counts.get(val) ?? 0) + 1)
+    }
+    const entries: ColumnFacetValue[] = Array.from(counts.entries())
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => compareGridValues(a.value, b.value))
+    out[column] = {
+      values: entries.length > maxValues ? entries.slice(0, maxValues) : entries,
+      truncated: entries.length > maxValues || undefined,
+    }
+  }
+  return out
 }
 
 /** Filters and optionally sorts grid rows while keeping each row's 0-based source index. */
@@ -168,11 +275,12 @@ export function gridView<Row extends GridRowLike>(
   query: string,
   filterColumn = '',
   sort: GridSort | null = null,
+  columnFilters?: Readonly<ColumnValueFilters>,
 ): GridViewEntry<Row>[] {
   const effectiveFilter = filterColumn && columns.includes(filterColumn) ? filterColumn : ''
   const entries = rows
     .map((row, index) => ({ row, index }))
-    .filter(({ row }) => gridRowMatches(row, columns, query, effectiveFilter))
+    .filter(({ row }) => gridRowMatches(row, columns, query, effectiveFilter, columnFilters))
   if (!sort || !columns.includes(sort.column)) return entries
   const sortColumn = sort.column
   const direction = sort.direction

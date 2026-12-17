@@ -473,6 +473,136 @@ it('does not resend an uncertain save after the table was reset, and names the p
   expect(container.textContent).toContain('The table was reset since the earlier save')
 })
 
+it('shows linked scripts with read columns and saves a filtered live-table preview as a new data pool', async () => {
+  sharedAssetUsage.value = {
+    project_id: 'project',
+    live_tables: {},
+    live_table_scripts: {
+      table: [{ id: 'sc-1', name: 'Order processor', dataset: 'work', read_columns: ['id', 'note'] }],
+    },
+  }
+  api.getProjectLiveTableRows.mockResolvedValue({
+    columns: ['id', 'note'],
+    revision: table.stats!.revision,
+    total: 2,
+    rows: [
+      { id: 'r1', version: '1', values: { id: 'east-1', note: 'urgent' }, state: 'available' },
+      { id: 'r2', version: '2', values: { id: 'west-1', note: 'normal' }, state: 'available' },
+    ],
+  })
+  api.saveProjectLiveTableAsPool.mockResolvedValue({
+    data_pool: { id: 'pool-filtered', name: 'Urgent work', created_at: '', updated_at: '' },
+    row_count: 1,
+    revision: table.stats!.revision,
+    replayed: false,
+  })
+  await open()
+  expect(container.textContent).toContain('Linked by 1 script')
+  expect(container.textContent).toContain('Order processor')
+  expect(container.textContent).toContain('reads id, note')
+
+  await click('Preview up to 100 rows')
+  const search = container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+  await act(async () => changeInput(search, 'east-1'))
+  expect(container.textContent).toContain('1/2 rows')
+
+  await click('Save filtered as data pool…')
+  const dialog = document.body.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('1 matching row')
+  const nameInput = dialog.querySelector<HTMLInputElement>('input.settings-input')!
+  await act(async () => changeInput(nameInput, 'Urgent work'))
+  const saveFilteredBtn = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent === 'Create filtered data pool')!
+  await act(async () => saveFilteredBtn.click())
+
+  expect(api.saveProjectLiveTableAsPool).toHaveBeenCalledWith('project', 'table', expect.objectContaining({
+    expected_instance_id: 'instance',
+    output_pool_name: 'Urgent work',
+    filter_query: expect.objectContaining({ search: 'east-1' }),
+  }))
+  expect(container.textContent).toContain('Saved 1 filtered row as data pool "Urgent work".')
+})
+
+it('reuses filtered live-table save idempotency_key on transient 503 retry and rotates after non-retryable 409', async () => {
+  api.getProjectLiveTableRows.mockResolvedValue({
+    columns: ['id', 'note'],
+    revision: table.stats!.revision,
+    total: 1,
+    rows: [{ id: 'r1', version: '1', values: { id: 'east-1', note: 'urgent' }, state: 'available' }],
+  })
+  api.saveProjectLiveTableAsPool
+    .mockRejectedValueOnce(new ApiError('storage unavailable', 503))
+    .mockRejectedValueOnce(new ApiError('already exists', 409))
+    .mockResolvedValueOnce({
+      data_pool: { id: 'pool-filtered', name: 'Urgent work', created_at: '', updated_at: '' },
+      row_count: 1,
+      revision: table.stats!.revision,
+      replayed: false,
+    })
+
+  await open()
+  await click('Preview up to 100 rows')
+  const search = container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+  await act(async () => changeInput(search, 'east-1'))
+  await click('Save filtered as data pool…')
+  const dialog = document.body.querySelector('[role="dialog"]')!
+  const nameInput = dialog.querySelector<HTMLInputElement>('input.settings-input')!
+  await act(async () => changeInput(nameInput, 'Urgent work'))
+  const submit = () => Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Create filtered data pool')!
+
+  await act(async () => submit().click())
+  await act(async () => submit().click())
+  expect(api.saveProjectLiveTableAsPool.mock.calls[1][2].idempotency_key).toBe(
+    api.saveProjectLiveTableAsPool.mock.calls[0][2].idempotency_key,
+  )
+
+  await act(async () => submit().click())
+  expect(api.saveProjectLiveTableAsPool.mock.calls[2][2].idempotency_key).not.toBe(
+    api.saveProjectLiveTableAsPool.mock.calls[1][2].idempotency_key,
+  )
+})
+
+it('keeps SaveFilteredPoolDialog open across a background revision change that clears the preview', async () => {
+  api.getProjectLiveTableRows.mockResolvedValue({
+    columns: ['id', 'note'],
+    revision: table.stats!.revision,
+    total: 1,
+    rows: [{ id: 'r1', version: '1', values: { id: 'east-1', note: 'urgent' }, state: 'available' }],
+  })
+  await open()
+  await click('Preview up to 100 rows')
+  const search = container.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')!
+  await act(async () => changeInput(search, 'east-1'))
+  await click('Save filtered as data pool…')
+
+  const dialog = document.body.querySelector('[role="dialog"]')!
+  const nameInput = dialog.querySelector<HTMLInputElement>('input.settings-input')!
+  await act(async () => changeInput(nameInput, 'My Kept Draft'))
+
+  // Simulate background metadata poll advancing revision (which clears `rows`).
+  api.getProjectLiveTable.mockResolvedValue({
+    ...table,
+    stats: { ...table.stats!, revision: '9007199254740999' },
+  })
+  await click('Refresh table')
+
+  const stillOpenDialog = document.body.querySelector('[role="dialog"]')
+  expect(stillOpenDialog).toBeTruthy()
+  expect(stillOpenDialog!.querySelector<HTMLInputElement>('input.settings-input')!.value).toBe('My Kept Draft')
+  expect(stillOpenDialog!.textContent).toContain('revision 9007199254740999')
+
+  // If the table is reset to a new instance while open, the notice and disabled Submit button match.
+  api.getProjectLiveTable.mockResolvedValue({
+    ...table,
+    instance_id: 'instance-reset',
+    stats: { ...table.stats!, revision: '1' },
+  })
+  await click('Refresh table')
+  const resetDialog = document.body.querySelector('[role="dialog"]')!
+  expect(resetDialog.textContent).toContain('Close this dialog, preview the current rows, and save again.')
+  const createFilteredBtn = Array.from(resetDialog.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Create filtered data pool')!
+  expect(createFilteredBtn.disabled).toBe(true)
+})
+
 it('keeps an uncertain save pending through a busy answer', async () => {
   api.saveProjectLiveTableAsPool.mockRejectedValueOnce(new TypeError('Network disconnected')).mockRejectedValueOnce(new ApiError('table preview, export or save is busy; retry', 429))
   await open()

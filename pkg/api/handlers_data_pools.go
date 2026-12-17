@@ -90,30 +90,32 @@ type dataPoolRowCursorPage struct {
 // ?search=), so has_more is offset+count < total; UnfilteredTotal is the
 // pool's row count either way.
 type dataPoolDetailResponse struct {
-	DataPool        *storage.SharedDataPool      `json:"data_pool"`
-	Rows            []*storage.SharedDataPoolRow `json:"rows"`
-	Count           int                          `json:"count"`
-	Total           int                          `json:"total"`
-	UnfilteredTotal int                          `json:"unfiltered_total"`
-	Limit           int                          `json:"limit"`
-	Offset          int                          `json:"offset"`
-	Revision        string                       `json:"revision"`
-	HasMore         bool                         `json:"has_more"`
-	NextCursor      string                       `json:"next_cursor"`
+	DataPool        *storage.SharedDataPool                `json:"data_pool"`
+	Rows            []*storage.SharedDataPoolRow           `json:"rows"`
+	Count           int                                    `json:"count"`
+	Total           int                                    `json:"total"`
+	UnfilteredTotal int                                    `json:"unfiltered_total"`
+	Limit           int                                    `json:"limit"`
+	Offset          int                                    `json:"offset"`
+	Revision        string                                 `json:"revision"`
+	HasMore         bool                                   `json:"has_more"`
+	NextCursor      string                                 `json:"next_cursor"`
+	Facets          map[string]storage.DataPoolColumnFacet `json:"facets,omitempty"`
 	// RunColumns answers ?run_columns=true: the columns a run reads.
 	RunColumns *dataPoolRunColumns `json:"run_columns,omitempty"`
 }
 
 type dataPoolRowsResponse struct {
-	Rows            []*storage.SharedDataPoolRow `json:"rows"`
-	Count           int                          `json:"count"`
-	Total           int                          `json:"total"`
-	UnfilteredTotal int                          `json:"unfiltered_total"`
-	Limit           int                          `json:"limit"`
-	Offset          int                          `json:"offset"`
-	Revision        string                       `json:"revision"`
-	HasMore         bool                         `json:"has_more"`
-	NextCursor      string                       `json:"next_cursor"`
+	Rows            []*storage.SharedDataPoolRow           `json:"rows"`
+	Count           int                                    `json:"count"`
+	Total           int                                    `json:"total"`
+	UnfilteredTotal int                                    `json:"unfiltered_total"`
+	Limit           int                                    `json:"limit"`
+	Offset          int                                    `json:"offset"`
+	Revision        string                                 `json:"revision"`
+	HasMore         bool                                   `json:"has_more"`
+	NextCursor      string                                 `json:"next_cursor"`
+	Facets          map[string]storage.DataPoolColumnFacet `json:"facets,omitempty"`
 }
 
 // dataPoolListEntry is a pool as the list shows it. RowCount is the pool's
@@ -302,7 +304,8 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 		limit = maxDataPoolRowListLimit
 	}
 	queryParams, problem := parseDataPoolRowQueryParams(r.URL.Query().Has("cursor"),
-		r.URL.Query().Get("search"), r.URL.Query().Get("sort"), r.URL.Query().Get("order"), r.URL.Query().Get("revision"))
+		r.URL.Query().Get("search"), r.URL.Query().Get("search_column"), r.URL.Query().Get("filters"), r.URL.Query().Get("facets"),
+		r.URL.Query().Get("sort"), r.URL.Query().Get("order"), r.URL.Query().Get("revision"))
 	if problem == "" {
 		problem = dataPoolSortWindowProblem(queryParams, offset)
 	}
@@ -346,7 +349,7 @@ func (s *Server) handleGetDataPool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, dataPoolDetailResponse{
 			DataPool: pool, Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.UnfilteredTotal,
 			Limit: limit, Offset: offset, Revision: page.Revision,
-			HasMore: offset+len(page.Rows) < page.Total, NextCursor: "", RunColumns: runColumns,
+			HasMore: offset+len(page.Rows) < page.Total, NextCursor: "", Facets: page.Facets, RunColumns: runColumns,
 		})
 		return
 	}
@@ -539,7 +542,8 @@ func (s *Server) handleListDataPoolRows(w http.ResponseWriter, r *http.Request) 
 		limit = maxDataPoolRowListLimit
 	}
 	queryParams, problem := parseDataPoolRowQueryParams(r.URL.Query().Has("cursor"),
-		r.URL.Query().Get("search"), r.URL.Query().Get("sort"), r.URL.Query().Get("order"), r.URL.Query().Get("revision"))
+		r.URL.Query().Get("search"), r.URL.Query().Get("search_column"), r.URL.Query().Get("filters"), r.URL.Query().Get("facets"),
+		r.URL.Query().Get("sort"), r.URL.Query().Get("order"), r.URL.Query().Get("revision"))
 	if problem == "" {
 		problem = dataPoolSortWindowProblem(queryParams, offset)
 	}
@@ -572,9 +576,9 @@ func (s *Server) handleListDataPoolRows(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if queryParams.queries() {
-		// A sort column the pool lists is known even when no row carries it.
+		// A sort column or facet response lists the pool's declared columns even when no row carries them.
 		var knownColumns []string
-		if queryParams.Sort != "" {
+		if queryParams.Sort != "" || queryParams.IncludeFacets {
 			pool, err := s.store.GetDataPool(r.PathValue("id"))
 			if err != nil {
 				status := http.StatusInternalServerError
@@ -594,7 +598,7 @@ func (s *Server) handleListDataPoolRows(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, dataPoolRowsResponse{
 			Rows: page.Rows, Count: len(page.Rows), Total: page.Total, UnfilteredTotal: page.UnfilteredTotal,
 			Limit: limit, Offset: offset, Revision: page.Revision,
-			HasMore: offset+len(page.Rows) < page.Total, NextCursor: "",
+			HasMore: offset+len(page.Rows) < page.Total, NextCursor: "", Facets: page.Facets,
 		})
 		return
 	}
@@ -785,16 +789,25 @@ func (s *Server) handleCreateDataPoolRow(w http.ResponseWriter, r *http.Request)
 	now := time.Now()
 	req.CreatedAt = now
 	req.UpdatedAt = now
-	saver, supported := s.store.(interface {
-		SaveDataPoolRowIfValid(*storage.SharedDataPoolRow, storage.DataPoolRowsMutationValidator) error
-	})
-	if !supported {
-		writeError(w, http.StatusNotImplemented, "transactional data pool row validation is not supported by this storage backend")
-		return
-	}
-	if err := saver.SaveDataPoolRowIfValid(&req, validateExecutableDataPoolRows); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	if poolSaver, ok := s.store.(interface {
+		SaveDataPoolRowWithPoolValidator(*storage.SharedDataPoolRow, storage.DataPoolSchemaRowsMutationValidator) error
+	}); ok {
+		if err := poolSaver.SaveDataPoolRowWithPoolValidator(&req, validateCommittedDataPoolRows); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		saver, supported := s.store.(interface {
+			SaveDataPoolRowIfValid(*storage.SharedDataPoolRow, storage.DataPoolRowsMutationValidator) error
+		})
+		if !supported {
+			writeError(w, http.StatusNotImplemented, "transactional data pool row validation is not supported by this storage backend")
+			return
+		}
+		if err := saver.SaveDataPoolRowIfValid(&req, validateExecutableDataPoolRows); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	projectID := ""
 	if pool, err := s.store.GetDataPool(req.PoolID); err == nil && pool != nil {
@@ -840,13 +853,6 @@ func (s *Server) handleUpdateDataPoolRow(w http.ResponseWriter, r *http.Request)
 		// inactive/consumed state instead of silently reactivating the row.
 		row.Status = existing.Status
 	}
-	updater, supported := s.store.(interface {
-		UpdateDataPoolRowIfVersionAndValid(poolID string, row *storage.SharedDataPoolRow, expectedVersion int, validate storage.DataPoolRowsMutationValidator) (bool, error)
-	})
-	if !supported {
-		writeError(w, http.StatusNotImplemented, "optimistic data pool row updates are not supported by this storage backend")
-		return
-	}
 	// version is the editor's concurrency token. Substituting the freshly
 	// loaded version would let a tokenless stale client overwrite changes made
 	// since its GET.
@@ -854,7 +860,22 @@ func (s *Server) handleUpdateDataPoolRow(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "version must be greater than zero")
 		return
 	}
-	updated, err := updater.UpdateDataPoolRowIfVersionAndValid(poolID, row, req.Version, validateExecutableDataPoolRows)
+	var updated bool
+	var err error
+	if poolUpdater, ok := s.store.(interface {
+		UpdateDataPoolRowIfVersionWithPoolValidator(poolID string, row *storage.SharedDataPoolRow, expectedVersion int, validate storage.DataPoolSchemaRowsMutationValidator) (bool, error)
+	}); ok {
+		updated, err = poolUpdater.UpdateDataPoolRowIfVersionWithPoolValidator(poolID, row, req.Version, validateCommittedDataPoolRows)
+	} else {
+		updater, supported := s.store.(interface {
+			UpdateDataPoolRowIfVersionAndValid(poolID string, row *storage.SharedDataPoolRow, expectedVersion int, validate storage.DataPoolRowsMutationValidator) (bool, error)
+		})
+		if !supported {
+			writeError(w, http.StatusNotImplemented, "optimistic data pool row updates are not supported by this storage backend")
+			return
+		}
+		updated, err = updater.UpdateDataPoolRowIfVersionAndValid(poolID, row, req.Version, validateExecutableDataPoolRows)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1678,7 +1699,16 @@ func validateDataPoolImportFileSizeAgainst(size, userDataMax, envelopeOverhead i
 // at run materialization. The engine counts the generated header as one record
 // and one cell per column, and reads inline CSV through fileasset.MaxBytes.
 func validateDataPoolRuntimeShape(existing []*storage.SharedDataPoolRow, incoming []map[string]string, maxBytes int64) error {
-	columnSet := make(map[string]struct{})
+	return validateDataPoolRuntimeShapeWithDeclared(nil, existing, incoming, maxBytes)
+}
+
+func validateDataPoolRuntimeShapeWithDeclared(declaredColumns []string, existing []*storage.SharedDataPoolRow, incoming []map[string]string, maxBytes int64) error {
+	columnSet := make(map[string]struct{}, len(declaredColumns))
+	for _, column := range declaredColumns {
+		if column = strings.TrimSpace(column); column != "" {
+			columnSet[column] = struct{}{}
+		}
+	}
 	addColumns := func(data map[string]string) {
 		for key := range data {
 			key = strings.TrimSpace(key)
@@ -1745,6 +1775,16 @@ func validateExecutableDataPoolRows(rows []*storage.SharedDataPoolRow) error {
 		return nil
 	}
 	return validateDataPoolRuntimeShape(active, nil, fileasset.MaxBytes)
+}
+
+// validateCommittedDataPoolRows validates active rows produced by atomic data
+// pool commits, allowing empty/blank rows when declaredColumns defines the schema.
+func validateCommittedDataPoolRows(declaredColumns []string, rows []*storage.SharedDataPoolRow) error {
+	active := activeDataPoolRows(rows)
+	if len(active) == 0 {
+		return nil
+	}
+	return validateDataPoolRuntimeShapeWithDeclared(declaredColumns, active, nil, fileasset.MaxBytes)
 }
 
 func validateDataPoolRuntimeDimensions(rowCount, columnCount int) error {
@@ -1996,6 +2036,13 @@ func (s *Server) handleExportDataPoolRows(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusInternalServerError, "failed to verify the data pool export snapshot")
 		}
 		return
+	}
+	if exportedRowCount > 0 {
+		for _, col := range pool.Columns {
+			if col = strings.TrimSpace(col); col != "" {
+				columnSet[col] = struct{}{}
+			}
+		}
 	}
 	columns := orderDataPoolColumns(pool.Columns, columnSet)
 	statusColumn := dataPoolExportStatusColumn(columnSet)

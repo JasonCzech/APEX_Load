@@ -73,5 +73,16 @@ func applyProjectLiveTableRequestContract(route discoveredRoute, analysis *handl
 		schema.Properties["idempotency_key"] = key
 		setDescription("expected_instance_id", "Instance to save. A reset table's former instance can be saved while it is retained.")
 		setDescription("output_pool_name", "Name of the new data pool: 1–256 bytes after trimming whitespace.")
+		fq := schema.Properties["filter_query"]
+		closeStructuredOpenAPISchema(&fq)
+		fq.Description = "Optional search, column filter, and sort selection applied to the snapshot before creating the pool."
+		if cf, ok := fq.Properties["column_filters"]; ok {
+			cf.AdditionalProperties = &oasSchema{
+				Type:  "array",
+				Items: &oasSchema{Type: "string"},
+			}
+			fq.Properties["column_filters"] = cf
+		}
+		schema.Properties["filter_query"] = fq
 	}
 }

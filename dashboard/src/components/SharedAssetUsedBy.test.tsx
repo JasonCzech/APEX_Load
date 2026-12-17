@@ -30,10 +30,10 @@ describe('SharedAssetUsedBy', () => {
     expect(container.querySelector('li')?.textContent).toContain('as customers, buyers')
   })
 
-  it('lists each script that links a data pool once, naming its datasets', async () => {
-    await act(async () => root.render(<SharedAssetUsedBy kind="script" label="Linked by" projectId="p1" none="Unlinked" uses={[{ id: 'sc1', name: 'Checkout', dataset: 'users' }, { id: 'sc1', name: 'Checkout', dataset: 'buyers' }, { id: 'sc2', name: 'Login', dataset: 'users', archived: true }]} />))
+  it('lists each script that links a data pool once, naming its datasets and read columns', async () => {
+    await act(async () => root.render(<SharedAssetUsedBy kind="script" label="Linked by" projectId="p1" none="Unlinked" uses={[{ id: 'sc1', name: 'Checkout', dataset: 'users', read_columns: ['customer_id', 'tier'] }, { id: 'sc1', name: 'Checkout', dataset: 'buyers', read_columns: ['tier'] }, { id: 'sc2', name: 'Login', dataset: 'users', archived: true }]} />))
     expect(container.querySelector('ul')?.getAttribute('aria-label')).toBe('Linked by 2 scripts')
-    expect(container.textContent).toContain('Checkout(as users, buyers)')
+    expect(container.textContent).toContain('Checkout(as users, buyers)reads customer_id, tier')
     expect(container.textContent).toContain('Login(as users, archived)')
     expect(links()).toEqual([['Checkout', scriptEditorHref('sc1', 'p1')], ['Login', scriptEditorHref('sc2', 'p1')]])
   })

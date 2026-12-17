@@ -59,6 +59,11 @@ type sqlStore struct {
 
 	sweptSessionTombstonesMu sync.Mutex
 	sweptSessionTombstones   map[string]SweptReplaySessionTombstone
+
+	dataPoolCommitDigestsMu sync.Mutex
+	dataPoolCommitDigests   map[string]string
+	dataPoolCommitPending   map[string]string
+	dataPoolCommitOrder     []string
 }
 
 type SQLiteStore = sqlStore

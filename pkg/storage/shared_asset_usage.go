@@ -106,11 +106,12 @@ func objectRepositoryIDOfRef(ref string) string {
 // ProjectLiveTableScriptLink is one script dataset that links a project live
 // table.
 type ProjectLiveTableScriptLink struct {
-	TableID    string
-	ScriptID   string
-	ScriptName string
-	Dataset    string
-	Archived   bool
+	TableID     string
+	ScriptID    string
+	ScriptName  string
+	Dataset     string
+	Archived    bool
+	ReadColumns []string
 }
 
 // ListProjectLiveTableScriptLinks lists, for the project's scripts (archived
@@ -120,7 +121,8 @@ type ProjectLiveTableScriptLink struct {
 func (s *SQLiteStore) ListProjectLiveTableScriptLinks(projectID string) ([]ProjectLiveTableScriptLink, error) {
 	project := normalizeProjectID(strings.TrimSpace(projectID))
 	rows, err := s.db.Query(`SELECT id, COALESCE(name, ''), COALESCE(data_sources, ''),
-		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at")+`)
+		(SELECT archived_at FROM object_archive_states a WHERE a.resource_type='script' AND a.resource_id=scripts.id AND `+archiveIncarnationMatch(s.db.dialect, "a.incarnation", "scripts.created_at")+`),
+		COALESCE(config, ''), COALESCE(parameters, ''), COALESCE(init, ''), COALESCE(actions, ''), COALESCE(teardown, '')
 		FROM scripts WHERE project_id = ? AND data_sources LIKE ? ORDER BY name, id`, project, "%"+dsl.DataSourceTypeLiveTable+"%")
 	if err != nil {
 		return nil, err
@@ -130,7 +132,8 @@ func (s *SQLiteStore) ListProjectLiveTableScriptLinks(projectID string) ([]Proje
 	for rows.Next() {
 		var id, name, raw string
 		var archivedAt *time.Time
-		if err := rows.Scan(&id, &name, &raw, &archivedAt); err != nil {
+		var configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON string
+		if err := rows.Scan(&id, &name, &raw, &archivedAt, &configJSON, &parametersJSON, &initJSON, &actionsJSON, &teardownJSON); err != nil {
 			return nil, err
 		}
 		raw = strings.TrimSpace(raw)
@@ -143,12 +146,23 @@ func (s *SQLiteStore) ListProjectLiveTableScriptLinks(projectID string) ([]Proje
 			slog.Warn("script data sources could not be decoded while listing live table links", "script_id", id, "error", err)
 			continue
 		}
+		var byAlias map[string][]string
+		decodedRefs := false
 		for _, source := range sources {
 			if !source.ReferencesProjectLiveTable() || source.LiveTable == nil {
 				continue
 			}
 			if tableID := strings.TrimSpace(source.LiveTable.ProjectTableID); tableID != "" {
-				links = append(links, ProjectLiveTableScriptLink{TableID: tableID, ScriptID: id, ScriptName: name, Dataset: strings.TrimSpace(source.Name), Archived: archivedAt != nil})
+				if !decodedRefs {
+					byAlias = scriptReadColumnsByAlias(id, configJSON, parametersJSON, initJSON, actionsJSON, teardownJSON)
+					decodedRefs = true
+				}
+				dataset := strings.TrimSpace(source.Name)
+				var readCols []string
+				if cols := byAlias[strings.ToLower(dataset)]; len(cols) > 0 {
+					readCols = append([]string(nil), cols...)
+				}
+				links = append(links, ProjectLiveTableScriptLink{TableID: tableID, ScriptID: id, ScriptName: name, Dataset: dataset, Archived: archivedAt != nil, ReadColumns: readCols})
 			}
 		}
 	}

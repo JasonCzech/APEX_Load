@@ -88,6 +88,10 @@ test('the scenario Data step edits its pool in Test data and comes back to a ref
   await dialog.getByRole('textbox', { name: 'id, new row', exact: true }).fill('second')
   await dialog.getByRole('button', { name: 'Add row', exact: true }).click()
   await expect(dialog.getByRole('textbox', { name: 'id, new row', exact: true })).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Save changes…', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Save data pool changes' })
+    .getByRole('button', { name: 'Replace existing data pool', exact: true })
+    .click()
   await dialog.getByRole('button', { name: 'Done', exact: true }).click()
 
   await expect(dialog).toBeHidden()
@@ -213,4 +217,131 @@ test('a secret carries bound values that scripts read in clear while its value s
   expect(evidence).toContain('"X-User":"svc_two"')
   expect(evidence).toContain('"X-Pass":"[REDACTED]"')
   expect(evidence).not.toContain('test-only-password')
+})
+
+test('test data grids support sort, multi-select filters, filtered snapshots, column resize, undo/redo, and script-impact save guards', async ({ page }, testInfo) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const pool = idOf(await json(await request.post('/api/v1/data-pools', {
+    data: { project_id: workspace.projectId, name: 'Catalog accounts', schema: { id: 'string', region: 'string', tier: 'string' } },
+  })))
+  for (const row of [
+    { id: 'C-1', region: 'east', tier: 'gold' },
+    { id: 'C-2', region: 'west', tier: 'silver' },
+    { id: 'C-3', region: 'east', tier: 'bronze' },
+  ]) {
+    await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: row } }))
+  }
+  await json(await request.post('/api/v1/scripts', { data: {
+    project_id: workspace.projectId,
+    script: {
+      name: 'Account lookup HTTP',
+      version: '1.0.0',
+      protocol: 'http',
+      config: { base_url: 'http://127.0.0.1:1' },
+      data_sources: [{ name: 'accounts', type: 'data_pool', pool_id: pool }],
+      actions: [{
+        name: 'Lookup',
+        type: 'request',
+        method: 'GET',
+        target: '/accounts/{{data.accounts.id}}?region={{data.accounts.region}}',
+      }],
+    },
+  } }))
+
+  await page.goto(`/#/shared-assets?section=test-data&resourceId=${pool}&${scopeQuery(workspace)}`)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await page.reload()
+
+  const summary = page.locator('.settings-manager-summary')
+  const usedBy = summary.locator('.shared-asset-used-by').filter({ hasText: 'Linked by' })
+  await expect(usedBy).toContainText('Account lookup HTTP')
+  await expect(usedBy).toContainText('(as accounts)')
+  await expect(usedBy).toContainText('reads id, region')
+
+  // Reveal and resize the "Status, version and last update" column.
+  await page.getByLabel('Show row details', { exact: true }).check()
+  const detailsHeader = page.getByRole('columnheader', { name: /Status, version and last update/ })
+  await expect(detailsHeader).toBeVisible()
+  const beforeBox = await detailsHeader.boundingBox()
+  const resizeHandle = page.getByRole('button', { name: 'Resize Status, version and last update column', exact: true })
+  await resizeHandle.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  const afterBox = await detailsHeader.boundingBox()
+  expect((afterBox?.width ?? 0)).toBeGreaterThan((beforeBox?.width ?? 0))
+
+  // Multi-select filter + descending sort + Save filtered as data pool.
+  await page.getByRole('button', { name: 'Filter region', exact: true }).click()
+  const popover = page.getByRole('dialog', { name: 'Filter region', exact: true })
+  await popover.getByLabel(/east/).check()
+  await page.getByRole('button', { name: 'Close region filter', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('2/3 rows')
+
+  await page.getByRole('button', { name: 'Sort id ascending', exact: true }).click()
+  await page.getByRole('button', { name: 'Sort id descending', exact: true }).click()
+  await expect(page.locator('.data-grid-table tbody tr').first().getByRole('textbox').first()).toHaveValue('C-3')
+
+  await page.screenshot({ path: testInfo.outputPath('dataset-controls-filtered.png'), fullPage: false })
+
+  await page.getByRole('button', { name: 'Save filtered as data pool…', exact: true }).click()
+  const filteredDialog = page.getByRole('dialog', { name: 'Save filtered as data pool', exact: true })
+  await filteredDialog.getByLabel('New data pool name', { exact: true }).fill('East accounts')
+  await filteredDialog.getByRole('button', { name: 'Create filtered data pool', exact: true }).click()
+  await expect(filteredDialog).toBeHidden()
+  await expect(page.locator('.settings-release-row').filter({ hasText: 'East accounts' })).toContainText('2 rows')
+
+  // Clear filters and sort, then stage edit, clear-to-unset, blank row, sticky Add row, bulk delete, and Undo/Redo.
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Clear sort on id', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('3 rows')
+
+  const firstId = page.getByRole('textbox', { name: 'id, row 1', exact: true })
+  await firstId.fill('C-1-updated')
+  await firstId.blur()
+  await page.getByRole('button', { name: 'Clear tier, row 1', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'tier, row 1', exact: true })).toHaveAttribute('placeholder', '—')
+
+  await page.getByRole('button', { name: '+ Add blank row', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('4 rows')
+
+  await page.getByRole('textbox', { name: 'id, new row', exact: true }).fill('C-4')
+  await page.getByRole('textbox', { name: 'region, new row', exact: true }).fill('south')
+  await page.getByRole('button', { name: 'Add row', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('5 rows')
+
+  await page.getByRole('checkbox', { name: 'Select row 1', exact: true }).check()
+  await page.getByRole('checkbox', { name: 'Select row 5', exact: true }).check()
+  await page.getByRole('button', { name: 'Delete selected (2)', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('3 rows')
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('5 rows')
+  await page.getByRole('button', { name: 'Redo', exact: true }).click()
+  await expect(page.locator('.data-grid-search-count')).toHaveText('3 rows')
+
+  // Deleting all remaining active rows triggers the linked-script breaking guard.
+  await page.getByRole('checkbox', { name: 'Select all visible rows', exact: true }).check()
+  await page.getByRole('button', { name: 'Delete selected (3)', exact: true }).click()
+  await page.getByRole('button', { name: 'Save changes…', exact: true }).click()
+  const commitDialog = page.getByRole('dialog', { name: 'Save data pool changes', exact: true })
+  await expect(commitDialog).toContainText('Replacing the existing table will break linked scripts:')
+  await expect(commitDialog).toContainText('Account lookup HTTP')
+  await commitDialog.getByRole('radio', { name: /Replace existing data pool/ }).check()
+  await expect(commitDialog.getByRole('button', { name: 'Replace existing data pool', exact: true })).toBeDisabled()
+  await commitDialog.getByLabel('Replace anyway and update linked scripts afterward', { exact: true }).check()
+  await expect(commitDialog.getByRole('button', { name: 'Replace existing data pool', exact: true })).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('dataset-commit-script-impact.png'), fullPage: false })
+  await commitDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // Undo the destructive all-row delete, then save cleanly via Replace existing data pool.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('button', { name: 'Save changes…', exact: true }).click()
+  await expect(commitDialog).toContainText('All 1 linked script remains compatible with these changes.')
+  await commitDialog.getByRole('button', { name: 'Replace existing data pool', exact: true }).click()
+  await expect(commitDialog).toBeHidden()
+
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'id, row 1', exact: true })).toHaveValue('C-1-updated')
+  await expect(page.getByRole('textbox', { name: 'tier, row 1', exact: true })).toHaveAttribute('placeholder', '—')
 })

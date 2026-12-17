@@ -37683,6 +37683,167 @@ export interface operations {
       };
     };
   };
+  "handleCommitDataPool": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          "added_rows"?: Array<Record<string, string>>;
+          "allow_breaking_script_impact"?: boolean;
+          "columns"?: Array<string>;
+          "deleted_row_ids"?: Array<string>;
+          "dry_run"?: boolean;
+          "filter_query"?: ({
+            "column_filters"?: Record<string, Array<string>>;
+            "order"?: string;
+            "search"?: string;
+            "search_column"?: string;
+            "sort"?: string;
+          }) | null;
+          "has_columns"?: boolean;
+          "idempotency_key"?: string;
+          "if_columns"?: Array<string>;
+          "if_rows_revision"?: string;
+          "if_updated_at"?: string;
+          "mode"?: string;
+          "removed_columns"?: Array<string>;
+          "target_description"?: string;
+          "target_name"?: string;
+          "updated_rows"?: Record<string, Record<string, string>>;
+        };
+      };
+    };
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "active_row_count": number;
+            "data_pool": ({
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }) | null;
+            "dry_run"?: boolean;
+            "replayed": boolean;
+            "revision": string;
+            "row_count": number;
+            "script_impact": {
+              "affected_scripts": Array<{
+                "archived"?: boolean;
+                "breaking": boolean;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "missing_columns"?: Array<string>;
+                "problems"?: Array<string>;
+                "read_columns"?: Array<string>;
+                "script_id": string;
+                "script_name": string;
+              }>;
+              "breaking": boolean;
+              "has_no_active_rows": boolean;
+              "linked_script_count": number;
+            };
+          };
+        };
+      };
+      "201": {
+        content: {
+          "application/json": {
+            "active_row_count": number;
+            "data_pool": ({
+              "archived_at"?: (string) | null;
+              "columns"?: Array<string>;
+              "created_at": string;
+              "description"?: string;
+              "id": string;
+              "name": string;
+              "project_id"?: string;
+              "schema"?: Record<string, string>;
+              "updated_at": string;
+            }) | null;
+            "dry_run"?: boolean;
+            "replayed": boolean;
+            "revision": string;
+            "row_count": number;
+            "script_impact": {
+              "affected_scripts": Array<{
+                "archived"?: boolean;
+                "breaking": boolean;
+                "dataset": string;
+                "empty_columns"?: Array<string>;
+                "missing_columns"?: Array<string>;
+                "problems"?: Array<string>;
+                "read_columns"?: Array<string>;
+                "script_id": string;
+                "script_name": string;
+              }>;
+              "breaking": boolean;
+              "has_no_active_rows": boolean;
+              "linked_script_count": number;
+            };
+          };
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "501": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleCommitGenericImportBatch": {
     parameters?: never;
     requestBody: {
@@ -85911,12 +86072,15 @@ export interface operations {
       };
       "query"?: {
         "cursor"?: string;
+        "facets"?: string;
+        "filters"?: string;
         "limit"?: number;
         "offset"?: number;
         "order"?: string;
         "revision"?: string;
         "run_columns"?: string;
         "search"?: string;
+        "search_column"?: string;
         "sort"?: string;
       };
     };
@@ -85937,6 +86101,13 @@ export interface operations {
               "schema"?: Record<string, string>;
               "updated_at": string;
             }) | null;
+            "facets"?: Record<string, {
+              "truncated"?: boolean;
+              "values": Array<{
+                "count": number;
+                "value": string;
+              }>;
+            }>;
             "has_more": boolean;
             "limit": number;
             "next_cursor": string;
@@ -141304,11 +141475,14 @@ export interface operations {
       };
       "query"?: {
         "cursor"?: string;
+        "facets"?: string;
+        "filters"?: string;
         "limit"?: number;
         "offset"?: number;
         "order"?: string;
         "revision"?: string;
         "search"?: string;
+        "search_column"?: string;
         "sort"?: string;
       };
     };
@@ -141318,6 +141492,13 @@ export interface operations {
         content: {
           "application/json": {
             "count": number;
+            "facets"?: Record<string, {
+              "truncated"?: boolean;
+              "values": Array<{
+                "count": number;
+                "value": string;
+              }>;
+            }>;
             "has_more": boolean;
             "limit": number;
             "next_cursor": string;
@@ -210240,6 +210421,13 @@ export interface operations {
       content: {
         "application/json": {
           "expected_instance_id": string;
+          "filter_query"?: {
+            "column_filters"?: Record<string, Array<string>>;
+            "order"?: string;
+            "search"?: string;
+            "search_column"?: string;
+            "sort"?: string;
+          };
           "idempotency_key": string;
           "output_pool_name": string;
         };
@@ -214636,6 +214824,7 @@ export interface operations {
               "dataset": string;
               "id": string;
               "name": string;
+              "read_columns"?: Array<string>;
             }>>) | null;
             "data_pools"?: (Record<string, Array<{
               "alias": string;
@@ -214648,6 +214837,7 @@ export interface operations {
               "dataset": string;
               "id": string;
               "name": string;
+              "read_columns"?: Array<string>;
             }>>) | null;
             "live_tables"?: (Record<string, Array<{
               "alias": string;
@@ -265956,6 +266146,9 @@ export interface paths {
     "get": operations["handleGetDataPool"];
     "put": operations["handleUpdateDataPool"];
     "delete": operations["handleDeleteDataPool"];
+  };
+  "/api/v1/data-pools/{id}/commit": {
+    "post": operations["handleCommitDataPool"];
   };
   "/api/v1/data-pools/{id}/rows": {
     "get": operations["handleListDataPoolRows"];

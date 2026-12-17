@@ -65,6 +65,19 @@ func (s *SQLiteStore) SetObjectArchived(kind, id string, expected time.Time, arc
 		return false, err
 	}
 	defer tx.Rollback()
+	if kind == "script" {
+		// Pair with ApplyDataPoolCommit so script archive/unarchive cannot race
+		// breaking linked-script checks across a pool mutation on PostgreSQL.
+		var projectID string
+		if projErr := tx.QueryRow(`SELECT COALESCE(project_id, '') FROM scripts WHERE id=?`, id).Scan(&projectID); projErr != nil && !errors.Is(projErr, sql.ErrNoRows) {
+			return false, projErr
+		}
+		if strings.TrimSpace(projectID) != "" {
+			if _, lockErr := lockProjectForOwnedMutation(tx, projectID); lockErr != nil && !errors.Is(lockErr, sql.ErrNoRows) {
+				return false, lockErr
+			}
+		}
+	}
 	if _, err = tx.Exec(`UPDATE `+table+` SET updated_at=updated_at WHERE id=?`, id); err != nil {
 		return false, err
 	}

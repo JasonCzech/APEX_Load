@@ -73,12 +73,13 @@ func TestOpenAPIProjectLiveTableWriteRequests(t *testing.T) {
 					}
 				}
 			case "handleSaveProjectLiveTableAsPool":
-				fields := []string{"idempotency_key", "expected_instance_id", "output_pool_name"}
+				fields := []string{"idempotency_key", "expected_instance_id", "output_pool_name", "filter_query"}
 				assertProjectTableSchemaFields(t, schema, fields...)
-				assertProjectTableRequiredFields(t, schema, fields...)
+				assertProjectTableRequiredFields(t, schema, "idempotency_key", "expected_instance_id", "output_pool_name")
 				if schema.Properties["idempotency_key"].Format != "uuid" {
 					t.Fatal("save identity contract lost", schema)
 				}
+				assertProjectTableClosedSchema(t, schema.Properties["filter_query"])
 			case "handleProjectLiveTableLifecycle":
 				fields := []string{"action", "expected_config_revision", "expected_instance_id", "expected_revision", "reason"}
 				assertProjectTableSchemaFields(t, schema, fields...)
