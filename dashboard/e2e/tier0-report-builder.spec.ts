@@ -153,4 +153,35 @@ test('report builder exports the zoomed timeline', async ({ request, page, seedL
   await expect(builder.frameLocator('iframe[title="Report preview"]').getByRole('heading', { name: 'Opening two-second ramp' })).toBeVisible()
   await expect(builder.frameLocator('iframe[title="Report preview"]').getByText('Throughput tracked VUsers over the opening two-second window.')).toBeVisible()
   await expect(builder.frameLocator('iframe[title="Report preview"]').locator('.captured-table')).toHaveCount(2)
+
+  // Switch preview mode to Interactive dashboard (light HTML) and test tabs + direct section removal.
+  const autoLightSwitch = page.waitForResponse(res => res.url().includes(`/tests/${run.testId}/report/compose`) && res.url().includes('format=light_html&preview=1') && res.request().method() === 'POST')
+  await builder.getByRole('button', { name: 'Interactive dashboard (light HTML)', exact: true }).click()
+  expect((await autoLightSwitch).status()).toBe(200)
+  const previewFrameLight = builder.locator('iframe[title="Report preview"]')
+  await expect(previewFrameLight).toHaveAttribute('sandbox', 'allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox', { timeout: 30_000 })
+  const lightFrame = builder.frameLocator('iframe[title="Report preview"]')
+  await expect(lightFrame.getByText('APEX Load · Platform Engineering · Interactive Light Dashboard')).toBeVisible({ timeout: 30_000 })
+  await expect(lightFrame.getByRole('link', { name: /Open Full Run Results in APEX Load/ })).toHaveAttribute('href', new RegExp(`#/report/${run.testId}`))
+
+  // Switch to built-in Engineer template (multi-tab report) and remove one section directly from the interactive preview.
+  await builder.getByLabel('Start from').selectOption('builtin:engineer')
+  const replaceBtn = page.getByRole('button', { name: 'Replace blocks', exact: true })
+  await expect(replaceBtn).toBeVisible()
+  await replaceBtn.click()
+  await expect(replaceBtn).toBeHidden()
+  const lightEngineerResp = page.waitForResponse(res => res.url().includes(`/tests/${run.testId}/report/compose`) && res.url().includes('format=light_html&preview=1') && res.request().method() === 'POST')
+  await builder.getByRole('button', { name: 'Preview', exact: true }).click()
+  expect((await lightEngineerResp).status()).toBe(200)
+
+  const initialCount = await builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem').count()
+  expect(initialCount).toBeGreaterThan(2)
+  await expect(lightFrame.getByRole('tablist', { name: 'Run results sections' })).toBeVisible({ timeout: 30_000 })
+  await lightFrame.getByRole('tab', { name: /Performance/ }).click()
+  await expect(lightFrame.locator('.light-tabpanel:not([hidden])')).toBeVisible()
+
+  const refreshed = page.waitForResponse(res => res.url().includes(`/tests/${run.testId}/report/compose`) && res.url().includes('format=light_html&preview=1') && res.request().method() === 'POST')
+  await lightFrame.locator('.light-tabpanel:not([hidden]) .light-remove-btn').first().click()
+  expect((await refreshed).status()).toBe(200)
+  await expect(builder.getByRole('list', { name: 'Report blocks', exact: true }).getByRole('listitem')).toHaveCount(initialCount - 1)
 })

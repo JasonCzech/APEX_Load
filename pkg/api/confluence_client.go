@@ -116,6 +116,10 @@ func confluencePageBody(report *RunArchiveReport, reportURL string, templateBloc
 }
 
 func confluencePageBodyWithCharts(report *RunArchiveReport, reportURL string, charts []reportDocumentChart, chartFilenames map[string]string, templateBlocks ...string) string {
+	return confluencePageBodyWithOptions(report, reportURL, "", charts, chartFilenames, templateBlocks...)
+}
+
+func confluencePageBodyWithOptions(report *RunArchiveReport, reportURL, lightHTMLFilename string, charts []reportDocumentChart, chartFilenames map[string]string, templateBlocks ...string) string {
 	if report == nil || report.Manifest == nil {
 		return "<p>Run evidence is unavailable.</p>"
 	}
@@ -124,7 +128,7 @@ func confluencePageBodyWithCharts(report *RunArchiveReport, reportURL string, ch
 	var b strings.Builder
 	b.WriteString(confluenceRunHeaderXHTML(report))
 	if len(templateBlocks) > 0 {
-		if banner := confluenceInfoBannerXHTML(reportURL, ""); banner != "" {
+		if banner := confluenceInfoBannerXHTML(reportURL, lightHTMLFilename); banner != "" {
 			b.WriteString(banner)
 		}
 		for _, block := range templateBlocks {
@@ -134,6 +138,11 @@ func confluencePageBodyWithCharts(report *RunArchiveReport, reportURL string, ch
 			fmt.Fprintf(&b, "<p><a href=\"%s\">Open full report in APEX Load</a></p>", e(reportURL))
 		}
 		return b.String()
+	}
+	if lightHTMLFilename != "" {
+		if banner := confluenceInfoBannerXHTML(reportURL, lightHTMLFilename); banner != "" {
+			b.WriteString(banner)
+		}
 	}
 	if report.Verdict != nil {
 		fmt.Fprintf(&b, "<p><strong>Verdict:</strong> %s — %s</p>", e(report.Verdict.Status), e(report.Verdict.Explanation))

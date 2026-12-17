@@ -39178,6 +39178,7 @@ export interface operations {
         "format"?: string;
         "from"?: string;
         "population"?: string;
+        "preview"?: string;
         "to"?: string;
         "vuser_group"?: Array<string>;
         "vusers_max"?: number;
@@ -112025,6 +112026,7 @@ export interface operations {
           "application/pdf": string;
           "application/zip": string;
           "text/csv": string;
+          "text/html": string;
         };
       };
       "400": {
@@ -129250,6 +129252,7 @@ export interface operations {
       };
       "query"?: {
         "comparison_id"?: string;
+        "format"?: string;
         "from"?: string;
         "population"?: string;
         "profile"?: string;
@@ -173364,6 +173367,7 @@ export interface operations {
             "schema_version"?: number;
           };
           "include_charts"?: (boolean) | null;
+          "include_light_html"?: (boolean) | null;
           "snapshots"?: Array<{
             "captured_at"?: string;
             "facts"?: Array<{
@@ -173534,6 +173538,7 @@ export interface operations {
         "application/json": {
           "connection_id"?: string;
           "include_charts"?: (boolean) | null;
+          "include_light_html"?: (boolean) | null;
         };
       };
     };

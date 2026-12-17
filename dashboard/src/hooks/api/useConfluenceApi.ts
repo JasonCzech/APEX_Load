@@ -82,6 +82,7 @@ export interface ConfluenceComposedPublishInput {
   time_zone?: string
   comparison_id?: string
   include_charts?: boolean
+  include_light_html?: boolean
 }
 
 export interface ConfluenceComposedPublishOptions {
@@ -116,11 +117,11 @@ export function useConfluenceApi() {
     [],
   )
   const getConfluencePublishStatus = useCallback(
-    (testId: string) => request<{ connections: ConfluenceConnection[]; publications: ConfluencePublication[] }>(`/tests/${encodeURIComponent(testId)}/publish/confluence`),
+    (testId: string) => request<{ connections: ConfluenceConnection[]; publications: ConfluencePublication[]; allow_html_attachments?: boolean }>(`/tests/${encodeURIComponent(testId)}/publish/confluence`),
     [],
   )
   const publishRunToConfluence = useCallback(
-    (testId: string, connectionId: string, options?: { include_charts?: boolean }) =>
+    (testId: string, connectionId: string, options?: { include_charts?: boolean; include_light_html?: boolean }) =>
       request<{ publication: ConfluencePublication }>(`/tests/${encodeURIComponent(testId)}/publish/confluence`, {
         method: 'POST',
         body: JSON.stringify(options ? { connection_id: connectionId, ...options } : { connection_id: connectionId }),

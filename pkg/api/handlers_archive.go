@@ -710,6 +710,56 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 		w.Header().Set("Content-Length", strconv.Itoa(pdfBody.Len()))
 		_, _ = w.Write(pdfBody.Bytes())
 		return
+	case "light_html":
+		profileID := r.URL.Query().Get("profile")
+		profile, ok := resolveProfile(profileID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown report profile %q", profileID))
+			return
+		}
+		if !runArchiveReportProfileSupportsFormat(profile, reportDocumentFormat("light_html")) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("report profile %q does not support html export", profile.ID))
+			return
+		}
+		s.enrichArchiveReportForResolvedProfile(r.Context(), report, profile)
+		if !scope.active() && report.Verdict == nil {
+			attachReportVerdictAndSLA(report)
+		}
+		testID := r.PathValue("id")
+		annotations, err := resolveReportAnnotations(s.store, report, testID, profile.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load report commentary: "+err.Error())
+			return
+		}
+		manifest := s.reportTestManifest(testID)
+		fullReportURL, _ := s.confluenceReportURL(r, testID)
+		var defPtr *ReportDefinition
+		if hasDefinition {
+			defCopy := definition
+			defPtr = &defCopy
+		}
+		lightHTML, lightCSP, err := renderLightDashboardHTML(report, profile, annotations, manifest, lightDashboardRenderOptions{
+			Definition:    defPtr,
+			FullReportURL: fullReportURL,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to render light dashboard: "+err.Error())
+			return
+		}
+		if len(lightHTML) > int(maxArchiveReportBatchBytes) {
+			writeError(w, http.StatusRequestEntityTooLarge, "light dashboard exceeds the 64 MiB response limit")
+			return
+		}
+		if hasDefinition {
+			setReportNotCaptured(w, reportNotCapturedLabels(report, profile, annotations, manifest))
+		}
+		w.Header().Set("Content-Security-Policy", lightCSP)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-light-dashboard-"+sanitizeFilename(testID)+"-"+profile.ID+".html\"")
+		w.Header().Set("Content-Length", strconv.Itoa(len(lightHTML)))
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(lightHTML)
+		return
 	case "docx":
 		profileID := r.URL.Query().Get("profile")
 		profile, ok := resolveProfile(profileID)
@@ -1273,6 +1323,35 @@ func (s *Server) handleGetTestHTMLReport(w http.ResponseWriter, r *http.Request)
 	// a failure (e.g. an archived run whose live state is gone) must not block
 	// the report, so the renderer degrades to an "unavailable" note on nil.
 	manifest := s.reportTestManifest(r.PathValue("id"))
+	if queryFormat(r) == "light_html" {
+		if report.Verdict == nil && !scope.active() {
+			attachReportVerdictAndSLA(report)
+		}
+		testID := r.PathValue("id")
+		fullReportURL, _ := s.confluenceReportURL(r, testID)
+		var defPtr *ReportDefinition
+		if hasDefinition {
+			defCopy := definition
+			defPtr = &defCopy
+		}
+		lightHTML, lightCSP, err := renderLightDashboardHTML(report, resolved, annotations, manifest, lightDashboardRenderOptions{
+			Definition:    defPtr,
+			FullReportURL: fullReportURL,
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "failed to render light dashboard: "+err.Error())
+			return
+		}
+		if hasDefinition {
+			setReportNotCaptured(w, reportNotCapturedLabels(report, resolved, annotations, manifest))
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", lightCSP)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(lightHTML)
+		return
+	}
 	html, err := renderRunArchiveHTMLReportForProfile(report, resolved, annotations, manifest)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to render archive report: "+err.Error())

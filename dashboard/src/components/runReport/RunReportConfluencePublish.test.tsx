@@ -36,6 +36,25 @@ describe('RunReportConfluencePublish', () => {
     expect(container.textContent).toContain('Update Confluence page')
   })
 
+  it('allows attaching interactive Light HTML dashboard and respects admin governance toggle', async () => {
+    const connection = { id: 'c1', name: 'DC Wiki', enabled: true, deployment_type: 'data_center' }
+    api.getConfluencePublishStatus.mockResolvedValue({ connections: [connection], publications: [], allow_html_attachments: true })
+    api.publishRunToConfluence.mockResolvedValue({ publication: { test_id: 'run-1', connection_id: 'c1', status: 'complete' } })
+    await act(async () => root.render(<RunReportConfluencePublish testId="run-1" canPublish />))
+    const boxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
+    expect(boxes).toHaveLength(2)
+    expect(boxes[1].checked).toBe(false)
+    await act(async () => boxes[1].click())
+    await act(async () => (Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Publish to Confluence') as HTMLButtonElement).click())
+    expect(api.publishRunToConfluence).toHaveBeenCalledWith('run-1', 'c1', { include_light_html: true })
+
+    api.getConfluencePublishStatus.mockResolvedValue({ connections: [connection], publications: [], allow_html_attachments: false })
+    await act(async () => root.render(<RunReportConfluencePublish testId="run-2" canPublish />))
+    const boxesDisabled = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
+    expect(boxesDisabled[1].disabled).toBe(true)
+    expect(container.textContent).toContain('disabled by admin')
+  })
+
   it('allows disabling inline chart PNGs when publishing', async () => {
     const connection = { id: 'c1', name: 'Cloud Wiki', enabled: true, deployment_type: 'cloud' }
     api.getConfluencePublishStatus.mockResolvedValue({ connections: [connection], publications: [] })

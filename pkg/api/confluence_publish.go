@@ -92,7 +92,7 @@ func (s *Server) confluenceConnectionGovernanceError(c *storage.ConfluenceConnec
 	return nil
 }
 
-func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID, actor string, automatic, includeCharts bool, r *http.Request) (*storage.ConfluencePublication, error) {
+func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID, actor string, automatic, includeCharts, includeLightHTML bool, r *http.Request) (*storage.ConfluencePublication, error) {
 	store, ok := s.store.(storage.ConfluenceStore)
 	if !ok {
 		return nil, errors.New("Confluence storage is unavailable")
@@ -114,6 +114,9 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 	}
 	if automatic && !c.AutoPublish {
 		return nil, errors.New("automatic publishing is disabled for this connection")
+	}
+	if includeLightHTML && !s.effectiveConfluenceSettings().AllowHTMLAttachments {
+		return nil, errConfluenceHTMLAttachmentDisabled
 	}
 	var (
 		link        string
@@ -168,11 +171,31 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 			}
 			attachments, chartFilenames = buildConfluenceChartAttachments(charts)
 		}
+		var lightHTMLFilename string
+		if includeLightHTML {
+			if lightProfile, ok := lookupRunArchiveReportProfile("engineer"); ok {
+				s.enrichArchiveReportForResolvedProfile(ctx, report, lightProfile)
+				lightAnnotations, _ := resolveReportAnnotations(s.store, report, testID, lightProfile.ID)
+				lightBytes, _, lightErr := renderLightDashboardHTML(report, lightProfile, lightAnnotations, s.reportTestManifest(testID), lightDashboardRenderOptions{
+					FullReportURL: link,
+				})
+				if lightErr != nil {
+					return fmt.Errorf("render interactive Light HTML dashboard: %w", lightErr)
+				}
+				lightHTMLFilename = fmt.Sprintf("apexload-dashboard-%s.html", sanitizeConfluenceAttachmentSlug(testID))
+				attachments = append(attachments, confluenceAttachment{
+					Filename:    lightHTMLFilename,
+					ContentType: "text/html; charset=utf-8",
+					Data:        lightBytes,
+					Comment:     "APEX Load interactive Light HTML dashboard",
+				})
+			}
+		}
 		cfg = s.effectiveConfluenceSettings()
 		if pErr = validateConfluenceAttachments(attachments, cfg.MaxAttachmentMB, cfg.AllowHTMLAttachments); pErr != nil {
 			return pErr
 		}
-		body = confluencePageBodyWithCharts(report, link, charts, chartFilenames)
+		body = confluencePageBodyWithOptions(report, link, lightHTMLFilename, charts, chartFilenames)
 		return nil
 	}
 	if !automatic {
@@ -228,8 +251,9 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 
 func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ConnectionID  string `json:"connection_id"`
-		IncludeCharts *bool  `json:"include_charts,omitempty"`
+		ConnectionID     string `json:"connection_id"`
+		IncludeCharts    *bool  `json:"include_charts,omitempty"`
+		IncludeLightHTML *bool  `json:"include_light_html,omitempty"`
 	}
 	if !decodeJSONBody(w, r, &body) {
 		return
@@ -242,6 +266,11 @@ func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Req
 	if body.IncludeCharts != nil {
 		includeCharts = *body.IncludeCharts
 	}
+	includeLightHTML := body.IncludeLightHTML != nil && *body.IncludeLightHTML
+	if includeLightHTML && !s.effectiveConfluenceSettings().AllowHTMLAttachments {
+		writeError(w, http.StatusForbidden, "interactive HTML attachments are disabled by Confluence system governance")
+		return
+	}
 	_, lease, ok := s.requireRunArchive(w, r)
 	if !ok {
 		return
@@ -252,7 +281,7 @@ func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Req
 	extendConfluencePublishWriteDeadline(w, pubTimeout)
 	ctx, cancel := context.WithTimeout(r.Context(), pubTimeout)
 	defer cancel()
-	result, err := s.publishRunConfluence(ctx, r.PathValue("id"), body.ConnectionID, actor, false, includeCharts, r)
+	result, err := s.publishRunConfluence(ctx, r.PathValue("id"), body.ConnectionID, actor, false, includeCharts, includeLightHTML, r)
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, errConfluenceGovernanceDisabled) || errors.Is(err, errConfluenceHTMLAttachmentDisabled) {
@@ -270,12 +299,13 @@ func (s *Server) handlePublishRunToConfluence(w http.ResponseWriter, r *http.Req
 }
 
 type ConfluenceComposedPublishRequest struct {
-	ConnectionID  string           `json:"connection_id"`
-	Definition    ReportDefinition `json:"definition"`
-	Snapshots     []BlockSnapshot  `json:"snapshots,omitempty"`
-	TimeZone      string           `json:"time_zone,omitempty"`
-	ComparisonID  string           `json:"comparison_id,omitempty"`
-	IncludeCharts *bool            `json:"include_charts,omitempty"`
+	ConnectionID     string           `json:"connection_id"`
+	Definition       ReportDefinition `json:"definition"`
+	Snapshots        []BlockSnapshot  `json:"snapshots,omitempty"`
+	TimeZone         string           `json:"time_zone,omitempty"`
+	ComparisonID     string           `json:"comparison_id,omitempty"`
+	IncludeCharts    *bool            `json:"include_charts,omitempty"`
+	IncludeLightHTML *bool            `json:"include_light_html,omitempty"`
 }
 
 type ConfluencePublishResponse struct {
@@ -313,7 +343,6 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
-
 	store, ok := s.confluenceStore(w)
 	if !ok {
 		return
@@ -333,18 +362,19 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	defer releaseActor()
 
 	var (
-		connectionID  string
-		test          *storage.TestRecord
-		c             *storage.ConfluenceConnection
-		link          string
-		client        *http.Client
-		token         string
-		provenance    composeProvenance
-		profile       RunArchiveReportProfile
-		report        *RunArchiveReport
-		annotations   *ReportAnnotations
-		attachments   []confluenceAttachment
-		storageBlocks string
+		connectionID      string
+		test              *storage.TestRecord
+		c                 *storage.ConfluenceConnection
+		link              string
+		client            *http.Client
+		token             string
+		provenance        composeProvenance
+		profile           RunArchiveReportProfile
+		report            *RunArchiveReport
+		annotations       *ReportAnnotations
+		attachments       []confluenceAttachment
+		lightHTMLFilename string
+		storageBlocks     string
 	)
 	select {
 	case reportComposeSlots <- struct{}{}:
@@ -363,6 +393,11 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 			includeCharts := true
 			if body.IncludeCharts != nil {
 				includeCharts = *body.IncludeCharts
+			}
+			includeLightHTML := body.IncludeLightHTML != nil && *body.IncludeLightHTML
+			if includeLightHTML && !s.effectiveConfluenceSettings().AllowHTMLAttachments {
+				writeError(w, http.StatusForbidden, "interactive HTML attachments are disabled by Confluence system governance")
+				return errors.New("interactive HTML attachments disabled")
 			}
 			selectedPopulation, popOK := parseOptionalReportPopulation(w, r)
 			if !popOK {
@@ -504,6 +539,25 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 				}
 				attachments, chartFilenames = buildConfluenceChartAttachments(charts)
 			}
+			if includeLightHTML {
+				lightBytes, _, lightErr := renderLightDashboardHTML(report, profile, annotations, manifest, lightDashboardRenderOptions{
+					Definition:    &definition,
+					Snapshots:     snapshots,
+					Provenance:    &provenance,
+					FullReportURL: link,
+				})
+				if lightErr != nil {
+					writeError(w, http.StatusInternalServerError, fmt.Errorf("render interactive Light HTML dashboard: %w", lightErr).Error())
+					return lightErr
+				}
+				lightHTMLFilename = fmt.Sprintf("apexload-dashboard-%s.html", sanitizeConfluenceAttachmentSlug(test.ID))
+				attachments = append(attachments, confluenceAttachment{
+					Filename:    lightHTMLFilename,
+					ContentType: "text/html; charset=utf-8",
+					Data:        lightBytes,
+					Comment:     "APEX Load interactive Light HTML dashboard",
+				})
+			}
 			cfg := s.effectiveConfluenceSettings()
 			if attErr := validateConfluenceAttachments(attachments, cfg.MaxAttachmentMB, cfg.AllowHTMLAttachments); attErr != nil {
 				status := http.StatusBadRequest
@@ -562,7 +616,7 @@ func (s *Server) handlePublishComposedReportToConfluence(w http.ResponseWriter, 
 	pubCtx, cancel := context.WithTimeout(r.Context(), pubTimeout)
 	defer cancel()
 
-	pageBody := confluencePageBody(report, link, storageBlocks)
+	pageBody := confluencePageBodyWithOptions(report, link, lightHTMLFilename, nil, nil, storageBlocks)
 	pageID, pageURL, err := publishConfluencePageContentWithPolicy(
 		pubCtx, client, c, token, reusablePageID,
 		confluencePageTitle(report, test.ID),
@@ -653,7 +707,7 @@ func (s *Server) retryConfluencePublications(ctx context.Context) error {
 		// the bounded attempt count; it never changes the recorded run outcome.
 		timeout := confluencePublishTotalTimeout(s.effectiveConfluenceSettings())
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
-		_, err := s.publishRunConfluence(attemptCtx, item.TestID, item.ConnectionID, "automatic", true, true, nil)
+		_, err := s.publishRunConfluence(attemptCtx, item.TestID, item.ConnectionID, "automatic", true, true, false, nil)
 		cancel()
 		if err != nil {
 			slog.Warn("Confluence automatic publish failed", "test_id", item.TestID, "connection_id", item.ConnectionID, "error", err)

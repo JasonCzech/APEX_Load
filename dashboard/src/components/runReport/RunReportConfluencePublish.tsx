@@ -10,6 +10,8 @@ export default function RunReportConfluencePublish({ testId, canPublish = false,
   const [publications, setPublications] = useState<ConfluencePublication[]>([])
   const [selected, setSelected] = useState('')
   const [includeCharts, setIncludeCharts] = useState(true)
+  const [includeLightHtml, setIncludeLightHtml] = useState(false)
+  const [allowHtmlAttachments, setAllowHtmlAttachments] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -21,6 +23,9 @@ export default function RunReportConfluencePublish({ testId, canPublish = false,
       const list = result.connections || []
       setConnections(list)
       setPublications(result.publications || [])
+      const allowed = result.allow_html_attachments ?? true
+      setAllowHtmlAttachments(allowed)
+      if (!allowed) setIncludeLightHtml(false)
       setSelected(current => (list.some(c => c.id === current) ? current : list[0]?.id || ''))
       setError('')
     } catch (cause) {
@@ -71,6 +76,15 @@ export default function RunReportConfluencePublish({ testId, canPublish = false,
           <label>
             <input type="checkbox" checked={includeCharts} onChange={event => setIncludeCharts(event.target.checked)} /> Include inline chart PNGs
           </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={includeLightHtml}
+              disabled={!allowHtmlAttachments}
+              onChange={event => setIncludeLightHtml(event.target.checked)}
+            />{' '}
+            Attach interactive Light HTML dashboard{!allowHtmlAttachments ? ' (disabled by admin)' : ''}
+          </label>
           <button
             type="button"
             className="btn btn-sm btn-secondary"
@@ -79,10 +93,14 @@ export default function RunReportConfluencePublish({ testId, canPublish = false,
               setBusy(true)
               setError('')
               try {
-                if (includeCharts) {
+                const wantLight = allowHtmlAttachments && includeLightHtml
+                if (includeCharts && !wantLight) {
                   await api.publishRunToConfluence(testId, selected)
                 } else {
-                  await api.publishRunToConfluence(testId, selected, { include_charts: false })
+                  await api.publishRunToConfluence(testId, selected, {
+                    ...(includeCharts ? {} : { include_charts: false }),
+                    ...(wantLight ? { include_light_html: true } : {}),
+                  })
                 }
                 await refresh()
               } catch (cause) {

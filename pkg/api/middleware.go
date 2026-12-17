@@ -1266,8 +1266,8 @@ func requestMaxBodyBytes(r *http.Request) int64 {
 func securityHeadersMiddleware(next http.Handler) http.Handler {
 	// The bundled dashboard loads the Inter webfont from Google Fonts; allow
 	// those specific origins for stylesheet and font fetches.
-	const csp = "default-src 'self'; " +
-		"script-src 'self'; " +
+	csp := "default-src 'self'; " +
+		"script-src 'self' " + LightDashboardScriptCSPSource() + "; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
 		"img-src 'self' data: blob:; " +
 		"font-src 'self' data: https://fonts.gstatic.com; " +
