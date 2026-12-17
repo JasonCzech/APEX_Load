@@ -181,4 +181,26 @@ describe('ConfluenceSystemSettingsCard', () => {
       ).toHaveLength(1)
     }
   })
+
+  it('surfaces inline validation issues and blur events for confluence.ca_cert_file', async () => {
+    const onBlur = vi.fn()
+    await act(async () =>
+      root.render(
+        <ConfluenceSystemSettingsCard
+          value={baseSettings()}
+          onChange={vi.fn()}
+          onFieldBlur={onBlur}
+          canEdit
+          fieldIssues={field => (field === 'confluence.ca_cert_file' ? ['Invalid CA file path'] : [])}
+        />,
+      ),
+    )
+    expect(container.textContent).toContain('Invalid CA file path')
+    const caFileInput = container.querySelector('input[placeholder="/etc/ssl/certs/corp-root-ca.pem"]') as HTMLInputElement
+    await act(async () => {
+      caFileInput.focus()
+      caFileInput.blur()
+    })
+    expect(onBlur).toHaveBeenCalledWith('confluence.ca_cert_file')
+  })
 })

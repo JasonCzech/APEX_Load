@@ -485,16 +485,20 @@ test('Confluence Data Center 8.5 setup and Report Builder composed publish workf
       updated_at: '2026-12-16T00:00:00Z',
     }
     let published = false
-    await page.route(`**/api/v1/tests/${run.testId}/publish/confluence`, route =>
-      route.fulfill({ json: { connections: [{ id: 'dc-1', name: 'Azure Confluence 8.5', enabled: true, deployment_type: 'data_center' }], publications: published ? [publication] : [] } }),
+    await page.route(
+      url => url.pathname === `/api/v1/tests/${run.testId}/publish/confluence`,
+      route => route.fulfill({ json: { connections: [{ id: 'dc-1', name: 'Azure Confluence 8.5', enabled: true, deployment_type: 'data_center' }], publications: published ? [publication] : [] } }),
     )
     let postedIncludeCharts = false
-    await page.route(`**/api/v1/tests/${run.testId}/report/publish/confluence`, route => {
-      const payload = route.request().postDataJSON() as { include_charts?: boolean }
-      postedIncludeCharts = payload?.include_charts === true
-      published = true
-      return route.fulfill({ json: { publication } })
-    })
+    await page.route(
+      url => url.pathname === `/api/v1/tests/${run.testId}/report/publish/confluence`,
+      route => {
+        const payload = route.request().postDataJSON() as { include_charts?: boolean }
+        postedIncludeCharts = payload?.include_charts === true
+        published = true
+        return route.fulfill({ json: { publication } })
+      },
+    )
 
     await expect.poll(async () => (await request.get(`/api/v1/tests/${run.testId}/report`)).ok(), { timeout: 60000 }).toBe(true)
 

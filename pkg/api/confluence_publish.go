@@ -122,6 +122,7 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 	if !claimed {
 		return previous, errors.New("Confluence publication is already in progress or complete")
 	}
+	reusablePageID := confluenceReusablePageID(c, previous)
 	failWithPage := func(pageID, pageURL string, cause error) (*storage.ConfluencePublication, error) {
 		targetFP := ""
 		if pageID != "" {
@@ -129,6 +130,9 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 		}
 		if finishErr := store.FinishConfluencePublicationWithTarget(testID, connectionID, "failed", pageID, pageURL, targetFP, cause.Error()); finishErr != nil {
 			return nil, errors.Join(cause, fmt.Errorf("save Confluence publication failure: %w", finishErr))
+		}
+		if !automatic && (reusablePageID != "" || pageID != "") {
+			_ = store.AbandonConfluencePublication(testID, connectionID, cause.Error())
 		}
 		return nil, cause
 	}
@@ -180,7 +184,6 @@ func (s *Server) publishRunConfluence(ctx context.Context, testID, connectionID,
 		attachments, chartFilenames = buildConfluenceChartAttachments(charts)
 	}
 	body := confluencePageBodyWithCharts(report, link, charts, chartFilenames)
-	reusablePageID := confluenceReusablePageID(c, previous)
 	cfg := s.effectiveConfluenceSettings()
 	pageID, pageURL, err := publishConfluencePageContentWithPolicy(
 		ctx, client, c, token, reusablePageID,

@@ -204,8 +204,10 @@ export default function ConfluenceSystemSettingsCard({
             type="text"
             placeholder="/etc/ssl/certs/corp-root-ca.pem"
             value={value.ca_cert_file || ''}
+            onBlur={() => onFieldBlur?.('confluence.ca_cert_file')}
             onChange={event => update({ ca_cert_file: event.target.value })}
           />
+          {renderIssues('confluence.ca_cert_file')}
         </label>
 
         <label htmlFor={domId('ca-cert-pem')}>
