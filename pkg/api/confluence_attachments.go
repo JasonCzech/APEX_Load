@@ -240,17 +240,23 @@ func listConfluencePageAttachmentsCloudV2(ctx context.Context, client *http.Clie
 		} else {
 			break
 		}
-		parsedNext, parseErr := url.Parse(candidateNext)
-		if parseErr != nil || siteParsed == nil ||
-			!strings.EqualFold(parsedNext.Scheme, siteParsed.Scheme) ||
-			!strings.EqualFold(parsedNext.Host, siteParsed.Host) ||
-			parsedNext.Fragment != "" ||
-			!confluenceSafeRelativeOrPrefixedPath(parsedNext, "/wiki/api/v2") {
-			break
-		}
-		nextURL = parsedNext.String()
+		nextURL = confluenceAttachmentNextURL(siteParsed, candidateNext)
 	}
 	return out, true, nil
+}
+
+// An unusable continuation ends pagination. Keep the attachments already
+// listed and never forward credentials outside the configured Cloud API.
+func confluenceAttachmentNextURL(site *url.URL, candidate string) string {
+	next, err := url.Parse(candidate)
+	if err != nil || site == nil ||
+		!strings.EqualFold(next.Scheme, site.Scheme) ||
+		!strings.EqualFold(next.Host, site.Host) ||
+		next.Fragment != "" ||
+		!confluenceSafeRelativeOrPrefixedPath(next, "/wiki/api/v2") {
+		return ""
+	}
+	return next.String()
 }
 
 func listConfluencePageAttachments(ctx context.Context, client *http.Client, c *storage.ConfluenceConnection, token, pageID, attBase string) (map[string]string, error) {

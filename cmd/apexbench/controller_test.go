@@ -34,7 +34,8 @@ func TestMeasureControllerCapacitySmoke(t *testing.T) {
 				t.Fatalf("defaultControllerCalibrationConfig: %v", err)
 			}
 			cfg.IsolateGenerators = isolate
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			// Includes schema setup and helper startup under the race detector.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
 			report, err := MeasureControllerCapacity(ctx, cfg)

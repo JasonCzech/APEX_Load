@@ -29,6 +29,16 @@ export function dashboardSnapshotAudience(
     : 'user'
 }
 
+// The server returns sorted role sets. Ignore only grants on other projects.
+export function scriptEditorAuthority(auth: DashboardAuthStatus | undefined, project: Project | null): string | undefined {
+  const user = auth?.user
+  if (!project || auth?.provider !== 'entra' || !auth.authenticated || !user?.subject) return undefined
+  return JSON.stringify([
+    user.subject, user.id, project.id, project.domain_id, user.global_roles,
+    user.project_roles?.[project.id], user.domain_roles, user.application_repository_roles, user.scopes,
+  ])
+}
+
 export function projectForActiveDomain(activeDomain: Domain | null, selectedProject: Project | null): Project | null {
   if (!activeDomain || !selectedProject) return null
   return (selectedProject.domain_id || 'default') === activeDomain.id ? selectedProject : null

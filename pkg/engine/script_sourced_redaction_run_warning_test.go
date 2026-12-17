@@ -18,17 +18,20 @@ import (
 // the runtime matcher's raw-value bound, so turning redact_run_evidence on
 // cannot fit its script-sourced half.
 func oversizedScriptCredentialScript(redact bool) *dsl.Script {
-	pin := strings.Repeat("q", maxRuntimeSecretRedactionRawBytes+1)
+	// Use a recognized JSON credential so the evidence scrubber can mask it
+	// before its generic token scans. The runtime matcher still sees the full
+	// raw value, one byte beyond its limit, even under the race detector.
+	password := strings.Repeat("q", maxRuntimeSecretRedactionRawBytes+1)
 	return setRunEvidenceRedaction(credentialPreservingRuntimeScript(dsl.Action{
 		Name:       "verify",
 		Type:       "POST",
 		Method:     "POST",
 		Target:     "https://api.example.test/verify",
 		HeaderList: dsl.HeaderList{{Name: "Content-Type", Value: "application/json"}},
-		Body:       `{"pin":"` + pin + `"}`,
+		Body:       `{"password":"` + password + `"}`,
 		Metadata: map[string]any{
 			dsl.ImportPreservedCredentialTargetsMetadataKey: []any{
-				map[string]any{"field": "body", "pointer": "/pin"},
+				map[string]any{"field": "body", "pointer": "/password"},
 			},
 		},
 	}), redact)

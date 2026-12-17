@@ -119,6 +119,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/scheduler.go` | `executionLeaseName`, `isPrimaryExecutionLeader` | `primary` | Scenario scheduler & due schedule triggers on slot 0. |
 | `pkg/api/scheduling_service.go` | `isExecutionLeader` | `infra` | Scheduling health leader flag report. |
 | `pkg/api/server.go` | `holdsExecutionLeadership`, `isExecutionLeader`, `isPrimaryExecutionLeader` | `infra` | Admit/loss hooks, per-slot target refresh, and Primary slot-0 periodic tasks & inventory refresh (`isPrimaryExecutionLeader`). |
+| `pkg/api/stop_at_termination.go` | `executionLeaseName`, `isExecutionLeader` | `slot` | The slot that owns the run fences stop-at continuity checkpoint updates with its execution lease. |
 | `pkg/api/telemetry_checkpoint.go` | `executionLeaseName`, `holdsExecutionLeadership` | `slot` | Per-run telemetry checkpoint fenced by owning slot. |
 | `pkg/api/telemetry_client_render.go` | `requireExecutionLeader` | `slot` | Browser client render telemetry ingestion on owning run's slot. |
 | `pkg/api/telemetry_notification_runtime.go` | `isPrimaryExecutionLeader` | `primary` | Telemetry webhook notification worker on slot 0. |

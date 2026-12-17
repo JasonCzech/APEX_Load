@@ -1,0 +1,1 @@
+import{t as e}from"./workspace-shared-BIosdS9O.js";function t(){try{return e()}catch{return null}}export{t};

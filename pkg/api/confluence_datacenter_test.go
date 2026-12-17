@@ -1560,3 +1560,23 @@ func TestConfluenceHADurableGovernanceRefreshAcrossReplicas(t *testing.T) {
 		t.Fatalf("expected replicaB AllowedHosts=[dc-ha.corp.internal], got %v", eff.AllowedHosts)
 	}
 }
+
+func TestConfluenceAttachmentNextURL(t *testing.T) {
+	site := &url.URL{Scheme: "https", Host: "tenant.example"}
+	valid := "https://tenant.example/wiki/api/v2/pages/202/attachments?cursor=abc"
+	if got := confluenceAttachmentNextURL(site, valid); got != valid {
+		t.Fatalf("continuation = %q, want %q", got, valid)
+	}
+	if got := confluenceAttachmentNextURL(nil, valid); got != "" {
+		t.Fatalf("continued without a site: %q", got)
+	}
+	for _, candidate := range []string{
+		"", "https://tenant.example/wiki/api/v2/%xx", valid + "#fragment",
+		"http://tenant.example/wiki/api/v2/pages", "https://other.example/wiki/api/v2/pages",
+		"https://tenant.example/wiki/api/v2/../rest", "https://tenant.example/wiki/api/v20/pages",
+	} {
+		if got := confluenceAttachmentNextURL(site, candidate); got != "" {
+			t.Errorf("continued to %q for invalid link %q", got, candidate)
+		}
+	}
+}

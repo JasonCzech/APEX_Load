@@ -7699,10 +7699,18 @@ func TestPhase5Round19ReviewRegressions(t *testing.T) {
 			t.Fatal(wErr)
 		}
 		oldMod := time.Now().Add(-48 * time.Hour)
-		_ = os.Chtimes(expiredAbs, oldMod, oldMod)
+		if err := os.Chtimes(expiredAbs, oldMod, oldMod); err != nil {
+			t.Fatal(err)
+		}
 		startReq := httptest.NewRequest(http.MethodPost, "/api/v1/browser-recorder/sessions", strings.NewReader(`{"start_url":"https://example.com","project_id":"unassigned","storage_state_path":"unassigned/expired-state.json"}`))
 		startRec := httptest.NewRecorder()
-		nodeB.recordingHTTPService().HandleStartBrowserRecording(startRec, startReq)
+		// Exercise path confinement even on a headless runner without a browser.
+		service := nodeB.recordingHTTPService()
+		service.Availability = func() browserRecordingAvailability { return browserRecordingAvailability{Available: true} }
+		service.HandleStartBrowserRecording(startRec, startReq)
+		if startRec.Code != http.StatusBadRequest || !strings.Contains(startRec.Body.String(), "not found under the export directory") {
+			t.Fatalf("start with expired state: %d %s", startRec.Code, startRec.Body.String())
+		}
 		if _, statErr := os.Stat(expiredAbs); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected expired local storage state removed on start attempt, statErr=%v", statErr)
 		}

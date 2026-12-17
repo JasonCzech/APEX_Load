@@ -311,7 +311,9 @@ func TestDistributedSetupRPCsReceiveIndependentTimeoutBudgets(t *testing.T) {
 }
 
 func TestDistributedCommitBarrierIsRepersistedWhenSaveConsumesLead(t *testing.T) {
-	timeout := 400 * time.Millisecond
+	// Persistence consumes the 500 ms dispatch margin regardless of the
+	// ACK window. Give the stop RPC the same headroom as the sibling test.
+	timeout := 2 * time.Second
 	baseStore, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "apexload.db"))
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)

@@ -1126,7 +1126,7 @@ describe('ReportBuilder commentary', () => {
 
     // Finish PDF download -> queued refresh fires, rejects with 429, and resets iframe buttons.
     await act(async () => {
-      resolveInFlight(new Response(new Blob(['%PDF'], { type: 'application/pdf' }), { status: 200 }))
+      resolveInFlight(new Response('%PDF', { status: 200, headers: { 'Content-Type': 'application/pdf' } }))
     })
     await tick()
     expect(posted).toContainEqual({ type: 'apexload:reset-remove-buttons' })

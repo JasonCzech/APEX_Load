@@ -160,6 +160,7 @@ import {
   isCurrentRepositoryRequest,
   isProjectScopedMessageCurrent,
   projectForActiveDomain,
+  scriptEditorAuthority,
   resolveApplicationCreateTarget,
   telemetryDiagnosticsForProject,
 } from "./appProjectScope";
@@ -1145,12 +1146,24 @@ function AppShell({
     },
     [activeApplication, activeProject?.id, outerApplicationContext],
   );
+  // During an unrelated grant refresh, keep the open editor scoped to its
+  // verified project. The picker still waits for the new project catalog.
+  const editorAuthority = view.page === "scripts" && view.scriptId
+    ? scriptEditorAuthority(authStatus, activeProject)
+    : undefined;
+  const verifiedEditorAuthority = useRef<string>();
+  useLayoutEffect(() => {
+    if (projectsAuthorized || verifiedEditorAuthority.current !== editorAuthority) {
+      verifiedEditorAuthority.current = projectsAuthorized ? editorAuthority : undefined;
+    }
+  }, [projectsAuthorized, editorAuthority]);
+  const retainEditorProject = Boolean(editorAuthority && editorAuthority === verifiedEditorAuthority.current && !projectsError);
   const scopedProjectContextValue = useMemo<ProjectContextValue>(
     () => ({
       projects: projectsAuthorized ? domainProjects : NO_VISIBLE_PROJECTS,
       projectsLoading,
       projectsError,
-      activeProject: projectsAuthorized ? activeProject : null,
+      activeProject: projectsAuthorized || retainEditorProject ? activeProject : null,
       setActiveProject,
 			removeProject,
       refreshProjects,
@@ -1165,6 +1178,7 @@ function AppShell({
       domainProjects,
       projectsError,
       projectsAuthorized,
+      retainEditorProject,
       projectsLoading,
       refreshProjects,
 			removeProject,
@@ -1770,12 +1784,13 @@ function AppShell({
     scopedRouteAsset && requestedRouteProjectID
       ? `${scopedRouteAsset.kind}:${scopedRouteAsset.id}:${requestedRouteProjectID}`
       : "";
+  // A grant refresh can add unrelated projects. Only scenario drafts search
+  // across projects. Rechecking an open script would unmount its dirty editor.
+  const scopedDraftIdsKey = scopedRouteAssetKind === "scenario-draft" ? draftProjectIdsKey : "";
   const scopedDraftProjectIds = useMemo(
     () =>
-      scopedRouteAssetKind === "scenario-draft" && draftProjectIdsKey
-        ? draftProjectIdsKey.split("\u0000")
-        : [],
-    [draftProjectIdsKey, scopedRouteAssetKind],
+      scopedDraftIdsKey ? scopedDraftIdsKey.split("\u0000") : [],
+    [scopedDraftIdsKey],
   );
   const scopedDraftProjectsLoading =
     scopedRouteAssetKind === "scenario-draft" ? projectsLoading : false;

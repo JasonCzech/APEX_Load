@@ -132,10 +132,12 @@ func TestScaleOutSlotZeroBackfillsLedgerOfFlagOffRuns(t *testing.T) {
 type slotZeroBackfillCountingStore struct {
 	SQLiteStore *storage.SQLiteStore
 	calls       atomic.Int32
+	onWrite     func()
 }
 
 func (s *slotZeroBackfillCountingStore) BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx context.Context, ownerID string, generation uint64, figures map[string]int) (bool, int, error) {
 	s.calls.Add(1)
+	s.onWrite()
 	return s.SQLiteStore.BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx, ownerID, generation, figures)
 }
 
@@ -151,6 +153,11 @@ func TestReloadAndReconcileBackfillsSlotZeroLedgerOnlyWithScaleOut(t *testing.T)
 		store := &slotZeroBackfillCountingStore{SQLiteStore: raw}
 		runner := NewTestRunner(10, NewHub(), sqliteOverlay(store))
 		t.Cleanup(runner.beginShutdown)
+		store.onWrite = func() {
+			if runner.durableWritesInFlight.Load() == 0 {
+				t.Error("backfill was invisible to the durable write gauge")
+			}
+		}
 		runner.scaleOutEnabled = scaleOut
 		leader := newExecutionLeadership(raw, "m1-hook")
 		leader.tick()
@@ -161,6 +168,9 @@ func TestReloadAndReconcileBackfillsSlotZeroLedgerOnlyWithScaleOut(t *testing.T)
 		runner.acquireRecoveryStepHook = func(step string) { steps = append(steps, step) }
 		if err := runner.reloadAndReconcile(); err != nil {
 			t.Fatalf("scale-out=%v reloadAndReconcile: %v", scaleOut, err)
+		}
+		if runner.durableWritesInFlight.Load() != 0 {
+			t.Fatal("backfill left a durable write in flight")
 		}
 		want := int32(0)
 		wantSteps := []string{"ci_snapshot_cleanup", "ci_recovery", "pending_promotion"}

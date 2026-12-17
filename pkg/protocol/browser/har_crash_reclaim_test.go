@@ -455,7 +455,9 @@ func testHAROwnershipReclaimsKilledNativeRecording(t *testing.T, engine string) 
 	origHost := currentHARHost
 	t.Cleanup(func() { currentHARHost = origHost })
 	for deadline := time.Now().Add(45 * time.Second); !harProcessGone(host, driverIdentity, harProcessStart); time.Sleep(50 * time.Millisecond) {
-		if len(PlanRuntimeHARWorkingCleanup(dir, 128)) != 0 {
+		// The driver may exit between the loop condition and the scan.
+		// A plan is unsafe only if the same writer is still alive afterwards.
+		if len(PlanRuntimeHARWorkingCleanup(dir, 128)) != 0 && !harProcessGone(host, driverIdentity, harProcessStart) {
 			t.Fatal("planned while the native writer lives")
 		}
 		currentHARHost = func() (harHost, error) {
@@ -463,7 +465,7 @@ func testHAROwnershipReclaimsKilledNativeRecording(t *testing.T, engine string) 
 		}
 		replacementPlanned := len(PlanRuntimeHARWorkingCleanup(dir, 128))
 		currentHARHost = origHost
-		if replacementPlanned != 0 {
+		if replacementPlanned != 0 && !harProcessGone(host, driverIdentity, harProcessStart) {
 			t.Fatal("replacement container planned while the native writer still holds the inherited lease")
 		}
 		if time.Now().After(deadline) {

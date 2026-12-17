@@ -128,6 +128,9 @@ func TestAuthoritativeCIWorkflowContract(t *testing.T) {
 	workflow := string(content)
 	for _, required := range []string{
 		"name: CI",
+		"args: --timeout=30m ./...",
+		"'-gcflags=github.com/jasonczech/apexload/pkg/api=-N -l'",
+		"-race -shuffle=on -count=1 -timeout=60m -coverprofile=test-results/coverage.out",
 		"workflow_call:",
 		"checkout-ref:",
 		"ref: ${{ inputs.checkout-ref || github.sha }}",
@@ -1205,18 +1208,18 @@ func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(data)
-			full := func(command string) bool {
-				return strings.Contains(command, "-timeout=35m") && !strings.Contains(command, "-run") && !strings.Contains(command, "-skip")
+			full := func(command, timeout string) bool {
+				return strings.Contains(command, "-timeout="+timeout) && !strings.Contains(command, "-run") && !strings.Contains(command, "-skip")
 			}
 			command := regexp.MustCompile(`go test -tags postgres_integration[^\n]+`).FindString(text)
 			if strings.HasSuffix(path, ".yml") {
 				// CI compiles pkg/api in groups that fit the runner; the runner
 				// script runs every group's tests unless given --run.
 				api := regexp.MustCompile(`scripts/ci/go-test-api\.sh --tags postgres_integration[^\n]*`).FindString(text)
-				if !strings.HasSuffix(strings.TrimSpace(command), "./pkg/storage") || !full(command) || !full(api) || strings.Contains(api, "--lane") {
+				if !strings.HasSuffix(strings.TrimSpace(command), "./pkg/storage") || !full(command, "70m") || !full(api, "35m") || strings.Contains(api, "--lane") {
 					t.Fatalf("PostgreSQL lane must run both full active suites with a deadline: %q and %q", command, api)
 				}
-			} else if !strings.Contains(command, "./pkg/storage ./pkg/api") || !full(command) {
+			} else if !strings.Contains(command, "./pkg/storage ./pkg/api") || !full(command, "70m") {
 				t.Fatalf("PostgreSQL lane must run both full active suites with a deadline: %q", command)
 			}
 			if strings.HasSuffix(path, ".yml") {
