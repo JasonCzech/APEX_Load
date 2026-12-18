@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -925,5 +929,469 @@ func TestLoadModelCatalogDoesNotReportMissingProjectAsUnavailable(t *testing.T) 
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("%s = %d %s, want the ungoverned catalog", target, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+type flakyTransientScaleBackend struct {
+	failuresRemaining atomic.Int32
+	failErr           error
+	calls             chan scaleBackendCall
+}
+
+func (b *flakyTransientScaleBackend) Run(_ *TestRunner, _ *ManagedTest) {}
+
+func (b *flakyTransientScaleBackend) ScaleVUsers(_ *TestRunner, _ *ManagedTest, groupName string, targetVUsers int) error {
+	if b.failuresRemaining.Add(-1) >= 0 {
+		return b.failErr
+	}
+	b.calls <- scaleBackendCall{group: groupName, target: targetVUsers}
+	return nil
+}
+
+func TestTrafficProfileScheduleSurvivesRefusedWakeAndStepsToZero(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	backend := &scalableExecutionBackendSpy{calls: make(chan scaleBackendCall, 16)}
+	runner.setExecutionBackend(backend)
+
+	max50 := 50
+	startedAt := time.Now().UTC().Add(-5 * time.Millisecond)
+	test := &ManagedTest{
+		ID:           "tp-refused-wake",
+		Name:         "Refused wake survival",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &startedAt,
+		TotalVUsers:  50,
+		GoalConfig:   &GoalConfig{MaxVUsers: &max50},
+		GoalTargets: map[string]GoalTargetStatus{
+			"A": {Group: "A", TargetTPS: 50},
+			"B": {Group: "B", TargetTPS: 0},
+		},
+		Groups: []TestGroup{
+			{Name: "A", VUsers: 50},
+			{Name: "B", VUsers: 0},
+		},
+		TrafficProfile: &TrafficProfile{
+			RuntimeTarget: "tps",
+			Mappings: []TrafficProfileMapping{
+				{GroupName: "B", Points: []trafficprofile.RuntimePoint{
+					{OffsetMS: 0, Target: 10},
+					{OffsetMS: 20, Target: 5},
+					{OffsetMS: 40, Target: 0},
+				}},
+				{GroupName: "A", Points: []trafficprofile.RuntimePoint{
+					{OffsetMS: 0, Target: 50},
+				}},
+			},
+		},
+		goalControl: &goalControllerState{groupRates: map[string]float64{"A": 1.0, "B": 1.0}},
+	}
+	runner.tests[test.ID] = test
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		runner.runTrafficProfileSchedule(ctx, test.ID, "tps", test.TrafficProfile.Mappings[0], 0, nil)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("schedule did not complete")
+	}
+
+	runner.mu.RLock()
+	finalTarget := test.GoalTargets["B"].TargetTPS
+	bVUsers := test.Groups[1].VUsers
+	runner.mu.RUnlock()
+	if finalTarget != 0 || bVUsers != 0 {
+		t.Fatalf("after 10->5->0 schedule under full A=50/50: target=%v vusers=%d, want 0/0", finalTarget, bVUsers)
+	}
+
+	// While B has TargetTPS > 0 and VUsers == 0 under A=50/50, the goal controller
+	// must reclaim capacity from donor A so B cannot remain starved at 0 VUsers.
+	now := time.Now().UTC()
+	test.GoalTargets["B"] = GoalTargetStatus{Group: "B", TargetTPS: 10}
+	live := recordGoalSizingWindow(test, now, 5, map[string]goalGroupSample{
+		"A": {tps: 50, transactions: 50, vusers: 50},
+		"B": {tps: 0, transactions: 0, vusers: 0},
+	})
+	plan := planGoalGroupScaleUp(test, now, live)
+	if plan.targets["B"] <= 0 || plan.targets["A"] >= 50 || plan.targets["A"]+plan.targets["B"] > max50 {
+		t.Fatalf("donor reclaim plan = %#v, want B>0, A<50, sum<=50", plan.targets)
+	}
+}
+
+func TestTrafficProfileConcurrentWakeClampsRemainingRoom(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	backend := &scalableExecutionBackendSpy{calls: make(chan scaleBackendCall, 16)}
+	runner.setExecutionBackend(backend)
+
+	max50 := 50
+	startedAt := time.Now().UTC().Add(-time.Second)
+	test := &ManagedTest{
+		ID:           "tp-concurrent-wake",
+		Name:         "Concurrent wake",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &startedAt,
+		TotalVUsers:  0,
+		GoalConfig:   &GoalConfig{MaxVUsers: &max50},
+		GoalTargets: map[string]GoalTargetStatus{
+			"A": {Group: "A", TargetTPS: 0},
+			"B": {Group: "B", TargetTPS: 0},
+		},
+		Groups: []TestGroup{
+			{Name: "A", VUsers: 0},
+			{Name: "B", VUsers: 0},
+		},
+		goalControl: &goalControllerState{groupRates: map[string]float64{"A": 1.0, "B": 1.0}},
+	}
+	runner.tests[test.ID] = test
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, grp := range []string{"A", "B"} {
+		wg.Add(1)
+		go func(groupName string) {
+			defer wg.Done()
+			errs <- runner.applyTrafficProfileTPSTarget(test.ID, groupName, 40)
+		}(grp)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent wake returned error: %v (want non-fatal clamping)", err)
+		}
+	}
+	runner.mu.RLock()
+	aVUsers := test.Groups[0].VUsers
+	bVUsers := test.Groups[1].VUsers
+	runner.mu.RUnlock()
+	if aVUsers == 0 || bVUsers == 0 || aVUsers+bVUsers != max50 {
+		t.Fatalf("after concurrent wake under max=%d: A=%d B=%d, want both > 0 and A+B=%d", max50, aVUsers, bVUsers, max50)
+	}
+
+	// Four groups waking concurrently under max_vusers=50 must exhaust all 50
+	// slots without any group dropping out after 2 errGoalMaxVUsers races.
+	runner4 := NewTestRunner(1, NewHub(), nil)
+	runner4.setExecutionBackend(&scalableExecutionBackendSpy{calls: make(chan scaleBackendCall, 16)})
+	fourTest := &ManagedTest{
+		ID:           "tp-concurrent-wake-4",
+		Name:         "Four concurrent wakes",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &startedAt,
+		GoalConfig:   &GoalConfig{MaxVUsers: &max50},
+		GoalTargets: map[string]GoalTargetStatus{
+			"G1": {Group: "G1", TargetTPS: 0},
+			"G2": {Group: "G2", TargetTPS: 0},
+			"G3": {Group: "G3", TargetTPS: 0},
+			"G4": {Group: "G4", TargetTPS: 0},
+		},
+		Groups: []TestGroup{
+			{Name: "G1", VUsers: 0},
+			{Name: "G2", VUsers: 0},
+			{Name: "G3", VUsers: 0},
+			{Name: "G4", VUsers: 0},
+		},
+		goalControl: &goalControllerState{groupRates: map[string]float64{"G1": 1.0, "G2": 1.0, "G3": 1.0, "G4": 1.0}},
+	}
+	runner4.mu.Lock()
+	runner4.tests[fourTest.ID] = fourTest
+	runner4.mu.Unlock()
+	var wg4 sync.WaitGroup
+	errs4 := make(chan error, 4)
+	for _, grp := range []string{"G1", "G2", "G3", "G4"} {
+		wg4.Add(1)
+		go func(groupName string) {
+			defer wg4.Done()
+			errs4 <- runner4.applyTrafficProfileTPSTarget(fourTest.ID, groupName, 40)
+		}(grp)
+	}
+	wg4.Wait()
+	close(errs4)
+	for err := range errs4 {
+		if err != nil {
+			t.Fatalf("4-group concurrent wake returned error: %v", err)
+		}
+	}
+	runner4.mu.RLock()
+	total4 := 0
+	for _, g := range fourTest.Groups {
+		total4 += g.VUsers
+	}
+	runner4.mu.RUnlock()
+	if total4 != max50 {
+		t.Fatalf("after 4-group concurrent wake under max=%d: total=%d, want all %d slots filled", max50, total4, max50)
+	}
+}
+
+func TestTrafficProfileScheduleRetriesTransientErrors(t *testing.T) {
+	runner := NewTestRunner(1, NewHub(), nil)
+	backend := &flakyTransientScaleBackend{
+		failErr: fmt.Errorf("test is PAUSED, must be RUNNING to scale"),
+		calls:   make(chan scaleBackendCall, 8),
+	}
+	backend.failuresRemaining.Store(1)
+	runner.setExecutionBackend(backend)
+
+	startedAt := time.Now().UTC().Add(-time.Second)
+	test := &ManagedTest{
+		ID:           "tp-transient-pause",
+		Name:         "Transient retry",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &startedAt,
+		TotalVUsers:  0,
+		GoalTargets:  map[string]GoalTargetStatus{"B": {Group: "B", TargetTPS: 0}},
+		Groups:       []TestGroup{{Name: "B", VUsers: 0}},
+		goalControl:  &goalControllerState{groupRates: map[string]float64{"B": 1.0}},
+	}
+	runner.tests[test.ID] = test
+	mapping := TrafficProfileMapping{GroupName: "B", Points: []trafficprofile.RuntimePoint{{OffsetMS: 0, Target: 10}}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		runner.runTrafficProfileSchedule(ctx, test.ID, "tps", mapping, 0, nil)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("schedule timed out")
+	}
+
+	runner.mu.RLock()
+	bVUsers := test.Groups[0].VUsers
+	runner.mu.RUnlock()
+	if bVUsers == 0 {
+		t.Fatalf("after transient scale retry B.VUsers = %d, want > 0", bVUsers)
+	}
+
+	// Step-down trim encountering a transient error must retry the trim (preserving
+	// previousTarget hint) and wake a starved sibling group once trimmed.
+	runner2 := NewTestRunner(1, NewHub(), nil)
+	backend2 := &flakyTransientScaleBackend{
+		failErr: fmt.Errorf("generator ramping: %w", engine.ErrInitialRampInProgress),
+		calls:   make(chan scaleBackendCall, 16),
+	}
+	runner2.setExecutionBackend(backend2)
+	max50 := 50
+	stepTest := &ManagedTest{
+		ID:           "tp-stepdown-retry",
+		Name:         "Step-down retry test",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &startedAt,
+		TotalVUsers:  50,
+		GoalConfig:   &GoalConfig{MaxVUsers: &max50},
+		GoalTargets: map[string]GoalTargetStatus{
+			"A": {Group: "A", TargetTPS: 50},
+			"B": {Group: "B", TargetTPS: 10},
+		},
+		Groups: []TestGroup{
+			{Name: "A", VUsers: 50},
+			{Name: "B", VUsers: 0},
+		},
+		goalControl: &goalControllerState{groupRates: map[string]float64{"A": 1.0, "B": 1.0}},
+	}
+	runner2.mu.Lock()
+	runner2.tests[stepTest.ID] = stepTest
+	runner2.mu.Unlock()
+	backend2.failuresRemaining.Store(1)
+	mappingA := TrafficProfileMapping{GroupName: "A", Points: []trafficprofile.RuntimePoint{
+		{OffsetMS: 0, Target: 50},
+		{OffsetMS: 5, Target: 10},
+	}}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	done2 := make(chan struct{})
+	go func() {
+		// Point 0 succeeds without scaling (A is already at 50); Point 1 steps down
+		// 50->10, hits 1 transient failure, retries, trims A, and wakes B.
+		runner2.runTrafficProfileSchedule(ctx2, stepTest.ID, "tps", mappingA, 0, nil)
+		close(done2)
+	}()
+	select {
+	case <-done2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("step-down schedule timed out")
+	}
+	runner2.mu.RLock()
+	aAfter, bAfter := stepTest.Groups[0].VUsers, stepTest.Groups[1].VUsers
+	runner2.mu.RUnlock()
+	if aAfter >= 50 || bAfter == 0 {
+		t.Fatalf("after step-down retry: A=%d B=%d, want A trimmed (<50) and B woken (>0)", aAfter, bAfter)
+	}
+}
+
+type readinessProbeTestBackend struct {
+	mu      sync.Mutex
+	calls   []scaleBackendCall
+	onCall  func(callNum int, test *ManagedTest, target int) error
+	attempt int
+}
+
+func (b *readinessProbeTestBackend) Run(_ *TestRunner, _ *ManagedTest)  {}
+func (b *readinessProbeTestBackend) requiresInitialRampReadinessProbe() {}
+func (b *readinessProbeTestBackend) ScaleVUsers(_ *TestRunner, test *ManagedTest, groupName string, targetVUsers int) error {
+	b.mu.Lock()
+	b.attempt++
+	num := b.attempt
+	b.calls = append(b.calls, scaleBackendCall{group: groupName, target: targetVUsers})
+	fn := b.onCall
+	b.mu.Unlock()
+	if fn != nil {
+		return fn(num, test, targetVUsers)
+	}
+	return nil
+}
+
+func TestTrafficProfileSchedulePreservesPreviousHintAndReadinessProbeConcurrency(t *testing.T) {
+	// 1. HA adoption with stageScheduleResume=true at startIndex>0 and empty
+	// groupRates must not double-trim already-stepped VUsers against Points[0].
+	runnerAdopt := NewTestRunner(1, NewHub(), nil)
+	backendAdopt := &scalableExecutionBackendSpy{calls: make(chan scaleBackendCall, 8)}
+	runnerAdopt.setExecutionBackend(backendAdopt)
+	started := time.Now().UTC().Add(-20 * time.Millisecond)
+	adoptTest := &ManagedTest{
+		ID:                  "tp-adopt-no-double-trim",
+		Name:                "Adopted schedule",
+		Status:              "RUNNING",
+		ProjectID:           storage.DefaultProjectID,
+		ScenarioMode:        "goal_oriented",
+		StartedAt:           &started,
+		stageScheduleResume: true,
+		TotalVUsers:         50,
+		Groups:              []TestGroup{{Name: "A", VUsers: 50}},
+		goalControl:         &goalControllerState{},
+	}
+	runnerAdopt.tests[adoptTest.ID] = adoptTest
+	mappingAdopt := TrafficProfileMapping{GroupName: "A", Points: []trafficprofile.RuntimePoint{
+		{OffsetMS: 0, Target: 100},
+		{OffsetMS: 10, Target: 50},
+	}}
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel1()
+	runnerAdopt.runTrafficProfileSchedule(ctx1, adoptTest.ID, "tps", mappingAdopt, 0, nil)
+	runnerAdopt.mu.RLock()
+	aAdopted := adoptTest.Groups[0].VUsers
+	runnerAdopt.mu.RUnlock()
+	if aAdopted != 50 {
+		t.Fatalf("HA adopted schedule double-trimmed A to %d, want 50", aAdopted)
+	}
+
+	// 2. An operator override in test.GoalTargets before point index takes precedence
+	// over mapping.Points[index-1]: 40 -> 50 is a step-up, not a 100 -> 50 trim.
+	runnerOverride := NewTestRunner(1, NewHub(), nil)
+	backendOverride := &scalableExecutionBackendSpy{calls: make(chan scaleBackendCall, 8)}
+	runnerOverride.setExecutionBackend(backendOverride)
+	overrideTest := &ManagedTest{
+		ID:           "tp-override-prev",
+		Name:         "Override previous hint",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &started,
+		TotalVUsers:  40,
+		GoalTargets:  map[string]GoalTargetStatus{"A": {Group: "A", TargetTPS: 40}},
+		Groups:       []TestGroup{{Name: "A", VUsers: 40}},
+		goalControl:  &goalControllerState{},
+	}
+	runnerOverride.tests[overrideTest.ID] = overrideTest
+	runnerOverride.runTrafficProfileSchedule(ctx1, overrideTest.ID, "tps", mappingAdopt, 0, nil)
+	runnerOverride.mu.RLock()
+	aOverride := overrideTest.Groups[0].VUsers
+	runnerOverride.mu.RUnlock()
+	if aOverride != 40 {
+		t.Fatalf("operator GoalTargets override treated 40->50 as trim: A=%d, want 40", aOverride)
+	}
+
+	// 3. Distributed readiness probe must not overwrite a concurrent VUser update.
+	runnerProbe := NewTestRunner(1, NewHub(), nil)
+	probeTest := &ManagedTest{
+		ID:           "tp-probe-concurrent",
+		Name:         "Concurrent readiness probe",
+		Status:       "RUNNING",
+		ProjectID:    storage.DefaultProjectID,
+		ScenarioMode: "goal_oriented",
+		StartedAt:    &started,
+		TotalVUsers:  10,
+		Groups:       []TestGroup{{Name: "A", VUsers: 10}},
+	}
+	runnerProbe.tests[probeTest.ID] = probeTest
+	probeBackend := &readinessProbeTestBackend{
+		onCall: func(callNum int, test *ManagedTest, _ int) error {
+			if callNum == 1 {
+				return engine.ErrInitialRampInProgress
+			}
+			return nil
+		},
+	}
+	runnerProbe.setExecutionBackend(probeBackend)
+	// Trigger concurrent VUser change between attempt 1 (ErrInitialRampInProgress) and retry.
+	go func() {
+		for {
+			probeBackend.mu.Lock()
+			calls := len(probeBackend.calls)
+			probeBackend.mu.Unlock()
+			if calls >= 1 {
+				runnerProbe.mu.Lock()
+				probeTest.Groups[0].VUsers = 25
+				probeTest.TotalVUsers = 25
+				runnerProbe.mu.Unlock()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	ready := runnerProbe.waitTrafficProfileScalingReady(ctx1, probeTest.ID, "A", nil)
+	if !ready {
+		t.Fatal("waitTrafficProfileScalingReady returned false on concurrent VUser change, want true")
+	}
+	runnerProbe.mu.RLock()
+	aProbe := probeTest.Groups[0].VUsers
+	runnerProbe.mu.RUnlock()
+	if aProbe != 25 {
+		t.Fatalf("readiness probe overwrote concurrent VUsers to %d, want 25", aProbe)
+	}
+
+	// 4. Missing test must return false cleanly without panicking in resolveBackend.
+	if runnerProbe.waitTrafficProfileScalingReady(ctx1, "nonexistent-test", "A", nil) {
+		t.Fatal("waitTrafficProfileScalingReady on missing test returned true, want false")
+	}
+
+	// 5. Distributed PAUSED error wraps errTestPausedWhileScaling so a Pause->Resume
+	// race before isTransientTrafficProfileScaleError checks status still retries.
+	runnerDistPause := NewTestRunner(1, NewHub(), nil)
+	distBackend := newDistributedExecutionBackend([]string{"gen-1"}, time.Second, nil)
+	pauseTest := &ManagedTest{
+		ID:     "tp-dist-pause-race",
+		Name:   "Dist Pause Race",
+		Status: "PAUSED",
+		Groups: []TestGroup{{Name: "A", VUsers: 10}},
+	}
+	runnerDistPause.tests[pauseTest.ID] = pauseTest
+	distPauseErr := distBackend.ScaleVUsers(runnerDistPause, pauseTest, "A", 15)
+	if !errors.Is(distPauseErr, errTestPausedWhileScaling) {
+		t.Fatalf("distributed ScaleVUsers on PAUSED err = %v, want %v", distPauseErr, errTestPausedWhileScaling)
+	}
+	runnerDistPause.mu.Lock()
+	pauseTest.Status = "RUNNING"
+	runnerDistPause.mu.Unlock()
+	if !runnerDistPause.isTransientTrafficProfileScaleError(pauseTest.ID, distPauseErr) {
+		t.Fatal("isTransientTrafficProfileScaleError returned false after Pause->Resume race")
 	}
 }

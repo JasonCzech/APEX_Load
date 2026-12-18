@@ -832,6 +832,7 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	testName := test.Name
 	projectID := normalizeProjectID(test.ProjectID)
 	goalConfig := cloneGoalConfig(test.GoalConfig)
+	scrubber := newManagedTestTelemetryTextScrubber(test)
 	tr.mu.Unlock()
 
 	tr.cacheRunSnapshot(snapshot)
@@ -841,7 +842,6 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	artifacts.recordLiveMetrics(test, goalConfig, publishedLive)
 
 	// Detailed native selections travel on the bounded query path, not every websocket tick.
-	scrubber := newManagedTestTelemetryTextScrubber(test)
 	scrubbedTestName := scrubTelemetryIdentity(scrubber.text(testName))
 	broadcastLive := *snapshot.LiveMetrics
 	broadcastLive.NativeEvidence = nil
@@ -1354,16 +1354,17 @@ func (tr *TestRunner) evaluateGoalControllerSnapshotLocked(test *ManagedTest, li
 func (tr *TestRunner) evaluateGoalControllerSnapshotAssumingLocked(test *ManagedTest, live *LiveMetrics, groupVUsers map[string]int, requireLoadReady bool) (goalControllerUpdate, bool) {
 	updateTestLLMRollingWindowLocked(test, live)
 	applyRuntimeGoalTargetsToLiveMetrics(test, live)
-	if test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil {
+	if test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil && !test.resumePersistPending {
+		loadReady := !requireLoadReady || tr.testLoadReadyLocked(test, time.Now().UTC())
 		// The goal window takes every running sample, an initial ramp's too
 		// (its throughput is real and the page shows it), but not a paused one.
 		if test.Status == "RUNNING" {
-			recordPublishedGoalThroughput(test, live)
+			recordPublishedGoalThroughputWithReadiness(test, live, loadReady)
 		}
 		// Baseline snapshots are deliberately idle and paused snapshots do not
 		// represent controllable throughput. Neither may advance breach/cooldown
 		// state, accumulate error windows, or trigger an early scale.
-		if requireLoadReady && !tr.testLoadReadyLocked(test, time.Now().UTC()) {
+		if requireLoadReady && !loadReady {
 			return goalControllerUpdate{}, false
 		}
 		recordGoalErrorWindow(test.goalControl, "local", live.Timestamp, live.TotalErrors)
@@ -1403,6 +1404,12 @@ func (tr *TestRunner) processMetricsSnapshot(test *ManagedTest, snap engine.Metr
 // quiesced), and processMetricsSnapshot. Callers must not hold tr.mu.
 func (tr *TestRunner) evaluateThresholdAlertsAndStops(test *ManagedTest, live *LiveMetrics, allowStops bool) {
 	if tr == nil || test == nil || live == nil {
+		return
+	}
+	tr.mu.RLock()
+	resumePending := test.resumePersistPending
+	tr.mu.RUnlock()
+	if resumePending {
 		return
 	}
 	settings := tr.GetSystemSettings()

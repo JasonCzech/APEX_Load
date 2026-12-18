@@ -2,6 +2,7 @@ package generatorrpc
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,9 +24,10 @@ type terminalBatchKey struct {
 }
 
 type terminalMetricsTombstone struct {
-	batch       *pb.MetricsBatch
-	completedAt time.Time
-	outcome     terminalOutcome
+	batch          *pb.MetricsBatch
+	completedAt    time.Time
+	outcome        terminalOutcome
+	cleanCompleted bool
 }
 
 type metricsSubscriber struct {
@@ -494,11 +496,22 @@ func (broker *metricsBroker) publishTerminalAt(batch *pb.MetricsBatch, now time.
 // publishTerminalOutcome retains outcome beside the terminal batch, so the
 // two always describe the same terminal transition.
 func (broker *metricsBroker) publishTerminalOutcome(batch *pb.MetricsBatch, outcome terminalOutcome, now time.Time) {
+	broker.publishTerminalOutcomeWithClean(batch, outcome, false, now)
+}
+
+func (broker *metricsBroker) publishTerminalOutcomeWithClean(batch *pb.MetricsBatch, outcome terminalOutcome, cleanCompleted bool, now time.Time) {
 	if broker == nil || batch == nil || !isGeneratorTerminalLifecycle(batch.GetLifecycleState()) {
 		return
 	}
 	broker.publishMu.Lock()
 	defer broker.publishMu.Unlock()
+	broker.publishTerminalOutcomeWithCleanPublicationLocked(batch, outcome, cleanCompleted, true, now)
+}
+
+func (broker *metricsBroker) publishTerminalOutcomeWithCleanPublicationLocked(batch *pb.MetricsBatch, outcome terminalOutcome, cleanCompleted bool, retainTombstone bool, now time.Time) {
+	if broker == nil || batch == nil || !isGeneratorTerminalLifecycle(batch.GetLifecycleState()) {
+		return
+	}
 	clone := proto.Clone(batch).(*pb.MetricsBatch)
 	key := terminalBatchKey{testID: clone.GetTestId(), generation: clone.GetExecutionGeneration()}
 	// A terminal tombstone is the immutable sequence identity for this
@@ -517,9 +530,18 @@ func (broker *metricsBroker) publishTerminalOutcome(batch *pb.MetricsBatch, outc
 		completedAt = now
 	}
 	broker.mu.Lock()
-	broker.terminalBatches[key] = terminalMetricsTombstone{batch: clone, completedAt: completedAt, outcome: outcome}
+	if retainTombstone {
+		broker.terminalBatches[key] = terminalMetricsTombstone{
+			batch:          clone,
+			completedAt:    completedAt,
+			outcome:        outcome,
+			cleanCompleted: cleanCompleted,
+		}
+		broker.pruneTerminalLocked(now)
+	} else {
+		delete(broker.terminalBatches, key)
+	}
 	delete(broker.finalizingBatches, key)
-	broker.pruneTerminalLocked(now)
 	broker.mu.Unlock()
 	broker.publishOwnedLocked(clone, nil)
 }
@@ -608,6 +630,18 @@ func (broker *metricsBroker) terminalStateOutcome(testID string, generation uint
 	return tombstone.batch.GetLifecycleState(), tombstone.outcome, true
 }
 
+func (broker *metricsBroker) isCleanTerminal(testID string, generation uint64) bool {
+	if broker == nil || testID == "" {
+		return false
+	}
+	broker.mu.RLock()
+	tombstone, ok := broker.terminalBatches[terminalBatchKey{testID: testID, generation: generation}]
+	broker.mu.RUnlock()
+	return ok && tombstone.batch != nil && tombstone.cleanCompleted &&
+		strings.EqualFold(strings.TrimSpace(tombstone.batch.GetLifecycleState()), "COMPLETE") &&
+		tombstone.outcome.cause != pb.RunTerminalCause_RUN_TERMINAL_CAUSE_CONTROLLER_STOP
+}
+
 func (broker *metricsBroker) terminalGeneration(testID string) (uint64, bool) {
 	if broker == nil {
 		return 0, false
@@ -634,6 +668,13 @@ func (broker *metricsBroker) deleteTerminalsForTest(testID string) {
 	// not leave one sequence counter resident forever.
 	broker.publishMu.Lock()
 	defer broker.publishMu.Unlock()
+	broker.deleteTerminalsForTestPublicationLocked(testID)
+}
+
+func (broker *metricsBroker) deleteTerminalsForTestPublicationLocked(testID string) {
+	if broker == nil {
+		return
+	}
 	broker.mu.Lock()
 	for key := range broker.terminalBatches {
 		if key.testID == testID {

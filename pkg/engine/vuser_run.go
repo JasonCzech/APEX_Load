@@ -250,17 +250,31 @@ func (run *vuserRun) runIteration() bool {
 	// or WebSocket callback) joins the next report rather than being lost from
 	// the cap's count of what is in flight.
 	admittedAt := time.Now()
+	var iterationSkipped bool
+	var actionsStarted bool
 	defer func() {
-		run.vu.ThroughputCap.iterationEnded(run.vu.capTally.take(), time.Since(admittedAt))
+		if iterationSkipped {
+			run.vu.ThroughputCap.releaseLanded(run.vu.capTally.take())
+			run.vu.ThroughputCap.iterationSkipped()
+			return
+		}
+		recorded := run.vu.capTally.take()
+		if !actionsStarted && recorded <= 0 {
+			run.vu.ThroughputCap.iterationSkipped()
+			return
+		}
+		run.vu.ThroughputCap.iterationEnded(recorded, time.Since(admittedAt))
 	}()
 	ready, skipped := run.prepareIteration()
 	if skipped {
+		iterationSkipped = true
 		run.iteration++
 		return true
 	}
 	if !ready {
 		return false
 	}
+	actionsStarted = true
 	if !run.runIterationActions() {
 		run.notifyIterationAborted(!run.iterationGenuineAbort || run.vu.interruptedFailure() || run.stopped() || run.vu.ExecutionGoals.spent())
 		return false
@@ -388,10 +402,10 @@ func (run *vuserRun) claimIteration() bool {
 		return false
 	}
 	if run.iterationBoundaryCtx.Err() != nil || run.iterCtx.Err() != nil {
-		// Never started: it reports only what was recorded since the last
-		// iteration ended (an async callback), which the cap still counts in
-		// flight.
-		run.vu.ThroughputCap.iterationEnded(run.vu.capTally.take(), 0)
+		// Never started: release any residual callbacks recorded since the last
+		// iteration ended without skewing costRing with a zero-attempt sample.
+		run.vu.ThroughputCap.releaseLanded(run.vu.capTally.take())
+		run.vu.ThroughputCap.iterationSkipped()
 		run.releasePreIterationReservations()
 		return false
 	}

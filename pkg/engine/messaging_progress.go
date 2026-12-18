@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
+	"log/slog"
 	"reflect"
 	"sort"
 	"strings"
@@ -216,8 +219,15 @@ func (entry *messagingProgressRegistration) capture(finished bool) {
 
 func (entry *messagingProgressRegistration) finish() { entry.capture(true) }
 
-func runProtocolTeardownWithMessagingProgress(p protocol.Protocol, entry *messagingProgressRegistration, providers ...func() *RedactionConfig) error {
-	err := runProtocolTeardown(p, providers...)
+func runProtocolTeardownWithMessagingProgress(p protocol.Protocol, entry *messagingProgressRegistration, providers ...func() *RedactionConfig) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			panicErr := fmt.Errorf("protocol teardown panicked: %s", recoveredPanicLogTextWithConfig(recovered, currentRedactionConfig(providers...)))
+			slog.Warn("protocol teardown failed", "error", panicErr)
+			err = errors.Join(err, panicErr)
+		}
+	}()
+	err = runProtocolTeardown(p, providers...)
 	if entry != nil && entry.har != nil {
 		entry.mu.Lock()
 		sink := entry.harSink

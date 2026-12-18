@@ -76,8 +76,10 @@ func (rt *distributedTestRuntime) resetForPreparation(
 	rt.remoteMetricsStream = streamsByTarget[firstTarget]
 	rt.remoteGroupTargets = primaryTargetsFromShards(groupShards)
 	rt.remoteGroupShards = cloneGroupShardMap(groupShards)
+	rt.remoteRetiredGroups = nil
+	rt.remoteRetiredGroupTargets = nil
 	rt.remoteClientsByTarget = cloneClientMap(clientsByTarget)
-	rt.remoteThroughputCaps = nil
+	clearDistributedThroughputCapStateLocked(rt)
 	rt.remoteArchiveClientsByTarget = nil
 	rt.remoteMetricsStreamsByTarget = cloneMetricsStreamMap(streamsByTarget)
 	rt.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
@@ -120,8 +122,10 @@ func (rt *distributedTestRuntime) restorePreparation(r distributedPreparationRol
 	rt.remoteMetricsStream = nil
 	rt.remoteGroupTargets = nil
 	rt.remoteGroupShards = nil
+	rt.remoteRetiredGroups = nil
+	rt.remoteRetiredGroupTargets = nil
 	rt.remoteClientsByTarget = nil
-	rt.remoteThroughputCaps = nil
+	clearDistributedThroughputCapStateLocked(rt)
 	rt.remoteArchiveClientsByTarget = nil
 	rt.remoteMetricsStreamsByTarget = nil
 	rt.remoteMetricsBatchesByTarget = nil
@@ -527,6 +531,9 @@ func (b *distributedExecutionBackend) rollbackSingleShardVUsers(testID string, e
 		if err == nil && adjustment.Accepted && int(adjustment.CurrentVUsers) == previousVUsers {
 			return nil
 		}
+		if isDistributedGroupCompletedError(err) || isDistributedAssignmentGoneError(err) {
+			return nil
+		}
 		if err != nil {
 			rollbackErr = err
 		} else if !adjustment.Accepted {
@@ -567,6 +574,7 @@ func (b *distributedExecutionBackend) closeRemoteResources(tr *TestRunner, test 
 	test.remoteGroupTargets = nil
 	test.remoteGroupShards = nil
 	test.remoteMetricsBatchesByTarget = nil
+	clearDistributedThroughputCapStateLocked(&test.distributedTestRuntime)
 	test.remoteTransactionResponseTimeSLA = nil
 	test.remoteTransactionResponseTimeSLALegacyByTarget = nil
 	test.remoteTargetStates = nil
@@ -584,6 +592,7 @@ func (b *distributedExecutionBackend) closeRemoteResources(tr *TestRunner, test 
 	test.remoteActivationPending = false
 	clearDistributedRunSecretSnapshotsLocked(test)
 	test.remoteControlGeneration++
+	bumpRemoteScaleTopologyEpochLocked(test)
 	tr.mu.Unlock()
 	b.clearTestExecutionLeaseFences(test)
 	if lifecycleCancel != nil {
@@ -1471,6 +1480,7 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 
 	var (
 		runGoalUpdate   bool
+		runCapSync      bool
 		goalGroupVUsers map[string]int
 		goalUpdate      goalControllerUpdate
 	)
@@ -1491,14 +1501,15 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 
 		updateTestLLMRollingWindowLocked(test, live)
 		applyRuntimeGoalTargetsToLiveMetrics(test, live)
-		if !publication.finalizing && test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil && test.Status == "RUNNING" {
+		loadReady := !publication.finalizing && !test.resumePersistPending && test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil && tr.testLoadReadyLocked(test, time.Now().UTC())
+		if !publication.finalizing && !test.resumePersistPending && test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil && test.Status == "RUNNING" {
 			// As locally: every published running sample enters the goal window.
 			if test.goalControl == nil {
 				test.goalControl = &goalControllerState{}
 			}
-			recordPublishedGoalThroughput(test, live)
+			recordPublishedGoalThroughputWithReadiness(test, live, loadReady)
 		}
-		if !publication.finalizing && test.ScenarioMode == "goal_oriented" && test.GoalConfig != nil && tr.testLoadReadyLocked(test, time.Now().UTC()) {
+		if loadReady {
 			if test.goalControl == nil {
 				test.goalControl = &goalControllerState{}
 			}
@@ -1527,6 +1538,8 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 				test.remoteGoalUpdateRunning = true
 				test.remoteGoalUpdateRevision = publication.revision
 				runGoalUpdate = true
+			} else if !publication.terminal && !runGoalUpdate {
+				runCapSync = distributedGroupCapNeedsSyncLocked(test, live.Timestamp)
 			}
 		}
 		test.remoteMetricsPublishedRevision = publication.revision
@@ -1554,6 +1567,9 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 	// Keep thresholds inside the per-test publication gate so an older
 	// aggregate cannot evaluate after a newer revision.
 	tr.evaluateThresholdAlertsAndStops(test, live, !publication.terminal && !publication.finalizing)
+	if runCapSync {
+		go tr.syncGoalThroughputCaps(test.ID)
+	}
 	if runGoalUpdate {
 		goalLive := *live
 		if live.GoalStatus != nil {
@@ -1582,9 +1598,20 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 			if !updateCurrent {
 				return
 			}
-			applyGoalControllerUpdateWithManagedScaler(tr, test, &goalLive, goalGroupVUsers, goalUpdate, func(groupName string, target int) error {
-				return tr.scaleDistributedGoalVUsersNow(test, groupName, target, publication)
+			applyGoalControllerUpdateWithGuardedManagedScaler(tr, test, &goalLive, goalGroupVUsers, goalUpdate, func(groupName string, target int, guard vuserScaleAdmissionGuard) error {
+				return tr.scaleDistributedGoalVUsersNowWithGuard(test, groupName, target, publication, guard)
 			})
+			tr.mu.RLock()
+			stillNeedsCapSync := tr.tests[test.ID] == test &&
+				tr.isExecutionLeader() &&
+				test.executionGeneration == publication.executionGeneration &&
+				test.Status == "RUNNING" &&
+				!test.remoteFinalizing &&
+				distributedGroupCapNeedsSyncLocked(test, time.Now().UTC())
+			tr.mu.RUnlock()
+			if stillNeedsCapSync {
+				tr.syncGoalThroughputCaps(test.ID)
+			}
 		}()
 	}
 	return result
@@ -1596,6 +1623,10 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 // a newer metrics revision, topology, or same-ID run can win while that
 // goroutine waits to enter scaleVUsersNow.
 func (tr *TestRunner) scaleDistributedGoalVUsersNow(test *ManagedTest, groupName string, target int, publication distributedMetricsPublication) error {
+	return tr.scaleDistributedGoalVUsersNowWithGuard(test, groupName, target, publication, nil)
+}
+
+func (tr *TestRunner) scaleDistributedGoalVUsersNowWithGuard(test *ManagedTest, groupName string, target int, publication distributedMetricsPublication, extraGuard vuserScaleAdmissionGuard) error {
 	if tr == nil || test == nil {
 		return fmt.Errorf("%w: managed test is unavailable", errStaleDistributedGoalScale)
 	}
@@ -1612,7 +1643,12 @@ func (tr *TestRunner) scaleDistributedGoalVUsersNow(test *ManagedTest, groupName
 			test.remoteFinalizing {
 			return fmt.Errorf("%w: publication revision %d no longer owns run %s", errStaleDistributedGoalScale, publication.revision, test.ID)
 		}
-		return nil
+		if extraGuard != nil {
+			if err := extraGuard(current); err != nil {
+				return err
+			}
+		}
+		return goalMaxVUsersGuard(groupName, target)(current)
 	})
 }
 
@@ -1648,9 +1684,17 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 	own := batch
 	tr.mu.Lock()
 	stored := false
+	retiredAny := false
+	capSyncNeeded := false
 	terminal := isTerminalRemoteLifecycle(batch.LifecycleState)
 	defer func() {
 		tr.mu.Unlock()
+		if retiredAny && tr != nil {
+			tr.scheduleReconcileRetiredShardAccounting(test.ID)
+			if capSyncNeeded {
+				go tr.syncGoalThroughputCaps(test.ID)
+			}
+		}
 		if stored {
 			if terminal {
 				tr.persistTelemetryCheckpointImmediate(test)
@@ -1668,45 +1712,7 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 	}
 	if terminal {
 		if prior, ok := test.remoteMetricsBatchesByTarget[target]; ok {
-			if len(batch.Transactions) == 0 {
-				batch.Transactions = prior.Transactions
-			}
-			if batch.FleetMetrics == nil {
-				batch.FleetMetrics = prior.FleetMetrics
-			}
-			if len(batch.TransactionMetrics) == 0 {
-				batch.TransactionMetrics = prior.TransactionMetrics
-			}
-			if len(batch.DependencyMetrics) == 0 {
-				batch.DependencyMetrics = prior.DependencyMetrics
-			}
-			if len(batch.SOAPMetrics) == 0 {
-				batch.SOAPMetrics = prior.SOAPMetrics
-			}
-			if len(batch.NetworkProfileMetrics) == 0 {
-				batch.NetworkProfileMetrics = prior.NetworkProfileMetrics
-			}
-			if len(batch.RegionMetrics) == 0 {
-				batch.RegionMetrics = prior.RegionMetrics
-			}
-			if batch.Browser == nil {
-				batch.Browser = prior.Browser
-			}
-			if len(batch.BrowserByDevice) == 0 {
-				batch.BrowserByDevice = prior.BrowserByDevice
-			}
-			if len(batch.Groups) == 0 {
-				batch.Groups = prior.Groups
-			} else {
-				batch.Groups = carryGroupCompletedIterations(batch.Groups, prior.Groups)
-			}
-			if len(batch.TransactionResponseTimeSLA) == 0 {
-				batch.TransactionResponseTimeSLA = prior.TransactionResponseTimeSLA
-			}
-			if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
-				batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
-				batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
-			}
+			batch = mergeTerminalRemoteMetricsBatchWithPrior(batch, prior)
 		}
 	}
 	if prior, ok := test.remoteMetricsBatchesByTarget[target]; ok {
@@ -1741,6 +1747,7 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 	}
 	carryRemoteHTTPVersionMixLocked(test, target, &batch)
 	countDistributedWindowLocked(test, target, own, &batch)
+	observeRemoteShardDeliveryLocked(test, target, own)
 	test.remoteMetricsBatchesByTarget[target] = batch
 	// Each generator's stages and run totals are counted where its batch is
 	// accepted: publications are throttled fleet-wide, so most batches are
@@ -1768,6 +1775,23 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 	}
 	test.remoteMetricsStoredRevisionByTarget[target] = test.remoteMetricsAcceptedRevision
 	stageDistributedGoalErrorWindowLocked(tr, test, target, batch)
+	if !terminal && !test.remoteFinalizing && !remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[target]) {
+		for _, groupMetric := range batch.Groups {
+			if !groupMetric.Completed {
+				continue
+			}
+			groupName := strings.TrimSpace(groupMetric.Name)
+			if groupName != "" && retireGroupShardTargetLocked(test, groupName, target) {
+				retiredAny = true
+			}
+		}
+		if retiredAny {
+			capSyncNeeded = distributedGroupCapNeedsSyncLocked(test, time.Now().UTC())
+			if capSyncNeeded && test.goalControl == nil && (test.Status == "RUNNING" || test.Status == "PAUSED") && !test.remoteFinalizing {
+				test.goalControl = &goalControllerState{}
+			}
+		}
+	}
 	stored = true
 	return true
 }
@@ -1792,8 +1816,9 @@ func countDistributedWindowLocked(test *ManagedTest, target string, own generato
 	if accepted.Telemetry != nil {
 		telemetry := *accepted.Telemetry
 		telemetry.CollectionPublished = false
-		telemetry.CollectionRepeated = !fresh && own.Telemetry != nil &&
-			(own.Telemetry.CollectionSequence > 0 || own.Telemetry.PublishedAtUnixMs > 0)
+		carriedTelemetry := (own.Telemetry == nil || own.Telemetry.DroppedResultsUnavailable) && !telemetry.DroppedResultsUnavailable
+		telemetry.CollectionRepeated = !fresh && (carriedTelemetry ||
+			(own.Telemetry != nil && (own.Telemetry.CollectionSequence > 0 || own.Telemetry.PublishedAtUnixMs > 0)))
 		accepted.Telemetry = &telemetry
 	}
 }
@@ -2170,6 +2195,432 @@ func remoteTargetStateDone(state string) bool {
 	}
 }
 
+// applyRetiredShardGroupStateLocked reconciles a distributed group's VUsers,
+// total capacity, and terminal RuntimeState under tr.mu after shard retirement.
+func mergeRemoteGroupTargetsWithShardsLocked(existing map[string]string, shards map[string][]GeneratorShardSummary) map[string]string {
+	merged := make(map[string]string, len(existing)+len(shards))
+	for groupName, target := range existing {
+		if _, trackedByShards := shards[groupName]; !trackedByShards && target != "" {
+			merged[groupName] = target
+		}
+	}
+	for groupName, target := range primaryTargetsFromShards(shards) {
+		merged[groupName] = target
+	}
+	return merged
+}
+
+// applyRetiredShardGroupStateLocked reconciles a distributed group's VUsers,
+// total capacity, and terminal RuntimeState under tr.mu after shard retirement.
+func applyRetiredShardGroupStateLocked(test *ManagedTest, groupName string, ended bool, remainingVUsers int) {
+	if test == nil || groupName == "" {
+		return
+	}
+	for i := range test.Groups {
+		if test.Groups[i].Name != groupName {
+			continue
+		}
+		if test.Groups[i].stageDriven {
+			test.Groups[i].currentVUsers = remainingVUsers
+		} else {
+			test.Groups[i].VUsers = remainingVUsers
+		}
+		if ended {
+			test.Groups[i].VUsers = 0
+			test.Groups[i].currentVUsers = 0
+			test.Groups[i].RuntimeState = "ended"
+			if test.remoteRetiredGroups == nil {
+				test.remoteRetiredGroups = make(map[string]bool)
+			}
+			test.remoteRetiredGroups[groupName] = true
+		}
+		break
+	}
+	test.TotalVUsers = capacityVUsersForGroups(test.Groups)
+}
+
+func groupScaleFenceLocked(test *ManagedTest, groupName string) uint64 {
+	if test == nil {
+		return 0
+	}
+	return test.remoteScaleTopologyEpoch + test.remoteGroupScaleEpochs[groupName]
+}
+
+func bumpRemoteGroupScaleEpochLocked(test *ManagedTest, groupName string) {
+	if test == nil {
+		return
+	}
+	test.remoteCapEpoch++
+	if test.remoteGroupScaleEpochs == nil {
+		test.remoteGroupScaleEpochs = make(map[string]uint64)
+	}
+	test.remoteGroupScaleEpochs[groupName]++
+}
+
+func bumpRemoteScaleTopologyEpochLocked(test *ManagedTest) {
+	if test == nil {
+		return
+	}
+	test.remoteCapEpoch++
+	test.remoteScaleTopologyEpoch++
+}
+
+func isWindowlessTerminalMetricsBatch(batch, prior generatorrpc.MetricsBatch) bool {
+	if batch.FleetMetrics != nil ||
+		len(batch.Transactions) > 0 ||
+		len(batch.TransactionMetrics) > 0 ||
+		len(batch.DependencyMetrics) > 0 ||
+		len(batch.SOAPMetrics) > 0 ||
+		len(batch.NetworkProfileMetrics) > 0 ||
+		len(batch.ActionMetrics) > 0 ||
+		len(batch.ActionDimensionMetrics) > 0 ||
+		len(batch.ActionPropertyMetrics) > 0 ||
+		len(batch.PropertyMetrics) > 0 ||
+		len(batch.JointMetrics) > 0 ||
+		batch.JointInfo != nil ||
+		len(batch.RegionMetrics) > 0 ||
+		batch.Browser != nil ||
+		len(batch.BrowserByDevice) > 0 {
+		return false
+	}
+	for _, group := range batch.Groups {
+		if group.Metrics != nil || len(group.TransactionMetrics) > 0 || group.Requests > 0 || group.RequestErrors > 0 {
+			return false
+		}
+	}
+	batchMark, batchIdentified := distributedCollectionMark(batch)
+	priorMark, priorIdentified := distributedCollectionMark(prior)
+	if batchIdentified && priorIdentified {
+		if batchMark.epoch == priorMark.epoch {
+			if batchMark.collection > 0 {
+				return batchMark.collection <= priorMark.collection
+			}
+			return batchMark.publishedAt <= priorMark.publishedAt
+		}
+		return !(priorMark.epoch == "" || batchMark.epoch == "" || batchMark.epochStartedMs > priorMark.epochStartedMs)
+	}
+	if batchIdentified && !priorIdentified {
+		return false
+	}
+	if len(batch.CollectionWindows) > 0 ||
+		batch.SLAEligible != nil ||
+		batch.SLAMissed != nil {
+		return false
+	}
+	return true
+}
+
+func cloneGeneratorClockQuality(in *generatorrpc.ClockQuality) *generatorrpc.ClockQuality {
+	if in == nil {
+		return nil
+	}
+	copied := *in
+	return &copied
+}
+
+func carryTerminalGroupCumulativeOnly(prior []generatorrpc.GroupMetric) []generatorrpc.GroupMetric {
+	if len(prior) == 0 {
+		return nil
+	}
+	out := make([]generatorrpc.GroupMetric, 0, len(prior))
+	for _, group := range prior {
+		name := strings.TrimSpace(group.Name)
+		if name == "" {
+			continue
+		}
+		entry := generatorrpc.GroupMetric{
+			Name:      group.Name,
+			Completed: group.Completed,
+		}
+		if group.CompletedIterations != nil {
+			v := *group.CompletedIterations
+			entry.CompletedIterations = &v
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func mergeTerminalRemoteMetricsBatchWithPrior(batch, prior generatorrpc.MetricsBatch) generatorrpc.MetricsBatch {
+	windowless := isWindowlessTerminalMetricsBatch(batch, prior)
+	if windowless {
+		if batch.WindowMs <= 0 && prior.WindowMs > 0 {
+			batch.WindowMs = prior.WindowMs
+		}
+		if batch.RequestCountsVersion == 0 {
+			batch.RequestCountsVersion = prior.RequestCountsVersion
+		}
+		if batch.GroupTransactionsVersion == 0 {
+			batch.GroupTransactionsVersion = prior.GroupTransactionsVersion
+		}
+		if batch.ActionMetricsVersion == 0 {
+			batch.ActionMetricsVersion = prior.ActionMetricsVersion
+		}
+		if batch.LLMSummaryVersion == 0 {
+			batch.LLMSummaryVersion = prior.LLMSummaryVersion
+		}
+		if batch.PhaseSketchVersion == 0 {
+			batch.PhaseSketchVersion = prior.PhaseSketchVersion
+		}
+		if batch.TransactionSLACountsVersion == 0 {
+			batch.TransactionSLACountsVersion = prior.TransactionSLACountsVersion
+		}
+		if len(batch.CollectionWindows) == 0 && len(prior.CollectionWindows) > 0 {
+			batch.CollectionWindows = append([]generatorrpc.MetricsCollectionWindow(nil), prior.CollectionWindows...)
+			batch.CollectionWindowsComplete = prior.CollectionWindowsComplete
+		}
+		if len(batch.Transactions) == 0 {
+			batch.Transactions = prior.Transactions
+		}
+		if batch.FleetMetrics == nil {
+			batch.FleetMetrics = prior.FleetMetrics
+		}
+		if len(batch.TransactionMetrics) == 0 {
+			batch.TransactionMetrics = prior.TransactionMetrics
+		}
+		if len(batch.DependencyMetrics) == 0 {
+			batch.DependencyMetrics = prior.DependencyMetrics
+		}
+		if len(batch.SOAPMetrics) == 0 {
+			batch.SOAPMetrics = prior.SOAPMetrics
+		}
+		if len(batch.NetworkProfileMetrics) == 0 {
+			batch.NetworkProfileMetrics = prior.NetworkProfileMetrics
+		}
+		if len(batch.ActionMetrics) == 0 {
+			batch.ActionMetrics = prior.ActionMetrics
+		}
+		if len(batch.ActionDimensionMetrics) == 0 {
+			batch.ActionDimensionMetrics = prior.ActionDimensionMetrics
+		}
+		if len(batch.ActionPropertyMetrics) == 0 {
+			batch.ActionPropertyMetrics = prior.ActionPropertyMetrics
+		}
+		if len(batch.PropertyMetrics) == 0 {
+			batch.PropertyMetrics = prior.PropertyMetrics
+		}
+		if len(batch.JointMetrics) == 0 && batch.JointInfo == nil {
+			batch.JointMetrics = prior.JointMetrics
+			batch.JointInfo = prior.JointInfo
+		}
+		if len(batch.RegionMetrics) == 0 {
+			batch.RegionMetrics = prior.RegionMetrics
+		}
+		if batch.Browser == nil {
+			batch.Browser = prior.Browser
+		}
+		if len(batch.BrowserByDevice) == 0 {
+			batch.BrowserByDevice = prior.BrowserByDevice
+		}
+		if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
+			batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
+			batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
+		}
+	}
+	if batch.Stats.CompletedIterations == 0 && prior.Stats.CompletedIterations > 0 {
+		batch.Stats.CompletedIterations = prior.Stats.CompletedIterations
+	}
+	if batch.BrowserDocuments == nil && prior.BrowserDocuments != nil {
+		batch.BrowserDocuments = prior.BrowserDocuments.Clone()
+		if batch.BrowserDocuments != nil && batch.BrowserDocumentsVersion == 0 {
+			batch.BrowserDocumentsVersion = prior.BrowserDocumentsVersion
+		}
+	}
+	if batch.MessagingProgress == nil && prior.MessagingProgress != nil {
+		batch.MessagingProgress = prior.MessagingProgress.Clone()
+		if batch.MessagingProgress != nil && batch.MessagingProgressVersion == 0 {
+			batch.MessagingProgressVersion = prior.MessagingProgressVersion
+		}
+	}
+	if batch.HTTPVersionMix == nil && prior.HTTPVersionMix != nil {
+		cloned := *prior.HTTPVersionMix
+		batch.HTTPVersionMix = &cloned
+	}
+	if len(batch.Groups) == 0 {
+		if windowless {
+			batch.Groups = prior.Groups
+		} else {
+			batch.Groups = carryTerminalGroupCumulativeOnly(prior.Groups)
+		}
+	} else {
+		batch.Groups = carryTerminalGroupTelemetry(batch.Groups, prior.Groups, windowless)
+	}
+	if len(batch.TransactionResponseTimeSLA) == 0 && len(prior.TransactionResponseTimeSLA) > 0 {
+		batch.TransactionResponseTimeSLA = append([]generatorrpc.TransactionResponseTimeSLACompliance(nil), prior.TransactionResponseTimeSLA...)
+	}
+	if prior.Telemetry != nil && !prior.Telemetry.DroppedResultsUnavailable &&
+		(batch.Telemetry == nil || batch.Telemetry.DroppedResultsUnavailable) {
+		mergedTelemetry := *prior.Telemetry
+		mergedTelemetry.TransportLagQuality = cloneGeneratorClockQuality(prior.Telemetry.TransportLagQuality)
+		mergedTelemetry.CollectedAtQuality = cloneGeneratorClockQuality(prior.Telemetry.CollectedAtQuality)
+		if batch.Telemetry != nil {
+			if batch.Telemetry.ControllerReceivedAtUnixMs > 0 {
+				mergedTelemetry.ControllerReceivedAtUnixMs = batch.Telemetry.ControllerReceivedAtUnixMs
+			}
+			if batch.Telemetry.MissingMetricWindows > mergedTelemetry.MissingMetricWindows {
+				mergedTelemetry.MissingMetricWindows = batch.Telemetry.MissingMetricWindows
+			}
+		}
+		batch.Telemetry = &mergedTelemetry
+	}
+	return batch
+}
+
+func deleteRetiredGroupTargetsForEvacuatedTargetLocked(rt *distributedTestRuntime, target string) {
+	if rt == nil || target == "" || len(rt.remoteRetiredGroupTargets) == 0 {
+		return
+	}
+	suffix := "\x00" + target
+	for key := range rt.remoteRetiredGroupTargets {
+		if strings.HasSuffix(key, suffix) {
+			delete(rt.remoteRetiredGroupTargets, key)
+		}
+	}
+}
+
+func mergeActiveGroupShardsWithCompletedLocked(test *ManagedTest, excludedTarget string) []GeneratorShardSummary {
+	if test == nil {
+		return nil
+	}
+	merged := cloneGroupShardMap(test.remoteGroupShards)
+	if merged == nil {
+		merged = make(map[string][]GeneratorShardSummary)
+	}
+	seen := make(map[string]struct{}, len(test.GeneratorShards))
+	for groupName, shards := range merged {
+		for _, shard := range shards {
+			seen[groupName+"\x00"+shard.Target] = struct{}{}
+		}
+	}
+	for _, prev := range test.GeneratorShards {
+		if prev.Group == "" || prev.Target == "" || prev.Target == excludedTarget {
+			continue
+		}
+		key := prev.Group + "\x00" + prev.Target
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		if test.remoteRetiredGroups[prev.Group] || test.remoteRetiredGroupTargets[key] || remoteTargetStateDone(test.remoteTargetStates[prev.Target]) {
+			merged[prev.Group] = append(merged[prev.Group], prev)
+			seen[key] = struct{}{}
+		}
+	}
+	return flattenGroupShards(merged)
+}
+
+// retireGroupShardTargetLocked removes completedTarget from groupName's shard
+// map on a still-running test so SetGroupThroughputCaps, ScaleVUsers, and goal
+// sizing only act on surviving active shards. Caller holds tr.mu.
+func retireGroupShardTargetLocked(test *ManagedTest, groupName, completedTarget string) bool {
+	if test == nil || groupName == "" || completedTarget == "" {
+		return false
+	}
+	shards := test.remoteGroupShards[groupName]
+	if len(shards) == 0 {
+		if target, ok := test.remoteGroupTargets[groupName]; ok && target != "" && (target == completedTarget || remoteTargetStateDone(test.remoteTargetStates[target])) {
+			delete(test.remoteGroupTargets, groupName)
+			key := throughputCapKey(target, groupName)
+			if test.remoteThroughputCaps != nil {
+				delete(test.remoteThroughputCaps, key)
+			}
+			if test.remoteShardDeliveryCapacity != nil {
+				delete(test.remoteShardDeliveryCapacity, key)
+			}
+			bumpRemoteGroupScaleEpochLocked(test, groupName)
+			if test.remoteRetiredGroups == nil {
+				test.remoteRetiredGroups = make(map[string]bool)
+			}
+			test.remoteRetiredGroups[groupName] = true
+			if test.remoteRetiredGroupTargets == nil {
+				test.remoteRetiredGroupTargets = make(map[string]bool)
+			}
+			test.remoteRetiredGroupTargets[groupName+"\x00"+target] = true
+			test.GeneratorShards = mergeActiveGroupShardsWithCompletedLocked(test, "")
+			if _, inFlight := test.scaleAdjustmentPrevious[groupName]; !inFlight {
+				applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+			}
+			return true
+		}
+		return false
+	}
+	remaining := make([]GeneratorShardSummary, 0, len(shards))
+	remainingVUsers := 0
+	removed := false
+	for _, shard := range shards {
+		if shard.Target == completedTarget || remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+			removed = true
+			if test.remoteRetiredGroupTargets == nil {
+				test.remoteRetiredGroupTargets = make(map[string]bool)
+			}
+			test.remoteRetiredGroupTargets[groupName+"\x00"+shard.Target] = true
+			shardKey := throughputCapKey(shard.Target, groupName)
+			if test.remoteThroughputCaps != nil {
+				delete(test.remoteThroughputCaps, shardKey)
+			}
+			if test.remoteShardDeliveryCapacity != nil {
+				delete(test.remoteShardDeliveryCapacity, shardKey)
+			}
+			continue
+		}
+		remaining = append(remaining, shard)
+		remainingVUsers += max(shard.VUsers, 0)
+	}
+	if !removed {
+		return false
+	}
+	test.remoteGroupShards[groupName] = remaining
+	test.remoteGroupTargets = mergeRemoteGroupTargetsWithShardsLocked(test.remoteGroupTargets, test.remoteGroupShards)
+	key := throughputCapKey(completedTarget, groupName)
+	if test.remoteThroughputCaps != nil {
+		delete(test.remoteThroughputCaps, key)
+	}
+	if test.remoteShardDeliveryCapacity != nil {
+		delete(test.remoteShardDeliveryCapacity, key)
+	}
+	bumpRemoteGroupScaleEpochLocked(test, groupName)
+	if len(remaining) > 0 && test.ScenarioMode == "goal_oriented" {
+		test.remoteCapSyncPending = true
+	}
+	if len(remaining) == 0 {
+		if test.remoteRetiredGroups == nil {
+			test.remoteRetiredGroups = make(map[string]bool)
+		}
+		test.remoteRetiredGroups[groupName] = true
+	}
+	test.GeneratorShards = mergeActiveGroupShardsWithCompletedLocked(test, "")
+	if _, inFlight := test.scaleAdjustmentPrevious[groupName]; !inFlight {
+		applyRetiredShardGroupStateLocked(test, groupName, len(remaining) == 0, remainingVUsers)
+	}
+	return true
+}
+
+// retireCompletedRemoteTargetShardsLocked removes a completed generator's
+// shards (and legacy remoteGroupTargets mappings) from a still-running test so
+// ScaleVUsers, goal sizing, and max_vusers guards only see active shards. Caller
+// holds tr.mu.
+func retireCompletedRemoteTargetShardsLocked(test *ManagedTest, completedTarget string) bool {
+	if test == nil || completedTarget == "" {
+		return false
+	}
+	retired := false
+	seen := make(map[string]bool, len(test.remoteGroupShards)+len(test.remoteGroupTargets))
+	for groupName := range test.remoteGroupShards {
+		seen[groupName] = true
+		if retireGroupShardTargetLocked(test, groupName, completedTarget) {
+			retired = true
+		}
+	}
+	for groupName := range test.remoteGroupTargets {
+		if seen[groupName] {
+			continue
+		}
+		if retireGroupShardTargetLocked(test, groupName, completedTarget) {
+			retired = true
+		}
+	}
+	return retired
+}
+
 func (b *distributedExecutionBackend) applyRemoteMetricsBatch(tr *TestRunner, test *ManagedTest, target string, batch generatorrpc.MetricsBatch) (*LiveMetrics, string, string) {
 	live, finalStatus, finalError, _, _ := b.applyRemoteMetricsBatchWithFreshness(tr, test, target, batch, false)
 	return live, finalStatus, finalError
@@ -2228,43 +2679,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 		// for this target.
 		if isTerminalRemoteLifecycle(batch.LifecycleState) {
 			if prior, ok := test.remoteMetricsBatchesByTarget[target]; ok {
-				if len(batch.Transactions) == 0 {
-					batch.Transactions = prior.Transactions
-				}
-				if batch.FleetMetrics == nil {
-					batch.FleetMetrics = prior.FleetMetrics
-				}
-				if len(batch.TransactionMetrics) == 0 {
-					batch.TransactionMetrics = prior.TransactionMetrics
-				}
-				if len(batch.DependencyMetrics) == 0 {
-					batch.DependencyMetrics = prior.DependencyMetrics
-				}
-				if len(batch.SOAPMetrics) == 0 {
-					batch.SOAPMetrics = prior.SOAPMetrics
-				}
-				if len(batch.NetworkProfileMetrics) == 0 {
-					batch.NetworkProfileMetrics = prior.NetworkProfileMetrics
-				}
-				if len(batch.RegionMetrics) == 0 {
-					batch.RegionMetrics = prior.RegionMetrics
-				}
-				if batch.Browser == nil {
-					batch.Browser = prior.Browser
-				}
-				if len(batch.BrowserByDevice) == 0 {
-					batch.BrowserByDevice = prior.BrowserByDevice
-				}
-				if len(batch.Groups) == 0 {
-					batch.Groups = prior.Groups
-				}
-				if len(batch.TransactionResponseTimeSLA) == 0 {
-					batch.TransactionResponseTimeSLA = prior.TransactionResponseTimeSLA
-				}
-				if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
-					batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)
-					batch.SLAMissed = cloneInt64Ptr(prior.SLAMissed)
-				}
+				batch = mergeTerminalRemoteMetricsBatchWithPrior(batch, prior)
 			}
 		}
 		if prior, ok := test.remoteMetricsBatchesByTarget[target]; ok && !remoteMetricsBatchSupersedes(prior, batch) {
@@ -2297,6 +2712,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 		} else {
 			carryRemoteHTTPVersionMixLocked(test, target, &batch)
 			countDistributedWindowLocked(test, target, own, &batch)
+			observeRemoteShardDeliveryLocked(test, target, own)
 			test.remoteMetricsBatchesByTarget[target] = batch
 			accepted = true
 			test.remoteMetricsAcceptedRevision++
@@ -2357,20 +2773,28 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 	ignoreTargetTerminal := remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[target])
 	finalStatus := ""
 	finalError := ""
+	retiredAny := false
+	capSyncNeeded := false
 	if !test.remoteFinalizing && !ignoreTargetTerminal {
 		switch batch.LifecycleState {
 		case "ABORTED":
 			test.remoteTargetStates[target] = "ABORTED"
+			bumpRemoteScaleTopologyEpochLocked(test)
+			deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
 			finalStatus = "ABORTED"
 			finalError = batch.LifecycleError
 			test.remoteFinalizing = true
 		case "FAILED":
 			test.remoteTargetStates[target] = "FAILED"
+			bumpRemoteScaleTopologyEpochLocked(test)
+			deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
 			finalStatus = "FAILED"
 			finalError = b.remoteTargetFailureMessageLocked(test, target, "failed", firstNonEmpty(batch.LifecycleError, "remote generator reported failure"), time.Now())
 			test.remoteFinalizing = true
 		case "COMPLETE":
 			test.remoteTargetStates[target] = "COMPLETE"
+			bumpRemoteScaleTopologyEpochLocked(test)
+			deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
 			allComplete := true
 			for remoteTarget := range test.remoteClientsByTarget {
 				state := test.remoteTargetStates[remoteTarget]
@@ -2391,11 +2815,49 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 					test.remoteWorkloadCompleted = true
 				}
 				test.remoteFinalizing = true
+			} else {
+				if retireCompletedRemoteTargetShardsLocked(test, target) {
+					retiredAny = true
+				}
+				if test.ScenarioMode == "goal_oriented" {
+					// Surviving shards must immediately pick up the completed shard's
+					// share of the group throughput cap on the next metrics sync.
+					test.remoteCapSyncPending = true
+				}
 			}
+		default:
+			if accepted {
+				for peerTarget, peerBatch := range batches {
+					if isTerminalRemoteLifecycle(peerBatch.LifecycleState) || remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[peerTarget]) {
+						continue
+					}
+					for _, groupMetric := range peerBatch.Groups {
+						if !groupMetric.Completed {
+							continue
+						}
+						groupName := strings.TrimSpace(groupMetric.Name)
+						if groupName != "" && retireGroupShardTargetLocked(test, groupName, peerTarget) {
+							retiredAny = true
+						}
+					}
+				}
+			}
+		}
+	}
+	if retiredAny {
+		capSyncNeeded = distributedGroupCapNeedsSyncLocked(test, time.Now().UTC())
+		if capSyncNeeded && test.goalControl == nil && (test.Status == "RUNNING" || test.Status == "PAUSED") && !test.remoteFinalizing {
+			test.goalControl = &goalControllerState{}
 		}
 	}
 	observationValidUntil := distributedObservationValidUntilLocked(test, batches, time.Now())
 	tr.mu.Unlock()
+	if retiredAny && tr != nil {
+		tr.scheduleReconcileRetiredShardAccounting(test.ID)
+		if capSyncNeeded {
+			go tr.syncGoalThroughputCaps(test.ID)
+		}
+	}
 	if accepted && !alreadyStored {
 		if finalStatus != "" {
 			tr.persistTelemetryCheckpointImmediate(test)
@@ -2415,6 +2877,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 		live.Telemetry.Coverage = telemetryLiveCoverageLocked(test, time.Now())
 	}
 	qualifyExpectedMessagingProgress(test, live, batches)
+	qualifyExpectedGroupCapWaitingLocked(test, live, batches)
 	if live.Telemetry != nil {
 		// A cold assigned peer is absent from the resident batch map. Its missing
 		// counter must not qualify the observed subset as whole-fleet zero loss.
@@ -2483,6 +2946,51 @@ func distributedBatchErrorCount(batch generatorrpc.MetricsBatch) int64 {
 		}
 	}
 	return errors
+}
+
+// qualifyExpectedGroupCapWaitingLocked leaves a sharded group's cap-waiting
+// state unknown until every active assigned shard has reported active VUsers
+// with a cap-waiting sample (or completed), preventing a cold or newly-scaled
+// peer from making a partial shard subset read as all-shards-waiting.
+// Caller holds tr.mu.
+func qualifyExpectedGroupCapWaitingLocked(test *ManagedTest, live *LiveMetrics, batches map[string]generatorrpc.MetricsBatch) {
+	if test == nil || live == nil || len(test.remoteGroupShards) == 0 || len(live.GroupMetrics) == 0 {
+		return
+	}
+	for groupName, groupLive := range live.GroupMetrics {
+		if groupLive == nil || (groupLive.CapWaitingVUsers == nil && groupLive.capAllShardsWaiting == nil) {
+			continue
+		}
+		for _, shard := range test.remoteGroupShards[groupName] {
+			if shard.VUsers <= 0 || shard.Target == "" || remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+				continue
+			}
+			peerBatch, present := batches[shard.Target]
+			if !present {
+				groupLive.CapWaitingVUsers = nil
+				groupLive.capAllShardsWaiting = nil
+				break
+			}
+			if isTerminalRemoteLifecycle(peerBatch.LifecycleState) {
+				continue
+			}
+			observed := false
+			for _, gm := range peerBatch.Groups {
+				if strings.TrimSpace(gm.Name) != groupName {
+					continue
+				}
+				if gm.Completed || (gm.ActiveVUsers > 0 && gm.ThroughputCapWaiting != nil) {
+					observed = true
+				}
+				break
+			}
+			if !observed {
+				groupLive.CapWaitingVUsers = nil
+				groupLive.capAllShardsWaiting = nil
+				break
+			}
+		}
+	}
 }
 
 func (b *distributedExecutionBackend) completeDistributedTestRun(tr *TestRunner, test *ManagedTest, finalStatus string, finalError string) {

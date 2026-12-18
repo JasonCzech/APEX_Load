@@ -376,6 +376,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		grantGeneration:              test.grantGeneration,
 		grantID:                      test.grantID,
 		reservedVUsers:               test.reservedVUsers,
+		reservedWindowEndAt:          cloneTimePtr(test.reservedWindowEndAt),
 	}
 }
 

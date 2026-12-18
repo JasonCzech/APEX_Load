@@ -10,6 +10,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
@@ -405,6 +406,10 @@ func (tr *TestRunner) safeRuntimeAdjustmentProposal(id string, current *ManagedT
 }
 
 func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentRequest) (*RuntimeAdjustmentPreview, error) {
+	if !tr.isExecutionLeader() {
+		return nil, errNotExecutionLeader
+	}
+	id = tr.refreshForeignSlotProjectionIfNeeded(id)
 	// Serialize the composite control exclusively per test so concurrent
 	// adjustments cannot interleave between independently fenced steps while
 	// standalone controls take a shared read lock.
@@ -454,7 +459,8 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	targetWindowEnd := runtimeProposalWindowEnd(projection, now)
 	proposedCeiling := admissionVUserCeiling(projection)
 	previousReserved := test.reservedVUsers
-	previousWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
+	previousWindowEnd := cloneTimePtr(effectiveReservedQuotaWindowEndLocked(test))
+	oldCommittedWindowEnd := cloneTimePtr(test.CapacityWindowEndAt)
 	windowExtended := targetWindowEnd != nil && (previousWindowEnd == nil || targetWindowEnd.After(*previousWindowEnd))
 	needQuotaReserve := (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1 && !tr.workerBypassesMirrorQuotaLocked(test, projection, now)) ||
 		(tr.scaleOutEnabled && tr.runnerExecutionSlot() == 0 && tr.durableExecutionFence && (proposedCeiling > previousReserved || windowExtended))
@@ -474,26 +480,32 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	unlockScaleQuota()
 
 	var cancelledRampQuota runtimeQuotaAdjustment
+	testsWindowExtended := false
 	newDuration, _ := time.ParseDuration(preview.Impact.ScenarioDuration)
 	durationChanged := newDuration != oldDuration
 	if durationChanged {
-		if err := tr.adjustDurationInternal(preview.TestID, newDuration); err != nil {
+		committedWin, err := tr.adjustDurationInternalWithPreReservedWindow(preview.TestID, newDuration, previousWindowEnd, windowExtended, quotaAdj.applied)
+		if committedWin {
+			testsWindowExtended = true
+		}
+		if err != nil {
 			if quotaAdj.applied {
 				unlockRelQuota := tr.lockTestScaleQuota(preview.TestID)
 				tr.mu.Lock()
-				var restoreSnap *managedTestRecordSaveSnapshot
+				floor := 0
+				updateWin := false
 				if cur := tr.tests[preview.TestID]; cur != nil {
-					cur.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
-					restoreSnap = tr.prepareManagedTestRecordSaveLocked(cur)
+					nonTerminal := !isTerminalTestStatus(cur.Status)
+					durationAtOld := cur.Duration == oldDuration
+					if windowExtended && nonTerminal && durationAtOld && !testsWindowExtended {
+						cur.reservedWindowEndAt = cloneTimePtr(previousWindowEnd)
+						updateWin = true
+					}
+					floor = activeAndRampFloorVUsersLocked(cur)
 				}
-				floor := activeAndRampFloorVUsersLocked(tr.tests[preview.TestID])
 				tr.mu.Unlock()
-				if restoreSnap != nil {
-					_ = retryDurableTransition(func() error {
-						return tr.persistPreparedManagedTestRecordSave(restoreSnap)
-					})
-				}
-				tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, windowExtended)
+				quotaAdj.raiseSeq = 0
+				tr.releaseRuntimeQuotaAdjustmentBestEffort(quotaAdj, floor, updateWin)
 				unlockRelQuota()
 			}
 			return nil, err
@@ -535,8 +547,8 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 	}
 	for _, change := range orderedChanges {
 		if change.TargetTPS != nil {
-			if _, err := tr.updateGoalTargetTPS(preview.TestID, change.Name, *change.TargetTPS, false); err != nil {
-				return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, err)
+			if _, err := tr.updateGoalTargetTPSWithGates(preview.TestID, change.Name, *change.TargetTPS, false); err != nil {
+				return nil, tr.rollbackRuntimeAdjustmentWithWindowState(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, oldCommittedWindowEnd, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, testsWindowExtended, err)
 			}
 			continue
 		}
@@ -550,7 +562,7 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 		if strings.EqualFold(req.Transition, "gradual") {
 			options.RampDuration, err = time.ParseDuration(req.RampDuration)
 			if err != nil || options.RampDuration <= 0 {
-				return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, fmt.Errorf("ramp_duration must be positive for a gradual transition"))
+				return nil, tr.rollbackRuntimeAdjustmentWithWindowState(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, oldCommittedWindowEnd, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, testsWindowExtended, fmt.Errorf("ramp_duration must be positive for a gradual transition"))
 			}
 			if quotaAdj.applied {
 				options.inheritedQuota = &runtimeQuotaAdjustment{
@@ -567,19 +579,22 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 			}
 		}
 		if err := tr.scaleVUsersForRuntimeAdjustment(preview.TestID, change.Name, *change.TargetVUsers, options); err != nil {
-			return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, err)
+			return nil, tr.rollbackRuntimeAdjustmentWithWindowState(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, oldCommittedWindowEnd, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, testsWindowExtended, err)
 		}
 		applied = append(applied, change.Name)
 	}
 
+	unlockCommitArch := tr.lockArchiveCommitFence(preview.TestID)
 	unlockCommitQuota := tr.lockTestScaleQuota(preview.TestID)
 	tr.mu.Lock()
 	test = tr.tests[preview.TestID]
-	if test == nil || test.Status != "RUNNING" {
+	if test == nil || test.Status != "RUNNING" || test.remoteFinalizing {
 		tr.mu.Unlock()
 		unlockCommitQuota()
-		return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, fmt.Errorf("test lifecycle changed during runtime adjustment"))
+		unlockCommitArch()
+		return nil, tr.rollbackRuntimeAdjustmentWithWindowState(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, oldCommittedWindowEnd, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, testsWindowExtended, fmt.Errorf("test lifecycle changed during runtime adjustment"))
 	}
+	preCommitGroups := cloneArchiveTestGroups(test.Groups)
 	start := calendarTestStart(test)
 	for _, result := range preview.Groups {
 		for index := range test.Groups {
@@ -597,15 +612,36 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 			}
 		}
 	}
-	test.CapacityWindowEndAt = runtimeProposalWindowEnd(test, time.Now().UTC())
+	committedWindowEnd := runtimeProposalWindowEnd(test, time.Now().UTC())
+	advanceCommittedWindow := shouldAdvanceCommittedCapacityWindowLocked(test, committedWindowEnd, quotaAdj.applied || testsWindowExtended)
 	recordSnap := tr.prepareManagedTestRecordSaveLocked(test)
+	if advanceCommittedWindow {
+		recordSnap.record.CapacityWindowEndAt = cloneTimePtr(committedWindowEnd)
+	}
 	floorAfterCommit := activeAndRampFloorVUsersLocked(test)
 	curReservedAfterCommit := test.reservedVUsers
 	tr.mu.Unlock()
 	if saveErr := tr.persistPreparedManagedTestRecordSave(recordSnap); saveErr != nil {
+		tr.mu.Lock()
+		if cur := tr.tests[preview.TestID]; cur == test && !isTerminalTestStatus(cur.Status) {
+			cur.Groups = preCommitGroups
+		}
+		tr.mu.Unlock()
 		unlockCommitQuota()
-		return nil, tr.rollbackRuntimeAdjustment(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, saveErr)
+		unlockCommitArch()
+		return nil, tr.rollbackRuntimeAdjustmentWithWindowState(preview.TestID, oldDuration, newDuration, durationChanged, oldGroups, oldGoalConfig, oldGoalTargets, oldTargets, applied, oldCommittedWindowEnd, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, testsWindowExtended, saveErr)
 	}
+	if advanceCommittedWindow {
+		tr.mu.Lock()
+		if cur := tr.tests[preview.TestID]; cur == test && !isTerminalTestStatus(cur.Status) {
+			cur.CapacityWindowEndAt = cloneTimePtr(committedWindowEnd)
+			if cur.reservedWindowEndAt == nil || committedWindowEnd.After(*cur.reservedWindowEndAt) {
+				cur.reservedWindowEndAt = cloneTimePtr(committedWindowEnd)
+			}
+		}
+		tr.mu.Unlock()
+	}
+	unlockCommitArch()
 	if curReservedAfterCommit > floorAfterCommit || cancelledRampQuota.applied {
 		usedPrimaryRPC := quotaAdj.usedPrimaryRPC || cancelledRampQuota.usedPrimaryRPC || (tr.scaleOutEnabled && tr.runnerExecutionSlot() >= 1)
 		execGen := quotaAdj.executionGeneration
@@ -626,6 +662,10 @@ func (tr *TestRunner) ApplyRuntimeAdjustment(id string, req RuntimeAdjustmentReq
 }
 
 func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duration, appliedDuration time.Duration, durationChanged bool, groups []TestGroup, goalConfig *GoalConfig, goalTargets map[string]GoalTargetStatus, targets map[string]int, applied []string, previousWindowEnd *time.Time, quotaAdj, cancelledRampQuota runtimeQuotaAdjustment, windowExtended bool, cause error) error {
+	return tr.rollbackRuntimeAdjustmentWithWindowState(id, duration, appliedDuration, durationChanged, groups, goalConfig, goalTargets, targets, applied, previousWindowEnd, previousWindowEnd, quotaAdj, cancelledRampQuota, windowExtended, false, cause)
+}
+
+func (tr *TestRunner) rollbackRuntimeAdjustmentWithWindowState(id string, duration time.Duration, appliedDuration time.Duration, durationChanged bool, groups []TestGroup, goalConfig *GoalConfig, goalTargets map[string]GoalTargetStatus, targets map[string]int, applied []string, oldCommittedWindowEnd, previousWindowEnd *time.Time, quotaAdj, cancelledRampQuota runtimeQuotaAdjustment, windowExtended, testsWindowExtended bool, cause error) error {
 	var compensationErr error
 	for index := len(applied) - 1; index >= 0; index-- {
 		if err := tr.scaleVUsersNowWithOptions(id, applied[index], targets[applied[index]], true, nil, ScaleVUsersOptions{
@@ -647,39 +687,104 @@ func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duratio
 			compensationErr = errors.Join(compensationErr, fmt.Errorf("restore duration: %w", err))
 		}
 	}
-	unlockRelQuota := tr.lockTestScaleQuota(id)
-	defer unlockRelQuota()
+	releaseRelArchOnce := sync.OnceFunc(tr.lockArchiveCommitFence(id))
+	defer releaseRelArchOnce()
+	releaseRelQuotaOnce := sync.OnceFunc(tr.lockTestScaleQuota(id))
+	defer releaseRelQuotaOnce()
 	var recordSnap *managedTestRecordSaveSnapshot
 	var floor int
 	var curReserved int
+	var targetTest *ManagedTest
+	var preGroups []TestGroup
+	var preGoalConfig *GoalConfig
+	var preGoalTargets map[string]GoalTargetStatus
+	var preTotalVUsers int
+	canSyncCaps := false
+	nonTerminal := false
+	durationRestored := false
+	unpersistedSaveFailure := false
+	revertCommittedWindow := false
 	tr.mu.Lock()
 	if test := tr.tests[id]; test != nil {
-		oldByName := make(map[string]TestGroup, len(groups))
-		for _, prev := range groups {
-			oldByName[prev.Name] = prev
-		}
-		for idx := range test.Groups {
-			if prev, ok := oldByName[test.Groups[idx].Name]; ok {
-				test.Groups[idx].TargetDuration = prev.TargetDuration
-				test.Groups[idx].RuntimeState = prev.RuntimeState
-				test.Groups[idx].EffectiveEndAt = cloneTimePtr(prev.EffectiveEndAt)
-				test.Groups[idx].EndedAt = cloneTimePtr(prev.EndedAt)
+		targetTest = test
+		nonTerminal = !isTerminalTestStatus(test.Status)
+		durationRestored = !durationChanged || test.Duration == duration
+		if nonTerminal && test.Status != "STOPPING" && !test.remoteFinalizing {
+			canSyncCaps = true
+			preGroups = cloneArchiveTestGroups(test.Groups)
+			preGoalConfig = cloneGoalConfig(test.GoalConfig)
+			preGoalTargets = cloneGoalTargetStatusMap(test.GoalTargets)
+			preTotalVUsers = test.TotalVUsers
+			if durationRestored {
+				oldByName := make(map[string]TestGroup, len(groups))
+				for _, prev := range groups {
+					oldByName[prev.Name] = prev
+				}
+				for idx := range test.Groups {
+					if prev, ok := oldByName[test.Groups[idx].Name]; ok {
+						test.Groups[idx].TargetDuration = prev.TargetDuration
+						test.Groups[idx].RuntimeState = prev.RuntimeState
+						test.Groups[idx].EffectiveEndAt = cloneTimePtr(prev.EffectiveEndAt)
+						test.Groups[idx].EndedAt = cloneTimePtr(prev.EndedAt)
+					}
+				}
+			}
+			test.GoalConfig = cloneGoalConfig(goalConfig)
+			test.GoalTargets = cloneGoalTargetStatusMap(goalTargets)
+			test.TotalVUsers = capacityVUsersForGroups(test.Groups)
+			recordSnap = tr.prepareManagedTestRecordSaveLocked(test)
+			if !hasBoundCapacityTimeslot(test) && durationRestored && testsWindowExtended {
+				recordSnap.record.CapacityWindowEndAt = cloneTimePtr(oldCommittedWindowEnd)
+				revertCommittedWindow = true
 			}
 		}
-		test.GoalConfig = cloneGoalConfig(goalConfig)
-		test.GoalTargets = cloneGoalTargetStatusMap(goalTargets)
-		test.TotalVUsers = capacityVUsersForGroups(test.Groups)
-		test.CapacityWindowEndAt = cloneTimePtr(previousWindowEnd)
-		recordSnap = tr.prepareManagedTestRecordSaveLocked(test)
 		floor = activeAndRampFloorVUsersLocked(test)
 		curReserved = test.reservedVUsers
 	}
 	tr.mu.Unlock()
 	if recordSnap != nil {
-		if err := tr.persistPreparedManagedTestRecordSave(recordSnap); err != nil {
-			compensationErr = errors.Join(compensationErr, fmt.Errorf("persist restored runtime targets: %w", err))
+		if err := retryDurableTransition(func() error { return tr.persistPreparedManagedTestRecordSave(recordSnap) }); err != nil {
+			fenced := errors.Is(err, errStoredTestTransitionFenced)
+			tr.mu.Lock()
+			if fenced {
+				canSyncCaps = false
+			} else {
+				unpersistedSaveFailure = true
+			}
+			if cur := tr.tests[id]; cur != nil && cur == targetTest {
+				nonTerminal = !isTerminalTestStatus(cur.Status)
+				durationRestored = !durationChanged || cur.Duration == duration
+				curReserved = cur.reservedVUsers
+				if nonTerminal {
+					cur.Groups = preGroups
+					cur.GoalConfig = preGoalConfig
+					cur.GoalTargets = preGoalTargets
+					cur.TotalVUsers = preTotalVUsers
+				}
+				floor = activeAndRampFloorVUsersLocked(cur)
+			} else {
+				nonTerminal = false
+				durationRestored = false
+				floor = 0
+				curReserved = 0
+			}
+			tr.mu.Unlock()
+			if !fenced {
+				compensationErr = errors.Join(compensationErr, fmt.Errorf("persist restored runtime targets: %w", err))
+			}
+		} else if revertCommittedWindow {
+			tr.mu.Lock()
+			if cur := tr.tests[id]; cur == targetTest && !isTerminalTestStatus(cur.Status) {
+				cur.CapacityWindowEndAt = cloneTimePtr(oldCommittedWindowEnd)
+			}
+			tr.mu.Unlock()
+			testsWindowExtended = false
 		}
 	}
+	// Release archiveCommitFence before any remote quota-release RPC or cap sync,
+	// and release scaleQuotaMu before syncGoalThroughputCaps so slow generator or
+	// Primary RPCs never block StopTest or finalization.
+	releaseRelArchOnce()
 	releaseAdj := mergeRuntimeQuotaAdjustments(quotaAdj, cancelledRampQuota)
 	if cancelledRampQuota.applied || !releaseAdj.applied {
 		releaseAdj.previousReserved = floor
@@ -704,11 +809,23 @@ func (tr *TestRunner) rollbackRuntimeAdjustment(id string, duration time.Duratio
 		// Recompute rollback against live raiseSeq under lockTestScaleQuota so
 		// an intervening scale-up does not reject rollback release with conflict.
 		releaseAdj.raiseSeq = 0
-		if err := tr.releaseRuntimeQuotaAdjustmentWithRetry(releaseAdj, floor, quotaAdj.applied && windowExtended); err != nil {
+		updateWin := quotaAdj.applied && windowExtended && nonTerminal && durationRestored && !testsWindowExtended && !unpersistedSaveFailure
+		if updateWin {
+			releaseAdj.previousWindowEnd = cloneTimePtr(previousWindowEnd)
+			tr.mu.Lock()
+			if cur := tr.tests[id]; cur == targetTest && !isTerminalTestStatus(cur.Status) {
+				cur.reservedWindowEndAt = cloneTimePtr(previousWindowEnd)
+			}
+			tr.mu.Unlock()
+		}
+		if err := tr.releaseRuntimeQuotaAdjustmentWithRetry(releaseAdj, floor, updateWin); err != nil {
 			compensationErr = errors.Join(compensationErr, fmt.Errorf("release runtime quota reservation: %w", err))
 		}
 	}
-	tr.syncGoalThroughputCaps(id)
+	releaseRelQuotaOnce()
+	if canSyncCaps {
+		tr.syncGoalThroughputCaps(id)
+	}
 	if compensationErr != nil {
 		return errors.Join(cause, fmt.Errorf("runtime adjustment compensation incomplete: %w", compensationErr))
 	}
@@ -760,12 +877,14 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 				continue
 			}
 			unlockClaimAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+			unlockClaimArch := tr.lockArchiveCommitFence(testID)
 			unlockClaimQuota := tr.lockTestScaleQuota(testID)
 			tr.mu.Lock()
 			test = tr.tests[testID]
-			if test == nil || test.Status != "RUNNING" {
+			if test == nil || test.Status != "RUNNING" || test.remoteFinalizing {
 				tr.mu.Unlock()
 				unlockClaimQuota()
+				unlockClaimArch()
 				unlockClaimAdj()
 				return
 			}
@@ -797,6 +916,7 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 				}
 			}
 			unlockClaimQuota()
+			unlockClaimArch()
 			unlockClaimAdj()
 			if !claimed {
 				timer := time.NewTimer(time.Second)
@@ -818,12 +938,13 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 			}
 
 			unlockEndAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+			unlockEndArch := tr.lockArchiveCommitFence(testID)
 			unlockEndQuota := tr.lockTestScaleQuota(testID)
 			tr.mu.Lock()
 			test = tr.tests[testID]
 			failClosed := false
 			var endSnap *managedTestRecordSaveSnapshot
-			if test != nil {
+			if test != nil && !isTerminalTestStatus(test.Status) && !test.remoteFinalizing {
 				for index := range test.Groups {
 					if test.Groups[index].Name != groupName || effectiveGroupDuration(test.Groups[index], test.Duration) != target || test.Groups[index].RuntimeState != "stopping" {
 						continue
@@ -845,6 +966,7 @@ func (tr *TestRunner) scheduleRuntimeGroupDeadline(testID, groupName string, sta
 				_ = tr.persistPreparedManagedTestRecordSave(endSnap)
 			}
 			unlockEndQuota()
+			unlockEndArch()
 			unlockEndAdj()
 			if failClosed {
 				tr.requestStopIfRunning(test, "group deadline could not be enforced; stopping scenario fail closed")

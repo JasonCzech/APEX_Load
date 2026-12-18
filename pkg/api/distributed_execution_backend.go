@@ -2940,6 +2940,59 @@ func initialGroupShardsForRun(group TestGroup, peakShards []GeneratorShardSummar
 	return capacityWeightedShardsForGroupIncludingZero(group, targets, bounded, shardStrategyForGroupShards(peakShards))
 }
 
+func isDistributedEngineOrGroupExitedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var grpcErr interface{ GRPCStatus() *grpcStatus.Status }
+	if !errors.As(err, &grpcErr) || grpcErr.GRPCStatus() == nil || grpcErr.GRPCStatus().Code() != grpcCodes.FailedPrecondition {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "scale running group: engine not running") ||
+		strings.Contains(msg, "scale running group: group not found:") ||
+		strings.Contains(msg, "scale running group: engine stopped while waiting for group ") ||
+		strings.Contains(msg, "execution stopped before scaling became ready")
+}
+
+func isDistributedScalingRejectedBeforeMutationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, engine.ErrInitialRampInProgress) || isDistributedGroupCompletedError(err) || isDistributedAssignmentGoneError(err) {
+		return true
+	}
+	var grpcErr interface{ GRPCStatus() *grpcStatus.Status }
+	if !errors.As(err, &grpcErr) || grpcErr.GRPCStatus() == nil {
+		return false
+	}
+	code := grpcErr.GRPCStatus().Code()
+	msg := err.Error()
+	if code == grpcCodes.ResourceExhausted {
+		return true
+	}
+	if code == grpcCodes.Unavailable {
+		return strings.Contains(msg, "generator is draining and cannot increase vusers")
+	}
+	if code == grpcCodes.FailedPrecondition {
+		return strings.Contains(msg, "execution stopped before scaling became ready") ||
+			strings.Contains(msg, "test assignment is stopping") ||
+			strings.Contains(msg, "runtime resource immutable peak exceeded") ||
+			strings.Contains(msg, "java_host_additional_ready_reservation_required") ||
+			strings.Contains(msg, "java_shared_jvm_additional_slots_required") ||
+			strings.Contains(msg, "group assignment is staged but not committed") ||
+			strings.Contains(msg, "test assignment is staged but not committed") ||
+			strings.Contains(msg, "source-plan population is fixed") ||
+			strings.Contains(msg, "iteration runs do not support scaling") ||
+			strings.Contains(msg, "scaling open workload groups is not supported") ||
+			strings.Contains(msg, "group script is no longer available in the generator cache") ||
+			strings.Contains(msg, "scale running group: engine not running") ||
+			strings.Contains(msg, "scale running group: group not found:") ||
+			strings.Contains(msg, "scale running group: engine stopped while waiting for group ")
+	}
+	return false
+}
+
 func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedTest, groupName string, targetVUsers int) (resultErr error) {
 	tr.mu.RLock()
 	podCapacityEnabled := test.podCapacityEnabled || tr.settings.CapacityPlanning.PodReservationsEnabled
@@ -2957,13 +3010,18 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 	if targetVUsers < 0 || targetVUsers > maxManagedTestVUsers {
 		return fmt.Errorf("target vusers must be between 0 and %d", maxManagedTestVUsers)
 	}
+
 	tr.mu.RLock()
 	if tr.tests[test.ID] != test || test.Status != "RUNNING" || test.remoteFinalizing {
 		status := test.Status
 		tr.mu.RUnlock()
+		if status == "PAUSED" {
+			return fmt.Errorf("distributed test %w and cannot be scaled", errTestPausedWhileScaling)
+		}
 		return fmt.Errorf("distributed test is %s and cannot be scaled", status)
 	}
 	controlGeneration := test.remoteControlGeneration
+	capEpoch := groupScaleFenceLocked(test, groupName)
 	executionGeneration := test.executionGeneration
 	executionCtx := test.executionCtx
 	runSupervisionToken := cloneRunSupervisionToken(test.remoteRunSupervisionToken)
@@ -2976,16 +3034,84 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 			break
 		}
 	}
-	shards := cloneGeneratorShardSummaries(test.remoteGroupShards[groupName])
+	rawShards, hadShardsKey := test.remoteGroupShards[groupName]
+	rawShards = cloneGeneratorShardSummaries(rawShards)
+	shards := rawShards
+	if len(rawShards) > 0 && len(test.remoteTargetStates) > 0 {
+		shards = make([]GeneratorShardSummary, 0, len(rawShards))
+		for _, shard := range rawShards {
+			if remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+				continue
+			}
+			shards = append(shards, shard)
+		}
+	}
 	groupTarget, groupTargetOK := test.remoteGroupTargets[groupName]
 	previousGroupVUsers, hasPreviousGroupVUsers := test.scaleAdjustmentPrevious[groupName]
-	if !hasPreviousGroupVUsers {
-		previousGroupVUsers = testGroupCurrentShardVUsers(test, groupName)
+	if !hasPreviousGroupVUsers || len(shards) != len(rawShards) {
+		if len(shards) > 0 {
+			previousGroupVUsers = 0
+			for _, shard := range shards {
+				previousGroupVUsers += max(shard.VUsers, 0)
+			}
+		} else {
+			previousGroupVUsers = testGroupCurrentShardVUsers(test, groupName)
+		}
 	}
 	clientsByTarget, single, remoteTarget := cloneClientMap(test.remoteClientsByTarget), test.remoteClient, test.remoteTarget
+	singleTarget := firstNonEmpty(groupTarget, remoteTarget)
+	singleTargetDone := len(shards) == 0 && singleTarget != "" && remoteTargetStateDone(test.remoteTargetStates[singleTarget])
 	tr.mu.RUnlock()
+	if singleTargetDone && !hadShardsKey && len(rawShards) == 0 {
+		retired := false
+		tr.mu.Lock()
+		if tr.tests[test.ID] == test && test.executionGeneration == executionGeneration && remoteTargetStateDone(test.remoteTargetStates[singleTarget]) {
+			if retireGroupShardTargetLocked(test, groupName, singleTarget) {
+				retired = true
+			} else {
+				applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+				bumpRemoteGroupScaleEpochLocked(test, groupName)
+				retired = true
+			}
+		}
+		tr.mu.Unlock()
+		if retired {
+			tr.scheduleReconcileRetiredShardAccounting(test.ID)
+		}
+		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "%s: all shards for group %s have already completed", generatorrpc.GroupExecutionCompletedMessage, groupName)
+	}
+	if scaleGroup.RuntimeState == "ended" || ((len(rawShards) > 0 || hadShardsKey) && len(shards) == 0) {
+		if len(rawShards) > 0 || (hadShardsKey && scaleGroup.RuntimeState != "ended") {
+			retired := false
+			tr.mu.Lock()
+			if tr.tests[test.ID] == test && test.executionGeneration == executionGeneration {
+				for _, shard := range rawShards {
+					if shard.Target != "" && remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+						if retireGroupShardTargetLocked(test, groupName, shard.Target) {
+							retired = true
+						}
+					}
+				}
+				if !retired {
+					for _, group := range test.Groups {
+						if group.Name == groupName && group.RuntimeState != "ended" {
+							applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+							bumpRemoteGroupScaleEpochLocked(test, groupName)
+							retired = true
+							break
+						}
+					}
+				}
+			}
+			tr.mu.Unlock()
+			if retired {
+				tr.scheduleReconcileRetiredShardAccounting(test.ID)
+			}
+		}
+		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "%s: all shards for group %s have already completed", generatorrpc.GroupExecutionCompletedMessage, groupName)
+	}
 	if javaHostSettings(scaleGroup) != nil {
-		return b.scaleJavaHostGroup(tr, test, scaleGroup, shards, clientsByTarget, executionCtx, executionGeneration, controlGeneration, runSupervisionToken, targetVUsers)
+		return b.scaleJavaHostGroup(tr, test, scaleGroup, shards, clientsByTarget, executionCtx, executionGeneration, controlGeneration, capEpoch, runSupervisionToken, targetVUsers)
 	}
 	if previousGroupVUsers < 0 || previousGroupVUsers > maxManagedTestVUsers {
 		return fmt.Errorf("stored group VUser count must be between 0 and %d", maxManagedTestVUsers)
@@ -3002,9 +3128,11 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 	if !groupExists {
 		return fmt.Errorf("test group not found: %s", groupName)
 	}
+	promotedLegacyTarget := false
 	if len(shards) == 0 {
 		if groupTargetOK && groupTarget != "" {
 			shards = []GeneratorShardSummary{{Group: groupName, Target: groupTarget, VUsers: previousGroupVUsers}}
+			promotedLegacyTarget = true
 		}
 	}
 	if len(shards) == 0 {
@@ -3027,7 +3155,25 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 			TargetVUsers:        int32(targetVUsers),
 			RunSupervisionToken: runSupervisionToken,
 		})
-		if errors.Is(err, engine.ErrInitialRampInProgress) {
+		singleTarget := firstNonEmpty(groupTarget, remoteTarget)
+		if isDistributedGroupCompletedError(err) || isDistributedAssignmentGoneError(err) || isDistributedScalingRejectedBeforeMutationError(err) {
+			retired := false
+			tr.mu.Lock()
+			if tr.tests[test.ID] == test && test.executionGeneration == executionGeneration {
+				if isDistributedGroupCompletedError(err) || remoteTargetStateDone(test.remoteTargetStates[singleTarget]) {
+					if retireGroupShardTargetLocked(test, groupName, singleTarget) {
+						retired = true
+					} else {
+						applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+						bumpRemoteGroupScaleEpochLocked(test, groupName)
+						retired = true
+					}
+				}
+			}
+			tr.mu.Unlock()
+			if retired {
+				tr.scheduleReconcileRetiredShardAccounting(test.ID)
+			}
 			return fmt.Errorf("adjust remote vusers: %w", err)
 		}
 		if err != nil || !adjustment.Accepted {
@@ -3037,26 +3183,47 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 			} else {
 				forwardErr = fmt.Errorf("generator did not accept vuser adjustment for %s", test.ID)
 			}
-			rollbackErr := b.rollbackSingleShardVUsers(test.ID, executionGeneration, groupName, client, previousGroupVUsers, runSupervisionToken)
-			if rollbackErr != nil {
-				return &distributedVUserUncertainError{
-					testID:            test.ID,
-					unresolvedTargets: []string{firstNonEmpty(groupTarget, remoteTarget, "generator")},
-					err:               errors.Join(forwardErr, fmt.Errorf("restore remote vusers after ambiguous adjustment: %w", rollbackErr)),
+			tr.mu.RLock()
+			targetDone := tr.tests[test.ID] == test && test.executionGeneration == executionGeneration && remoteTargetStateDone(test.remoteTargetStates[singleTarget])
+			tr.mu.RUnlock()
+			if !targetDone {
+				rollbackErr := b.rollbackSingleShardVUsers(test.ID, executionGeneration, groupName, client, previousGroupVUsers, runSupervisionToken)
+				if rollbackErr != nil {
+					return &distributedVUserUncertainError{
+						testID:            test.ID,
+						unresolvedTargets: []string{firstNonEmpty(singleTarget, "generator")},
+						err:               errors.Join(forwardErr, fmt.Errorf("restore remote vusers after ambiguous adjustment: %w", rollbackErr)),
+					}
 				}
 			}
 			return forwardErr
 		}
 		tr.mu.Lock()
-		current := distributedControlCommitCurrentLocked(tr, test, "RUNNING", controlGeneration)
+		targetDone := remoteTargetStateDone(test.remoteTargetStates[singleTarget])
+		current := distributedControlCommitCurrentLocked(tr, test, "RUNNING", controlGeneration) && groupScaleFenceLocked(test, groupName) == capEpoch && !targetDone
+		retiredOnDone := false
+		if !current && targetDone && tr.tests[test.ID] == test && test.executionGeneration == executionGeneration {
+			if retireGroupShardTargetLocked(test, groupName, singleTarget) {
+				retiredOnDone = true
+			} else {
+				applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+				bumpRemoteGroupScaleEpochLocked(test, groupName)
+				retiredOnDone = true
+			}
+		}
 		tr.mu.Unlock()
+		if retiredOnDone {
+			tr.scheduleReconcileRetiredShardAccounting(test.ID)
+		}
 		if !current {
-			rollbackErr := b.rollbackSingleShardVUsers(test.ID, executionGeneration, groupName, client, previousGroupVUsers, runSupervisionToken)
-			if rollbackErr != nil {
-				return &distributedVUserUncertainError{
-					testID:            test.ID,
-					unresolvedTargets: []string{firstNonEmpty(groupTarget, remoteTarget, "generator")},
-					err:               fmt.Errorf("distributed scale became stale; rollback vusers: %w", rollbackErr),
+			if !targetDone {
+				rollbackErr := b.rollbackSingleShardVUsers(test.ID, executionGeneration, groupName, client, previousGroupVUsers, runSupervisionToken)
+				if rollbackErr != nil {
+					return &distributedVUserUncertainError{
+						testID:            test.ID,
+						unresolvedTargets: []string{firstNonEmpty(singleTarget, "generator")},
+						err:               fmt.Errorf("distributed scale became stale; rollback vusers: %w", rollbackErr),
+					}
 				}
 			}
 			return fmt.Errorf("distributed scale became stale before commit")
@@ -3171,15 +3338,25 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 		}()
 	}
 	attempted := make([]GeneratorShardSummary, 0, len(nextShards))
+	var completedTargets []string
+	var goneTargets []string
+	var preMutationRejectedTargets []string
 	var adjustErr error
 	for range nextShards {
 		result := <-adjustCh
-		if clients[result.shard.Target] != nil && !errors.Is(result.err, engine.ErrInitialRampInProgress) {
+		if isDistributedGroupCompletedError(result.err) {
+			// Generator rejected scaling before mutating any state because this
+			// group has already ended on that shard; do not roll it back.
+			completedTargets = append(completedTargets, result.shard.Target)
+		} else if isDistributedAssignmentGoneError(result.err) {
+			goneTargets = append(goneTargets, result.shard.Target)
+		} else if clients[result.shard.Target] != nil && isDistributedScalingRejectedBeforeMutationError(result.err) {
+			preMutationRejectedTargets = append(preMutationRejectedTargets, result.shard.Target)
+		} else if clients[result.shard.Target] != nil {
 			// A transport error is ambiguous: the generator may have applied the
 			// adjustment before its response was lost. Compensate every dispatched
-			// RPC, not merely the requests whose acknowledgements arrived. A
-			// structured initial-ramp rejection is the exception: the generator
-			// guarantees that request was rejected before applying it.
+			// RPC, not merely the requests whose acknowledgements arrived. Structured
+			// pre-mutation rejections guarantee no state was mutated.
 			attempted = append(attempted, result.shard)
 		}
 		if result.err != nil && adjustErr == nil {
@@ -3188,33 +3365,143 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 		}
 	}
 	if adjustErr != nil {
-		if rollbackErr := b.rollbackShardVUsers(executionCtx, test.ID, executionGeneration, groupName, clients, attempted, previousByTarget, runSupervisionToken); rollbackErr != nil {
-			return &distributedVUserUncertainError{
-				testID:            test.ID,
-				unresolvedTargets: shardTargets(attempted),
-				err:               errors.Join(adjustErr, fmt.Errorf("rollback shard vusers: %w", rollbackErr)),
+		liveAttempted := make([]GeneratorShardSummary, 0, len(attempted))
+		retiredAny := false
+		tr.mu.Lock()
+		activeRun := tr.tests[test.ID] == test && test.executionGeneration == executionGeneration
+		for _, shard := range attempted {
+			if activeRun && remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+				completedTargets = append(completedTargets, shard.Target)
+				continue
+			}
+			liveAttempted = append(liveAttempted, shard)
+		}
+		if activeRun {
+			for _, target := range goneTargets {
+				if remoteTargetStateDone(test.remoteTargetStates[target]) {
+					completedTargets = append(completedTargets, target)
+				}
+			}
+			for _, target := range preMutationRejectedTargets {
+				if remoteTargetStateDone(test.remoteTargetStates[target]) {
+					completedTargets = append(completedTargets, target)
+				}
+			}
+			for _, target := range completedTargets {
+				if retireGroupShardTargetLocked(test, groupName, target) {
+					retiredAny = true
+				} else if promotedLegacyTarget && !hadShardsKey && len(shards) == 1 {
+					applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+					bumpRemoteGroupScaleEpochLocked(test, groupName)
+					retiredAny = true
+				}
+			}
+		}
+		tr.mu.Unlock()
+		if retiredAny {
+			tr.scheduleReconcileRetiredShardAccounting(test.ID)
+		}
+		if len(liveAttempted) > 0 {
+			if rollbackErr := b.rollbackShardVUsers(executionCtx, test.ID, executionGeneration, groupName, clients, liveAttempted, previousByTarget, runSupervisionToken); rollbackErr != nil {
+				return &distributedVUserUncertainError{
+					testID:            test.ID,
+					unresolvedTargets: shardTargets(liveAttempted),
+					err:               errors.Join(adjustErr, fmt.Errorf("rollback shard vusers: %w", rollbackErr)),
+				}
 			}
 		}
 		return adjustErr
 	}
 	tr.mu.Lock()
-	if !distributedControlCommitCurrentLocked(tr, test, "RUNNING", controlGeneration) {
+	current := distributedControlCommitCurrentLocked(tr, test, "RUNNING", controlGeneration) && groupScaleFenceLocked(test, groupName) == capEpoch
+	curShards, hasCur := test.remoteGroupShards[groupName]
+	curTargetSet := make(map[string]struct{}, len(curShards))
+	for _, s := range curShards {
+		curTargetSet[s.Target] = struct{}{}
+	}
+	if current {
+		for _, shard := range nextShards {
+			if remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+				current = false
+				break
+			}
+			if hasCur || hadShardsKey {
+				if _, stillPresent := curTargetSet[shard.Target]; !stillPresent {
+					current = false
+					break
+				}
+			}
+		}
+	}
+	if !current {
+		activeRun := tr.tests[test.ID] == test && test.executionGeneration == executionGeneration
+		retiredOnDone := false
+		liveAttempted := make([]GeneratorShardSummary, 0, len(attempted))
+		for _, shard := range attempted {
+			if remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+				if activeRun {
+					if retireGroupShardTargetLocked(test, groupName, shard.Target) {
+						retiredOnDone = true
+					} else if promotedLegacyTarget && !hadShardsKey && len(shards) == 1 {
+						applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+						bumpRemoteGroupScaleEpochLocked(test, groupName)
+						retiredOnDone = true
+					}
+				}
+				continue
+			}
+			if hasCur || hadShardsKey {
+				if _, stillPresent := curTargetSet[shard.Target]; !stillPresent {
+					continue
+				}
+			}
+			liveAttempted = append(liveAttempted, shard)
+		}
+		if activeRun {
+			for _, shard := range nextShards {
+				if remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+					if retireGroupShardTargetLocked(test, groupName, shard.Target) {
+						retiredOnDone = true
+					} else if promotedLegacyTarget && !hadShardsKey && len(shards) == 1 {
+						applyRetiredShardGroupStateLocked(test, groupName, true, 0)
+						bumpRemoteGroupScaleEpochLocked(test, groupName)
+						retiredOnDone = true
+					}
+				}
+			}
+		}
 		tr.mu.Unlock()
-		if rollbackErr := b.rollbackShardVUsers(executionCtx, test.ID, executionGeneration, groupName, clients, attempted, previousByTarget, runSupervisionToken); rollbackErr != nil {
-			return &distributedVUserUncertainError{
-				testID:            test.ID,
-				unresolvedTargets: shardTargets(attempted),
-				err:               fmt.Errorf("distributed scale became stale before commit; rollback shard vusers: %w", rollbackErr),
+		if retiredOnDone {
+			tr.scheduleReconcileRetiredShardAccounting(test.ID)
+		}
+		if len(liveAttempted) > 0 {
+			if rollbackErr := b.rollbackShardVUsers(executionCtx, test.ID, executionGeneration, groupName, clients, liveAttempted, previousByTarget, runSupervisionToken); rollbackErr != nil {
+				return &distributedVUserUncertainError{
+					testID:            test.ID,
+					unresolvedTargets: shardTargets(liveAttempted),
+					err:               fmt.Errorf("distributed scale became stale before commit; rollback shard vusers: %w", rollbackErr),
+				}
 			}
 		}
 		return fmt.Errorf("distributed scale became stale before commit")
 	}
-	if test.remoteGroupShards == nil {
-		test.remoteGroupShards = make(map[string][]GeneratorShardSummary)
+	if test.remoteRetiredGroupTargets != nil {
+		for _, shard := range nextShards {
+			delete(test.remoteRetiredGroupTargets, groupName+"\x00"+shard.Target)
+		}
 	}
-	test.remoteGroupShards[groupName] = cloneGeneratorShardSummaries(nextShards)
-	test.remoteGroupTargets = primaryTargetsFromShards(test.remoteGroupShards)
-	test.GeneratorShards = flattenGroupShards(test.remoteGroupShards)
+	if !promotedLegacyTarget || hadShardsKey || len(test.remoteGroupShards) > 0 {
+		if test.remoteGroupShards == nil {
+			test.remoteGroupShards = make(map[string][]GeneratorShardSummary)
+		}
+		test.remoteGroupShards[groupName] = cloneGeneratorShardSummaries(nextShards)
+		test.remoteGroupTargets = mergeRemoteGroupTargetsWithShardsLocked(test.remoteGroupTargets, test.remoteGroupShards)
+		test.GeneratorShards = mergeActiveGroupShardsWithCompletedLocked(test, "")
+	} else if test.remoteGroupTargets != nil && len(nextShards) > 0 {
+		test.remoteGroupTargets[groupName] = nextShards[0].Target
+	}
+	applyRetiredShardGroupStateLocked(test, groupName, false, targetVUsers)
+	bumpRemoteGroupScaleEpochLocked(test, groupName)
 	shardsSnapshot := cloneGroupShardMap(test.remoteGroupShards)
 	tr.mu.Unlock()
 	// Keep the adoption checkpoint's placement current so a successor resumes

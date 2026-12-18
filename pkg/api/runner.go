@@ -237,6 +237,9 @@ type TestRunner struct {
 	// evidenceAcknowledgements tracks background acknowledgements of
 	// published run evidence to generators.
 	evidenceAcknowledgements sync.WaitGroup
+	// retiredShardAccountingWG tracks in-flight post-retirement VUser ramp and
+	// durable quota reconciliation goroutines so shutdown waits cleanly.
+	retiredShardAccountingWG sync.WaitGroup
 	// acknowledgedEvidence remembers which published evidence generators
 	// confirmed, so later commits of a run do not acknowledge it again.
 	acknowledgedEvidence acknowledgedEvidenceSet
@@ -958,6 +961,7 @@ type ManagedTest struct {
 	uncommittedGrantIDs            []string
 	grantStateSeq                  uint64
 	reservedVUsers                 int
+	reservedWindowEndAt            *time.Time
 	inFlightGrantToken             string
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
@@ -1077,6 +1081,7 @@ type ManagedTest struct {
 	// cannot reintroduce the unbounded residency compaction exists to prevent.
 	comparisonBreakdown   *runComparisonBreakdown
 	goalControl           *goalControllerState
+	resumePersistPending  bool
 	executionBackend      testExecutionBackend
 	lastNetworkLatency    *NetworkLatency
 	latencyProbeInFlight  bool
@@ -1178,15 +1183,23 @@ type ManagedTest struct {
 }
 
 type distributedTestRuntime struct {
-	remoteTarget          string
-	remoteClient          generatorClient
-	remoteMetricsStream   *generatorrpc.MetricsStream
-	remoteGroupTargets    map[string]string
-	remoteGroupShards     map[string][]GeneratorShardSummary
-	remoteClientsByTarget map[string]generatorClient
+	remoteTarget              string
+	remoteClient              generatorClient
+	remoteMetricsStream       *generatorrpc.MetricsStream
+	remoteGroupTargets        map[string]string
+	remoteGroupShards         map[string][]GeneratorShardSummary
+	remoteRetiredGroups       map[string]bool
+	remoteRetiredGroupTargets map[string]bool
+	remoteClientsByTarget     map[string]generatorClient
 	// remoteThroughputCaps is each generator's last accepted throughput-cap
 	// share by "target\x00group", so unchanged shares are not re-sent.
-	remoteThroughputCaps map[string]float64
+	remoteThroughputCaps        map[string]float64
+	remoteGroupCapTargets       map[string]float64
+	remoteShardDeliveryCapacity map[string]float64
+	remoteCapSyncPending        bool
+	remoteCapEpoch              uint64
+	remoteScaleTopologyEpoch    uint64
+	remoteGroupScaleEpochs      map[string]uint64
 	// remoteArchiveRoot, set only on a collection retry's own snapshot of a
 	// terminal run, is the archive root that retry collects in
 	// (archiveCollectionRoot). Empty means this controller's slot root.
@@ -1995,6 +2008,11 @@ type goalControllerUpdate struct {
 	// GroupAttempted is each of GroupTargets' attempted TPS when it was
 	// sized, to judge whether the scale-up helped (goalScaleUpWasIneffective).
 	GroupAttempted map[string]float64
+	// PlannedGroupBefore and PlannedGroupTargets snapshot each group's configured
+	// VUsers and target TPS under the planner lock so applyGoalControllerUpdate
+	// classifies op.up, weights, and staleness consistently across unlock gaps.
+	PlannedGroupBefore  map[string]int
+	PlannedGroupTargets map[string]float64
 }
 
 type TxMetrics struct {
@@ -2168,6 +2186,7 @@ type GroupLiveMetrics struct {
 	// it. VUsers waiting on the cap are spare: goal sizing does not count
 	// them as delivering.
 	CapWaitingVUsers    *float64 `json:"cap_waiting_vusers,omitempty"`
+	capAllShardsWaiting *bool    `json:"-"`
 	GoalWindowTPS       float64  `json:"goal_window_tps,omitempty"`        // goal run: TPS over goalThroughputWindow
 	GoalWindowTargetTPS float64  `json:"goal_window_target_tps,omitempty"` // the targets in force over that window, averaged
 	GoalGapPct          *float64 `json:"goal_gap_pct,omitempty"`           // signed: + under target, - over
@@ -3232,6 +3251,9 @@ func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
 		for i := range proposal.Groups {
 			if proposal.Groups[i].Name != groupName {
 				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(proposal.Groups[i].RuntimeState), "ended") {
+				break
 			}
 			if proposal.Groups[i].stageDriven {
 				if ramp.TargetVUsers > proposal.Groups[i].currentVUsers {

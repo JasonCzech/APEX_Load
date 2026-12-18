@@ -293,7 +293,7 @@ func (s *Service) removeGeneratorArchiveRecords(records []generatorArchiveRemova
 		restore := func(retain bool) {
 			s.archiveManager.completeRemoval(removal, retain)
 			if !retain {
-				s.metricsBroker.deleteTerminalsForTest(record.TestID)
+				s.deleteTerminalBatchesForTest(record.TestID)
 			}
 		}
 		if err := validateArchiveTestID(record.TestID); err != nil {

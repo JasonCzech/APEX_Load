@@ -224,9 +224,9 @@ func (s *Server) handleInternalReserveRunQuota(w http.ResponseWriter, r *http.Re
 	}
 	recordedSeq := s.runner.recordPrimaryQuotaRaiseSeq(req.TestID, req.RaiseSeq)
 	s.runner.mu.Lock()
-	if cur := s.runner.tests[req.TestID]; cur != nil {
+	if cur := s.runner.tests[req.TestID]; cur != nil && !isTerminalTestStatus(cur.Status) {
 		cur.reservedVUsers = res.ReservedVUsers
-		cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+		cur.reservedWindowEndAt = cloneTimePtr(res.WindowEndAt)
 	}
 	s.runner.mu.Unlock()
 	writeJSON(w, http.StatusOK, runQuotaResponse{
@@ -354,8 +354,12 @@ func (s *Server) handleInternalReleaseRunQuota(w http.ResponseWriter, r *http.Re
 		if priorReserved < 0 || cur.reservedVUsers > priorReserved {
 			priorReserved = cur.reservedVUsers
 		}
-		cur.reservedVUsers = res.ReservedVUsers
-		cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+		if !isTerminalTestStatus(cur.Status) {
+			cur.reservedVUsers = res.ReservedVUsers
+			if req.UpdateWindowEnd {
+				cur.reservedWindowEndAt = cloneTimePtr(res.WindowEndAt)
+			}
+		}
 	}
 	s.runner.mu.Unlock()
 	if priorReserved >= 0 && res.ReservedVUsers < priorReserved {
@@ -714,13 +718,9 @@ func (s *Server) ensureManagedTestHydratedForCommandWithGrant(idOrRef, expectedG
 		}); okQ && quotaReader != nil {
 			if qRes, qErr := quotaReader.GetTestQuotaReservation(context.Background(), record.ID); qErr == nil && qRes != nil {
 				s.runner.mu.Lock()
-				if cur := s.runner.tests[record.ID]; cur != nil {
-					if qRes.ReservedVUsers > cur.reservedVUsers {
-						cur.reservedVUsers = qRes.ReservedVUsers
-					}
-					if qRes.WindowEndAt != nil && (cur.CapacityWindowEndAt == nil || qRes.WindowEndAt.After(*cur.CapacityWindowEndAt)) {
-						cur.CapacityWindowEndAt = cloneTimePtr(qRes.WindowEndAt)
-					}
+				if cur := s.runner.tests[record.ID]; cur != nil && !isTerminalTestStatus(cur.Status) {
+					cur.reservedVUsers = qRes.ReservedVUsers
+					cur.reservedWindowEndAt = cloneTimePtr(qRes.WindowEndAt)
 				}
 				s.runner.mu.Unlock()
 			}
@@ -769,16 +769,16 @@ func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReserv
 	if conflictStart.Before(evidenceStart) {
 		evidenceStart = conflictStart
 	}
-	openEnded := false
-	var targetEndAt time.Time
-	if requestedEndAt != nil && !requestedEndAt.IsZero() {
-		targetEndAt = requestedEndAt.UTC()
-	} else if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
-		targetEndAt = test.CapacityWindowEndAt.UTC()
-	} else {
-		full := launchWindowForTestAt(test, originalStart, now)
-		openEnded = full.OpenEnded
-		targetEndAt = full.EndAt.UTC()
+	full := launchWindowForTestAt(test, originalStart, now)
+	openEnded := full.OpenEnded
+	targetEndAt := full.EndAt.UTC()
+	if !openEnded {
+		if requestedEndAt != nil && !requestedEndAt.IsZero() {
+			targetEndAt = requestedEndAt.UTC()
+		}
+		if reservedWin := effectiveReservedQuotaWindowEndLocked(test); reservedWin != nil && !reservedWin.IsZero() && reservedWin.UTC().After(targetEndAt) {
+			targetEndAt = reservedWin.UTC()
+		}
 	}
 	if !openEnded && !targetEndAt.After(evidenceStart) {
 		s.runner.mu.RUnlock()
@@ -806,15 +806,16 @@ func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReserv
 	if test == nil {
 		return nil
 	}
-	proposal := *test
-	proposal.Groups = append([]TestGroup(nil), test.Groups...)
-	if newReservedVUsers > proposal.TotalVUsers {
-		delta := newReservedVUsers - proposal.TotalVUsers
-		proposal.TotalVUsers = newReservedVUsers
-		if len(proposal.Groups) > 0 {
-			proposal.Groups[0].VUsers += delta
+	if !openEnded {
+		if reservedWinNow := effectiveReservedQuotaWindowEndLocked(test); reservedWinNow != nil && !reservedWinNow.IsZero() && reservedWinNow.UTC().After(targetEndAt) {
+			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("reserved quota window advanced while launch evidence was loaded; retry"))
 		}
 	}
+	targetVUsers := max(test.TotalVUsers, newReservedVUsers)
+	projGroups, _ := projectReservedCapacityGroups(test, targetVUsers)
+	proposal := *test
+	proposal.Groups = projGroups
+	proposal.TotalVUsers = targetVUsers
 	if proposal.TimeslotID != nil && strings.TrimSpace(*proposal.TimeslotID) != "" && s.runner.reservationStore != nil {
 		tsWindow := LaunchWindow{
 			OpenEnded:       openEnded,
@@ -833,7 +834,32 @@ func (s *Server) validatePrimaryWindowExtensionForQuota(testID string, newReserv
 			EndAt:           targetEndAt,
 			DurationSeconds: int(targetEndAt.Sub(conflictStart).Seconds()),
 		}
-		if conflicts := s.runner.launchWindowConflictsWithEvidenceLocked(&proposal, cWindow, conflictStart, proposal.ID, "", evidence); len(conflicts) > 0 {
+		cProposal := proposal
+		cProposal.Groups = append([]TestGroup(nil), projGroups...)
+		if !openEnded {
+			needed := targetEndAt.Sub(conflictStart)
+			if needed > cProposal.Duration {
+				cProposal.Duration = needed
+				cProposal.DurationStr = needed.String()
+			}
+			cProposal.CumulativePause = 0
+			cProposal.PausedAt = nil
+			cProposal.StartDelay = ""
+			cProposal.ResourceBaseline = false
+			cProposal.StopAt = nil
+			for i := range cProposal.Groups {
+				if cProposal.Groups[i].RuntimeState == "ended" {
+					continue
+				}
+				cProposal.Groups[i].stageDriven = false
+				cProposal.Groups[i].TargetDuration = ""
+				cProposal.Groups[i].Stages = nil
+				cProposal.Groups[i].StartOffset = ""
+			}
+		}
+		cProposal.TrafficProfile = nil
+		cProposal.CapacityAdvisory = s.runner.projectReservedCapacityAdvisoryLocked(test, targetVUsers)
+		if conflicts := s.runner.launchWindowConflictsWithEvidenceLocked(&cProposal, cWindow, conflictStart, cProposal.ID, "", evidence); len(conflicts) > 0 {
 			return fmt.Errorf("runtime adjustment conflicts with launch window: %s", conflicts[0].Message)
 		}
 	}
@@ -982,6 +1008,33 @@ func (tr *TestRunner) ensureQuotaShrinkAdjustment(testID string, floor int, shri
 	return merged
 }
 
+func hasBoundCapacityTimeslot(test *ManagedTest) bool {
+	return test != nil && test.TimeslotID != nil && strings.TrimSpace(*test.TimeslotID) != ""
+}
+
+func shouldAdvanceCommittedCapacityWindowLocked(test *ManagedTest, targetWindowEnd *time.Time, quotaReserved bool) bool {
+	if test == nil || hasBoundCapacityTimeslot(test) || targetWindowEnd == nil || targetWindowEnd.IsZero() {
+		return false
+	}
+	if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
+		return targetWindowEnd.After(*test.CapacityWindowEndAt)
+	}
+	return quotaReserved
+}
+
+func effectiveReservedQuotaWindowEndLocked(test *ManagedTest) *time.Time {
+	if test == nil {
+		return nil
+	}
+	if test.reservedWindowEndAt != nil && !test.reservedWindowEndAt.IsZero() {
+		return test.reservedWindowEndAt
+	}
+	if hasBoundCapacityTimeslot(test) {
+		return nil
+	}
+	return test.CapacityWindowEndAt
+}
+
 func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time.Time) bool {
 	if test == nil || proposal == nil {
 		return false
@@ -995,8 +1048,8 @@ func workerWithinReservedQuotaWindowLocked(test, proposal *ManagedTest, now time
 		start = now.UTC()
 	}
 	proposedWindow := launchWindowForTestAt(proposal, start, now.UTC())
-	if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
-		return !proposedWindow.OpenEnded && !proposedWindow.EndAt.After(*test.CapacityWindowEndAt)
+	if reservedWin := effectiveReservedQuotaWindowEndLocked(test); reservedWin != nil && !reservedWin.IsZero() {
+		return !proposedWindow.OpenEnded && !proposedWindow.EndAt.After(*reservedWin)
 	}
 	if proposedWindow.OpenEnded && launchWindowForTestAt(test, start, now.UTC()).OpenEnded {
 		return true
@@ -1203,16 +1256,16 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 		adj.applied = true
 		adj.usedPrimaryRPC = true
 		tr.mu.Lock()
-		if cur := tr.tests[testID]; cur != nil {
+		if cur := tr.tests[testID]; cur != nil && !isTerminalTestStatus(cur.Status) {
 			if resp.ReservedVUsers > cur.reservedVUsers {
 				cur.reservedVUsers = resp.ReservedVUsers
 			} else if targetCeiling > cur.reservedVUsers {
 				cur.reservedVUsers = targetCeiling
 			}
 			if resp.WindowEndAt != nil {
-				cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+				cur.reservedWindowEndAt = cloneTimePtr(resp.WindowEndAt)
 			} else if targetWindowEnd != nil {
-				cur.CapacityWindowEndAt = cloneTimePtr(targetWindowEnd)
+				cur.reservedWindowEndAt = cloneTimePtr(targetWindowEnd)
 			}
 		}
 		tr.mu.Unlock()
@@ -1253,10 +1306,10 @@ func (tr *TestRunner) reserveRuntimeQuotaOffLock(ctx context.Context, testID str
 			tr.clearQuotaKnownUpdatedAt(testID)
 			adj.applied = true
 			tr.mu.Lock()
-			if cur := tr.tests[testID]; cur != nil {
+			if cur := tr.tests[testID]; cur != nil && !isTerminalTestStatus(cur.Status) {
 				cur.reservedVUsers = res.ReservedVUsers
 				if res.WindowEndAt != nil {
-					cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+					cur.reservedWindowEndAt = cloneTimePtr(res.WindowEndAt)
 				}
 			}
 			tr.mu.Unlock()
@@ -1328,10 +1381,10 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 				tr.recordQuotaKnownUpdatedAt(adj.testID, resp.UpdatedAtUnixNano)
 			}
 			tr.mu.Lock()
-			if cur := tr.tests[adj.testID]; cur != nil {
+			if cur := tr.tests[adj.testID]; cur != nil && !isTerminalTestStatus(cur.Status) {
 				cur.reservedVUsers = resp.ReservedVUsers
 				if updateWindowEnd {
-					cur.CapacityWindowEndAt = cloneTimePtr(resp.WindowEndAt)
+					cur.reservedWindowEndAt = cloneTimePtr(resp.WindowEndAt)
 				}
 			}
 			tr.mu.Unlock()
@@ -1386,14 +1439,14 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 			if errors.Is(err, storage.ErrTestQuotaReservationNotFound) {
 				reduced := false
 				tr.mu.Lock()
-				if cur := tr.tests[adj.testID]; cur != nil {
+				if cur := tr.tests[adj.testID]; cur != nil && !isTerminalTestStatus(cur.Status) {
 					target := max(0, max(adj.previousReserved, floorVUsers))
 					if target < cur.reservedVUsers {
 						cur.reservedVUsers = target
 						reduced = true
 					}
 					if updateWindowEnd {
-						cur.CapacityWindowEndAt = cloneTimePtr(restoredWindowEnd)
+						cur.reservedWindowEndAt = cloneTimePtr(restoredWindowEnd)
 					}
 				}
 				tr.mu.Unlock()
@@ -1415,9 +1468,11 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(ctx c
 				if priorReserved < 0 || cur.reservedVUsers > priorReserved {
 					priorReserved = cur.reservedVUsers
 				}
-				cur.reservedVUsers = res.ReservedVUsers
-				if updateWindowEnd {
-					cur.CapacityWindowEndAt = cloneTimePtr(res.WindowEndAt)
+				if !isTerminalTestStatus(cur.Status) {
+					cur.reservedVUsers = res.ReservedVUsers
+					if updateWindowEnd {
+						cur.reservedWindowEndAt = cloneTimePtr(res.WindowEndAt)
+					}
 				}
 			}
 			tr.mu.Unlock()
@@ -1439,6 +1494,20 @@ type pendingQuotaReleaseRetry struct {
 	updateWindowEnd bool
 	seq             uint64
 	raiseSeq        uint64
+}
+
+func (tr *TestRunner) newShutdownBoundContext() (context.Context, context.CancelFunc) {
+	opCtx, cancelOp := context.WithCancel(context.Background())
+	if shutdownDone := tr.shutdownDone(); shutdownDone != nil {
+		go func() {
+			select {
+			case <-shutdownDone:
+				cancelOp()
+			case <-opCtx.Done():
+			}
+		}()
+	}
+	return opCtx, cancelOp
 }
 
 func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdjustment, floorVUsers int, updateWindowEnd bool) error {
@@ -1478,7 +1547,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 	if adj.raiseSeq == 0 {
 		adj.raiseSeq = capturedRaiseSeq
 	}
-	err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), adj, floorVUsers, updateWindowEnd)
+	opCtx, cancelOp := tr.newShutdownBoundContext()
+	defer cancelOp()
+	err := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(opCtx, adj, floorVUsers, updateWindowEnd)
 	if err != nil {
 		if errors.Is(err, storage.ErrTestQuotaReservationConflict) || errors.Is(err, errNotExecutionLeader) {
 			return err
@@ -1569,7 +1640,9 @@ func (tr *TestRunner) releaseRuntimeQuotaAdjustmentWithRetry(adj runtimeQuotaAdj
 					}
 				}
 				tr.mu.RUnlock()
-				relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(context.Background(), snap.adj, curFloor, snap.updateWindowEnd)
+				opCtx, cancelOp := tr.newShutdownBoundContext()
+				relErr := tr.releaseRuntimeQuotaAdjustmentWithWindowPolicyOffLock(opCtx, snap.adj, curFloor, snap.updateWindowEnd)
+				cancelOp()
 				if relErr == nil || errors.Is(relErr, storage.ErrTestQuotaReservationConflict) {
 					tr.terminalRetryMu.Lock()
 					if cur, still := tr.pendingQuotaReleases[retryKey]; !still || cur.seq == snap.seq || tr.quotaRaiseSeq[retryTestID] != cur.raiseSeq {

@@ -280,7 +280,7 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		result.err, result.failed, result.nonCutoffFailure = err, true, true
 		return
 	}
-	instance, err := protocol.Get(vu.Script.Protocol)
+	instance, err := getProtocolSafely(vu.Script.Protocol, vu.resultPublicationRedactionConfig())
 	if err != nil {
 		result.err, result.failed, result.nonCutoffFailure = err, true, true
 		return

@@ -471,3 +471,127 @@ func TestGroupThroughputCapBoundedSeedLimitsLowTargetOvershoot(t *testing.T) {
 		t.Fatalf("attempts = %d over %d iterations at 1 TPS for 4 s, want one iteration (8)", got, iterations.Load())
 	}
 }
+
+func TestGroupThroughputCapCostRingAdaptsToStepAndZeroShift(t *testing.T) {
+	c, attempts, _ := newCountedCap()
+	record := func(tx int64, count int) {
+		for range count {
+			attempts.Add(tx)
+			c.iterationEnded(tx, 10*time.Millisecond)
+		}
+	}
+	// Long high-variance period: 10% 50-tx, 90% 1-tx (mean ~5.9)
+	for i := range 2000 {
+		if i%10 == 0 {
+			record(50, 1)
+		} else {
+			record(1, 1)
+		}
+	}
+	c.mu.Lock()
+	initialCost := c.costLocked()
+	c.mu.Unlock()
+	if initialCost < 4.5 || initialCost > 7.5 {
+		t.Fatalf("initial high-variance cost = %.2f, want ~5.9", initialCost)
+	}
+
+	// Shift to moderate-variance branchy regime (10% 10-tx, 90% 1-tx, mean 1.9).
+	for i := range 4500 {
+		if i%10 == 0 {
+			record(10, 1)
+		} else {
+			record(1, 1)
+		}
+	}
+	c.mu.Lock()
+	shiftedCost := c.costLocked()
+	c.mu.Unlock()
+	if shiftedCost < 1.5 || shiftedCost > 2.4 {
+		t.Fatalf("branchy-to-branchy shifted cost = %.2f, want ~1.9", shiftedCost)
+	}
+
+	// Shift to zero-transaction iterations: must propagate 0 -> clamped 0.05
+	// rather than falling back to stale allMean, even after evicting every
+	// non-zero bucket (> 66,560 ring capacity).
+	record(0, 6000)
+	c.mu.Lock()
+	zeroCost := c.costLocked()
+	c.mu.Unlock()
+	if zeroCost > 0.1 {
+		t.Fatalf("zero-tx shifted cost = %.3f, want clamped 0.05", zeroCost)
+	}
+	record(0, 61000)
+	c.mu.Lock()
+	evictedZeroCost := c.costLocked()
+	c.mu.Unlock()
+	if evictedZeroCost > 0.1 {
+		t.Fatalf("zero-tx post-eviction cost = %.3f, want clamped 0.05", evictedZeroCost)
+	}
+
+	// Skipped iterations (e.g. errLiveTableSkipIteration) must release inFlight
+	// without polluting costRing or EndedIterations.
+	skipCap, skipAttempts, _ := newCountedCap()
+	for range 100 {
+		skipAttempts.Add(5)
+		skipCap.iterationEnded(5, 10*time.Millisecond)
+	}
+	for range 1000 {
+		skipCap.countAdmitted()
+		skipCap.iterationSkipped()
+	}
+	skipCap.mu.Lock()
+	gotCost := skipCap.costLocked()
+	gotInFlight := skipCap.inFlightLocked()
+	skipCap.mu.Unlock()
+	if skipCap.EndedIterations() != 100 {
+		t.Fatalf("EndedIterations after skips = %d, want 100", skipCap.EndedIterations())
+	}
+	if gotInFlight != 0 {
+		t.Fatalf("inFlight after skips = %v, want 0", gotInFlight)
+	}
+	if math.Abs(gotCost-5.0) > 1e-6 {
+		t.Fatalf("costLocked after skips = %.4f, want 5.0", gotCost)
+	}
+}
+
+func TestGroupThroughputCapCostRingDetectsShiftPastNeededWindow(t *testing.T) {
+	c, attempts, _ := newCountedCap()
+	record := func(tx int64, count int) {
+		for range count {
+			attempts.Add(tx)
+			c.iterationEnded(tx, 10*time.Millisecond)
+		}
+	}
+	// Run 30,000 iterations of 10% 10-tx / 90% 1-tx (needed ~ 22,400 < totalIters = 30,000).
+	for i := range 30000 {
+		if i%10 == 0 {
+			record(10, 1)
+		} else {
+			record(1, 1)
+		}
+	}
+	c.mu.Lock()
+	steadyCost := c.costLocked()
+	c.mu.Unlock()
+	if steadyCost < 1.6 || steadyCost > 2.2 {
+		t.Fatalf("steady long-run cost = %.2f, want ~1.9", steadyCost)
+	}
+
+	// Step down to 1 tx/iter; shift detector must fire even with totalIters > needed.
+	record(1, 600)
+	c.mu.Lock()
+	cost1 := c.costLocked()
+	c.mu.Unlock()
+	if cost1 < 0.95 || cost1 > 1.05 {
+		t.Fatalf("step shift after totalIters > needed = %.3f, want ~1.0", cost1)
+	}
+
+	// Step down to 0 tx/iter while totalAtt > 0; shift detector must snap to 0.05 floor.
+	record(0, 600)
+	c.mu.Lock()
+	cost0 := c.costLocked()
+	c.mu.Unlock()
+	if cost0 > 0.1 {
+		t.Fatalf("zero-tx shift after totalIters > needed = %.3f, want clamped 0.05", cost0)
+	}
+}

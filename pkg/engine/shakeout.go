@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
-	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // RunScriptShakeout executes one init-and-action pass for a single script instance.
@@ -72,7 +71,7 @@ func runScriptShakeout(ctx context.Context, groupName string, script *dsl.Script
 	}
 	redactionConfig = ensureDynamicSecretRegistry(redactionConfig)
 
-	proto, err := protocol.Get(script.Protocol)
+	proto, err := getProtocolSafely(script.Protocol, redactionConfig)
 	if err != nil {
 		return fmt.Errorf("protocol init: %s", scrubSensitiveTextWithConfig(err.Error(), redactionConfig))
 	}

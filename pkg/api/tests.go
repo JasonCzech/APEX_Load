@@ -366,6 +366,9 @@ func (tr *TestRunner) getTestSnapshot(id string, includeHistory bool) (*ManagedT
 		tr.mu.Unlock()
 	}
 	managed := managedTestFromRecord(record)
+	if qMap := tr.loadActiveQuotaReservationsForRecords([]*storage.TestRecord{record}); qMap != nil {
+		applyQuotaReservationSnapshotToManagedTest(managed, qMap[record.ID])
+	}
 	if isTerminalTestStatus(managed.Status) {
 		trimTerminalManagedTestRuntime(managed)
 	} else if err := tr.restoreManagedTestRuntimeAndRepair(managed); err != nil {
@@ -1114,6 +1117,7 @@ func cloneOperationalTestProjectionLocked(test *ManagedTest) *ManagedTest {
 		grantGeneration:       test.grantGeneration,
 		grantID:               test.grantID,
 		reservedVUsers:        test.reservedVUsers,
+		reservedWindowEndAt:   cloneTimePtr(test.reservedWindowEndAt),
 		CreatedBySubject:      test.CreatedBySubject,
 		CreatedByDisplayName:  test.CreatedByDisplayName,
 		StartedBySubject:      test.StartedBySubject,

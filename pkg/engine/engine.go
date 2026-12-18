@@ -597,16 +597,26 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				}
 				return e.redaction
 			}
-			defer recoverVUserGoroutine(vuserID, redaction)
 			defer wg.Done()
+			defer func() { e.metrics.SetActiveVUsers(activeVUsers.Add(-1)) }()
+			teardownSettled := false
+			teardownClean := false
+			defer func() {
+				if !teardownSettled {
+					teardownErrors.Add(1)
+				}
+				if e.completionObserver != nil {
+					e.completionObserver(vuserID, teardownSettled && teardownClean)
+				}
+			}()
+			defer recoverVUserGoroutine(vuserID, redaction)
 			defer func() {
 				err := runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 				if err != nil {
 					teardownErrors.Add(1)
 				}
-				if e.completionObserver != nil {
-					e.completionObserver(vuserID, err == nil)
-				}
+				teardownClean = err == nil
+				teardownSettled = true
 			}()
 			userLoop, userBoundary := loopCtx, boundaryCtx
 			if len(e.evidenceSchedule) > 0 {
@@ -617,7 +627,6 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				defer stopLoop()
 				defer stopBoundary()
 			}
-			defer func() { e.metrics.SetActiveVUsers(activeVUsers.Add(-1)) }()
 
 			vu = &VUser{
 				browserAuthoredDefinition:    e.browserAuthoredDefinition,
@@ -802,13 +811,11 @@ func (e *Engine) runOpenWorkload(
 	// one quota pacer built from the authored script.
 	quotaPacer := newGroupQuotaPacer(e.script, DataShardConfig{})
 	arrivals, bounded := boundedArrivalLimit(e.script, e.vusers)
-	loopCtx := schedulerCtx
+	loopCtx, loopCancel := context.WithCancel(schedulerCtx)
+	defer loopCancel()
 	var executionGoals *ExecutionGoalLimiter
 	if hasExecutionGoals(e.script.Config.RunLogic) {
-		var goalCancel context.CancelFunc
-		loopCtx, goalCancel = context.WithCancel(schedulerCtx)
-		defer goalCancel()
-		executionGoals = NewExecutionGoalLimiter(e.script.Config.RunLogic, goalCancel)
+		executionGoals = NewExecutionGoalLimiter(e.script.Config.RunLogic, loopCancel)
 	}
 
 	var wg sync.WaitGroup
@@ -816,12 +823,24 @@ func (e *Engine) runOpenWorkload(
 	var initializedWorkers atomic.Int64
 	var initErrMu sync.Mutex
 	var firstInitErr error
-	recordInitError := func(err error) {
+	inFlightInits := 0
+	abortedStartup := false
+	finishInitFailure := func(err error) {
 		initErrMu.Lock()
-		if firstInitErr == nil {
+		if inFlightInits > 0 {
+			inFlightInits--
+		}
+		if err != nil && firstInitErr == nil {
 			firstInitErr = err
 		}
+		shouldAbort := !abortedStartup && initializedWorkers.Load() == 0 && inFlightInits == 0 && firstInitErr != nil
+		if shouldAbort {
+			abortedStartup = true
+		}
 		initErrMu.Unlock()
+		if shouldAbort {
+			loopCancel()
+		}
 	}
 	setActive := func(delta int64) {
 		e.metrics.SetActiveVUsers(activeWorkers.Add(delta))
@@ -846,6 +865,23 @@ func (e *Engine) runOpenWorkload(
 			}
 			return
 		}
+		initErrMu.Lock()
+		if abortedStartup {
+			initErrMu.Unlock()
+			limiter.release()
+			return
+		}
+		if firstInitErr != nil && initializedWorkers.Load() == 0 && inFlightInits > 0 {
+			// Hold new arrivals while an initial failure is observed and earlier
+			// in-flight initializations drain to prove whether any succeeds.
+			initErrMu.Unlock()
+			limiter.release()
+			e.metrics.RecordSheddedArrival()
+			return
+		}
+		inFlightInits++
+		initErrMu.Unlock()
+
 		wg.Add(1)
 		setActive(1)
 
@@ -857,38 +893,54 @@ func (e *Engine) runOpenWorkload(
 				}
 				return e.redaction
 			}
-			defer recoverVUserGoroutine(workerID, redaction)
 			defer wg.Done()
 			defer limiter.release()
 			defer func() { setActive(-1) }()
+			defer recoverVUserGoroutine(workerID, redaction)
+			initSettled := false
+			defer func() {
+				if !initSettled {
+					finishInitFailure(errors.New("arrival worker init aborted unexpectedly"))
+				}
+			}()
 
-			vuProto, err := protocol.Get(e.script.Protocol)
+			vuProto, err := getProtocolSafely(e.script.Protocol, e.redaction)
 			if err != nil {
 				safeErr := scrubSensitiveError(err, e.redaction)
 				slog.Error("failed to create protocol for arrival worker", "arrival", workerID, "err", safeErr)
-				recordInitError(safeErr)
+				initSettled = true
+				finishInitFailure(safeErr)
 				return
 			}
 			bindProtocolRuntimeRedaction(vuProto, func() *RedactionConfig { return e.redaction })
 			initErr := callProtocolInit(loopCtx, vuProto, vuserProtoConfig(protoConfig, workerID), e.redaction)
 			progress := e.metrics.registerMessagingProgress(vuProto, "", e.runtimeResources)
 			if err := initErr; err != nil {
+				initSettled = true
 				if loopCtx.Err() != nil {
+					finishInitFailure(nil)
 					runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 					return
 				}
 				safeErr := err
 				slog.Error("failed to init protocol for arrival worker", "arrival", workerID, "err", safeErr)
-				recordInitError(safeErr)
+				finishInitFailure(safeErr)
 				runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 				return
 			}
-			if loopCtx.Err() != nil {
+			initErrMu.Lock()
+			initSettled = true
+			if inFlightInits > 0 {
+				inFlightInits--
+			}
+			if abortedStartup || loopCtx.Err() != nil {
+				initErrMu.Unlock()
 				runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 				return
 			}
-			defer runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 			initializedWorkers.Add(1)
+			initErrMu.Unlock()
+			defer runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 
 			vu = &VUser{
 				LiveTableClient:              e.liveTableClient,
@@ -929,8 +981,9 @@ func (e *Engine) runOpenWorkload(
 	wg.Wait()
 	initErrMu.Lock()
 	startupErr := firstInitErr
+	failedAllInits := (abortedStartup || initializedWorkers.Load() == 0) && startupErr != nil
 	initErrMu.Unlock()
-	if initializedWorkers.Load() == 0 && startupErr != nil {
+	if failedAllInits {
 		return nil, fmt.Errorf("open workload could not initialize any arrival worker: %w", startupErr)
 	}
 	elapsed := time.Since(start)

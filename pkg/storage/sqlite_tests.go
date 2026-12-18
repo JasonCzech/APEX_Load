@@ -933,9 +933,8 @@ func updateTestVUserScaleWithExecutor(executor testSaveExecutor, update TestVUse
 	query := `
 		UPDATE tests
 		SET total_vusers = ?, groups_json = ?
-		WHERE id = ?
-	`
-	args := []any{update.TotalVUsers, groupsJSON, id}
+		WHERE id = ? AND UPPER(TRIM(COALESCE(status, ''))) NOT IN ` + terminalRunStatusIn
+	args := joinArgs([]any{update.TotalVUsers, groupsJSON, id}, terminalRunStatusArgs)
 	if expectedSlot != nil {
 		query += ` AND execution_slot = ?`
 		args = append(args, *expectedSlot)

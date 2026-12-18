@@ -76,6 +76,8 @@ type assignedTest struct {
 	committed                       bool
 	groups                          map[string]int32
 	activeGroups                    map[string]int32
+	stagedGroups                    map[string]bool
+	completedGroups                 map[string]bool
 	groupStats                      map[string]GeneratorStats
 	groupTelemetry                  map[string]MetricsTelemetry
 	groupCollectionWindows          map[string]MetricsCollectionWindow
@@ -148,6 +150,7 @@ type groupExecution struct {
 	redactionConfig *engine.RedactionConfig
 	cancel          context.CancelFunc
 	started         atomic.Bool
+	exitedCleanly   atomic.Bool
 	startAt         time.Time
 	stagedDoneOnce  sync.Once
 	stopOnce        sync.Once
@@ -1087,6 +1090,7 @@ type Service struct {
 	lifecycleCoordinator *assignmentLifecycleCoordinator
 	metricsBroker        *metricsBroker
 	archiveManager       *archiveManager
+	cleanFinalizing      map[terminalBatchKey]bool
 }
 
 func (s *Service) SetDraining(draining bool) {
@@ -1550,7 +1554,18 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		}
 	}
 	batch = s.metricsBatchForAssignment(testID, assignment, finalState, finalError)
-	s.publishTerminalMetrics(batch, outcome)
+	key := terminalBatchKey{testID: testID, generation: assignment.executionGeneration}
+	s.metricsBroker.lockPublication()
+	s.mu.Lock()
+	cleanFinalized := s.cleanFinalizing[key]
+	if s.cleanFinalizing != nil {
+		delete(s.cleanFinalizing, key)
+	}
+	retainTombstone := writer == nil || !archiveFinalized || s.archiveManager.retainedOrDeletingTest(testID)
+	s.mu.Unlock()
+	cleanCompleted := cleanFinalized && archiveFinalized && strings.EqualFold(finalState, "COMPLETE") && finalError == "" && assignment.terminalCause != pb.RunTerminalCause_RUN_TERMINAL_CAUSE_CONTROLLER_STOP
+	s.metricsBroker.publishTerminalOutcomeWithCleanPublicationLocked(batch, outcome, cleanCompleted, retainTombstone, time.Now())
+	s.metricsBroker.unlockPublication()
 	if archiveFinalized {
 		s.maybeDisarmRunSupervisionRestartFence(assignment.executionGeneration)
 	}
@@ -2231,7 +2246,7 @@ func (s *Service) hasStagedExecutionLocked(testID string) bool {
 		return false
 	}
 	if !s.executionEnabled {
-		return !assignment.committed
+		return !assignment.committed || len(assignment.stagedGroups) > 0
 	}
 	for _, execution := range s.executions[testID] {
 		if execution != nil && !execution.started.Load() {
@@ -2646,15 +2661,87 @@ func (s *Service) metricsBatchIsCurrentLocked(batch *pb.MetricsBatch) bool {
 }
 
 func (s *Service) publishTerminalMetrics(batch *pb.MetricsBatch, outcome terminalOutcome) {
-	s.metricsBroker.publishTerminalOutcome(batch, outcome, time.Now())
+	s.publishTerminalMetricsWithClean(batch, outcome, false)
+}
+
+func (s *Service) publishTerminalMetricsWithClean(batch *pb.MetricsBatch, outcome terminalOutcome, cleanCompleted bool) {
+	s.metricsBroker.publishTerminalOutcomeWithClean(batch, outcome, cleanCompleted, time.Now())
 }
 
 func (s *Service) terminalGenerationLocked(testID string) (uint64, bool) {
 	return s.metricsBroker.terminalGeneration(testID)
 }
 
-func (s *Service) deleteTerminalBatchesForTestLocked(testID string) {
-	s.metricsBroker.deleteTerminalsForTest(testID)
+// deleteTerminalBatchesForTest clears retained terminal batches and any
+// clean-finalizing markers for testID while preserving the global lock order
+// metricsBroker.publishMu -> s.mu -> metricsBroker.mu. Caller must not hold s.mu.
+func (s *Service) deleteTerminalBatchesForTest(testID string) {
+	if s == nil || testID == "" {
+		return
+	}
+	s.metricsBroker.lockPublication()
+	defer s.metricsBroker.unlockPublication()
+	s.mu.Lock()
+	for key := range s.cleanFinalizing {
+		if key.testID == testID {
+			delete(s.cleanFinalizing, key)
+		}
+	}
+	s.mu.Unlock()
+	s.metricsBroker.deleteTerminalsForTestPublicationLocked(testID)
+}
+
+// assignmentCompletedCleanlyLocked reports whether (testID, generation)
+// finished all executions cleanly without controller-initiated stopping or a
+// terminal group error, either while finalizing its archive or once its
+// clean COMPLETE batch has been published. Caller holds s.mu.
+func (s *Service) assignmentCompletedCleanlyLocked(testID string, generation uint64) bool {
+	if s == nil || testID == "" {
+		return false
+	}
+	key := terminalBatchKey{testID: testID, generation: generation}
+	return s.cleanFinalizing[key] || s.metricsBroker.isCleanTerminal(testID, generation)
+}
+
+// groupOrAssignmentCompletedCleanlyLocked reports whether groupName on
+// (testID, generation) has completed cleanly without controller-initiated
+// stopping or a terminal group error, either as an individual completed group
+// on a live multi-group assignment or as a cleanly completed whole assignment.
+// Caller holds s.mu.
+func (s *Service) groupOrAssignmentCompletedCleanlyLocked(testID string, generation uint64, groupName string) bool {
+	if s == nil || testID == "" {
+		return false
+	}
+	if assignment, ok := s.assignments[testID]; ok {
+		if assignment.executionGeneration != generation ||
+			s.lifecycleCoordinator.isStoppingLocked(testID) ||
+			assignment.terminalError != "" {
+			return false
+		}
+		if assignment.completedGroups[groupName] {
+			return true
+		}
+		if exec := s.executions[testID][groupName]; exec != nil && exec.executionGeneration == generation && exec.exitedCleanly.Load() {
+			return true
+		}
+		return false
+	}
+	return s.assignmentCompletedCleanlyLocked(testID, generation)
+}
+
+func (s *Service) assignmentOrGroupCleanExitLocked(plan *scaleTransitionPlan) bool {
+	if s == nil || plan == nil {
+		return false
+	}
+	if s.groupOrAssignmentCompletedCleanlyLocked(plan.testID, plan.generation, plan.groupName) {
+		return true
+	}
+	assignment, ok := s.assignments[plan.testID]
+	if !ok || assignment.executionGeneration != plan.generation ||
+		s.lifecycleCoordinator.isStoppingLocked(plan.testID) || assignment.terminalError != "" {
+		return false
+	}
+	return plan.engine != nil && plan.engine.ScalingCleanlyDraining()
 }
 
 func (s *Service) metricsBatchLocked(testID string) *pb.MetricsBatch {
@@ -2739,10 +2826,12 @@ func (s *Service) metricsBatchForAssignment(testID string, assignment assignedTe
 	// Each group's execution reports its own completed iterations; a group
 	// with no execution stats yet has completed none.
 	for _, group := range batch.Groups {
-		groupStats := assignment.groupStats[group.GetName()]
+		groupName := group.GetName()
+		groupStats := assignment.groupStats[groupName]
 		iterations := groupStats.CompletedIterations
 		group.CompletedIterations = &iterations
-		if groupStats.ThroughputCapWaitingReported {
+		group.Completed = assignment.completedGroups[groupName]
+		if !group.Completed && groupStats.ThroughputCapWaitingReported {
 			waiting := groupStats.ThroughputCapWaiting
 			group.ThroughputCapWaiting = &waiting
 		}
@@ -3120,6 +3209,9 @@ func markTimerTerminalCause(assignment *assignedTest, timerOwned bool) {
 func (s *Service) completeExecutionCallbacks(testID string, groupName string, exec *groupExecution, err error) {
 	if exec == nil {
 		return
+	}
+	if err == nil {
+		exec.exitedCleanly.Store(true)
 	}
 	if exec.cancel != nil {
 		exec.cancel()
@@ -3616,6 +3708,7 @@ func (s *Service) finishExecutionMatching(testID string, groupName string, expec
 			return
 		}
 	}
+	wasStopping := s.lifecycleCoordinator.isStoppingLocked(testID)
 	var siblingCancels []context.CancelFunc
 	var terminalRedaction *engine.RedactionConfig
 	if execs, ok := s.executions[testID]; ok {
@@ -3649,6 +3742,19 @@ func (s *Service) finishExecutionMatching(testID string, groupName string, expec
 	}
 	hasRemainingExecutions := len(s.executions[testID]) > 0
 	if hasRemainingExecutions {
+		if err == nil && assignment.terminalError == "" && !wasStopping {
+			if assignment.completedGroups == nil {
+				assignment.completedGroups = make(map[string]bool)
+			}
+			assignment.completedGroups[groupName] = true
+		}
+		if assignment.groupStats != nil {
+			gs := assignment.groupStats[groupName]
+			gs.ActiveVUsers = 0
+			gs.ThroughputCapWaiting = 0
+			gs.ThroughputCapWaitingReported = false
+			assignment.groupStats[groupName] = gs
+		}
 		s.assignments[testID] = assignment
 		s.mu.Unlock()
 		for _, cancel := range siblingCancels {
@@ -3661,6 +3767,12 @@ func (s *Service) finishExecutionMatching(testID string, groupName string, expec
 	s.clearTestExecutionLeaseLocked(testID)
 	s.clearRunSupervisionLocked(testID)
 	releaseAssignmentRuntimeResources(assignment)
+	if !wasStopping && assignment.terminalError == "" {
+		if s.cleanFinalizing == nil {
+			s.cleanFinalizing = make(map[terminalBatchKey]bool)
+		}
+		s.cleanFinalizing[terminalBatchKey{testID: testID, generation: assignment.executionGeneration}] = true
+	}
 	delete(s.assignments, testID)
 	s.stopCompletionTimerLocked(testID)
 	s.stopStageTimerLocked(testID)

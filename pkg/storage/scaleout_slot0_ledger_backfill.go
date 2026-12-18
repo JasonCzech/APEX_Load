@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/runcontract"
@@ -82,7 +83,9 @@ func (s *SQLiteStore) BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx context.C
 	query := `SELECT t.id, t.project_id, COALESCE(t.total_vusers, 0),
 		COALESCE(t.groups_json, ''), COALESCE(t.goal_config_json, ''), COALESCE(t.traffic_profile_json, ''),
 		COALESCE(t.assignment_json, ''), COALESCE(t.reserved_vusers, 0),
-		t.capacity_window_start_at, t.capacity_window_end_at, t.started_at, t.start_time
+		COALESCE(t.timeslot_id, ''), t.capacity_window_start_at, t.capacity_window_end_at, t.started_at, t.start_time,
+		t.stop_at, COALESCE(t.termination_mode, 'duration'), COALESCE(t.duration_ns, 0), COALESCE(t.start_delay, ''),
+		COALESCE(t.resource_baseline_enabled, 0), COALESCE(t.cumulative_pause_ns, 0), t.paused_at
 		FROM tests t WHERE ` + slotZeroLedgerBackfillWhere + ` ORDER BY t.id`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
@@ -97,11 +100,16 @@ func (s *SQLiteStore) BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx context.C
 			testID, projectID                      string
 			totalVUsers, existingReserved          int
 			groupsJSON, goalJSON, trafficJSON      string
-			assignJSON                             string
+			assignJSON, timeslotID                 string
 			winStart, winEnd, startedAt, startTime sql.NullTime
+			stopAt, pausedAt                       sql.NullTime
+			terminationMode, startDelay            string
+			durationNs, cumulativePauseNs          int64
+			resourceBaseline                       bool
 		)
 		if scanErr := rows.Scan(&testID, &projectID, &totalVUsers, &groupsJSON, &goalJSON, &trafficJSON, &assignJSON,
-			&existingReserved, &winStart, &winEnd, &startedAt, &startTime); scanErr != nil {
+			&existingReserved, &timeslotID, &winStart, &winEnd, &startedAt, &startTime,
+			&stopAt, &terminationMode, &durationNs, &startDelay, &resourceBaseline, &cumulativePauseNs, &pausedAt); scanErr != nil {
 			if slotZeroLedgerBackfillMustAbort(ctx, tx, scanErr) {
 				_ = rows.Close()
 				return true, 0, scanErr
@@ -117,18 +125,33 @@ func (s *SQLiteStore) BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx context.C
 		if figure := admissionVUsers[testID]; figure > 0 {
 			reserved = figure
 		}
+		hasTimeslot := strings.TrimSpace(timeslotID) != ""
 		run := backfillRun{testID: testID, projectID: projectID, poolID: poolID, reservedVUsers: max(reserved, existingReserved), windowStart: now.UTC()}
 		switch {
-		case winStart.Valid && !winStart.Time.IsZero():
+		case !hasTimeslot && winStart.Valid && !winStart.Time.IsZero():
 			run.windowStart = winStart.Time.UTC()
 		case startedAt.Valid && !startedAt.Time.IsZero():
 			run.windowStart = startedAt.Time.UTC()
-		case startTime.Valid && !startTime.Time.IsZero():
+		case !hasTimeslot && startTime.Valid && !startTime.Time.IsZero():
 			run.windowStart = startTime.Time.UTC()
 		}
-		if winEnd.Valid && !winEnd.Time.IsZero() {
+		if !hasTimeslot && winEnd.Valid && !winEnd.Time.IsZero() {
 			end := winEnd.Time.UTC()
 			run.windowEnd = &end
+		} else if hasTimeslot {
+			var stopAtPtr, pausedAtPtr *time.Time
+			if stopAt.Valid && !stopAt.Time.IsZero() {
+				t := stopAt.Time.UTC()
+				stopAtPtr = &t
+			}
+			if pausedAt.Valid && !pausedAt.Time.IsZero() {
+				t := pausedAt.Time.UTC()
+				pausedAtPtr = &t
+			}
+			run.windowEnd = computeFiniteTestQuotaWindowEnd(
+				run.windowStart, now.UTC(), stopAtPtr, terminationMode,
+				durationNs, startDelay, resourceBaseline, cumulativePauseNs, pausedAtPtr, groupsJSON,
+			)
 		}
 		runs = append(runs, run)
 	}

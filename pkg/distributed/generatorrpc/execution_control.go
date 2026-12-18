@@ -466,6 +466,7 @@ func (coordinator *assignmentLifecycleCoordinator) commitWorkValidatedLocked(ser
 		return commitTransition{kind: commitTransitionAccepted}
 	}
 
+	committed.stagedGroups = nil
 	service.assignments[testID] = committed
 	if !service.hasStagedExecutionLocked(testID) {
 		coordinator.stopStageTimerLocked(testID)
@@ -1277,6 +1278,12 @@ func (coordinator *assignmentLifecycleCoordinator) planScaleLocked(service *Serv
 	if err := service.validateMutationGenerationLocked(request.GetExecutionGeneration()); err != nil {
 		return scaleTransitionDecision{err: err}
 	}
+	if _, ok := service.assignments[testID]; !ok && service.assignmentCompletedCleanlyLocked(testID, request.GetExecutionGeneration()) {
+		if err := service.validateRunMutationTokenLocked(testID, request.GetExecutionGeneration(), request.GetRunSupervisionToken()); err != nil {
+			return scaleTransitionDecision{err: err}
+		}
+		return scaleTransitionDecision{err: status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)}
+	}
 	if err := service.validateLiveRunMutationLocked(testID, request.GetRunSupervisionToken(), time.Now()); err != nil {
 		return scaleTransitionDecision{err: err}
 	}
@@ -1302,6 +1309,9 @@ func (coordinator *assignmentLifecycleCoordinator) planScaleLocked(service *Serv
 	currentGroupVUsers, ok := assignment.groups[request.GetGroupName()]
 	if !ok {
 		return scaleTransitionDecision{err: status.Error(codes.NotFound, "group assignment not found")}
+	}
+	if assignment.completedGroups[request.GetGroupName()] {
+		return scaleTransitionDecision{err: status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)}
 	}
 	if peak, managed := assignment.groupRuntimeResourcePeaks[request.GetGroupName()]; managed && request.GetTargetVusers() > peak {
 		return scaleTransitionDecision{err: status.Error(codes.FailedPrecondition, "runtime resource immutable peak exceeded")}
@@ -1429,6 +1439,12 @@ func (coordinator *assignmentLifecycleCoordinator) commitScaleLocked(service *Se
 	if err := service.validateMutationGenerationLocked(plan.generation); err != nil {
 		return nil, 0, err
 	}
+	if _, ok := service.assignments[plan.testID]; !ok && service.assignmentCompletedCleanlyLocked(plan.testID, plan.generation) {
+		if err := service.validateRunMutationTokenLocked(plan.testID, plan.generation, plan.runSupervisionToken); err != nil {
+			return nil, 0, err
+		}
+		return nil, 0, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+	}
 	if err := service.validateLiveRunMutationLocked(plan.testID, plan.runSupervisionToken, time.Now()); err != nil {
 		return nil, 0, err
 	}
@@ -1446,12 +1462,15 @@ func (coordinator *assignmentLifecycleCoordinator) commitScaleLocked(service *Se
 	if !groupExists {
 		return nil, 0, status.Error(codes.NotFound, "group assignment not found")
 	}
+	if service.groupOrAssignmentCompletedCleanlyLocked(plan.testID, plan.generation, plan.groupName) {
+		return nil, 0, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+	}
 	if reservedVUsers != plan.targetGroupVUsers || assignment.vuserCount != plan.reservedTotalVUsers {
 		return nil, 0, status.Error(codes.Aborted, "group assignment changed while scaling")
 	}
 	batch := service.metricsBatchLocked(plan.testID)
 	coordinator.completeControlLocked(plan.control)
-	return batch, assignment.vuserCount, nil
+	return batch, reservedVUsers, nil
 }
 
 func (coordinator *assignmentLifecycleCoordinator) rollbackScaleLocked(service *Service, plan *scaleTransitionPlan) bool {
@@ -1466,7 +1485,11 @@ func (coordinator *assignmentLifecycleCoordinator) rollbackScaleLocked(service *
 			if assignment.activeGroups == nil {
 				assignment.activeGroups = make(map[string]int32)
 			}
-			assignment.activeGroups[plan.groupName] = plan.previousActiveVUsers
+			if assignment.completedGroups[plan.groupName] {
+				assignment.activeGroups[plan.groupName] = 0
+			} else {
+				assignment.activeGroups[plan.groupName] = plan.previousActiveVUsers
+			}
 			assignment.vuserCount = assignment.vuserCount - plan.targetGroupVUsers + plan.previousGroupVUsers
 			service.assignments[plan.testID] = assignment
 			restored = true
@@ -1658,9 +1681,13 @@ func (service *Service) applyVUserAdjustment(ctx context.Context, request *pb.VU
 				return nil, status.FromContextError(waitCtx.Err()).Err()
 			case <-plan.executionDone:
 				service.mu.Lock()
+				completedCleanly := service.groupOrAssignmentCompletedCleanlyLocked(plan.testID, plan.generation, plan.groupName)
 				service.lifecycleCoordinator.rollbackScaleLocked(service, plan)
 				service.releaseScaleDrainLocked(plan)
 				service.mu.Unlock()
+				if completedCleanly {
+					return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+				}
 				return nil, status.Error(codes.FailedPrecondition, "execution stopped before scaling became ready")
 			case <-plan.engine.Ready():
 			}
@@ -1673,6 +1700,13 @@ func (service *Service) applyVUserAdjustment(ctx context.Context, request *pb.VU
 			}
 			if err := plan.engine.ScaleVUsers(plan.groupName, int(plan.targetGroupVUsers)); err != nil {
 				service.mu.Lock()
+				completedCleanly := service.assignmentOrGroupCleanExitLocked(plan)
+				if completedCleanly {
+					service.lifecycleCoordinator.rollbackScaleLocked(service, plan)
+					service.releaseScaleDrainLocked(plan)
+					service.mu.Unlock()
+					return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+				}
 				service.ensureScaleRollbackDrainLocked(plan)
 				service.lifecycleCoordinator.rollbackScaleLocked(service, plan)
 				service.mu.Unlock()
@@ -1709,8 +1743,20 @@ func (service *Service) applyVUserAdjustment(ctx context.Context, request *pb.VU
 
 		service.mu.RLock()
 		remoteJava := service.assignments[plan.testID].groupJavaHosts[plan.groupName] != ""
+		completedCleanly := service.assignmentOrGroupCleanExitLocked(plan)
 		service.mu.RUnlock()
-		if plan.engine != nil && remoteJava {
+		if plan.engine != nil && remoteJava && !completedCleanly && !plan.engine.ScalingReady() && plan.executionDone != nil {
+			drainTimer := time.NewTimer(2 * time.Second)
+			select {
+			case <-plan.executionDone:
+			case <-drainTimer.C:
+			}
+			drainTimer.Stop()
+			service.mu.RLock()
+			completedCleanly = service.assignmentOrGroupCleanExitLocked(plan)
+			service.mu.RUnlock()
+		}
+		if plan.engine != nil && remoteJava && !completedCleanly {
 			service.mu.Lock()
 			service.lifecycleCoordinator.releaseScaleWithoutRollbackLocked(service, plan)
 			service.mu.Unlock()
@@ -1722,6 +1768,14 @@ func (service *Service) applyVUserAdjustment(ctx context.Context, request *pb.VU
 			service.mu.Lock()
 			assignment, assignmentExists := service.assignments[plan.testID]
 			_, stopping := service.lifecycleCoordinator.stoppingTests[plan.testID]
+			wholeCompleted := !assignmentExists && service.assignmentCompletedCleanlyLocked(plan.testID, plan.generation)
+			if wholeCompleted {
+				service.lifecycleCoordinator.releaseScaleWithoutRollbackLocked(service, plan)
+				service.releaseScaleDrainLocked(plan)
+				service.mu.Unlock()
+				return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+			}
+			groupCompleted := service.assignmentOrGroupCleanExitLocked(plan)
 			reservationCurrent := service.lifecycleCoordinator.controlCurrentLocked(plan.control) &&
 				assignmentExists && !stopping && assignment.executionGeneration == plan.generation &&
 				assignment.vuserCount == plan.reservedTotalVUsers && assignment.groups[plan.groupName] == plan.targetGroupVUsers
@@ -1731,11 +1785,47 @@ func (service *Service) applyVUserAdjustment(ctx context.Context, request *pb.VU
 				service.releaseScaleDrainAfterReap(plan, plan.targetGroupVUsers)
 				return nil, commitErr
 			}
+			if groupCompleted {
+				service.lifecycleCoordinator.rollbackScaleLocked(service, plan)
+				service.releaseScaleDrainLocked(plan)
+				service.mu.Unlock()
+				return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+			}
 			service.prepareScaleRollbackOverlapLocked(plan)
 			service.ensureScaleRollbackDrainLocked(plan)
 			service.mu.Unlock()
 			if rollbackErr := plan.engine.ScaleVUsers(plan.groupName, int(plan.previousGroupVUsers)); rollbackErr != nil {
 				service.mu.Lock()
+				if service.assignmentOrGroupCleanExitLocked(plan) {
+					if _, hasAssignment := service.assignments[plan.testID]; hasAssignment {
+						service.lifecycleCoordinator.rollbackScaleLocked(service, plan)
+					} else {
+						service.lifecycleCoordinator.releaseScaleWithoutRollbackLocked(service, plan)
+					}
+					service.releaseScaleDrainLocked(plan)
+					service.mu.Unlock()
+					return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+				}
+				if plan.executionDone != nil && (strings.Contains(rollbackErr.Error(), "engine not running") || strings.Contains(rollbackErr.Error(), "engine stopped while waiting for group ")) {
+					service.mu.Unlock()
+					drainTimer := time.NewTimer(2 * time.Second)
+					select {
+					case <-plan.executionDone:
+					case <-drainTimer.C:
+					}
+					drainTimer.Stop()
+					service.mu.Lock()
+					if service.assignmentOrGroupCleanExitLocked(plan) {
+						if _, hasAssignment := service.assignments[plan.testID]; hasAssignment {
+							service.lifecycleCoordinator.rollbackScaleLocked(service, plan)
+						} else {
+							service.lifecycleCoordinator.releaseScaleWithoutRollbackLocked(service, plan)
+						}
+						service.releaseScaleDrainLocked(plan)
+						service.mu.Unlock()
+						return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+					}
+				}
 				reservationCurrent := service.lifecycleCoordinator.releaseScaleWithoutRollbackLocked(service, plan)
 				service.mu.Unlock()
 				service.releaseScaleDrainAfterReap(plan, plan.targetGroupVUsers)

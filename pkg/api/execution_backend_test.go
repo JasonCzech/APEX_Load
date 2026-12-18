@@ -3669,6 +3669,10 @@ func TestDistributedTestRuntimePrepareAndRollback(t *testing.T) {
 		Error:         "prior-error",
 		distributedTestRuntime: distributedTestRuntime{
 			remoteThroughputCaps:             map[string]float64{"old\x00buyers": 12.5},
+			remoteGroupCapTargets:            map[string]float64{"buyers": 25},
+			remoteShardDeliveryCapacity:      map[string]float64{"old\x00buyers": 2.5},
+			remoteCapSyncPending:             true,
+			remoteCapEpoch:                   1,
 			remoteArchiveClientsByTarget:     map[string]generatorClient{"old": client},
 			remoteTransactionResponseTimeSLA: map[string]*transactionResponseTimeSLAAccumulator{"buyers\x00login": {}},
 			remoteTransactionResponseTimeSLALegacyByTarget: map[string]map[string]*transactionResponseTimeSLAAccumulator{
@@ -3718,10 +3722,10 @@ func TestDistributedTestRuntimePrepareAndRollback(t *testing.T) {
 	if test.remoteControlGeneration != 5 || test.remoteActivated || !test.remoteActivationPending {
 		t.Fatalf("prepared control/activation = gen=%d activated=%v pending=%v", test.remoteControlGeneration, test.remoteActivated, test.remoteActivationPending)
 	}
-	if test.remoteFinalizing || test.remoteWorkloadCompleted || test.remoteStopFinalizerRunning || test.remoteMetricsFlushScheduled || test.remoteGoalUpdateRunning {
+	if test.remoteFinalizing || test.remoteWorkloadCompleted || test.remoteStopFinalizerRunning || test.remoteMetricsFlushScheduled || test.remoteGoalUpdateRunning || test.remoteCapSyncPending {
 		t.Fatalf("stale runtime flags survived preparation: %+v", test.distributedTestRuntime)
 	}
-	if test.remoteThroughputCaps != nil || test.remoteArchiveClientsByTarget != nil || test.remoteTransactionResponseTimeSLA != nil || test.remoteTransactionResponseTimeSLALegacyByTarget != nil {
+	if test.remoteThroughputCaps != nil || test.remoteGroupCapTargets != nil || test.remoteShardDeliveryCapacity != nil || test.remoteArchiveClientsByTarget != nil || test.remoteTransactionResponseTimeSLA != nil || test.remoteTransactionResponseTimeSLALegacyByTarget != nil {
 		t.Fatalf("stale maps survived preparation: %+v", test.distributedTestRuntime)
 	}
 	if test.remoteMetricsAcceptedRevision != 0 || test.remoteMetricsPublishedRevision != 0 || test.remoteMetricsGateRevision != 0 || test.remoteGoalUpdateRevision != 0 || test.remoteMetricsStoredRevisionByTarget != nil {
@@ -3732,6 +3736,9 @@ func TestDistributedTestRuntimePrepareAndRollback(t *testing.T) {
 	}
 
 	test.remoteThroughputCaps = map[string]float64{"gen-single\x00buyers": 10}
+	test.remoteGroupCapTargets = map[string]float64{"buyers": 10}
+	test.remoteShardDeliveryCapacity = map[string]float64{"gen-single\x00buyers": 1}
+	test.remoteCapSyncPending = true
 	test.remoteTransactionResponseTimeSLA = map[string]*transactionResponseTimeSLAAccumulator{"buyers\x00login": {}}
 	test.remoteTransactionResponseTimeSLALegacyByTarget = map[string]map[string]*transactionResponseTimeSLAAccumulator{
 		"gen-single": {"buyers\x00login": {}},
@@ -3745,7 +3752,7 @@ func TestDistributedTestRuntimePrepareAndRollback(t *testing.T) {
 	if test.executionBackend != nil || test.GeneratorShards != nil || test.goalControl != nil {
 		t.Fatalf("restored execution references not cleared: backend=%v shards=%v goal=%v", test.executionBackend, test.GeneratorShards, test.goalControl)
 	}
-	if test.remoteTarget != "" || test.remoteClient != nil || test.remoteMetricsStream != nil || test.remoteClientsByTarget != nil || test.remoteMetricsStreamsByTarget != nil || test.remoteMetricsPublishGate != nil || test.remoteThroughputCaps != nil || test.remoteTransactionResponseTimeSLA != nil || test.remoteTransactionResponseTimeSLALegacyByTarget != nil {
+	if test.remoteTarget != "" || test.remoteClient != nil || test.remoteMetricsStream != nil || test.remoteClientsByTarget != nil || test.remoteMetricsStreamsByTarget != nil || test.remoteMetricsPublishGate != nil || test.remoteThroughputCaps != nil || test.remoteGroupCapTargets != nil || test.remoteShardDeliveryCapacity != nil || test.remoteCapSyncPending || test.remoteTransactionResponseTimeSLA != nil || test.remoteTransactionResponseTimeSLALegacyByTarget != nil {
 		t.Fatalf("restored remote handles not cleared: %+v", test.distributedTestRuntime)
 	}
 	if test.remoteControlGeneration != 4 || !test.remoteActivated || test.remoteActivationPending || test.remoteLifecycleCtx != priorCtx {

@@ -748,6 +748,10 @@ func (coordinator *assignmentLifecycleCoordinator) commitStageLocked(service *Se
 	next.duration = plan.nextDuration
 	next.durationSeconds = plan.nextDurationSeconds
 	next.groups[request.GetGroupName()] += request.GetVuserCount()
+	if next.stagedGroups == nil {
+		next.stagedGroups = make(map[string]bool)
+	}
+	next.stagedGroups[request.GetGroupName()] = true
 	if plan.executionEnabled {
 		// Configured assignment capacity is not live load. The execution engine
 		// publishes authoritative zero/ramping counts after commit; seeding this
@@ -911,6 +915,10 @@ func cloneAssignmentForStage(current assignedTest) assignedTest {
 	}
 	next.groups = cloneStringInt32Map(current.groups)
 	next.activeGroups = cloneStringInt32Map(current.activeGroups)
+	next.stagedGroups = make(map[string]bool, len(current.stagedGroups))
+	for name, staged := range current.stagedGroups {
+		next.stagedGroups[name] = staged
+	}
 	next.groupAssignments = cloneStringFingerprintMap(current.groupAssignments)
 	next.groupSecretBundleIDs = cloneStringMap(current.groupSecretBundleIDs)
 	next.groupScripts = cloneStringMap(current.groupScripts)
@@ -1662,6 +1670,190 @@ func http3StagingError(script *dsl.Script) error {
 		return http3UpgradeExecutionError()
 	}
 	return nil
+}
+
+// AbortStagedGroup removes a single uncommitted staged group on an assignment
+// without disturbing sibling committed groups (e.g., when evacuation stages onto
+// an already-participating generator and must roll back before CommitWork).
+func (service *Service) AbortStagedGroup(ctx context.Context, request *pb.StagedGroupAbortRequest) (*pb.StopAck, error) {
+	if request == nil || strings.TrimSpace(request.GetTestId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "test_id is required")
+	}
+	if strings.TrimSpace(request.GetGroupName()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "group_name is required")
+	}
+	if err := service.validateRunMutationToken(request.GetTestId(), request.GetExecutionGeneration(), request.GetRunSupervisionToken()); err != nil {
+		return nil, err
+	}
+	testID := request.GetTestId()
+	groupName := request.GetGroupName()
+	for {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		service.mu.Lock()
+		if control := service.lifecycleCoordinator.pendingControls[testID]; control != nil {
+			wait := control.done
+			service.mu.Unlock()
+			if err := service.waitForControlDecision(ctx, wait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if pending := service.lifecycleCoordinator.pendingStages[testID]; pending != nil {
+			wait := pending.done
+			service.mu.Unlock()
+			if err := service.waitForControlDecision(ctx, wait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := service.validateMutationGenerationLocked(request.GetExecutionGeneration()); err != nil {
+			service.mu.Unlock()
+			return nil, err
+		}
+		assignment, exists := service.assignments[testID]
+		if exists && assignment.executionGeneration != request.GetExecutionGeneration() {
+			gen := assignment.executionGeneration
+			service.mu.Unlock()
+			return nil, status.Errorf(codes.FailedPrecondition, "test belongs to execution generation %d", gen)
+		}
+		if err := service.validateRunMutationTokenLocked(testID, request.GetExecutionGeneration(), request.GetRunSupervisionToken()); err != nil {
+			service.mu.Unlock()
+			return nil, err
+		}
+		if !exists {
+			if service.lifecycleCoordinator.isStoppingLocked(testID) {
+				service.mu.Unlock()
+				return nil, status.Error(codes.FailedPrecondition, "test assignment is stopping")
+			}
+			service.mu.Unlock()
+			return &pb.StopAck{Acknowledged: true}, nil
+		}
+		if service.lifecycleCoordinator.isStoppingLocked(testID) || assignment.terminalError != "" {
+			service.mu.Unlock()
+			return nil, status.Error(codes.FailedPrecondition, "test assignment is stopping")
+		}
+		groupVUsers, groupExists := assignment.groups[groupName]
+		if !groupExists {
+			service.mu.Unlock()
+			return &pb.StopAck{Acknowledged: true}, nil
+		}
+		var exec *groupExecution
+		if execs := service.executions[testID]; execs != nil {
+			exec = execs[groupName]
+		}
+		isStaged := false
+		if service.executionEnabled {
+			isStaged = exec != nil && !exec.started.Load()
+		} else {
+			isStaged = assignment.stagedGroups[groupName] || !assignment.committed
+		}
+		if !isStaged {
+			service.mu.Unlock()
+			return nil, status.Error(codes.FailedPrecondition, "group assignment is already committed")
+		}
+		assignment.vuserCount -= groupVUsers
+		if assignment.vuserCount < 0 {
+			assignment.vuserCount = 0
+		}
+		if res := assignment.groupRuntimeResources[groupName]; res != nil {
+			res.Release()
+		}
+		delete(assignment.groups, groupName)
+		delete(assignment.activeGroups, groupName)
+		delete(assignment.stagedGroups, groupName)
+		delete(assignment.completedGroups, groupName)
+		delete(assignment.groupStats, groupName)
+		delete(assignment.groupTelemetry, groupName)
+		delete(assignment.groupCollectionWindows, groupName)
+		delete(assignment.groupTransactions, groupName)
+		delete(assignment.groupAggregates, groupName)
+		delete(assignment.groupTransactionResponseTimeSLA, groupName)
+		delete(assignment.groupHTTPVersions, groupName)
+		delete(assignment.groupAssignments, groupName)
+		delete(assignment.groupSecretBundleIDs, groupName)
+		delete(assignment.groupScripts, groupName)
+		delete(assignment.groupJavaHosts, groupName)
+		delete(assignment.groupJavaHostPrepared, groupName)
+		delete(assignment.groupSharedJVM, groupName)
+		delete(assignment.groupSharedJVMVUsers, groupName)
+		delete(assignment.groupRuntimeResourcePeaks, groupName)
+		delete(assignment.groupRuntimeResourceClaims, groupName)
+		delete(assignment.groupRuntimeResources, groupName)
+		if execs := service.executions[testID]; execs != nil {
+			delete(execs, groupName)
+			if len(execs) == 0 {
+				delete(service.executions, testID)
+			}
+		}
+		var discardWriter *archiveRecorder
+		var finalWriter *archiveRecorder
+		var trackedFinalizer bool
+		var finalizeCleanTest bool
+		if len(assignment.groups) == 0 {
+			delete(service.assignments, testID)
+			delete(service.executions, testID)
+			service.stopCompletionTimerLocked(testID)
+			service.stopStageTimerLocked(testID)
+			service.clearTestExecutionLeaseLocked(testID)
+			service.clearRunSupervisionLocked(testID)
+			discardWriter = service.archiveManager.takeWriter(testID)
+		} else {
+			if writer := service.archiveManager.writer(testID); writer != nil {
+				writer.unbindExecutionGroup(groupName)
+			}
+			if service.executionEnabled && assignment.committed && len(service.executions[testID]) == 0 {
+				service.markStoppingLocked(testID, assignment.executionGeneration)
+				assignment.terminalCause = executionsTerminalCause(assignment)
+				service.clearTestExecutionLeaseLocked(testID)
+				service.clearRunSupervisionLocked(testID)
+				releaseAssignmentRuntimeResources(assignment)
+				if service.cleanFinalizing == nil {
+					service.cleanFinalizing = make(map[terminalBatchKey]bool)
+				}
+				service.cleanFinalizing[terminalBatchKey{testID: testID, generation: assignment.executionGeneration}] = true
+				delete(service.assignments, testID)
+				service.stopCompletionTimerLocked(testID)
+				service.stopStageTimerLocked(testID)
+				finalWriter = service.archiveManager.takeWriter(testID)
+				trackedFinalizer = finalWriter != nil && service.archiveManager.addFinalizer()
+				finalizeCleanTest = true
+			} else {
+				service.assignments[testID] = assignment
+				if !service.hasStagedExecutionLocked(testID) {
+					service.stopStageTimerLocked(testID)
+				}
+			}
+		}
+		service.mu.Unlock()
+		if exec != nil {
+			if exec.cancel != nil {
+				exec.cancel()
+			}
+			if exec.engine != nil {
+				_ = exec.engine.ClosePreparedRuntime()
+			}
+			exec.stagedDoneOnce.Do(func() {
+				if exec.done != nil {
+					close(exec.done)
+				}
+			})
+		}
+		if discardWriter != nil {
+			service.archiveManager.deleteBrowserJournal(testID)
+			if err := discardWriter.Discard(); err != nil {
+				slog.Warn("discard aborted staged test archive", "test_id", testID, "error", err)
+			}
+		}
+		if finalizeCleanTest {
+			if trackedFinalizer {
+				defer service.archiveManager.finalizerDone()
+			}
+			service.finishStoppedTestWithState(testID, assignment, finalWriter, "COMPLETE", "")
+		}
+		return &pb.StopAck{Acknowledged: true}, nil
+	}
 }
 
 func requiredProtocolRuntimeFeature(script *dsl.Script) string {

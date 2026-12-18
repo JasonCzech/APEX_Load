@@ -185,12 +185,17 @@ type MultiGroupEngine struct {
 	// admission; durationDeadlineReached reports that it did. Both under mu.
 	durationDeadline        time.Duration
 	durationDeadlineReached bool
+	cleanRunExitReached     bool
+	startupFailed           bool
+	uncleanRunExit          bool
 
 	// Dynamic control state
 	mu                     sync.Mutex
 	scaleMu                sync.Mutex
 	scalingOpen            bool
 	activeReserved         int
+	openSchedulersActive   int
+	openWorkersActive      int
 	totalCtx               context.Context
 	wg                     *sync.WaitGroup
 	vuserCancels           map[int]context.CancelFunc
@@ -217,6 +222,7 @@ type MultiGroupEngine struct {
 	controlsReady          bool
 	initialRampInProgress  bool
 	stopVUsers             context.CancelFunc
+	runCtx                 context.Context
 	baseCtx                context.Context
 	loopCtx                context.Context
 	launchCtx              context.Context
@@ -311,6 +317,7 @@ type preparedVUser struct {
 	shedCtx        context.Context
 	boundaryCtx    context.Context
 	wg             *sync.WaitGroup
+	teardownOnce   sync.Once
 	cleanupOnce    sync.Once
 	// browserIdentity and script are the observer's session identity and its
 	// copy of the script (browser_session.go).
@@ -736,6 +743,32 @@ func (mge *MultiGroupEngine) ScalingReady() bool {
 	return mge.scalingAdmissionOpenLocked()
 }
 
+// ScalingCleanlyDraining reports whether scaling admission closed because of
+// normal duration expiry or natural work completion (not operator/controller stop
+// or abort) while final iterations/ramp-down drain.
+func (mge *MultiGroupEngine) ScalingCleanlyDraining() bool {
+	if mge == nil {
+		return false
+	}
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	if mge.hardStopRequested || mge.gracefulStopRequested || mge.startupFailed || mge.uncleanRunExit {
+		return false
+	}
+	if mge.runCtx != nil && mge.runCtx.Err() != nil {
+		return false
+	}
+	if mge.durationDeadlineReached || mge.cleanRunExitReached {
+		return true
+	}
+	if mge.loopCtx != nil && mge.loopCtx.Err() != nil &&
+		mge.openSchedulersActive == 0 && mge.openWorkersActive == 0 &&
+		(mge.baseCtx == nil || mge.baseCtx.Err() == nil) {
+		return true
+	}
+	return mge.wg != nil && mge.launchOpen && mge.controlsReady && !mge.initialRampInProgress && !mge.scalingOpen && mge.activeReserved == 0 && mge.openSchedulersActive == 0 && mge.openWorkersActive == 0 && !mge.scaleGuard && (mge.baseCtx == nil || mge.baseCtx.Err() == nil)
+}
+
 // scalingAdmissionOpenLocked reports whether the run can still admit a scale
 // operation. baseCtx remains live while an exact execution goal drains its
 // entitled iteration, so it is not sufficient on its own: loopCtx/launchCtx
@@ -908,9 +941,14 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.baseTargetDuration = mge.duration
 	mge.targetDuration = mge.duration
 	mge.durationDeadline, mge.durationDeadlineReached = 0, false
+	mge.cleanRunExitReached = false
+	mge.startupFailed = false
+	mge.uncleanRunExit = false
 	mge.mockNamespace = newRuntimeMockNamespace()
 	mge.scalingOpen = false
 	mge.activeReserved = 0
+	mge.openSchedulersActive = 0
+	mge.openWorkersActive = 0
 	mge.scaleGuard = mge.hasZeroCapableClosedGroup()
 	mge.runStartedAt = start
 
@@ -928,6 +966,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 		gracefulCancel()
 		softStopAll()
 	}
+	mge.runCtx = ctx
 	mge.baseCtx = baseCtx
 	mge.loopCtx = loopCtx
 	mge.launchCtx = launchCtx
@@ -989,6 +1028,14 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	defer gracefulCancel()
 	defer func() {
 		mge.mu.Lock()
+		if mge.runCtx != nil {
+			if mge.runCtx.Err() != nil {
+				mge.uncleanRunExit = true
+				mge.cleanRunExitReached = false
+				mge.clearDurationDeadlineLocked()
+			}
+			mge.runCtx = nil
+		}
 		mge.softStop = nil
 		mge.arrivalStop = nil
 		mge.gracefulCancel = nil
@@ -1012,7 +1059,13 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.mu.Lock()
 	expiredBeforeBaseline := mge.terminationMode != dsl.TerminationIterations && !mge.paused && mge.activeElapsedAtLocked(time.Now()) >= mge.preBaseline+mge.baseTargetDuration
 	if expiredBeforeBaseline {
-		mge.markDurationDeadlineLocked()
+		if futureCoordinatedStartAtEntry {
+			mge.startupFailed = true
+			mge.uncleanRunExit = true
+			mge.clearDurationDeadlineLocked()
+		} else {
+			mge.markDurationDeadlineLocked()
+		}
 		mge.browserSourcePhaseLocked(false)
 		mge.controlsReady = false
 		mge.scalingOpen = false
@@ -1057,9 +1110,18 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 				// Pause/duration controls may have changed after the optimistic
 				// sample above. Revalidate and close admission under the same lock
 				// activation uses, making the deadline a true linearization point.
-				if mge.paused || mge.activeElapsedAtLocked(time.Now()) < mge.preBaseline+mge.baseTargetDuration {
+				if mge.paused || mge.activeElapsedAtLocked(time.Now()) < mge.preBaseline+mge.baseTargetDuration ||
+					(futureCoordinatedStartAtEntry && mge.preBaseline == 0 && !mge.controlsReady && !mge.durationDeadlineReached) {
 					mge.mu.Unlock()
+					if !sleepContext(baseCtx, 10*time.Millisecond) {
+						return
+					}
 					continue
+				}
+				if mge.hardStopRequested || mge.gracefulStopRequested || mge.startupFailed || mge.uncleanRunExit ||
+					mge.cleanRunExitReached || mge.runCtx == nil || mge.runCtx.Err() != nil || mge.baseCtx.Err() != nil {
+					mge.mu.Unlock()
+					return
 				}
 				mge.markDurationDeadlineLocked()
 				mge.scalingOpen = false
@@ -1096,29 +1158,57 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	// intentionally remains traffic-free, so preparation begins only after that
 	// active-time window completes.
 	if mge.preBaseline > 0 && !mge.waitUntilActive(loopCtx, mge.preBaseline) {
-		if preRunGracefulStopRequested && errors.Is(loopCtx.Err(), context.Canceled) {
+		mge.mu.Lock()
+		preRunGracefulOnly := preRunGracefulStopRequested && !mge.hardStopRequested && ctx.Err() == nil
+		if !mge.hardStopRequested && !mge.gracefulStopRequested && ctx.Err() != nil {
+			mge.uncleanRunExit = true
+			mge.cleanRunExitReached = false
+			mge.clearDurationDeadlineLocked()
+		}
+		mge.mu.Unlock()
+		if preRunGracefulOnly && errors.Is(loopCtx.Err(), context.Canceled) {
 			// Ready is also the terminal release for controls already waiting on a
 			// committed execution. A graceful stop may be latched before Run creates
 			// its contexts, so close this boundary even though no load is admitted.
 			mge.readyOnce.Do(func() { close(mge.readyCh) })
-			return &MultiGroupRunResult{}, mge.incompleteIterationsError(0)
+			return &MultiGroupRunResult{Duration: nonNegativeElapsedSince(start), Groups: groupResults}, mge.incompleteIterationsError(0)
 		}
 		return nil, loopCtx.Err()
 	}
 	mge.mu.Lock()
-	if (mge.terminationMode != dsl.TerminationIterations && mge.activeElapsedAtLocked(time.Now()) >= mge.preBaseline+mge.baseTargetDuration) || mge.launchCtx.Err() != nil {
-		// Recorded only while the launch is open, so only the deadline.
-		mge.markDurationDeadlineLocked()
+	expiredAfterBaseline := mge.terminationMode != dsl.TerminationIterations && !mge.paused && mge.activeElapsedAtLocked(time.Now()) >= mge.preBaseline+mge.baseTargetDuration
+	launchCanceled := mge.launchCtx.Err() != nil
+	if expiredAfterBaseline || launchCanceled {
+		externalCancel := launchCanceled && !mge.hardStopRequested && !mge.gracefulStopRequested && ctx.Err() != nil
+		missedCoordinatedWindow := !launchCanceled && expiredAfterBaseline && futureCoordinatedStartAtEntry && mge.preBaseline == 0 &&
+			!startedPaused && !mge.paused && !mge.pauseRequested && mge.pauseCompensation == 0
+		if externalCancel {
+			mge.uncleanRunExit = true
+			mge.cleanRunExitReached = false
+			mge.clearDurationDeadlineLocked()
+		} else if missedCoordinatedWindow {
+			mge.startupFailed = true
+			mge.uncleanRunExit = true
+			mge.clearDurationDeadlineLocked()
+		} else if expiredAfterBaseline {
+			// Recorded only while the launch is open, so only the deadline.
+			mge.markDurationDeadlineLocked()
+		}
 		mge.browserSourcePhaseLocked(false)
 		mge.controlsReady = false
 		mge.scalingOpen = false
 		mge.initialRampInProgress = false
 		mge.launchOpen = false
-		launchCanceled := mge.launchCtx.Err() != nil
 		mge.mu.Unlock()
 		launchCancel()
 		arrivalCancel()
 		baseCancel()
+		if externalCancel {
+			return nil, ctx.Err()
+		}
+		if missedCoordinatedWindow {
+			return nil, fmt.Errorf("coordinated startup preparation missed the complete execution window")
+		}
 		if launchCanceled {
 			return &MultiGroupRunResult{Duration: nonNegativeElapsedSince(start), Groups: groupResults}, mge.incompleteIterationsError(0)
 		}
@@ -1181,7 +1271,24 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	// Once a group begins init-at-once it owns a cleanup obligation, including
 	// partial init and failures while starting any later closed/open group.
 	defer runAtOnceTeardown()
-	groupStartupErrors := make(chan error, len(runGroups))
+	groupStartupErrors := make(chan error, 2*len(runGroups)+1)
+	markStartupFailed := func() {
+		mge.mu.Lock()
+		mge.startupFailed = true
+		mge.uncleanRunExit = true
+		mge.cleanRunExitReached = false
+		mge.clearDurationDeadlineLocked()
+		mge.browserSourcePhaseLocked(false)
+		mge.controlsReady = false
+		mge.scalingOpen = false
+		mge.launchOpen = false
+		mge.mu.Unlock()
+		baseCancel()
+	}
+	failStartup := func(err error) {
+		groupStartupErrors <- err
+		markStartupFailed()
+	}
 	abortPreparedGroups := func() {
 		var prepared []*preparedVUser
 		for _, preparedGroup := range preparedGroups {
@@ -1266,14 +1373,14 @@ groupLoop:
 			}
 			identity, err := mge.allocateVUserIdentity(group.Name)
 			if err != nil {
-				baseCancel()
+				markStartupFailed()
 				abortPreparedGroups()
 				wg.Wait()
 				return nil, fmt.Errorf("group %q allocate vuser id: %w", group.Name, err)
 			}
 			prepared, err := mge.prepareVUser(identity, group, protoConfig, &wg, false)
 			if err != nil {
-				baseCancel()
+				markStartupFailed()
 				abortPreparedGroups()
 				wg.Wait()
 				return nil, fmt.Errorf("group %q initialize vuser: %w", group.Name, err)
@@ -1301,7 +1408,7 @@ groupLoop:
 		// before the release boundary; running it after the boundary charges its
 		// latency to ramp-up and can release several overdue steps at once.
 		if err := mge.RevalidateRuntime(mge.loopCtx); err != nil {
-			baseCancel()
+			markStartupFailed()
 			abortPreparedGroups()
 			wg.Wait()
 			return nil, fmt.Errorf("revalidate runtime before coordinated execution barrier: %w", err)
@@ -1318,7 +1425,7 @@ groupLoop:
 	coordinatedPauseDelayed := startedPaused || mge.paused || mge.pauseRequested || mge.pauseCompensation > 0
 	mge.mu.Unlock()
 	if coordinatedPreprepare && !coordinatedPauseDelayed && !preparedBeforeCoordinatedEpoch {
-		baseCancel()
+		markStartupFailed()
 		abortPreparedGroups()
 		wg.Wait()
 		return nil, fmt.Errorf("coordinated startup preparation missed the execution barrier")
@@ -1341,6 +1448,7 @@ groupLoop:
 			}
 		}
 		closedLaunchers += len(deferredClosedGroups)
+		mge.openSchedulersActive = len(openPlans)
 		mge.mu.Unlock()
 
 		var launcherWG sync.WaitGroup
@@ -1374,14 +1482,7 @@ groupLoop:
 					atOnceGroupsMu.Unlock()
 				}
 				if outcome.err != nil {
-					groupStartupErrors <- fmt.Errorf("group %q init-once failed: %w", group.Name, outcome.err)
-					mge.mu.Lock()
-					mge.browserSourcePhaseLocked(false)
-					mge.controlsReady = false
-					mge.scalingOpen = false
-					mge.launchOpen = false
-					mge.mu.Unlock()
-					baseCancel()
+					failStartup(fmt.Errorf("group %q init-once failed: %w", group.Name, outcome.err))
 					return
 				}
 				if !outcome.completed {
@@ -1480,14 +1581,12 @@ groupLoop:
 					}
 					identity, err := mge.allocateVUserIdentity(group.Name)
 					if err != nil {
-						groupStartupErrors <- fmt.Errorf("group %q allocate vuser id: %w", group.Name, err)
-						baseCancel()
+						failStartup(fmt.Errorf("group %q allocate vuser id: %w", group.Name, err))
 						return
 					}
 					launched, err := mge.spawnVUser(identity, group, protoConfig, &wg, false)
 					if err != nil {
-						groupStartupErrors <- fmt.Errorf("group %q initialize vuser: %w", group.Name, err)
-						baseCancel()
+						failStartup(fmt.Errorf("group %q initialize vuser: %w", group.Name, err))
 						return
 					}
 					if !launched {
@@ -1501,6 +1600,13 @@ groupLoop:
 			plan := plan
 			go func() {
 				defer wg.Done()
+				defer func() {
+					mge.mu.Lock()
+					if mge.openSchedulersActive > 0 {
+						mge.openSchedulersActive--
+					}
+					mge.mu.Unlock()
+				}()
 				var epochOnce sync.Once
 				epochReady := false
 				waitForEpoch := func(ctx context.Context) error {
@@ -1538,6 +1644,7 @@ groupLoop:
 				}
 				var initializedWorkers int64
 				var firstInitErr error
+				startupFailedReported := false
 				activeSinceEpoch := func() time.Duration {
 					elapsed := mge.ActiveElapsed() - loadEpochActive - plan.group.StartOffset
 					if elapsed < 0 {
@@ -1569,6 +1676,10 @@ groupLoop:
 						if firstInitErr == nil {
 							firstInitErr = err
 						}
+						if initializedWorkers == 0 && !startupFailedReported {
+							startupFailedReported = true
+							failStartup(fmt.Errorf("group %q could not initialize any arrival worker: %w", plan.group.Name, firstInitErr))
+						}
 						return
 					}
 					if launched {
@@ -1584,8 +1695,9 @@ groupLoop:
 				if shed := plan.limiter.Shed(); shed > 0 {
 					slog.Warn("open workload shed arrivals over the run (offered TPS exceeded achievable throughput)", "group", plan.group.Name, "shed", shed, "max_in_flight", plan.inFlightLimit)
 				}
-				if initializedWorkers == 0 && firstInitErr != nil {
-					groupStartupErrors <- fmt.Errorf("group %q could not initialize any arrival worker: %w", plan.group.Name, firstInitErr)
+				if initializedWorkers == 0 && firstInitErr != nil && !startupFailedReported {
+					startupFailedReported = true
+					failStartup(fmt.Errorf("group %q could not initialize any arrival worker: %w", plan.group.Name, firstInitErr))
 				}
 			}()
 		}
@@ -1610,11 +1722,32 @@ groupLoop:
 		baseCancel()
 		return nil, err
 	}
+	incompleteErr := mge.incompleteIterationsError(mge.metrics.CompletedIterations())
+	mge.mu.Lock()
+	mge.scalingOpen = false
+	mge.browserSourcePhaseLocked(false)
+	mge.controlsReady = false
+	mge.initialRampInProgress = false
+	mge.launchOpen = false
+	if incompleteErr != nil || mge.hardStopRequested || mge.gracefulStopRequested || mge.startupFailed || ctx.Err() != nil {
+		mge.uncleanRunExit = true
+		mge.cleanRunExitReached = false
+		mge.clearDurationDeadlineLocked()
+	} else {
+		mge.cleanRunExitReached = true
+	}
+	mge.mu.Unlock()
 	runAtOnceTeardown()
 	mge.mu.Lock()
 	gracefulStopCh := mge.gracefulStopCh
 	mge.mu.Unlock()
 	if err := waitForPostBaselineWindow(ctx, gracefulStopCh, mge.postBaseline); err != nil {
+		mge.mu.Lock()
+		mge.uncleanRunExit = true
+		mge.cleanRunExitReached = false
+		mge.clearDurationDeadlineLocked()
+		mge.runCtx = nil
+		mge.mu.Unlock()
 		return nil, err
 	}
 	elapsed := nonNegativeElapsedSince(start)
@@ -1634,8 +1767,24 @@ groupLoop:
 		result.FinalSnapshot = snap
 	}
 	if err := mge.incompleteIterationsError(mge.metrics.CompletedIterations()); err != nil {
+		mge.mu.Lock()
+		mge.uncleanRunExit = true
+		mge.cleanRunExitReached = false
+		mge.clearDurationDeadlineLocked()
+		mge.runCtx = nil
+		mge.mu.Unlock()
 		return result, err
 	}
+	mge.mu.Lock()
+	if mge.hardStopRequested || mge.gracefulStopRequested || mge.startupFailed || mge.uncleanRunExit || ctx.Err() != nil {
+		mge.uncleanRunExit = true
+		mge.cleanRunExitReached = false
+		mge.clearDurationDeadlineLocked()
+	} else {
+		mge.cleanRunExitReached = true
+	}
+	mge.runCtx = nil
+	mge.mu.Unlock()
 	return result, nil
 }
 
@@ -1782,7 +1931,7 @@ func preflightGroupRuntimes(ctx context.Context, groups []GroupConfig) (int64, e
 		if legacyJavaValidated {
 			continue
 		}
-		instance, err := protocol.Get("java_vuser")
+		instance, err := getProtocolSafely("java_vuser", group.RedactionConfig)
 		if err != nil {
 			return 0, fmt.Errorf("group[%d] %q protocol runtime: %s", index, group.Name, scrubSensitiveTextWithConfig(err.Error(), group.RedactionConfig))
 		}
@@ -1793,7 +1942,7 @@ func preflightGroupRuntimes(ctx context.Context, groups []GroupConfig) (int64, e
 	}
 	persistentJavaLimit := int64(0)
 	if persistentJavaConfigured {
-		instance, err := protocol.Get("java_vuser")
+		instance, err := getProtocolSafely("java_vuser", nil)
 		if err != nil {
 			return 0, fmt.Errorf("java_vuser protocol runtime: %s", scrubSensitiveText(err.Error()))
 		}
@@ -2100,7 +2249,7 @@ type groupLifecycleBlockOutcome struct {
 	err             error
 }
 
-func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx context.Context, group GroupConfig, protoConfig map[string]any, actions []dsl.Action, phase string) groupLifecycleBlockOutcome {
+func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx context.Context, group GroupConfig, protoConfig map[string]any, actions []dsl.Action, phase string) (outcome groupLifecycleBlockOutcome) {
 	actionCtx = mge.runtimePause.bind(mge.runtimeResources.bind(actionCtx, group.Name), group.Name)
 	boundaryCtx = mge.runtimePause.bind(mge.runtimeResources.bind(boundaryCtx, group.Name), group.Name)
 	if phase == "teardown" {
@@ -2110,7 +2259,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	if len(actions) == 0 {
 		return groupLifecycleBlockOutcome{completed: true}
 	}
-	vuProto, err := protocol.Get(group.Script.Protocol)
+	vuProto, err := getProtocolSafely(group.Script.Protocol, group.RedactionConfig)
 	if err != nil {
 		groupLogger(group).Error("failed to create lifecycle protocol", "group", group.Name, "phase", phase, "err", scrubSensitiveError(err, group.RedactionConfig))
 		return groupLifecycleBlockOutcome{err: err}
@@ -2131,8 +2280,11 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
 	if err := initErr; err != nil {
 		detachInitAdmission()
-		runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
-		cancelInit()
+		func() {
+			defer cancelInit()
+			defer recoverVUserGoroutine(-1, func() *RedactionConfig { return group.RedactionConfig })
+			runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
+		}()
 		if boundaryCtx.Err() != nil &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return groupLifecycleBlockOutcome{}
@@ -2143,15 +2295,32 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	detachInitAdmission()
 	defer cancelInit()
 	var vu *VUser
-	defer runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig {
+	redaction := func() *RedactionConfig {
 		if vu != nil {
 			return vu.resultPublicationRedactionConfig()
 		}
 		return group.RedactionConfig
-	})
+	}
+	blockSettled := false
+	defer func() {
+		if !blockSettled {
+			if vu != nil && vu.userWorkStarted {
+				outcome.userWorkStarted = true
+			}
+			if outcome.err == nil {
+				outcome.err = fmt.Errorf("lifecycle %s block panicked", phase)
+			}
+		}
+	}()
+	defer recoverVUserGoroutine(-1, redaction)
+	defer func() {
+		defer recoverVUserGoroutine(-1, redaction)
+		runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
+	}()
 	// Protocol adapters are allowed to ignore their Init context. Recheck the
 	// lifecycle boundary before creating any user-phase cleanup obligation.
 	if boundaryCtx.Err() != nil || actionCtx.Err() != nil {
+		blockSettled = true
 		return groupLifecycleBlockOutcome{}
 	}
 
@@ -2205,13 +2374,14 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	// unclosed source scope before discarding it so its reservation cannot leak
 	// and the incomplete transaction is visible exactly once.
 	vu.finalizeOpenSourceTransactions("source transaction ended without a matching end marker in the at-once lifecycle phase")
-	outcome := groupLifecycleBlockOutcome{
+	outcome = groupLifecycleBlockOutcome{
 		completed:       completed,
 		userWorkStarted: vu.userWorkStarted,
 	}
 	if !completed && !stoppedByContext {
 		outcome.err = fmt.Errorf("%s lifecycle action failed", phase)
 	}
+	blockSettled = true
 	return outcome
 }
 
@@ -2370,7 +2540,7 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 	} else if group.javaShared.active() {
 		vuProto, err = group.javaShared.protocol(prepared.runtimeID)
 	} else {
-		vuProto, err = protocol.Get(group.Script.Protocol)
+		vuProto, err = getProtocolSafely(group.Script.Protocol, group.RedactionConfig)
 	}
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
@@ -2517,8 +2687,9 @@ func (mge *MultiGroupEngine) spawnPreparedVUser(prepared *preparedVUser) {
 			}
 			return prepared.group.RedactionConfig
 		}
+		defer mge.releasePreparedVUserResources(prepared)
 		defer recoverVUserGoroutine(prepared.runtimeID, redaction)
-		defer mge.finishPreparedVUser(prepared, redaction)
+		defer mge.teardownPreparedVUserProtocol(prepared, redaction)
 
 		vu = mge.newPreparedVUser(prepared)
 		if vu.iterationSink != nil {
@@ -2585,20 +2756,39 @@ func (mge *MultiGroupEngine) newPreparedVUser(prepared *preparedVUser) *VUser {
 	return vu
 }
 
-func (mge *MultiGroupEngine) finishPreparedVUser(prepared *preparedVUser, redaction func() *RedactionConfig) {
+func (mge *MultiGroupEngine) teardownPreparedVUserProtocol(prepared *preparedVUser, redaction func() *RedactionConfig) {
+	if prepared == nil {
+		return
+	}
+	prepared.teardownOnce.Do(func() {
+		if prepared.proto != nil {
+			runProtocolTeardownWithMessagingProgress(prepared.proto, prepared.progress, redaction)
+		}
+	})
+}
+
+func (mge *MultiGroupEngine) releasePreparedVUserResources(prepared *preparedVUser) {
 	if prepared == nil {
 		return
 	}
 	prepared.cleanupOnce.Do(func() {
-		if prepared.proto != nil {
-			runProtocolTeardownWithMessagingProgress(prepared.proto, prepared.progress, redaction)
-		}
 		if prepared.cancelProtocol != nil {
 			prepared.cancelProtocol()
 		}
-		prepared.cancelVUser()
+		if prepared.cancelVUser != nil {
+			prepared.cancelVUser()
+		}
 		mge.finishReservedVUser(prepared.identity.handle, prepared.wg)
 	})
+}
+
+func (mge *MultiGroupEngine) finishPreparedVUser(prepared *preparedVUser, redaction func() *RedactionConfig) {
+	if prepared == nil {
+		return
+	}
+	defer mge.releasePreparedVUserResources(prepared)
+	defer recoverVUserGoroutine(prepared.runtimeID, redaction)
+	mge.teardownPreparedVUserProtocol(prepared, redaction)
 }
 
 func (mge *MultiGroupEngine) abortPreparedVUser(prepared *preparedVUser) {
@@ -3017,7 +3207,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 	}
 
 	runtimeVUserID := group.VUserIDOffset + identity.local
-	vuProto, err := protocol.Get(group.Script.Protocol)
+	vuProto, err := getProtocolSafely(group.Script.Protocol, group.RedactionConfig)
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
 		groupLogger(group).Error("failed to create protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
@@ -3041,8 +3231,9 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 	)
 	var progress *messagingProgressRegistration
 	cleanupProtocol := func() {
+		defer cancelProtocol()
+		defer recoverVUserGoroutine(runtimeVUserID, func() *RedactionConfig { return group.RedactionConfig })
 		runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
-		cancelProtocol()
 	}
 	openConfig := withDebugEvidenceProtoConfig(vuserProtoConfig(protoConfig, runtimeVUserID), group, identity.local)
 	err = callProtocolInit(initCtx, vuProto, openConfig, group.RedactionConfig)
@@ -3105,6 +3296,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		release()
 		return false, nil //nolint:nilerr // a cancelled VUser or launch spawns nothing; only a failed start is an error
 	}
+	mge.openWorkersActive++
 	mge.markVUserRunningLocked(identity.handle)
 	mge.metrics.SetActiveVUsers(int64(mge.runningVUserCount()))
 	mge.mu.Unlock()
@@ -3119,17 +3311,22 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 			}
 			return group.RedactionConfig
 		}
-		defer recoverVUserGoroutine(runtimeVUserID, redaction)
 		defer wg.Done()
 		defer release()
 		defer cancelVUser()
 		defer func() {
-			runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 			cancelProtocol()
 			mge.mu.Lock()
+			if mge.openWorkersActive > 0 {
+				mge.openWorkersActive--
+			}
 			mge.unregisterVUserLocked(identity.handle)
 			mge.metrics.SetActiveVUsers(int64(mge.runningVUserCount()))
 			mge.mu.Unlock()
+		}()
+		defer recoverVUserGoroutine(runtimeVUserID, redaction)
+		defer func() {
+			runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 		}()
 
 		vu = &VUser{
@@ -3268,6 +3465,19 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		}
 		return fmt.Errorf("JMeter source thread population is fixed; changing VUsers requires a new run")
 	}
+	if isOpenWorkload(mge.groups[groupIndex].Script) &&
+		mge.wg != nil && mge.controlsReady && mge.launchOpen &&
+		!mge.hardStopRequested && !mge.gracefulStopRequested && !mge.startupFailed && !mge.uncleanRunExit &&
+		(mge.runCtx == nil || mge.runCtx.Err() == nil) &&
+		!mge.durationDeadlineReached && !mge.cleanRunExitReached &&
+		mge.baseCtx != nil && mge.baseCtx.Err() == nil &&
+		(mge.openSchedulersActive > 0 || mge.openWorkersActive > 0 ||
+			(mge.loopCtx != nil && mge.loopCtx.Err() == nil &&
+				(mge.initialRampInProgress || mge.scalingOpen ||
+					mge.activeReserved > 0 || mge.scaleGuard))) {
+		mge.mu.Unlock()
+		return fmt.Errorf("scaling open workload groups is not supported")
+	}
 	if mge.baseCtx != nil && mge.baseCtx.Err() == nil &&
 		mge.loopCtx != nil && mge.loopCtx.Err() == nil &&
 		mge.launchCtx != nil && mge.launchCtx.Err() == nil && mge.launchOpen &&
@@ -3332,7 +3542,7 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 	if snapshotGroup.javaBroker == nil && !snapshotGroup.javaShared.active() && targetCapacityPlan.RequiresPersistentLifecycle() && targetVUsers > currentVUsers {
 		// Capability discovery can cold-start the sidecar probe. Keep it outside
 		// the engine state lock so teardown, metrics, and stop controls continue.
-		instance, err := protocol.Get("java_vuser")
+		instance, err := getProtocolSafely("java_vuser", snapshotGroup.RedactionConfig)
 		if err != nil {
 			return fmt.Errorf("inspect java_vuser runtime capacity: %w", err)
 		}
@@ -3559,8 +3769,13 @@ func (mge *MultiGroupEngine) DurationDeadline() (time.Duration, bool) {
 // markDurationDeadlineLocked records that the duration deadline closed load
 // admission. A launch already closed by a stop, including one latched before
 // the run, or by an execution goal ended the run first, so it is not recorded.
+func (mge *MultiGroupEngine) clearDurationDeadlineLocked() {
+	mge.durationDeadline, mge.durationDeadlineReached = 0, false
+}
+
 func (mge *MultiGroupEngine) markDurationDeadlineLocked() {
-	if mge.launchCtx == nil || mge.launchCtx.Err() != nil {
+	if mge.launchCtx == nil || mge.launchCtx.Err() != nil ||
+		mge.cleanRunExitReached || mge.startupFailed || mge.uncleanRunExit {
 		return
 	}
 	mge.durationDeadline, mge.durationDeadlineReached = mge.baseTargetDuration, true
@@ -3929,6 +4144,7 @@ func (mge *MultiGroupEngine) stop(hard bool) {
 	// published after Stop has linearized.
 	mge.launchOpen = false
 	mge.scalingOpen = false
+	mge.cleanRunExitReached = false
 	mge.browserSourcePhaseLocked(false)
 	mge.controlsReady = false
 	mge.runtimePause.beginTerminal(hard)
@@ -3958,6 +4174,7 @@ func (mge *MultiGroupEngine) GracefulStop() {
 		close(mge.gracefulStopCh)
 	}
 	mge.gracefulStopRequested = true
+	mge.cleanRunExitReached = false
 	mge.runtimePause.beginTerminal(false)
 	mge.releaseQuotaPausesLocked()
 	// Close scale admission at the same linearization point as the graceful

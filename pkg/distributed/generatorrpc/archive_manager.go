@@ -179,6 +179,14 @@ func (manager *archiveManager) retainedTest(testID string) bool {
 	return retained
 }
 
+func (manager *archiveManager) retainedOrDeletingTest(testID string) bool {
+	manager.mu.RLock()
+	_, deleting := manager.deleting[testID]
+	retained := manager.records[testID] != nil || deleting
+	manager.mu.RUnlock()
+	return retained
+}
+
 func (manager *archiveManager) record(testID string) *storage.RunArchiveRecord {
 	manager.mu.RLock()
 	record := cloneRunArchiveRecord(manager.records[testID])

@@ -49,6 +49,10 @@ service GeneratorControl {
   // StopTest requests graceful shutdown of a test on this generator.
   rpc StopTest(StopRequest) returns (StopAck);
 
+  // AbortStagedGroup tears down one uncommitted staged group without
+  // disturbing committed sibling groups on the same test assignment.
+  rpc AbortStagedGroup(StagedGroupAbortRequest) returns (StopAck);
+
   // StreamMetrics is a bidirectional stream: controller sends control signals
   // and the generator streams metrics batches back.
   rpc StreamMetrics(stream ControlSignal) returns (stream MetricsBatch);
@@ -649,6 +653,13 @@ message StopRequest {
   bytes run_supervision_token = 4;
 }
 
+message StagedGroupAbortRequest {
+  string test_id = 1;
+  string group_name = 2;
+  uint64 execution_generation = 3;
+  bytes run_supervision_token = 4;
+}
+
 message StopAck {
   bool acknowledged = 1;
   int32 pending_vusers = 2;
@@ -832,6 +843,9 @@ message GroupMetric {
   // waited on its throughput cap over the window. Unset for a group without
   // a cap and from a generator that predates it, which is not zero.
   optional double throughput_cap_waiting = 8;
+  // completed is set when this group finished execution on this generator while
+  // other groups on the same generator remain active.
+  bool completed = 9;
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,

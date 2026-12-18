@@ -3987,6 +3987,74 @@ func (x *StopRequest) GetRunSupervisionToken() []byte {
 	return nil
 }
 
+type StagedGroupAbortRequest struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	TestId              string                 `protobuf:"bytes,1,opt,name=test_id,json=testId,proto3" json:"test_id,omitempty"`
+	GroupName           string                 `protobuf:"bytes,2,opt,name=group_name,json=groupName,proto3" json:"group_name,omitempty"`
+	ExecutionGeneration uint64                 `protobuf:"varint,3,opt,name=execution_generation,json=executionGeneration,proto3" json:"execution_generation,omitempty"`
+	RunSupervisionToken []byte                 `protobuf:"bytes,4,opt,name=run_supervision_token,json=runSupervisionToken,proto3" json:"run_supervision_token,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *StagedGroupAbortRequest) Reset() {
+	*x = StagedGroupAbortRequest{}
+	mi := &file_api_proto_generator_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StagedGroupAbortRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StagedGroupAbortRequest) ProtoMessage() {}
+
+func (x *StagedGroupAbortRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_proto_generator_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StagedGroupAbortRequest.ProtoReflect.Descriptor instead.
+func (*StagedGroupAbortRequest) Descriptor() ([]byte, []int) {
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *StagedGroupAbortRequest) GetTestId() string {
+	if x != nil {
+		return x.TestId
+	}
+	return ""
+}
+
+func (x *StagedGroupAbortRequest) GetGroupName() string {
+	if x != nil {
+		return x.GroupName
+	}
+	return ""
+}
+
+func (x *StagedGroupAbortRequest) GetExecutionGeneration() uint64 {
+	if x != nil {
+		return x.ExecutionGeneration
+	}
+	return 0
+}
+
+func (x *StagedGroupAbortRequest) GetRunSupervisionToken() []byte {
+	if x != nil {
+		return x.RunSupervisionToken
+	}
+	return nil
+}
+
 type StopAck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Acknowledged  bool                   `protobuf:"varint,1,opt,name=acknowledged,proto3" json:"acknowledged,omitempty"`
@@ -3997,7 +4065,7 @@ type StopAck struct {
 
 func (x *StopAck) Reset() {
 	*x = StopAck{}
-	mi := &file_api_proto_generator_proto_msgTypes[41]
+	mi := &file_api_proto_generator_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4009,7 +4077,7 @@ func (x *StopAck) String() string {
 func (*StopAck) ProtoMessage() {}
 
 func (x *StopAck) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[41]
+	mi := &file_api_proto_generator_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4022,7 +4090,7 @@ func (x *StopAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopAck.ProtoReflect.Descriptor instead.
 func (*StopAck) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{41}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *StopAck) GetAcknowledged() bool {
@@ -4138,7 +4206,7 @@ type MetricsBatch struct {
 
 func (x *MetricsBatch) Reset() {
 	*x = MetricsBatch{}
-	mi := &file_api_proto_generator_proto_msgTypes[42]
+	mi := &file_api_proto_generator_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4150,7 +4218,7 @@ func (x *MetricsBatch) String() string {
 func (*MetricsBatch) ProtoMessage() {}
 
 func (x *MetricsBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[42]
+	mi := &file_api_proto_generator_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4163,7 +4231,7 @@ func (x *MetricsBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsBatch.ProtoReflect.Descriptor instead.
 func (*MetricsBatch) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{42}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *MetricsBatch) GetTestId() string {
@@ -4522,7 +4590,7 @@ type BrowserAuthoredStep struct {
 
 func (x *BrowserAuthoredStep) Reset() {
 	*x = BrowserAuthoredStep{}
-	mi := &file_api_proto_generator_proto_msgTypes[43]
+	mi := &file_api_proto_generator_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4534,7 +4602,7 @@ func (x *BrowserAuthoredStep) String() string {
 func (*BrowserAuthoredStep) ProtoMessage() {}
 
 func (x *BrowserAuthoredStep) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[43]
+	mi := &file_api_proto_generator_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4547,7 +4615,7 @@ func (x *BrowserAuthoredStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserAuthoredStep.ProtoReflect.Descriptor instead.
 func (*BrowserAuthoredStep) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{43}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *BrowserAuthoredStep) GetVersion() int32 {
@@ -4607,7 +4675,7 @@ type LiveJourneyEvent struct {
 
 func (x *LiveJourneyEvent) Reset() {
 	*x = LiveJourneyEvent{}
-	mi := &file_api_proto_generator_proto_msgTypes[44]
+	mi := &file_api_proto_generator_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4619,7 +4687,7 @@ func (x *LiveJourneyEvent) String() string {
 func (*LiveJourneyEvent) ProtoMessage() {}
 
 func (x *LiveJourneyEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[44]
+	mi := &file_api_proto_generator_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4632,7 +4700,7 @@ func (x *LiveJourneyEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveJourneyEvent.ProtoReflect.Descriptor instead.
 func (*LiveJourneyEvent) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{44}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *LiveJourneyEvent) GetGroup() string {
@@ -4744,7 +4812,7 @@ type LiveBrowserTruncation struct {
 
 func (x *LiveBrowserTruncation) Reset() {
 	*x = LiveBrowserTruncation{}
-	mi := &file_api_proto_generator_proto_msgTypes[45]
+	mi := &file_api_proto_generator_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4756,7 +4824,7 @@ func (x *LiveBrowserTruncation) String() string {
 func (*LiveBrowserTruncation) ProtoMessage() {}
 
 func (x *LiveBrowserTruncation) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[45]
+	mi := &file_api_proto_generator_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4769,7 +4837,7 @@ func (x *LiveBrowserTruncation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveBrowserTruncation.ProtoReflect.Descriptor instead.
 func (*LiveBrowserTruncation) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{45}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *LiveBrowserTruncation) GetDroppedDocuments() int64 {
@@ -4804,7 +4872,7 @@ type MetricsCollectionWindow struct {
 
 func (x *MetricsCollectionWindow) Reset() {
 	*x = MetricsCollectionWindow{}
-	mi := &file_api_proto_generator_proto_msgTypes[46]
+	mi := &file_api_proto_generator_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4816,7 +4884,7 @@ func (x *MetricsCollectionWindow) String() string {
 func (*MetricsCollectionWindow) ProtoMessage() {}
 
 func (x *MetricsCollectionWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[46]
+	mi := &file_api_proto_generator_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4829,7 +4897,7 @@ func (x *MetricsCollectionWindow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsCollectionWindow.ProtoReflect.Descriptor instead.
 func (*MetricsCollectionWindow) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{46}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *MetricsCollectionWindow) GetGroup() string {
@@ -4884,7 +4952,7 @@ type MetricsBatchTelemetry struct {
 
 func (x *MetricsBatchTelemetry) Reset() {
 	*x = MetricsBatchTelemetry{}
-	mi := &file_api_proto_generator_proto_msgTypes[47]
+	mi := &file_api_proto_generator_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4896,7 +4964,7 @@ func (x *MetricsBatchTelemetry) String() string {
 func (*MetricsBatchTelemetry) ProtoMessage() {}
 
 func (x *MetricsBatchTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[47]
+	mi := &file_api_proto_generator_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4909,7 +4977,7 @@ func (x *MetricsBatchTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsBatchTelemetry.ProtoReflect.Descriptor instead.
 func (*MetricsBatchTelemetry) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{47}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *MetricsBatchTelemetry) GetDroppedResults() int64 {
@@ -5004,13 +5072,16 @@ type GroupMetric struct {
 	// waited on its throughput cap over the window. Unset for a group without
 	// a cap and from a generator that predates it, which is not zero.
 	ThroughputCapWaiting *float64 `protobuf:"fixed64,8,opt,name=throughput_cap_waiting,json=throughputCapWaiting,proto3,oneof" json:"throughput_cap_waiting,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// completed is set when this group finished execution on this generator while
+	// other groups on the same generator remain active.
+	Completed     bool `protobuf:"varint,9,opt,name=completed,proto3" json:"completed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GroupMetric) Reset() {
 	*x = GroupMetric{}
-	mi := &file_api_proto_generator_proto_msgTypes[48]
+	mi := &file_api_proto_generator_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5022,7 +5093,7 @@ func (x *GroupMetric) String() string {
 func (*GroupMetric) ProtoMessage() {}
 
 func (x *GroupMetric) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[48]
+	mi := &file_api_proto_generator_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5035,7 +5106,7 @@ func (x *GroupMetric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupMetric.ProtoReflect.Descriptor instead.
 func (*GroupMetric) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{48}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *GroupMetric) GetName() string {
@@ -5094,6 +5165,13 @@ func (x *GroupMetric) GetThroughputCapWaiting() float64 {
 	return 0
 }
 
+func (x *GroupMetric) GetCompleted() bool {
+	if x != nil {
+		return x.Completed
+	}
+	return false
+}
+
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,
 // unknown, cache) and HTTP/3 routing; keys are bounded enums.
 type HTTPVersionMix struct {
@@ -5115,7 +5193,7 @@ type HTTPVersionMix struct {
 
 func (x *HTTPVersionMix) Reset() {
 	*x = HTTPVersionMix{}
-	mi := &file_api_proto_generator_proto_msgTypes[49]
+	mi := &file_api_proto_generator_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5127,7 +5205,7 @@ func (x *HTTPVersionMix) String() string {
 func (*HTTPVersionMix) ProtoMessage() {}
 
 func (x *HTTPVersionMix) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[49]
+	mi := &file_api_proto_generator_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5140,7 +5218,7 @@ func (x *HTTPVersionMix) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPVersionMix.ProtoReflect.Descriptor instead.
 func (*HTTPVersionMix) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{49}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *HTTPVersionMix) GetActions() int64 {
@@ -5236,7 +5314,7 @@ type TransactionResponseTimeSLACompliance struct {
 
 func (x *TransactionResponseTimeSLACompliance) Reset() {
 	*x = TransactionResponseTimeSLACompliance{}
-	mi := &file_api_proto_generator_proto_msgTypes[50]
+	mi := &file_api_proto_generator_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5248,7 +5326,7 @@ func (x *TransactionResponseTimeSLACompliance) String() string {
 func (*TransactionResponseTimeSLACompliance) ProtoMessage() {}
 
 func (x *TransactionResponseTimeSLACompliance) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[50]
+	mi := &file_api_proto_generator_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5261,7 +5339,7 @@ func (x *TransactionResponseTimeSLACompliance) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use TransactionResponseTimeSLACompliance.ProtoReflect.Descriptor instead.
 func (*TransactionResponseTimeSLACompliance) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{50}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *TransactionResponseTimeSLACompliance) GetGroup() string {
@@ -5330,7 +5408,7 @@ type TDigestCentroid struct {
 
 func (x *TDigestCentroid) Reset() {
 	*x = TDigestCentroid{}
-	mi := &file_api_proto_generator_proto_msgTypes[51]
+	mi := &file_api_proto_generator_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5342,7 +5420,7 @@ func (x *TDigestCentroid) String() string {
 func (*TDigestCentroid) ProtoMessage() {}
 
 func (x *TDigestCentroid) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[51]
+	mi := &file_api_proto_generator_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5355,7 +5433,7 @@ func (x *TDigestCentroid) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TDigestCentroid.ProtoReflect.Descriptor instead.
 func (*TDigestCentroid) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{51}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *TDigestCentroid) GetMean() float64 {
@@ -5386,7 +5464,7 @@ type TDigestSnapshot struct {
 
 func (x *TDigestSnapshot) Reset() {
 	*x = TDigestSnapshot{}
-	mi := &file_api_proto_generator_proto_msgTypes[52]
+	mi := &file_api_proto_generator_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5398,7 +5476,7 @@ func (x *TDigestSnapshot) String() string {
 func (*TDigestSnapshot) ProtoMessage() {}
 
 func (x *TDigestSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[52]
+	mi := &file_api_proto_generator_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5411,7 +5489,7 @@ func (x *TDigestSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TDigestSnapshot.ProtoReflect.Descriptor instead.
 func (*TDigestSnapshot) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{52}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *TDigestSnapshot) GetCompression() float64 {
@@ -5467,7 +5545,7 @@ type DurationSketchBin struct {
 
 func (x *DurationSketchBin) Reset() {
 	*x = DurationSketchBin{}
-	mi := &file_api_proto_generator_proto_msgTypes[53]
+	mi := &file_api_proto_generator_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5479,7 +5557,7 @@ func (x *DurationSketchBin) String() string {
 func (*DurationSketchBin) ProtoMessage() {}
 
 func (x *DurationSketchBin) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[53]
+	mi := &file_api_proto_generator_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5492,7 +5570,7 @@ func (x *DurationSketchBin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DurationSketchBin.ProtoReflect.Descriptor instead.
 func (*DurationSketchBin) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{53}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *DurationSketchBin) GetIndex() int32 {
@@ -5530,7 +5608,7 @@ type DurationSketchSnapshot struct {
 
 func (x *DurationSketchSnapshot) Reset() {
 	*x = DurationSketchSnapshot{}
-	mi := &file_api_proto_generator_proto_msgTypes[54]
+	mi := &file_api_proto_generator_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5542,7 +5620,7 @@ func (x *DurationSketchSnapshot) String() string {
 func (*DurationSketchSnapshot) ProtoMessage() {}
 
 func (x *DurationSketchSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[54]
+	mi := &file_api_proto_generator_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5555,7 +5633,7 @@ func (x *DurationSketchSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DurationSketchSnapshot.ProtoReflect.Descriptor instead.
 func (*DurationSketchSnapshot) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{54}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *DurationSketchSnapshot) GetVersion() int32 {
@@ -5675,7 +5753,7 @@ type MetricAggregate struct {
 
 func (x *MetricAggregate) Reset() {
 	*x = MetricAggregate{}
-	mi := &file_api_proto_generator_proto_msgTypes[55]
+	mi := &file_api_proto_generator_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5687,7 +5765,7 @@ func (x *MetricAggregate) String() string {
 func (*MetricAggregate) ProtoMessage() {}
 
 func (x *MetricAggregate) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[55]
+	mi := &file_api_proto_generator_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5700,7 +5778,7 @@ func (x *MetricAggregate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricAggregate.ProtoReflect.Descriptor instead.
 func (*MetricAggregate) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{55}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *MetricAggregate) GetName() string {
@@ -5928,7 +6006,7 @@ type PhaseSketches struct {
 
 func (x *PhaseSketches) Reset() {
 	*x = PhaseSketches{}
-	mi := &file_api_proto_generator_proto_msgTypes[56]
+	mi := &file_api_proto_generator_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5940,7 +6018,7 @@ func (x *PhaseSketches) String() string {
 func (*PhaseSketches) ProtoMessage() {}
 
 func (x *PhaseSketches) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[56]
+	mi := &file_api_proto_generator_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5953,7 +6031,7 @@ func (x *PhaseSketches) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PhaseSketches.ProtoReflect.Descriptor instead.
 func (*PhaseSketches) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{56}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *PhaseSketches) GetVersion() uint32 {
@@ -6016,7 +6094,7 @@ type PhaseObservations struct {
 
 func (x *PhaseObservations) Reset() {
 	*x = PhaseObservations{}
-	mi := &file_api_proto_generator_proto_msgTypes[57]
+	mi := &file_api_proto_generator_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6028,7 +6106,7 @@ func (x *PhaseObservations) String() string {
 func (*PhaseObservations) ProtoMessage() {}
 
 func (x *PhaseObservations) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[57]
+	mi := &file_api_proto_generator_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6041,7 +6119,7 @@ func (x *PhaseObservations) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PhaseObservations.ProtoReflect.Descriptor instead.
 func (*PhaseObservations) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{57}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *PhaseObservations) GetVersion() uint32 {
@@ -6119,7 +6197,7 @@ type LLMBandSummary struct {
 
 func (x *LLMBandSummary) Reset() {
 	*x = LLMBandSummary{}
-	mi := &file_api_proto_generator_proto_msgTypes[58]
+	mi := &file_api_proto_generator_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6131,7 +6209,7 @@ func (x *LLMBandSummary) String() string {
 func (*LLMBandSummary) ProtoMessage() {}
 
 func (x *LLMBandSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[58]
+	mi := &file_api_proto_generator_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6144,7 +6222,7 @@ func (x *LLMBandSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LLMBandSummary.ProtoReflect.Descriptor instead.
 func (*LLMBandSummary) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{58}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *LLMBandSummary) GetBand() string {
@@ -6345,7 +6423,7 @@ type LLMSummary struct {
 
 func (x *LLMSummary) Reset() {
 	*x = LLMSummary{}
-	mi := &file_api_proto_generator_proto_msgTypes[59]
+	mi := &file_api_proto_generator_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6357,7 +6435,7 @@ func (x *LLMSummary) String() string {
 func (*LLMSummary) ProtoMessage() {}
 
 func (x *LLMSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[59]
+	mi := &file_api_proto_generator_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6370,7 +6448,7 @@ func (x *LLMSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LLMSummary.ProtoReflect.Descriptor instead.
 func (*LLMSummary) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{59}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *LLMSummary) GetRequests() int64 {
@@ -6836,7 +6914,7 @@ type TraceExemplar struct {
 
 func (x *TraceExemplar) Reset() {
 	*x = TraceExemplar{}
-	mi := &file_api_proto_generator_proto_msgTypes[60]
+	mi := &file_api_proto_generator_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6848,7 +6926,7 @@ func (x *TraceExemplar) String() string {
 func (*TraceExemplar) ProtoMessage() {}
 
 func (x *TraceExemplar) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[60]
+	mi := &file_api_proto_generator_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6861,7 +6939,7 @@ func (x *TraceExemplar) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceExemplar.ProtoReflect.Descriptor instead.
 func (*TraceExemplar) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{60}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *TraceExemplar) GetTraceId() string {
@@ -6936,7 +7014,7 @@ type BrowserMetrics struct {
 
 func (x *BrowserMetrics) Reset() {
 	*x = BrowserMetrics{}
-	mi := &file_api_proto_generator_proto_msgTypes[61]
+	mi := &file_api_proto_generator_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6948,7 +7026,7 @@ func (x *BrowserMetrics) String() string {
 func (*BrowserMetrics) ProtoMessage() {}
 
 func (x *BrowserMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[61]
+	mi := &file_api_proto_generator_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6961,7 +7039,7 @@ func (x *BrowserMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserMetrics.ProtoReflect.Descriptor instead.
 func (*BrowserMetrics) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{61}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *BrowserMetrics) GetSamples() int64 {
@@ -7061,7 +7139,7 @@ type BrowserDeviceMetrics struct {
 
 func (x *BrowserDeviceMetrics) Reset() {
 	*x = BrowserDeviceMetrics{}
-	mi := &file_api_proto_generator_proto_msgTypes[62]
+	mi := &file_api_proto_generator_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7073,7 +7151,7 @@ func (x *BrowserDeviceMetrics) String() string {
 func (*BrowserDeviceMetrics) ProtoMessage() {}
 
 func (x *BrowserDeviceMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[62]
+	mi := &file_api_proto_generator_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7086,7 +7164,7 @@ func (x *BrowserDeviceMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserDeviceMetrics.ProtoReflect.Descriptor instead.
 func (*BrowserDeviceMetrics) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{62}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *BrowserDeviceMetrics) GetDeviceProfile() string {
@@ -7173,7 +7251,7 @@ type ServerTelemetry struct {
 
 func (x *ServerTelemetry) Reset() {
 	*x = ServerTelemetry{}
-	mi := &file_api_proto_generator_proto_msgTypes[63]
+	mi := &file_api_proto_generator_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7185,7 +7263,7 @@ func (x *ServerTelemetry) String() string {
 func (*ServerTelemetry) ProtoMessage() {}
 
 func (x *ServerTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[63]
+	mi := &file_api_proto_generator_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7198,7 +7276,7 @@ func (x *ServerTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerTelemetry.ProtoReflect.Descriptor instead.
 func (*ServerTelemetry) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{63}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ServerTelemetry) GetServerProcessingMs() float64 {
@@ -7506,7 +7584,7 @@ type JavaHTTPSummary struct {
 
 func (x *JavaHTTPSummary) Reset() {
 	*x = JavaHTTPSummary{}
-	mi := &file_api_proto_generator_proto_msgTypes[64]
+	mi := &file_api_proto_generator_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7518,7 +7596,7 @@ func (x *JavaHTTPSummary) String() string {
 func (*JavaHTTPSummary) ProtoMessage() {}
 
 func (x *JavaHTTPSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[64]
+	mi := &file_api_proto_generator_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7531,7 +7609,7 @@ func (x *JavaHTTPSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JavaHTTPSummary.ProtoReflect.Descriptor instead.
 func (*JavaHTTPSummary) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{64}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *JavaHTTPSummary) GetVersion() uint32 {
@@ -7729,7 +7807,7 @@ type JavaHTTPByteMoments struct {
 
 func (x *JavaHTTPByteMoments) Reset() {
 	*x = JavaHTTPByteMoments{}
-	mi := &file_api_proto_generator_proto_msgTypes[65]
+	mi := &file_api_proto_generator_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7741,7 +7819,7 @@ func (x *JavaHTTPByteMoments) String() string {
 func (*JavaHTTPByteMoments) ProtoMessage() {}
 
 func (x *JavaHTTPByteMoments) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[65]
+	mi := &file_api_proto_generator_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7754,7 +7832,7 @@ func (x *JavaHTTPByteMoments) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JavaHTTPByteMoments.ProtoReflect.Descriptor instead.
 func (*JavaHTTPByteMoments) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{65}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *JavaHTTPByteMoments) GetCount() int64 {
@@ -7804,7 +7882,7 @@ type JavaHTTPBytePair struct {
 
 func (x *JavaHTTPBytePair) Reset() {
 	*x = JavaHTTPBytePair{}
-	mi := &file_api_proto_generator_proto_msgTypes[66]
+	mi := &file_api_proto_generator_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7816,7 +7894,7 @@ func (x *JavaHTTPBytePair) String() string {
 func (*JavaHTTPBytePair) ProtoMessage() {}
 
 func (x *JavaHTTPBytePair) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[66]
+	mi := &file_api_proto_generator_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7829,7 +7907,7 @@ func (x *JavaHTTPBytePair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JavaHTTPBytePair.ProtoReflect.Descriptor instead.
 func (*JavaHTTPBytePair) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{66}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *JavaHTTPBytePair) GetSamples() int64 {
@@ -7871,7 +7949,7 @@ type JavaHTTPWorkPair struct {
 
 func (x *JavaHTTPWorkPair) Reset() {
 	*x = JavaHTTPWorkPair{}
-	mi := &file_api_proto_generator_proto_msgTypes[67]
+	mi := &file_api_proto_generator_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7883,7 +7961,7 @@ func (x *JavaHTTPWorkPair) String() string {
 func (*JavaHTTPWorkPair) ProtoMessage() {}
 
 func (x *JavaHTTPWorkPair) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[67]
+	mi := &file_api_proto_generator_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7896,7 +7974,7 @@ func (x *JavaHTTPWorkPair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JavaHTTPWorkPair.ProtoReflect.Descriptor instead.
 func (*JavaHTTPWorkPair) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{67}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *JavaHTTPWorkPair) GetSamples() int64 {
@@ -7933,7 +8011,7 @@ type JavaHTTPDurationDistribution struct {
 
 func (x *JavaHTTPDurationDistribution) Reset() {
 	*x = JavaHTTPDurationDistribution{}
-	mi := &file_api_proto_generator_proto_msgTypes[68]
+	mi := &file_api_proto_generator_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7945,7 +8023,7 @@ func (x *JavaHTTPDurationDistribution) String() string {
 func (*JavaHTTPDurationDistribution) ProtoMessage() {}
 
 func (x *JavaHTTPDurationDistribution) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[68]
+	mi := &file_api_proto_generator_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7958,7 +8036,7 @@ func (x *JavaHTTPDurationDistribution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JavaHTTPDurationDistribution.ProtoReflect.Descriptor instead.
 func (*JavaHTTPDurationDistribution) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{68}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *JavaHTTPDurationDistribution) GetCount() int64 {
@@ -8018,7 +8096,7 @@ type JavaHTTPDiagnostics struct {
 
 func (x *JavaHTTPDiagnostics) Reset() {
 	*x = JavaHTTPDiagnostics{}
-	mi := &file_api_proto_generator_proto_msgTypes[69]
+	mi := &file_api_proto_generator_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8030,7 +8108,7 @@ func (x *JavaHTTPDiagnostics) String() string {
 func (*JavaHTTPDiagnostics) ProtoMessage() {}
 
 func (x *JavaHTTPDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[69]
+	mi := &file_api_proto_generator_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8043,7 +8121,7 @@ func (x *JavaHTTPDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JavaHTTPDiagnostics.ProtoReflect.Descriptor instead.
 func (*JavaHTTPDiagnostics) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{69}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *JavaHTTPDiagnostics) GetVersion() uint32 {
@@ -8169,7 +8247,7 @@ type WebSocketDiagnostics struct {
 
 func (x *WebSocketDiagnostics) Reset() {
 	*x = WebSocketDiagnostics{}
-	mi := &file_api_proto_generator_proto_msgTypes[70]
+	mi := &file_api_proto_generator_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8181,7 +8259,7 @@ func (x *WebSocketDiagnostics) String() string {
 func (*WebSocketDiagnostics) ProtoMessage() {}
 
 func (x *WebSocketDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[70]
+	mi := &file_api_proto_generator_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8194,7 +8272,7 @@ func (x *WebSocketDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebSocketDiagnostics.ProtoReflect.Descriptor instead.
 func (*WebSocketDiagnostics) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{70}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *WebSocketDiagnostics) GetOperation() string {
@@ -8339,7 +8417,7 @@ type GRPCDiagnostics struct {
 
 func (x *GRPCDiagnostics) Reset() {
 	*x = GRPCDiagnostics{}
-	mi := &file_api_proto_generator_proto_msgTypes[71]
+	mi := &file_api_proto_generator_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8351,7 +8429,7 @@ func (x *GRPCDiagnostics) String() string {
 func (*GRPCDiagnostics) ProtoMessage() {}
 
 func (x *GRPCDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[71]
+	mi := &file_api_proto_generator_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8364,7 +8442,7 @@ func (x *GRPCDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GRPCDiagnostics.ProtoReflect.Descriptor instead.
 func (*GRPCDiagnostics) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{71}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *GRPCDiagnostics) GetMethod() string {
@@ -8491,7 +8569,7 @@ type TransactionMetric struct {
 
 func (x *TransactionMetric) Reset() {
 	*x = TransactionMetric{}
-	mi := &file_api_proto_generator_proto_msgTypes[72]
+	mi := &file_api_proto_generator_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8503,7 +8581,7 @@ func (x *TransactionMetric) String() string {
 func (*TransactionMetric) ProtoMessage() {}
 
 func (x *TransactionMetric) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[72]
+	mi := &file_api_proto_generator_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8516,7 +8594,7 @@ func (x *TransactionMetric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionMetric.ProtoReflect.Descriptor instead.
 func (*TransactionMetric) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{72}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *TransactionMetric) GetWorkerDurationMs() float64 {
@@ -8747,7 +8825,7 @@ type GeneratorStats struct {
 
 func (x *GeneratorStats) Reset() {
 	*x = GeneratorStats{}
-	mi := &file_api_proto_generator_proto_msgTypes[73]
+	mi := &file_api_proto_generator_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8759,7 +8837,7 @@ func (x *GeneratorStats) String() string {
 func (*GeneratorStats) ProtoMessage() {}
 
 func (x *GeneratorStats) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[73]
+	mi := &file_api_proto_generator_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8772,7 +8850,7 @@ func (x *GeneratorStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeneratorStats.ProtoReflect.Descriptor instead.
 func (*GeneratorStats) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{73}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *GeneratorStats) GetCompletedIterations() int64 {
@@ -9104,7 +9182,7 @@ type ControlSignal struct {
 
 func (x *ControlSignal) Reset() {
 	*x = ControlSignal{}
-	mi := &file_api_proto_generator_proto_msgTypes[74]
+	mi := &file_api_proto_generator_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9116,7 +9194,7 @@ func (x *ControlSignal) String() string {
 func (*ControlSignal) ProtoMessage() {}
 
 func (x *ControlSignal) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[74]
+	mi := &file_api_proto_generator_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9129,7 +9207,7 @@ func (x *ControlSignal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControlSignal.ProtoReflect.Descriptor instead.
 func (*ControlSignal) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{74}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ControlSignal) GetSignal() isControlSignal_Signal {
@@ -9205,7 +9283,7 @@ type PauseRequest struct {
 
 func (x *PauseRequest) Reset() {
 	*x = PauseRequest{}
-	mi := &file_api_proto_generator_proto_msgTypes[75]
+	mi := &file_api_proto_generator_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9217,7 +9295,7 @@ func (x *PauseRequest) String() string {
 func (*PauseRequest) ProtoMessage() {}
 
 func (x *PauseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[75]
+	mi := &file_api_proto_generator_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9230,7 +9308,7 @@ func (x *PauseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseRequest.ProtoReflect.Descriptor instead.
 func (*PauseRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{75}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *PauseRequest) GetTestId() string {
@@ -9298,7 +9376,7 @@ type PauseAck struct {
 
 func (x *PauseAck) Reset() {
 	*x = PauseAck{}
-	mi := &file_api_proto_generator_proto_msgTypes[76]
+	mi := &file_api_proto_generator_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9310,7 +9388,7 @@ func (x *PauseAck) String() string {
 func (*PauseAck) ProtoMessage() {}
 
 func (x *PauseAck) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[76]
+	mi := &file_api_proto_generator_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9323,7 +9401,7 @@ func (x *PauseAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseAck.ProtoReflect.Descriptor instead.
 func (*PauseAck) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{76}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *PauseAck) GetAccepted() bool {
@@ -9379,7 +9457,7 @@ type HeartbeatPing struct {
 
 func (x *HeartbeatPing) Reset() {
 	*x = HeartbeatPing{}
-	mi := &file_api_proto_generator_proto_msgTypes[77]
+	mi := &file_api_proto_generator_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9391,7 +9469,7 @@ func (x *HeartbeatPing) String() string {
 func (*HeartbeatPing) ProtoMessage() {}
 
 func (x *HeartbeatPing) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[77]
+	mi := &file_api_proto_generator_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9404,7 +9482,7 @@ func (x *HeartbeatPing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatPing.ProtoReflect.Descriptor instead.
 func (*HeartbeatPing) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{77}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *HeartbeatPing) GetGeneratorId() string {
@@ -9454,7 +9532,7 @@ type ProtocolRuntimeCapacity struct {
 
 func (x *ProtocolRuntimeCapacity) Reset() {
 	*x = ProtocolRuntimeCapacity{}
-	mi := &file_api_proto_generator_proto_msgTypes[78]
+	mi := &file_api_proto_generator_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9466,7 +9544,7 @@ func (x *ProtocolRuntimeCapacity) String() string {
 func (*ProtocolRuntimeCapacity) ProtoMessage() {}
 
 func (x *ProtocolRuntimeCapacity) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[78]
+	mi := &file_api_proto_generator_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9479,7 +9557,7 @@ func (x *ProtocolRuntimeCapacity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtocolRuntimeCapacity.ProtoReflect.Descriptor instead.
 func (*ProtocolRuntimeCapacity) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{78}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ProtocolRuntimeCapacity) GetProtocol() string {
@@ -9559,7 +9637,7 @@ type SharedJVMCapacity struct {
 
 func (x *SharedJVMCapacity) Reset() {
 	*x = SharedJVMCapacity{}
-	mi := &file_api_proto_generator_proto_msgTypes[79]
+	mi := &file_api_proto_generator_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9571,7 +9649,7 @@ func (x *SharedJVMCapacity) String() string {
 func (*SharedJVMCapacity) ProtoMessage() {}
 
 func (x *SharedJVMCapacity) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[79]
+	mi := &file_api_proto_generator_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9584,7 +9662,7 @@ func (x *SharedJVMCapacity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SharedJVMCapacity.ProtoReflect.Descriptor instead.
 func (*SharedJVMCapacity) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{79}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *SharedJVMCapacity) GetVusersPerJvm() int32 {
@@ -9629,7 +9707,7 @@ type GeneratorSafetyExitEvidence struct {
 
 func (x *GeneratorSafetyExitEvidence) Reset() {
 	*x = GeneratorSafetyExitEvidence{}
-	mi := &file_api_proto_generator_proto_msgTypes[80]
+	mi := &file_api_proto_generator_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9641,7 +9719,7 @@ func (x *GeneratorSafetyExitEvidence) String() string {
 func (*GeneratorSafetyExitEvidence) ProtoMessage() {}
 
 func (x *GeneratorSafetyExitEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[80]
+	mi := &file_api_proto_generator_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9654,7 +9732,7 @@ func (x *GeneratorSafetyExitEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeneratorSafetyExitEvidence.ProtoReflect.Descriptor instead.
 func (*GeneratorSafetyExitEvidence) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{80}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *GeneratorSafetyExitEvidence) GetTestId() string {
@@ -9741,7 +9819,7 @@ type HeartbeatPong struct {
 
 func (x *HeartbeatPong) Reset() {
 	*x = HeartbeatPong{}
-	mi := &file_api_proto_generator_proto_msgTypes[81]
+	mi := &file_api_proto_generator_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9753,7 +9831,7 @@ func (x *HeartbeatPong) String() string {
 func (*HeartbeatPong) ProtoMessage() {}
 
 func (x *HeartbeatPong) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[81]
+	mi := &file_api_proto_generator_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9766,7 +9844,7 @@ func (x *HeartbeatPong) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatPong.ProtoReflect.Descriptor instead.
 func (*HeartbeatPong) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{81}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *HeartbeatPong) GetGeneratorId() string {
@@ -9914,7 +9992,7 @@ type ScriptPayload struct {
 
 func (x *ScriptPayload) Reset() {
 	*x = ScriptPayload{}
-	mi := &file_api_proto_generator_proto_msgTypes[82]
+	mi := &file_api_proto_generator_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9926,7 +10004,7 @@ func (x *ScriptPayload) String() string {
 func (*ScriptPayload) ProtoMessage() {}
 
 func (x *ScriptPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[82]
+	mi := &file_api_proto_generator_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9939,7 +10017,7 @@ func (x *ScriptPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScriptPayload.ProtoReflect.Descriptor instead.
 func (*ScriptPayload) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{82}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ScriptPayload) GetScriptId() string {
@@ -9980,7 +10058,7 @@ type ScriptAck struct {
 
 func (x *ScriptAck) Reset() {
 	*x = ScriptAck{}
-	mi := &file_api_proto_generator_proto_msgTypes[83]
+	mi := &file_api_proto_generator_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9992,7 +10070,7 @@ func (x *ScriptAck) String() string {
 func (*ScriptAck) ProtoMessage() {}
 
 func (x *ScriptAck) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[83]
+	mi := &file_api_proto_generator_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10005,7 +10083,7 @@ func (x *ScriptAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScriptAck.ProtoReflect.Descriptor instead.
 func (*ScriptAck) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{83}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ScriptAck) GetCached() bool {
@@ -10034,7 +10112,7 @@ type ArchiveArtifactRequest struct {
 
 func (x *ArchiveArtifactRequest) Reset() {
 	*x = ArchiveArtifactRequest{}
-	mi := &file_api_proto_generator_proto_msgTypes[84]
+	mi := &file_api_proto_generator_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10046,7 +10124,7 @@ func (x *ArchiveArtifactRequest) String() string {
 func (*ArchiveArtifactRequest) ProtoMessage() {}
 
 func (x *ArchiveArtifactRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[84]
+	mi := &file_api_proto_generator_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10059,7 +10137,7 @@ func (x *ArchiveArtifactRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveArtifactRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveArtifactRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{84}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ArchiveArtifactRequest) GetTestId() string {
@@ -10094,7 +10172,7 @@ type ArchiveArtifact struct {
 
 func (x *ArchiveArtifact) Reset() {
 	*x = ArchiveArtifact{}
-	mi := &file_api_proto_generator_proto_msgTypes[85]
+	mi := &file_api_proto_generator_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10106,7 +10184,7 @@ func (x *ArchiveArtifact) String() string {
 func (*ArchiveArtifact) ProtoMessage() {}
 
 func (x *ArchiveArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[85]
+	mi := &file_api_proto_generator_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10119,7 +10197,7 @@ func (x *ArchiveArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveArtifact.ProtoReflect.Descriptor instead.
 func (*ArchiveArtifact) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{85}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ArchiveArtifact) GetName() string {
@@ -10157,7 +10235,7 @@ type ArchiveArtifactChunk struct {
 
 func (x *ArchiveArtifactChunk) Reset() {
 	*x = ArchiveArtifactChunk{}
-	mi := &file_api_proto_generator_proto_msgTypes[86]
+	mi := &file_api_proto_generator_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10169,7 +10247,7 @@ func (x *ArchiveArtifactChunk) String() string {
 func (*ArchiveArtifactChunk) ProtoMessage() {}
 
 func (x *ArchiveArtifactChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[86]
+	mi := &file_api_proto_generator_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10182,7 +10260,7 @@ func (x *ArchiveArtifactChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveArtifactChunk.ProtoReflect.Descriptor instead.
 func (*ArchiveArtifactChunk) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{86}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ArchiveArtifactChunk) GetName() string {
@@ -10237,7 +10315,7 @@ type RunAdoptionProof struct {
 
 func (x *RunAdoptionProof) Reset() {
 	*x = RunAdoptionProof{}
-	mi := &file_api_proto_generator_proto_msgTypes[87]
+	mi := &file_api_proto_generator_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10249,7 +10327,7 @@ func (x *RunAdoptionProof) String() string {
 func (*RunAdoptionProof) ProtoMessage() {}
 
 func (x *RunAdoptionProof) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[87]
+	mi := &file_api_proto_generator_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10262,7 +10340,7 @@ func (x *RunAdoptionProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunAdoptionProof.ProtoReflect.Descriptor instead.
 func (*RunAdoptionProof) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{87}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *RunAdoptionProof) GetGeneration() uint64 {
@@ -10289,7 +10367,7 @@ type HTTP3ProbeRequest struct {
 
 func (x *HTTP3ProbeRequest) Reset() {
 	*x = HTTP3ProbeRequest{}
-	mi := &file_api_proto_generator_proto_msgTypes[88]
+	mi := &file_api_proto_generator_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10301,7 +10379,7 @@ func (x *HTTP3ProbeRequest) String() string {
 func (*HTTP3ProbeRequest) ProtoMessage() {}
 
 func (x *HTTP3ProbeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[88]
+	mi := &file_api_proto_generator_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10314,7 +10392,7 @@ func (x *HTTP3ProbeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTP3ProbeRequest.ProtoReflect.Descriptor instead.
 func (*HTTP3ProbeRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{88}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *HTTP3ProbeRequest) GetTestId() string {
@@ -10340,7 +10418,7 @@ type HTTP3ProbeResponse struct {
 
 func (x *HTTP3ProbeResponse) Reset() {
 	*x = HTTP3ProbeResponse{}
-	mi := &file_api_proto_generator_proto_msgTypes[89]
+	mi := &file_api_proto_generator_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10352,7 +10430,7 @@ func (x *HTTP3ProbeResponse) String() string {
 func (*HTTP3ProbeResponse) ProtoMessage() {}
 
 func (x *HTTP3ProbeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[89]
+	mi := &file_api_proto_generator_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10365,7 +10443,7 @@ func (x *HTTP3ProbeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTP3ProbeResponse.ProtoReflect.Descriptor instead.
 func (*HTTP3ProbeResponse) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{89}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *HTTP3ProbeResponse) GetResults() []*HTTP3ProbeResult {
@@ -10395,7 +10473,7 @@ type HTTP3ProbeResult struct {
 
 func (x *HTTP3ProbeResult) Reset() {
 	*x = HTTP3ProbeResult{}
-	mi := &file_api_proto_generator_proto_msgTypes[90]
+	mi := &file_api_proto_generator_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10407,7 +10485,7 @@ func (x *HTTP3ProbeResult) String() string {
 func (*HTTP3ProbeResult) ProtoMessage() {}
 
 func (x *HTTP3ProbeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[90]
+	mi := &file_api_proto_generator_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10420,7 +10498,7 @@ func (x *HTTP3ProbeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTP3ProbeResult.ProtoReflect.Descriptor instead.
 func (*HTTP3ProbeResult) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{90}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *HTTP3ProbeResult) GetGroup() string {
@@ -10509,7 +10587,7 @@ type LiveTableRequest struct {
 
 func (x *LiveTableRequest) Reset() {
 	*x = LiveTableRequest{}
-	mi := &file_api_proto_generator_proto_msgTypes[91]
+	mi := &file_api_proto_generator_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10521,7 +10599,7 @@ func (x *LiveTableRequest) String() string {
 func (*LiveTableRequest) ProtoMessage() {}
 
 func (x *LiveTableRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[91]
+	mi := &file_api_proto_generator_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10534,7 +10612,7 @@ func (x *LiveTableRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveTableRequest.ProtoReflect.Descriptor instead.
 func (*LiveTableRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{91}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *LiveTableRequest) GetGroupName() string {
@@ -10587,7 +10665,7 @@ type LiveTableReply struct {
 
 func (x *LiveTableReply) Reset() {
 	*x = LiveTableReply{}
-	mi := &file_api_proto_generator_proto_msgTypes[92]
+	mi := &file_api_proto_generator_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10599,7 +10677,7 @@ func (x *LiveTableReply) String() string {
 func (*LiveTableReply) ProtoMessage() {}
 
 func (x *LiveTableReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[92]
+	mi := &file_api_proto_generator_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10612,7 +10690,7 @@ func (x *LiveTableReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveTableReply.ProtoReflect.Descriptor instead.
 func (*LiveTableReply) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{92}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *LiveTableReply) GetTestId() string {
@@ -10675,7 +10753,7 @@ type RendezvousRequest struct {
 
 func (x *RendezvousRequest) Reset() {
 	*x = RendezvousRequest{}
-	mi := &file_api_proto_generator_proto_msgTypes[93]
+	mi := &file_api_proto_generator_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10687,7 +10765,7 @@ func (x *RendezvousRequest) String() string {
 func (*RendezvousRequest) ProtoMessage() {}
 
 func (x *RendezvousRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[93]
+	mi := &file_api_proto_generator_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10700,7 +10778,7 @@ func (x *RendezvousRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RendezvousRequest.ProtoReflect.Descriptor instead.
 func (*RendezvousRequest) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{93}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *RendezvousRequest) GetGroupName() string {
@@ -10739,7 +10817,7 @@ type RendezvousReply struct {
 
 func (x *RendezvousReply) Reset() {
 	*x = RendezvousReply{}
-	mi := &file_api_proto_generator_proto_msgTypes[94]
+	mi := &file_api_proto_generator_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10751,7 +10829,7 @@ func (x *RendezvousReply) String() string {
 func (*RendezvousReply) ProtoMessage() {}
 
 func (x *RendezvousReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_proto_generator_proto_msgTypes[94]
+	mi := &file_api_proto_generator_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10764,7 +10842,7 @@ func (x *RendezvousReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RendezvousReply.ProtoReflect.Descriptor instead.
 func (*RendezvousReply) Descriptor() ([]byte, []int) {
-	return file_api_proto_generator_proto_rawDescGZIP(), []int{94}
+	return file_api_proto_generator_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *RendezvousReply) GetTestId() string {
@@ -11193,6 +11271,12 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12\x1a\n" +
 	"\bgraceful\x18\x02 \x01(\bR\bgraceful\x121\n" +
 	"\x14execution_generation\x18\x03 \x01(\x04R\x13executionGeneration\x122\n" +
+	"\x15run_supervision_token\x18\x04 \x01(\fR\x13runSupervisionToken\"\xb8\x01\n" +
+	"\x17StagedGroupAbortRequest\x12\x17\n" +
+	"\atest_id\x18\x01 \x01(\tR\x06testId\x12\x1d\n" +
+	"\n" +
+	"group_name\x18\x02 \x01(\tR\tgroupName\x121\n" +
+	"\x14execution_generation\x18\x03 \x01(\x04R\x13executionGeneration\x122\n" +
 	"\x15run_supervision_token\x18\x04 \x01(\fR\x13runSupervisionToken\"T\n" +
 	"\aStopAck\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x12%\n" +
@@ -11296,7 +11380,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x1ftest_dropped_subscriber_batches\x18\t \x01(\x03H\x00R\x1ctestDroppedSubscriberBatches\x88\x01\x01\x12/\n" +
 	"\x13collection_sequence\x18\n" +
 	" \x01(\x04R\x12collectionSequenceB\"\n" +
-	" _test_dropped_subscriber_batches\"\xb7\x03\n" +
+	" _test_dropped_subscriber_batches\"\xd5\x03\n" +
 	"\vGroupMetric\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\ractive_vusers\x18\x02 \x01(\x05R\factiveVusers\x126\n" +
@@ -11305,7 +11389,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0erequest_errors\x18\x05 \x01(\x03R\rrequestErrors\x126\n" +
 	"\x14completed_iterations\x18\x06 \x01(\x03H\x00R\x13completedIterations\x88\x01\x01\x12M\n" +
 	"\x13transaction_metrics\x18\a \x03(\v2\x1c.apexload.v1.MetricAggregateR\x12transactionMetrics\x129\n" +
-	"\x16throughput_cap_waiting\x18\b \x01(\x01H\x01R\x14throughputCapWaiting\x88\x01\x01B\x17\n" +
+	"\x16throughput_cap_waiting\x18\b \x01(\x01H\x01R\x14throughputCapWaiting\x88\x01\x01\x12\x1c\n" +
+	"\tcompleted\x18\t \x01(\bR\tcompletedB\x17\n" +
 	"\x15_completed_iterationsB\x19\n" +
 	"\x17_throughput_cap_waiting\"\xb6\x06\n" +
 	"\x0eHTTPVersionMix\x12\x18\n" +
@@ -12008,7 +12093,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x1eRUN_TERMINAL_CAUSE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"RUN_TERMINAL_CAUSE_CONTROLLER_STOP\x10\x01\x12'\n" +
 	"#RUN_TERMINAL_CAUSE_DURATION_ELAPSED\x10\x02\x12-\n" +
-	")RUN_TERMINAL_CAUSE_EXECUTIONS_ENDED_EARLY\x10\x032\xcf\f\n" +
+	")RUN_TERMINAL_CAUSE_EXECUTIONS_ENDED_EARLY\x10\x032\x9f\r\n" +
 	"\x10GeneratorControl\x12P\n" +
 	"\x12ReservePodCapacity\x12\x1d.apexload.v1.PodCapacityClaim\x1a\x1b.apexload.v1.PodCapacityAck\x12W\n" +
 	"\x13ClaimExecutionEpoch\x12 .apexload.v1.ExecutionEpochClaim\x1a\x1e.apexload.v1.ExecutionEpochAck\x12W\n" +
@@ -12022,7 +12107,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0eAdjustDuration\x12\x1f.apexload.v1.DurationAdjustment\x1a\x18.apexload.v1.DurationAck\x12T\n" +
 	"\x10SetThroughputCap\x12!.apexload.v1.ThroughputCapRequest\x1a\x1d.apexload.v1.ThroughputCapAck\x12=\n" +
 	"\tSetPaused\x12\x19.apexload.v1.PauseRequest\x1a\x15.apexload.v1.PauseAck\x12:\n" +
-	"\bStopTest\x12\x18.apexload.v1.StopRequest\x1a\x14.apexload.v1.StopAck\x12J\n" +
+	"\bStopTest\x12\x18.apexload.v1.StopRequest\x1a\x14.apexload.v1.StopAck\x12N\n" +
+	"\x10AbortStagedGroup\x12$.apexload.v1.StagedGroupAbortRequest\x1a\x14.apexload.v1.StopAck\x12J\n" +
 	"\rStreamMetrics\x12\x1a.apexload.v1.ControlSignal\x1a\x19.apexload.v1.MetricsBatch(\x010\x01\x12R\n" +
 	"\x10LiveTableChannel\x12\x1b.apexload.v1.LiveTableReply\x1a\x1d.apexload.v1.LiveTableRequest(\x010\x01\x12U\n" +
 	"\x11RendezvousChannel\x12\x1c.apexload.v1.RendezvousReply\x1a\x1e.apexload.v1.RendezvousRequest(\x010\x01\x12G\n" +
@@ -12047,7 +12133,7 @@ func file_api_proto_generator_proto_rawDescGZIP() []byte {
 }
 
 var file_api_proto_generator_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_api_proto_generator_proto_msgTypes = make([]protoimpl.MessageInfo, 110)
+var file_api_proto_generator_proto_msgTypes = make([]protoimpl.MessageInfo, 111)
 var file_api_proto_generator_proto_goTypes = []any{
 	(RunSupervisionState)(0),                     // 0: apexload.v1.RunSupervisionState
 	(RunAdoptionOutcome)(0),                      // 1: apexload.v1.RunAdoptionOutcome
@@ -12093,219 +12179,220 @@ var file_api_proto_generator_proto_goTypes = []any{
 	(*DurationAdjustment)(nil),                   // 41: apexload.v1.DurationAdjustment
 	(*DurationAck)(nil),                          // 42: apexload.v1.DurationAck
 	(*StopRequest)(nil),                          // 43: apexload.v1.StopRequest
-	(*StopAck)(nil),                              // 44: apexload.v1.StopAck
-	(*MetricsBatch)(nil),                         // 45: apexload.v1.MetricsBatch
-	(*BrowserAuthoredStep)(nil),                  // 46: apexload.v1.BrowserAuthoredStep
-	(*LiveJourneyEvent)(nil),                     // 47: apexload.v1.LiveJourneyEvent
-	(*LiveBrowserTruncation)(nil),                // 48: apexload.v1.LiveBrowserTruncation
-	(*MetricsCollectionWindow)(nil),              // 49: apexload.v1.MetricsCollectionWindow
-	(*MetricsBatchTelemetry)(nil),                // 50: apexload.v1.MetricsBatchTelemetry
-	(*GroupMetric)(nil),                          // 51: apexload.v1.GroupMetric
-	(*HTTPVersionMix)(nil),                       // 52: apexload.v1.HTTPVersionMix
-	(*TransactionResponseTimeSLACompliance)(nil), // 53: apexload.v1.TransactionResponseTimeSLACompliance
-	(*TDigestCentroid)(nil),                      // 54: apexload.v1.TDigestCentroid
-	(*TDigestSnapshot)(nil),                      // 55: apexload.v1.TDigestSnapshot
-	(*DurationSketchBin)(nil),                    // 56: apexload.v1.DurationSketchBin
-	(*DurationSketchSnapshot)(nil),               // 57: apexload.v1.DurationSketchSnapshot
-	(*MetricAggregate)(nil),                      // 58: apexload.v1.MetricAggregate
-	(*PhaseSketches)(nil),                        // 59: apexload.v1.PhaseSketches
-	(*PhaseObservations)(nil),                    // 60: apexload.v1.PhaseObservations
-	(*LLMBandSummary)(nil),                       // 61: apexload.v1.LLMBandSummary
-	(*LLMSummary)(nil),                           // 62: apexload.v1.LLMSummary
-	(*TraceExemplar)(nil),                        // 63: apexload.v1.TraceExemplar
-	(*BrowserMetrics)(nil),                       // 64: apexload.v1.BrowserMetrics
-	(*BrowserDeviceMetrics)(nil),                 // 65: apexload.v1.BrowserDeviceMetrics
-	(*ServerTelemetry)(nil),                      // 66: apexload.v1.ServerTelemetry
-	(*JavaHTTPSummary)(nil),                      // 67: apexload.v1.JavaHTTPSummary
-	(*JavaHTTPByteMoments)(nil),                  // 68: apexload.v1.JavaHTTPByteMoments
-	(*JavaHTTPBytePair)(nil),                     // 69: apexload.v1.JavaHTTPBytePair
-	(*JavaHTTPWorkPair)(nil),                     // 70: apexload.v1.JavaHTTPWorkPair
-	(*JavaHTTPDurationDistribution)(nil),         // 71: apexload.v1.JavaHTTPDurationDistribution
-	(*JavaHTTPDiagnostics)(nil),                  // 72: apexload.v1.JavaHTTPDiagnostics
-	(*WebSocketDiagnostics)(nil),                 // 73: apexload.v1.WebSocketDiagnostics
-	(*GRPCDiagnostics)(nil),                      // 74: apexload.v1.GRPCDiagnostics
-	(*TransactionMetric)(nil),                    // 75: apexload.v1.TransactionMetric
-	(*GeneratorStats)(nil),                       // 76: apexload.v1.GeneratorStats
-	(*ControlSignal)(nil),                        // 77: apexload.v1.ControlSignal
-	(*PauseRequest)(nil),                         // 78: apexload.v1.PauseRequest
-	(*PauseAck)(nil),                             // 79: apexload.v1.PauseAck
-	(*HeartbeatPing)(nil),                        // 80: apexload.v1.HeartbeatPing
-	(*ProtocolRuntimeCapacity)(nil),              // 81: apexload.v1.ProtocolRuntimeCapacity
-	(*SharedJVMCapacity)(nil),                    // 82: apexload.v1.SharedJVMCapacity
-	(*GeneratorSafetyExitEvidence)(nil),          // 83: apexload.v1.GeneratorSafetyExitEvidence
-	(*HeartbeatPong)(nil),                        // 84: apexload.v1.HeartbeatPong
-	(*ScriptPayload)(nil),                        // 85: apexload.v1.ScriptPayload
-	(*ScriptAck)(nil),                            // 86: apexload.v1.ScriptAck
-	(*ArchiveArtifactRequest)(nil),               // 87: apexload.v1.ArchiveArtifactRequest
-	(*ArchiveArtifact)(nil),                      // 88: apexload.v1.ArchiveArtifact
-	(*ArchiveArtifactChunk)(nil),                 // 89: apexload.v1.ArchiveArtifactChunk
-	(*RunAdoptionProof)(nil),                     // 90: apexload.v1.RunAdoptionProof
-	(*HTTP3ProbeRequest)(nil),                    // 91: apexload.v1.HTTP3ProbeRequest
-	(*HTTP3ProbeResponse)(nil),                   // 92: apexload.v1.HTTP3ProbeResponse
-	(*HTTP3ProbeResult)(nil),                     // 93: apexload.v1.HTTP3ProbeResult
-	(*LiveTableRequest)(nil),                     // 94: apexload.v1.LiveTableRequest
-	(*LiveTableReply)(nil),                       // 95: apexload.v1.LiveTableReply
-	(*RendezvousRequest)(nil),                    // 96: apexload.v1.RendezvousRequest
-	(*RendezvousReply)(nil),                      // 97: apexload.v1.RendezvousReply
-	nil,                                          // 98: apexload.v1.PreparationCheckRequest.ExpectedGroupsEntry
-	nil,                                          // 99: apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntry
-	nil,                                          // 100: apexload.v1.CapacityVector.ProtocolsEntry
-	nil,                                          // 101: apexload.v1.PodCapacityClaim.GroupPeaksEntry
-	nil,                                          // 102: apexload.v1.WorkAssignment.EnvironmentEntry
-	nil,                                          // 103: apexload.v1.WorkAssignment.SecretBundleEntry
-	nil,                                          // 104: apexload.v1.WorkCommitAck.RuntimeResourceAdmissionsEntry
-	nil,                                          // 105: apexload.v1.HTTPVersionMix.ByVersionEntry
-	nil,                                          // 106: apexload.v1.HTTPVersionMix.BySelectionEntry
-	nil,                                          // 107: apexload.v1.HTTPVersionMix.ByFallbackEntry
-	nil,                                          // 108: apexload.v1.HTTPVersionMix.ByQuicErrorEntry
-	nil,                                          // 109: apexload.v1.LLMSummary.FinishReasonsEntry
-	nil,                                          // 110: apexload.v1.LLMSummary.ModelsEntry
-	nil,                                          // 111: apexload.v1.LLMSummary.DialectsEntry
-	nil,                                          // 112: apexload.v1.LLMSummary.ByInputBandEntry
-	(*durationpb.Duration)(nil),                  // 113: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),                // 114: google.protobuf.Timestamp
+	(*StagedGroupAbortRequest)(nil),              // 44: apexload.v1.StagedGroupAbortRequest
+	(*StopAck)(nil),                              // 45: apexload.v1.StopAck
+	(*MetricsBatch)(nil),                         // 46: apexload.v1.MetricsBatch
+	(*BrowserAuthoredStep)(nil),                  // 47: apexload.v1.BrowserAuthoredStep
+	(*LiveJourneyEvent)(nil),                     // 48: apexload.v1.LiveJourneyEvent
+	(*LiveBrowserTruncation)(nil),                // 49: apexload.v1.LiveBrowserTruncation
+	(*MetricsCollectionWindow)(nil),              // 50: apexload.v1.MetricsCollectionWindow
+	(*MetricsBatchTelemetry)(nil),                // 51: apexload.v1.MetricsBatchTelemetry
+	(*GroupMetric)(nil),                          // 52: apexload.v1.GroupMetric
+	(*HTTPVersionMix)(nil),                       // 53: apexload.v1.HTTPVersionMix
+	(*TransactionResponseTimeSLACompliance)(nil), // 54: apexload.v1.TransactionResponseTimeSLACompliance
+	(*TDigestCentroid)(nil),                      // 55: apexload.v1.TDigestCentroid
+	(*TDigestSnapshot)(nil),                      // 56: apexload.v1.TDigestSnapshot
+	(*DurationSketchBin)(nil),                    // 57: apexload.v1.DurationSketchBin
+	(*DurationSketchSnapshot)(nil),               // 58: apexload.v1.DurationSketchSnapshot
+	(*MetricAggregate)(nil),                      // 59: apexload.v1.MetricAggregate
+	(*PhaseSketches)(nil),                        // 60: apexload.v1.PhaseSketches
+	(*PhaseObservations)(nil),                    // 61: apexload.v1.PhaseObservations
+	(*LLMBandSummary)(nil),                       // 62: apexload.v1.LLMBandSummary
+	(*LLMSummary)(nil),                           // 63: apexload.v1.LLMSummary
+	(*TraceExemplar)(nil),                        // 64: apexload.v1.TraceExemplar
+	(*BrowserMetrics)(nil),                       // 65: apexload.v1.BrowserMetrics
+	(*BrowserDeviceMetrics)(nil),                 // 66: apexload.v1.BrowserDeviceMetrics
+	(*ServerTelemetry)(nil),                      // 67: apexload.v1.ServerTelemetry
+	(*JavaHTTPSummary)(nil),                      // 68: apexload.v1.JavaHTTPSummary
+	(*JavaHTTPByteMoments)(nil),                  // 69: apexload.v1.JavaHTTPByteMoments
+	(*JavaHTTPBytePair)(nil),                     // 70: apexload.v1.JavaHTTPBytePair
+	(*JavaHTTPWorkPair)(nil),                     // 71: apexload.v1.JavaHTTPWorkPair
+	(*JavaHTTPDurationDistribution)(nil),         // 72: apexload.v1.JavaHTTPDurationDistribution
+	(*JavaHTTPDiagnostics)(nil),                  // 73: apexload.v1.JavaHTTPDiagnostics
+	(*WebSocketDiagnostics)(nil),                 // 74: apexload.v1.WebSocketDiagnostics
+	(*GRPCDiagnostics)(nil),                      // 75: apexload.v1.GRPCDiagnostics
+	(*TransactionMetric)(nil),                    // 76: apexload.v1.TransactionMetric
+	(*GeneratorStats)(nil),                       // 77: apexload.v1.GeneratorStats
+	(*ControlSignal)(nil),                        // 78: apexload.v1.ControlSignal
+	(*PauseRequest)(nil),                         // 79: apexload.v1.PauseRequest
+	(*PauseAck)(nil),                             // 80: apexload.v1.PauseAck
+	(*HeartbeatPing)(nil),                        // 81: apexload.v1.HeartbeatPing
+	(*ProtocolRuntimeCapacity)(nil),              // 82: apexload.v1.ProtocolRuntimeCapacity
+	(*SharedJVMCapacity)(nil),                    // 83: apexload.v1.SharedJVMCapacity
+	(*GeneratorSafetyExitEvidence)(nil),          // 84: apexload.v1.GeneratorSafetyExitEvidence
+	(*HeartbeatPong)(nil),                        // 85: apexload.v1.HeartbeatPong
+	(*ScriptPayload)(nil),                        // 86: apexload.v1.ScriptPayload
+	(*ScriptAck)(nil),                            // 87: apexload.v1.ScriptAck
+	(*ArchiveArtifactRequest)(nil),               // 88: apexload.v1.ArchiveArtifactRequest
+	(*ArchiveArtifact)(nil),                      // 89: apexload.v1.ArchiveArtifact
+	(*ArchiveArtifactChunk)(nil),                 // 90: apexload.v1.ArchiveArtifactChunk
+	(*RunAdoptionProof)(nil),                     // 91: apexload.v1.RunAdoptionProof
+	(*HTTP3ProbeRequest)(nil),                    // 92: apexload.v1.HTTP3ProbeRequest
+	(*HTTP3ProbeResponse)(nil),                   // 93: apexload.v1.HTTP3ProbeResponse
+	(*HTTP3ProbeResult)(nil),                     // 94: apexload.v1.HTTP3ProbeResult
+	(*LiveTableRequest)(nil),                     // 95: apexload.v1.LiveTableRequest
+	(*LiveTableReply)(nil),                       // 96: apexload.v1.LiveTableReply
+	(*RendezvousRequest)(nil),                    // 97: apexload.v1.RendezvousRequest
+	(*RendezvousReply)(nil),                      // 98: apexload.v1.RendezvousReply
+	nil,                                          // 99: apexload.v1.PreparationCheckRequest.ExpectedGroupsEntry
+	nil,                                          // 100: apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntry
+	nil,                                          // 101: apexload.v1.CapacityVector.ProtocolsEntry
+	nil,                                          // 102: apexload.v1.PodCapacityClaim.GroupPeaksEntry
+	nil,                                          // 103: apexload.v1.WorkAssignment.EnvironmentEntry
+	nil,                                          // 104: apexload.v1.WorkAssignment.SecretBundleEntry
+	nil,                                          // 105: apexload.v1.WorkCommitAck.RuntimeResourceAdmissionsEntry
+	nil,                                          // 106: apexload.v1.HTTPVersionMix.ByVersionEntry
+	nil,                                          // 107: apexload.v1.HTTPVersionMix.BySelectionEntry
+	nil,                                          // 108: apexload.v1.HTTPVersionMix.ByFallbackEntry
+	nil,                                          // 109: apexload.v1.HTTPVersionMix.ByQuicErrorEntry
+	nil,                                          // 110: apexload.v1.LLMSummary.FinishReasonsEntry
+	nil,                                          // 111: apexload.v1.LLMSummary.ModelsEntry
+	nil,                                          // 112: apexload.v1.LLMSummary.DialectsEntry
+	nil,                                          // 113: apexload.v1.LLMSummary.ByInputBandEntry
+	(*durationpb.Duration)(nil),                  // 114: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),                // 115: google.protobuf.Timestamp
 }
 var file_api_proto_generator_proto_depIdxs = []int32{
 	4,   // 0: apexload.v1.EvidenceAcknowledgement.artifacts:type_name -> apexload.v1.AcknowledgedEvidence
-	98,  // 1: apexload.v1.PreparationCheckRequest.expected_groups:type_name -> apexload.v1.PreparationCheckRequest.ExpectedGroupsEntry
-	99,  // 2: apexload.v1.PreparationCheckRequest.expected_runtime_resources:type_name -> apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntry
-	100, // 3: apexload.v1.CapacityVector.protocols:type_name -> apexload.v1.CapacityVector.ProtocolsEntry
+	99,  // 1: apexload.v1.PreparationCheckRequest.expected_groups:type_name -> apexload.v1.PreparationCheckRequest.ExpectedGroupsEntry
+	100, // 2: apexload.v1.PreparationCheckRequest.expected_runtime_resources:type_name -> apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntry
+	101, // 3: apexload.v1.CapacityVector.protocols:type_name -> apexload.v1.CapacityVector.ProtocolsEntry
 	7,   // 4: apexload.v1.PodCapacityClaim.schedulable:type_name -> apexload.v1.CapacityVector
 	7,   // 5: apexload.v1.PodCapacityClaim.demand:type_name -> apexload.v1.CapacityVector
-	101, // 6: apexload.v1.PodCapacityClaim.group_peaks:type_name -> apexload.v1.PodCapacityClaim.GroupPeaksEntry
+	102, // 6: apexload.v1.PodCapacityClaim.group_peaks:type_name -> apexload.v1.PodCapacityClaim.GroupPeaksEntry
 	7,   // 7: apexload.v1.PodCapacitySnapshot.schedulable:type_name -> apexload.v1.CapacityVector
 	7,   // 8: apexload.v1.PodCapacitySnapshot.reserved:type_name -> apexload.v1.CapacityVector
 	9,   // 9: apexload.v1.PodCapacityAck.snapshot:type_name -> apexload.v1.PodCapacitySnapshot
 	12,  // 10: apexload.v1.SourcePlanManifest.groups:type_name -> apexload.v1.SourcePlanGroup
-	102, // 11: apexload.v1.WorkAssignment.environment:type_name -> apexload.v1.WorkAssignment.EnvironmentEntry
+	103, // 11: apexload.v1.WorkAssignment.environment:type_name -> apexload.v1.WorkAssignment.EnvironmentEntry
 	33,  // 12: apexload.v1.WorkAssignment.data_files:type_name -> apexload.v1.DataFile
 	32,  // 13: apexload.v1.WorkAssignment.redaction_rules:type_name -> apexload.v1.RedactionRule
-	113, // 14: apexload.v1.WorkAssignment.target_duration:type_name -> google.protobuf.Duration
-	113, // 15: apexload.v1.WorkAssignment.ramp_up:type_name -> google.protobuf.Duration
-	113, // 16: apexload.v1.WorkAssignment.ramp_down:type_name -> google.protobuf.Duration
-	113, // 17: apexload.v1.WorkAssignment.pre_baseline:type_name -> google.protobuf.Duration
-	113, // 18: apexload.v1.WorkAssignment.post_baseline:type_name -> google.protobuf.Duration
-	113, // 19: apexload.v1.WorkAssignment.duration_offset:type_name -> google.protobuf.Duration
-	103, // 20: apexload.v1.WorkAssignment.secret_bundle:type_name -> apexload.v1.WorkAssignment.SecretBundleEntry
-	113, // 21: apexload.v1.WorkAssignment.start_offset:type_name -> google.protobuf.Duration
+	114, // 14: apexload.v1.WorkAssignment.target_duration:type_name -> google.protobuf.Duration
+	114, // 15: apexload.v1.WorkAssignment.ramp_up:type_name -> google.protobuf.Duration
+	114, // 16: apexload.v1.WorkAssignment.ramp_down:type_name -> google.protobuf.Duration
+	114, // 17: apexload.v1.WorkAssignment.pre_baseline:type_name -> google.protobuf.Duration
+	114, // 18: apexload.v1.WorkAssignment.post_baseline:type_name -> google.protobuf.Duration
+	114, // 19: apexload.v1.WorkAssignment.duration_offset:type_name -> google.protobuf.Duration
+	104, // 20: apexload.v1.WorkAssignment.secret_bundle:type_name -> apexload.v1.WorkAssignment.SecretBundleEntry
+	114, // 21: apexload.v1.WorkAssignment.start_offset:type_name -> google.protobuf.Duration
 	11,  // 22: apexload.v1.WorkAssignment.source_plan:type_name -> apexload.v1.SourcePlanManifest
-	113, // 23: apexload.v1.WorkAssignment.adoption_grace:type_name -> google.protobuf.Duration
+	114, // 23: apexload.v1.WorkAssignment.adoption_grace:type_name -> google.protobuf.Duration
 	21,  // 24: apexload.v1.WorkAssignment.java_host:type_name -> apexload.v1.JavaHostSelection
 	18,  // 25: apexload.v1.WorkAssignment.runtime_resource_claim:type_name -> apexload.v1.RuntimeResourceClaim
 	15,  // 26: apexload.v1.WorkAssignment.joint_evidence_projection:type_name -> apexload.v1.JointEvidenceProjection
 	14,  // 27: apexload.v1.WorkAssignment.browser_authored_definition:type_name -> apexload.v1.BrowserAuthoredDefinition
-	58,  // 28: apexload.v1.JointMetricsInfo.other:type_name -> apexload.v1.MetricAggregate
+	59,  // 28: apexload.v1.JointMetricsInfo.other:type_name -> apexload.v1.MetricAggregate
 	17,  // 29: apexload.v1.RuntimeResourceClaim.requested:type_name -> apexload.v1.RuntimeResourceDemand
 	18,  // 30: apexload.v1.RuntimeResourceAdmission.claim:type_name -> apexload.v1.RuntimeResourceClaim
 	17,  // 31: apexload.v1.RuntimeResourceAdmission.admitted:type_name -> apexload.v1.RuntimeResourceDemand
 	22,  // 32: apexload.v1.JavaHostCapabilities.profiles:type_name -> apexload.v1.JavaHostProfile
-	104, // 33: apexload.v1.WorkCommitAck.runtime_resource_admissions:type_name -> apexload.v1.WorkCommitAck.RuntimeResourceAdmissionsEntry
+	105, // 33: apexload.v1.WorkCommitAck.runtime_resource_admissions:type_name -> apexload.v1.WorkCommitAck.RuntimeResourceAdmissionsEntry
 	0,   // 34: apexload.v1.RunSupervisionAck.state:type_name -> apexload.v1.RunSupervisionState
 	29,  // 35: apexload.v1.ExecutionEpochClaim.adoptions:type_name -> apexload.v1.RunAdoption
-	90,  // 36: apexload.v1.RunAdoption.prior_proofs:type_name -> apexload.v1.RunAdoptionProof
+	91,  // 36: apexload.v1.RunAdoption.prior_proofs:type_name -> apexload.v1.RunAdoptionProof
 	1,   // 37: apexload.v1.RunAdoptionResult.outcome:type_name -> apexload.v1.RunAdoptionOutcome
 	2,   // 38: apexload.v1.RunAdoptionResult.terminal_cause:type_name -> apexload.v1.RunTerminalCause
-	113, // 39: apexload.v1.RunAdoptionResult.completed_logical_duration:type_name -> google.protobuf.Duration
+	114, // 39: apexload.v1.RunAdoptionResult.completed_logical_duration:type_name -> google.protobuf.Duration
 	30,  // 40: apexload.v1.ExecutionEpochAck.adoptions:type_name -> apexload.v1.RunAdoptionResult
 	21,  // 41: apexload.v1.JavaHostPlacement.selection:type_name -> apexload.v1.JavaHostSelection
 	34,  // 42: apexload.v1.AssignmentAck.java_host:type_name -> apexload.v1.JavaHostPlacement
 	19,  // 43: apexload.v1.AssignmentAck.runtime_resource_admission:type_name -> apexload.v1.RuntimeResourceAdmission
 	36,  // 44: apexload.v1.AssignmentAck.java_vm:type_name -> apexload.v1.JavaVMOutcome
 	14,  // 45: apexload.v1.AssignmentAck.browser_authored_definition:type_name -> apexload.v1.BrowserAuthoredDefinition
-	113, // 46: apexload.v1.VUserAdjustment.ramp_duration:type_name -> google.protobuf.Duration
-	113, // 47: apexload.v1.DurationAdjustment.target_duration:type_name -> google.protobuf.Duration
-	113, // 48: apexload.v1.DurationAck.current_duration:type_name -> google.protobuf.Duration
-	75,  // 49: apexload.v1.MetricsBatch.transactions:type_name -> apexload.v1.TransactionMetric
-	76,  // 50: apexload.v1.MetricsBatch.stats:type_name -> apexload.v1.GeneratorStats
-	51,  // 51: apexload.v1.MetricsBatch.groups:type_name -> apexload.v1.GroupMetric
-	50,  // 52: apexload.v1.MetricsBatch.telemetry:type_name -> apexload.v1.MetricsBatchTelemetry
-	58,  // 53: apexload.v1.MetricsBatch.transaction_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 54: apexload.v1.MetricsBatch.dependency_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 55: apexload.v1.MetricsBatch.soap_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 56: apexload.v1.MetricsBatch.network_profile_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 57: apexload.v1.MetricsBatch.fleet_metrics:type_name -> apexload.v1.MetricAggregate
-	64,  // 58: apexload.v1.MetricsBatch.browser_metrics:type_name -> apexload.v1.BrowserMetrics
-	65,  // 59: apexload.v1.MetricsBatch.browser_device_metrics:type_name -> apexload.v1.BrowserDeviceMetrics
-	58,  // 60: apexload.v1.MetricsBatch.region_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 61: apexload.v1.MetricsBatch.property_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 62: apexload.v1.MetricsBatch.action_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 63: apexload.v1.MetricsBatch.action_property_metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 64: apexload.v1.MetricsBatch.action_dimension_metrics:type_name -> apexload.v1.MetricAggregate
-	53,  // 65: apexload.v1.MetricsBatch.transaction_response_time_sla:type_name -> apexload.v1.TransactionResponseTimeSLACompliance
-	58,  // 66: apexload.v1.MetricsBatch.joint_metrics_v4:type_name -> apexload.v1.MetricAggregate
+	114, // 46: apexload.v1.VUserAdjustment.ramp_duration:type_name -> google.protobuf.Duration
+	114, // 47: apexload.v1.DurationAdjustment.target_duration:type_name -> google.protobuf.Duration
+	114, // 48: apexload.v1.DurationAck.current_duration:type_name -> google.protobuf.Duration
+	76,  // 49: apexload.v1.MetricsBatch.transactions:type_name -> apexload.v1.TransactionMetric
+	77,  // 50: apexload.v1.MetricsBatch.stats:type_name -> apexload.v1.GeneratorStats
+	52,  // 51: apexload.v1.MetricsBatch.groups:type_name -> apexload.v1.GroupMetric
+	51,  // 52: apexload.v1.MetricsBatch.telemetry:type_name -> apexload.v1.MetricsBatchTelemetry
+	59,  // 53: apexload.v1.MetricsBatch.transaction_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 54: apexload.v1.MetricsBatch.dependency_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 55: apexload.v1.MetricsBatch.soap_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 56: apexload.v1.MetricsBatch.network_profile_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 57: apexload.v1.MetricsBatch.fleet_metrics:type_name -> apexload.v1.MetricAggregate
+	65,  // 58: apexload.v1.MetricsBatch.browser_metrics:type_name -> apexload.v1.BrowserMetrics
+	66,  // 59: apexload.v1.MetricsBatch.browser_device_metrics:type_name -> apexload.v1.BrowserDeviceMetrics
+	59,  // 60: apexload.v1.MetricsBatch.region_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 61: apexload.v1.MetricsBatch.property_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 62: apexload.v1.MetricsBatch.action_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 63: apexload.v1.MetricsBatch.action_property_metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 64: apexload.v1.MetricsBatch.action_dimension_metrics:type_name -> apexload.v1.MetricAggregate
+	54,  // 65: apexload.v1.MetricsBatch.transaction_response_time_sla:type_name -> apexload.v1.TransactionResponseTimeSLACompliance
+	59,  // 66: apexload.v1.MetricsBatch.joint_metrics_v4:type_name -> apexload.v1.MetricAggregate
 	16,  // 67: apexload.v1.MetricsBatch.joint_metrics_info:type_name -> apexload.v1.JointMetricsInfo
-	52,  // 68: apexload.v1.MetricsBatch.http_version_mix:type_name -> apexload.v1.HTTPVersionMix
-	49,  // 69: apexload.v1.MetricsBatch.collection_windows:type_name -> apexload.v1.MetricsCollectionWindow
-	47,  // 70: apexload.v1.MetricsBatch.live_journey_events:type_name -> apexload.v1.LiveJourneyEvent
-	48,  // 71: apexload.v1.MetricsBatch.live_browser_truncation:type_name -> apexload.v1.LiveBrowserTruncation
-	46,  // 72: apexload.v1.LiveJourneyEvent.authored_step:type_name -> apexload.v1.BrowserAuthoredStep
-	114, // 73: apexload.v1.MetricsCollectionWindow.start:type_name -> google.protobuf.Timestamp
-	114, // 74: apexload.v1.MetricsCollectionWindow.end:type_name -> google.protobuf.Timestamp
-	58,  // 75: apexload.v1.GroupMetric.metrics:type_name -> apexload.v1.MetricAggregate
-	58,  // 76: apexload.v1.GroupMetric.transaction_metrics:type_name -> apexload.v1.MetricAggregate
-	105, // 77: apexload.v1.HTTPVersionMix.by_version:type_name -> apexload.v1.HTTPVersionMix.ByVersionEntry
-	106, // 78: apexload.v1.HTTPVersionMix.by_selection:type_name -> apexload.v1.HTTPVersionMix.BySelectionEntry
-	107, // 79: apexload.v1.HTTPVersionMix.by_fallback:type_name -> apexload.v1.HTTPVersionMix.ByFallbackEntry
-	108, // 80: apexload.v1.HTTPVersionMix.by_quic_error:type_name -> apexload.v1.HTTPVersionMix.ByQuicErrorEntry
-	54,  // 81: apexload.v1.TDigestSnapshot.centroids:type_name -> apexload.v1.TDigestCentroid
-	56,  // 82: apexload.v1.DurationSketchSnapshot.bins:type_name -> apexload.v1.DurationSketchBin
-	55,  // 83: apexload.v1.MetricAggregate.duration_digest:type_name -> apexload.v1.TDigestSnapshot
-	63,  // 84: apexload.v1.MetricAggregate.exemplars:type_name -> apexload.v1.TraceExemplar
-	57,  // 85: apexload.v1.MetricAggregate.duration_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	67,  // 86: apexload.v1.MetricAggregate.java_http:type_name -> apexload.v1.JavaHTTPSummary
-	62,  // 87: apexload.v1.MetricAggregate.llm:type_name -> apexload.v1.LLMSummary
-	60,  // 88: apexload.v1.MetricAggregate.phase_observed:type_name -> apexload.v1.PhaseObservations
-	59,  // 89: apexload.v1.MetricAggregate.phase_sketches:type_name -> apexload.v1.PhaseSketches
-	57,  // 90: apexload.v1.PhaseSketches.dns:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 91: apexload.v1.PhaseSketches.connect:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 92: apexload.v1.PhaseSketches.tls:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 93: apexload.v1.PhaseSketches.server:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 94: apexload.v1.PhaseSketches.download:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 95: apexload.v1.LLMBandSummary.ttft_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 96: apexload.v1.LLMBandSummary.tpot_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 97: apexload.v1.LLMBandSummary.e2e_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	109, // 98: apexload.v1.LLMSummary.finish_reasons:type_name -> apexload.v1.LLMSummary.FinishReasonsEntry
-	110, // 99: apexload.v1.LLMSummary.models:type_name -> apexload.v1.LLMSummary.ModelsEntry
-	111, // 100: apexload.v1.LLMSummary.dialects:type_name -> apexload.v1.LLMSummary.DialectsEntry
-	57,  // 101: apexload.v1.LLMSummary.ttft_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 102: apexload.v1.LLMSummary.first_visible_token_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 103: apexload.v1.LLMSummary.tpot_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	57,  // 104: apexload.v1.LLMSummary.e2e_sketch:type_name -> apexload.v1.DurationSketchSnapshot
-	71,  // 105: apexload.v1.LLMSummary.itl_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
-	112, // 106: apexload.v1.LLMSummary.by_input_band:type_name -> apexload.v1.LLMSummary.ByInputBandEntry
-	64,  // 107: apexload.v1.BrowserDeviceMetrics.metrics:type_name -> apexload.v1.BrowserMetrics
-	74,  // 108: apexload.v1.ServerTelemetry.grpc:type_name -> apexload.v1.GRPCDiagnostics
-	73,  // 109: apexload.v1.ServerTelemetry.websocket:type_name -> apexload.v1.WebSocketDiagnostics
-	72,  // 110: apexload.v1.ServerTelemetry.java_http:type_name -> apexload.v1.JavaHTTPDiagnostics
-	68,  // 111: apexload.v1.JavaHTTPSummary.request_encoded:type_name -> apexload.v1.JavaHTTPByteMoments
-	68,  // 112: apexload.v1.JavaHTTPSummary.request_decoded:type_name -> apexload.v1.JavaHTTPByteMoments
-	68,  // 113: apexload.v1.JavaHTTPSummary.prepared_request_body:type_name -> apexload.v1.JavaHTTPByteMoments
-	68,  // 114: apexload.v1.JavaHTTPSummary.response_retained:type_name -> apexload.v1.JavaHTTPByteMoments
-	68,  // 115: apexload.v1.JavaHTTPSummary.response_base64:type_name -> apexload.v1.JavaHTTPByteMoments
-	69,  // 116: apexload.v1.JavaHTTPSummary.decoded_per_encoded:type_name -> apexload.v1.JavaHTTPBytePair
-	69,  // 117: apexload.v1.JavaHTTPSummary.prepared_per_decoded:type_name -> apexload.v1.JavaHTTPBytePair
-	69,  // 118: apexload.v1.JavaHTTPSummary.base64_per_retained:type_name -> apexload.v1.JavaHTTPBytePair
-	71,  // 119: apexload.v1.JavaHTTPSummary.base64_decode_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
-	71,  // 120: apexload.v1.JavaHTTPSummary.base64_encode_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
-	71,  // 121: apexload.v1.JavaHTTPSummary.enclosing_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
-	70,  // 122: apexload.v1.JavaHTTPSummary.base64_work:type_name -> apexload.v1.JavaHTTPWorkPair
-	66,  // 123: apexload.v1.TransactionMetric.server_telemetry:type_name -> apexload.v1.ServerTelemetry
+	53,  // 68: apexload.v1.MetricsBatch.http_version_mix:type_name -> apexload.v1.HTTPVersionMix
+	50,  // 69: apexload.v1.MetricsBatch.collection_windows:type_name -> apexload.v1.MetricsCollectionWindow
+	48,  // 70: apexload.v1.MetricsBatch.live_journey_events:type_name -> apexload.v1.LiveJourneyEvent
+	49,  // 71: apexload.v1.MetricsBatch.live_browser_truncation:type_name -> apexload.v1.LiveBrowserTruncation
+	47,  // 72: apexload.v1.LiveJourneyEvent.authored_step:type_name -> apexload.v1.BrowserAuthoredStep
+	115, // 73: apexload.v1.MetricsCollectionWindow.start:type_name -> google.protobuf.Timestamp
+	115, // 74: apexload.v1.MetricsCollectionWindow.end:type_name -> google.protobuf.Timestamp
+	59,  // 75: apexload.v1.GroupMetric.metrics:type_name -> apexload.v1.MetricAggregate
+	59,  // 76: apexload.v1.GroupMetric.transaction_metrics:type_name -> apexload.v1.MetricAggregate
+	106, // 77: apexload.v1.HTTPVersionMix.by_version:type_name -> apexload.v1.HTTPVersionMix.ByVersionEntry
+	107, // 78: apexload.v1.HTTPVersionMix.by_selection:type_name -> apexload.v1.HTTPVersionMix.BySelectionEntry
+	108, // 79: apexload.v1.HTTPVersionMix.by_fallback:type_name -> apexload.v1.HTTPVersionMix.ByFallbackEntry
+	109, // 80: apexload.v1.HTTPVersionMix.by_quic_error:type_name -> apexload.v1.HTTPVersionMix.ByQuicErrorEntry
+	55,  // 81: apexload.v1.TDigestSnapshot.centroids:type_name -> apexload.v1.TDigestCentroid
+	57,  // 82: apexload.v1.DurationSketchSnapshot.bins:type_name -> apexload.v1.DurationSketchBin
+	56,  // 83: apexload.v1.MetricAggregate.duration_digest:type_name -> apexload.v1.TDigestSnapshot
+	64,  // 84: apexload.v1.MetricAggregate.exemplars:type_name -> apexload.v1.TraceExemplar
+	58,  // 85: apexload.v1.MetricAggregate.duration_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	68,  // 86: apexload.v1.MetricAggregate.java_http:type_name -> apexload.v1.JavaHTTPSummary
+	63,  // 87: apexload.v1.MetricAggregate.llm:type_name -> apexload.v1.LLMSummary
+	61,  // 88: apexload.v1.MetricAggregate.phase_observed:type_name -> apexload.v1.PhaseObservations
+	60,  // 89: apexload.v1.MetricAggregate.phase_sketches:type_name -> apexload.v1.PhaseSketches
+	58,  // 90: apexload.v1.PhaseSketches.dns:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 91: apexload.v1.PhaseSketches.connect:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 92: apexload.v1.PhaseSketches.tls:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 93: apexload.v1.PhaseSketches.server:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 94: apexload.v1.PhaseSketches.download:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 95: apexload.v1.LLMBandSummary.ttft_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 96: apexload.v1.LLMBandSummary.tpot_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 97: apexload.v1.LLMBandSummary.e2e_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	110, // 98: apexload.v1.LLMSummary.finish_reasons:type_name -> apexload.v1.LLMSummary.FinishReasonsEntry
+	111, // 99: apexload.v1.LLMSummary.models:type_name -> apexload.v1.LLMSummary.ModelsEntry
+	112, // 100: apexload.v1.LLMSummary.dialects:type_name -> apexload.v1.LLMSummary.DialectsEntry
+	58,  // 101: apexload.v1.LLMSummary.ttft_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 102: apexload.v1.LLMSummary.first_visible_token_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 103: apexload.v1.LLMSummary.tpot_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	58,  // 104: apexload.v1.LLMSummary.e2e_sketch:type_name -> apexload.v1.DurationSketchSnapshot
+	72,  // 105: apexload.v1.LLMSummary.itl_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
+	113, // 106: apexload.v1.LLMSummary.by_input_band:type_name -> apexload.v1.LLMSummary.ByInputBandEntry
+	65,  // 107: apexload.v1.BrowserDeviceMetrics.metrics:type_name -> apexload.v1.BrowserMetrics
+	75,  // 108: apexload.v1.ServerTelemetry.grpc:type_name -> apexload.v1.GRPCDiagnostics
+	74,  // 109: apexload.v1.ServerTelemetry.websocket:type_name -> apexload.v1.WebSocketDiagnostics
+	73,  // 110: apexload.v1.ServerTelemetry.java_http:type_name -> apexload.v1.JavaHTTPDiagnostics
+	69,  // 111: apexload.v1.JavaHTTPSummary.request_encoded:type_name -> apexload.v1.JavaHTTPByteMoments
+	69,  // 112: apexload.v1.JavaHTTPSummary.request_decoded:type_name -> apexload.v1.JavaHTTPByteMoments
+	69,  // 113: apexload.v1.JavaHTTPSummary.prepared_request_body:type_name -> apexload.v1.JavaHTTPByteMoments
+	69,  // 114: apexload.v1.JavaHTTPSummary.response_retained:type_name -> apexload.v1.JavaHTTPByteMoments
+	69,  // 115: apexload.v1.JavaHTTPSummary.response_base64:type_name -> apexload.v1.JavaHTTPByteMoments
+	70,  // 116: apexload.v1.JavaHTTPSummary.decoded_per_encoded:type_name -> apexload.v1.JavaHTTPBytePair
+	70,  // 117: apexload.v1.JavaHTTPSummary.prepared_per_decoded:type_name -> apexload.v1.JavaHTTPBytePair
+	70,  // 118: apexload.v1.JavaHTTPSummary.base64_per_retained:type_name -> apexload.v1.JavaHTTPBytePair
+	72,  // 119: apexload.v1.JavaHTTPSummary.base64_decode_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
+	72,  // 120: apexload.v1.JavaHTTPSummary.base64_encode_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
+	72,  // 121: apexload.v1.JavaHTTPSummary.enclosing_ms:type_name -> apexload.v1.JavaHTTPDurationDistribution
+	71,  // 122: apexload.v1.JavaHTTPSummary.base64_work:type_name -> apexload.v1.JavaHTTPWorkPair
+	67,  // 123: apexload.v1.TransactionMetric.server_telemetry:type_name -> apexload.v1.ServerTelemetry
 	37,  // 124: apexload.v1.ControlSignal.adjust:type_name -> apexload.v1.VUserAdjustment
 	43,  // 125: apexload.v1.ControlSignal.stop:type_name -> apexload.v1.StopRequest
-	78,  // 126: apexload.v1.ControlSignal.pause:type_name -> apexload.v1.PauseRequest
-	76,  // 127: apexload.v1.HeartbeatPing.stats:type_name -> apexload.v1.GeneratorStats
+	79,  // 126: apexload.v1.ControlSignal.pause:type_name -> apexload.v1.PauseRequest
+	77,  // 127: apexload.v1.HeartbeatPing.stats:type_name -> apexload.v1.GeneratorStats
 	20,  // 128: apexload.v1.ProtocolRuntimeCapacity.resources:type_name -> apexload.v1.RuntimeResourceCapacity
-	82,  // 129: apexload.v1.ProtocolRuntimeCapacity.shared_jvm:type_name -> apexload.v1.SharedJVMCapacity
-	76,  // 130: apexload.v1.HeartbeatPong.stats:type_name -> apexload.v1.GeneratorStats
-	81,  // 131: apexload.v1.HeartbeatPong.runtime_capacities:type_name -> apexload.v1.ProtocolRuntimeCapacity
-	83,  // 132: apexload.v1.HeartbeatPong.last_safety_exit:type_name -> apexload.v1.GeneratorSafetyExitEvidence
-	83,  // 133: apexload.v1.HeartbeatPong.safety_exits:type_name -> apexload.v1.GeneratorSafetyExitEvidence
+	83,  // 129: apexload.v1.ProtocolRuntimeCapacity.shared_jvm:type_name -> apexload.v1.SharedJVMCapacity
+	77,  // 130: apexload.v1.HeartbeatPong.stats:type_name -> apexload.v1.GeneratorStats
+	82,  // 131: apexload.v1.HeartbeatPong.runtime_capacities:type_name -> apexload.v1.ProtocolRuntimeCapacity
+	84,  // 132: apexload.v1.HeartbeatPong.last_safety_exit:type_name -> apexload.v1.GeneratorSafetyExitEvidence
+	84,  // 133: apexload.v1.HeartbeatPong.safety_exits:type_name -> apexload.v1.GeneratorSafetyExitEvidence
 	9,   // 134: apexload.v1.HeartbeatPong.pod_capacity:type_name -> apexload.v1.PodCapacitySnapshot
 	23,  // 135: apexload.v1.HeartbeatPong.java_host:type_name -> apexload.v1.JavaHostCapabilities
-	93,  // 136: apexload.v1.HTTP3ProbeResponse.results:type_name -> apexload.v1.HTTP3ProbeResult
+	94,  // 136: apexload.v1.HTTP3ProbeResponse.results:type_name -> apexload.v1.HTTP3ProbeResult
 	18,  // 137: apexload.v1.PreparationCheckRequest.ExpectedRuntimeResourcesEntry.value:type_name -> apexload.v1.RuntimeResourceClaim
 	19,  // 138: apexload.v1.WorkCommitAck.RuntimeResourceAdmissionsEntry.value:type_name -> apexload.v1.RuntimeResourceAdmission
-	61,  // 139: apexload.v1.LLMSummary.ByInputBandEntry.value:type_name -> apexload.v1.LLMBandSummary
+	62,  // 139: apexload.v1.LLMSummary.ByInputBandEntry.value:type_name -> apexload.v1.LLMBandSummary
 	8,   // 140: apexload.v1.GeneratorControl.ReservePodCapacity:input_type -> apexload.v1.PodCapacityClaim
 	28,  // 141: apexload.v1.GeneratorControl.ClaimExecutionEpoch:input_type -> apexload.v1.ExecutionEpochClaim
 	26,  // 142: apexload.v1.GeneratorControl.ClaimRunSupervision:input_type -> apexload.v1.RunSupervisionClaim
@@ -12315,39 +12402,41 @@ var file_api_proto_generator_proto_depIdxs = []int32{
 	37,  // 146: apexload.v1.GeneratorControl.AdjustVUsers:input_type -> apexload.v1.VUserAdjustment
 	41,  // 147: apexload.v1.GeneratorControl.AdjustDuration:input_type -> apexload.v1.DurationAdjustment
 	39,  // 148: apexload.v1.GeneratorControl.SetThroughputCap:input_type -> apexload.v1.ThroughputCapRequest
-	78,  // 149: apexload.v1.GeneratorControl.SetPaused:input_type -> apexload.v1.PauseRequest
+	79,  // 149: apexload.v1.GeneratorControl.SetPaused:input_type -> apexload.v1.PauseRequest
 	43,  // 150: apexload.v1.GeneratorControl.StopTest:input_type -> apexload.v1.StopRequest
-	77,  // 151: apexload.v1.GeneratorControl.StreamMetrics:input_type -> apexload.v1.ControlSignal
-	95,  // 152: apexload.v1.GeneratorControl.LiveTableChannel:input_type -> apexload.v1.LiveTableReply
-	97,  // 153: apexload.v1.GeneratorControl.RendezvousChannel:input_type -> apexload.v1.RendezvousReply
-	80,  // 154: apexload.v1.GeneratorControl.Heartbeat:input_type -> apexload.v1.HeartbeatPing
-	85,  // 155: apexload.v1.GeneratorControl.DistributeScript:input_type -> apexload.v1.ScriptPayload
-	87,  // 156: apexload.v1.GeneratorControl.GetArchiveArtifact:input_type -> apexload.v1.ArchiveArtifactRequest
-	87,  // 157: apexload.v1.GeneratorControl.StreamArchiveArtifact:input_type -> apexload.v1.ArchiveArtifactRequest
-	3,   // 158: apexload.v1.GeneratorControl.AcknowledgeEvidence:input_type -> apexload.v1.EvidenceAcknowledgement
-	91,  // 159: apexload.v1.GeneratorControl.ProbeHTTP3:input_type -> apexload.v1.HTTP3ProbeRequest
-	10,  // 160: apexload.v1.GeneratorControl.ReservePodCapacity:output_type -> apexload.v1.PodCapacityAck
-	31,  // 161: apexload.v1.GeneratorControl.ClaimExecutionEpoch:output_type -> apexload.v1.ExecutionEpochAck
-	27,  // 162: apexload.v1.GeneratorControl.ClaimRunSupervision:output_type -> apexload.v1.RunSupervisionAck
-	35,  // 163: apexload.v1.GeneratorControl.AssignWork:output_type -> apexload.v1.AssignmentAck
-	25,  // 164: apexload.v1.GeneratorControl.CommitWork:output_type -> apexload.v1.WorkCommitAck
-	25,  // 165: apexload.v1.GeneratorControl.CheckPreparation:output_type -> apexload.v1.WorkCommitAck
-	38,  // 166: apexload.v1.GeneratorControl.AdjustVUsers:output_type -> apexload.v1.AdjustmentAck
-	42,  // 167: apexload.v1.GeneratorControl.AdjustDuration:output_type -> apexload.v1.DurationAck
-	40,  // 168: apexload.v1.GeneratorControl.SetThroughputCap:output_type -> apexload.v1.ThroughputCapAck
-	79,  // 169: apexload.v1.GeneratorControl.SetPaused:output_type -> apexload.v1.PauseAck
-	44,  // 170: apexload.v1.GeneratorControl.StopTest:output_type -> apexload.v1.StopAck
-	45,  // 171: apexload.v1.GeneratorControl.StreamMetrics:output_type -> apexload.v1.MetricsBatch
-	94,  // 172: apexload.v1.GeneratorControl.LiveTableChannel:output_type -> apexload.v1.LiveTableRequest
-	96,  // 173: apexload.v1.GeneratorControl.RendezvousChannel:output_type -> apexload.v1.RendezvousRequest
-	84,  // 174: apexload.v1.GeneratorControl.Heartbeat:output_type -> apexload.v1.HeartbeatPong
-	86,  // 175: apexload.v1.GeneratorControl.DistributeScript:output_type -> apexload.v1.ScriptAck
-	88,  // 176: apexload.v1.GeneratorControl.GetArchiveArtifact:output_type -> apexload.v1.ArchiveArtifact
-	89,  // 177: apexload.v1.GeneratorControl.StreamArchiveArtifact:output_type -> apexload.v1.ArchiveArtifactChunk
-	5,   // 178: apexload.v1.GeneratorControl.AcknowledgeEvidence:output_type -> apexload.v1.EvidenceAck
-	92,  // 179: apexload.v1.GeneratorControl.ProbeHTTP3:output_type -> apexload.v1.HTTP3ProbeResponse
-	160, // [160:180] is the sub-list for method output_type
-	140, // [140:160] is the sub-list for method input_type
+	44,  // 151: apexload.v1.GeneratorControl.AbortStagedGroup:input_type -> apexload.v1.StagedGroupAbortRequest
+	78,  // 152: apexload.v1.GeneratorControl.StreamMetrics:input_type -> apexload.v1.ControlSignal
+	96,  // 153: apexload.v1.GeneratorControl.LiveTableChannel:input_type -> apexload.v1.LiveTableReply
+	98,  // 154: apexload.v1.GeneratorControl.RendezvousChannel:input_type -> apexload.v1.RendezvousReply
+	81,  // 155: apexload.v1.GeneratorControl.Heartbeat:input_type -> apexload.v1.HeartbeatPing
+	86,  // 156: apexload.v1.GeneratorControl.DistributeScript:input_type -> apexload.v1.ScriptPayload
+	88,  // 157: apexload.v1.GeneratorControl.GetArchiveArtifact:input_type -> apexload.v1.ArchiveArtifactRequest
+	88,  // 158: apexload.v1.GeneratorControl.StreamArchiveArtifact:input_type -> apexload.v1.ArchiveArtifactRequest
+	3,   // 159: apexload.v1.GeneratorControl.AcknowledgeEvidence:input_type -> apexload.v1.EvidenceAcknowledgement
+	92,  // 160: apexload.v1.GeneratorControl.ProbeHTTP3:input_type -> apexload.v1.HTTP3ProbeRequest
+	10,  // 161: apexload.v1.GeneratorControl.ReservePodCapacity:output_type -> apexload.v1.PodCapacityAck
+	31,  // 162: apexload.v1.GeneratorControl.ClaimExecutionEpoch:output_type -> apexload.v1.ExecutionEpochAck
+	27,  // 163: apexload.v1.GeneratorControl.ClaimRunSupervision:output_type -> apexload.v1.RunSupervisionAck
+	35,  // 164: apexload.v1.GeneratorControl.AssignWork:output_type -> apexload.v1.AssignmentAck
+	25,  // 165: apexload.v1.GeneratorControl.CommitWork:output_type -> apexload.v1.WorkCommitAck
+	25,  // 166: apexload.v1.GeneratorControl.CheckPreparation:output_type -> apexload.v1.WorkCommitAck
+	38,  // 167: apexload.v1.GeneratorControl.AdjustVUsers:output_type -> apexload.v1.AdjustmentAck
+	42,  // 168: apexload.v1.GeneratorControl.AdjustDuration:output_type -> apexload.v1.DurationAck
+	40,  // 169: apexload.v1.GeneratorControl.SetThroughputCap:output_type -> apexload.v1.ThroughputCapAck
+	80,  // 170: apexload.v1.GeneratorControl.SetPaused:output_type -> apexload.v1.PauseAck
+	45,  // 171: apexload.v1.GeneratorControl.StopTest:output_type -> apexload.v1.StopAck
+	45,  // 172: apexload.v1.GeneratorControl.AbortStagedGroup:output_type -> apexload.v1.StopAck
+	46,  // 173: apexload.v1.GeneratorControl.StreamMetrics:output_type -> apexload.v1.MetricsBatch
+	95,  // 174: apexload.v1.GeneratorControl.LiveTableChannel:output_type -> apexload.v1.LiveTableRequest
+	97,  // 175: apexload.v1.GeneratorControl.RendezvousChannel:output_type -> apexload.v1.RendezvousRequest
+	85,  // 176: apexload.v1.GeneratorControl.Heartbeat:output_type -> apexload.v1.HeartbeatPong
+	87,  // 177: apexload.v1.GeneratorControl.DistributeScript:output_type -> apexload.v1.ScriptAck
+	89,  // 178: apexload.v1.GeneratorControl.GetArchiveArtifact:output_type -> apexload.v1.ArchiveArtifact
+	90,  // 179: apexload.v1.GeneratorControl.StreamArchiveArtifact:output_type -> apexload.v1.ArchiveArtifactChunk
+	5,   // 180: apexload.v1.GeneratorControl.AcknowledgeEvidence:output_type -> apexload.v1.EvidenceAck
+	93,  // 181: apexload.v1.GeneratorControl.ProbeHTTP3:output_type -> apexload.v1.HTTP3ProbeResponse
+	161, // [161:182] is the sub-list for method output_type
+	140, // [140:161] is the sub-list for method input_type
 	140, // [140:140] is the sub-list for extension type_name
 	140, // [140:140] is the sub-list for extension extendee
 	0,   // [0:140] is the sub-list for field type_name
@@ -12358,28 +12447,28 @@ func file_api_proto_generator_proto_init() {
 	if File_api_proto_generator_proto != nil {
 		return
 	}
-	file_api_proto_generator_proto_msgTypes[42].OneofWrappers = []any{}
-	file_api_proto_generator_proto_msgTypes[47].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[43].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[48].OneofWrappers = []any{}
-	file_api_proto_generator_proto_msgTypes[55].OneofWrappers = []any{}
-	file_api_proto_generator_proto_msgTypes[59].OneofWrappers = []any{}
-	file_api_proto_generator_proto_msgTypes[63].OneofWrappers = []any{}
-	file_api_proto_generator_proto_msgTypes[69].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[49].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[56].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[60].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[64].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[70].OneofWrappers = []any{}
 	file_api_proto_generator_proto_msgTypes[71].OneofWrappers = []any{}
-	file_api_proto_generator_proto_msgTypes[74].OneofWrappers = []any{
+	file_api_proto_generator_proto_msgTypes[72].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[75].OneofWrappers = []any{
 		(*ControlSignal_Adjust)(nil),
 		(*ControlSignal_Stop)(nil),
 		(*ControlSignal_Pause)(nil),
 	}
-	file_api_proto_generator_proto_msgTypes[76].OneofWrappers = []any{}
+	file_api_proto_generator_proto_msgTypes[77].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_proto_generator_proto_rawDesc), len(file_api_proto_generator_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   110,
+			NumMessages:   111,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

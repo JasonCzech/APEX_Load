@@ -303,7 +303,7 @@ func runtimePauseSupported(name string) (supported bool) {
 			supported = false
 		}
 	}()
-	instance, err := protocol.Get(name)
+	instance, err := getProtocolSafely(name, nil)
 	if err != nil {
 		return false
 	}

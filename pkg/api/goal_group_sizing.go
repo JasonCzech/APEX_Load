@@ -113,8 +113,9 @@ type goalGroupWindowStats struct {
 	// waiting is the mean VUsers waiting on the group's throughput cap over
 	// the samples that report it; waitingKnown is set when every sample of
 	// the window does (older generators do not).
-	waiting      float64
-	waitingKnown bool
+	waiting             float64
+	waitingKnown        bool
+	notAllShardsWaiting bool
 	// span is the time the window covers, from its oldest sample to its
 	// newest plus one sample interval; zero with a single sample.
 	span time.Duration
@@ -160,6 +161,9 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 			waitingReported++
 			stats.waiting += waiting
 		}
+		if sample.groupNotAllShardsWaiting[name] {
+			stats.notAllShardsWaiting = true
+		}
 		if sample.groupAttemptsUnknown[name] {
 			continue
 		}
@@ -191,7 +195,7 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 // it then has VUsers to spare, and a shortfall is the cap's (a seed fading,
 // a step down settling), not one more VUsers would close.
 func (stats goalGroupWindowStats) capLimited() bool {
-	return stats.waitingKnown && stats.waiting >= math.Max(goalCapWaitingMin, goalCapWaitingShare*stats.vusers)
+	return stats.waitingKnown && !stats.notAllShardsWaiting && stats.waiting >= math.Max(goalCapWaitingMin, goalCapWaitingShare*stats.vusers)
 }
 
 // shortfallBeyondNoise reports whether the window's shortfall from floor is
@@ -240,13 +244,22 @@ func (stats goalGroupWindowStats) perVUserTPS() float64 {
 // the rate only when it is the first or a higher one. A window that does
 // not show a rate keeps the last.
 func recordGoalGroupRates(state *goalControllerState, sample goalThroughputSample) {
+	recordGoalGroupRatesWithReadiness(state, sample, true)
+}
+
+func recordGoalGroupRatesWithReadiness(state *goalControllerState, sample goalThroughputSample, loadReady bool) {
 	if state == nil || sample.at.IsZero() {
 		return
+	}
+	if !loadReady {
+		clear(state.groupShortSince)
 	}
 	samples := goalWindowSamples(state, sample)
 	for name := range sample.groupTargets {
 		stats := goalGroupWindow(samples, name)
-		trackGoalGroupShortfall(state, name, stats, sample.at)
+		if loadReady {
+			trackGoalGroupShortfall(state, name, stats, sample.at)
+		}
 		rate := stats.perVUserTPS()
 		if rate <= 0 {
 			continue
@@ -267,7 +280,7 @@ func recordGoalGroupRates(state *goalControllerState, sample goalThroughputSampl
 // target without its VUsers waiting on the cap; any sample that is not
 // short ends the spell, and so does a target change.
 func trackGoalGroupShortfall(state *goalControllerState, name string, stats goalGroupWindowStats, at time.Time) {
-	short := stats.samples > 0 && stats.target > 0 && !stats.unknown && !stats.capLimited() &&
+	short := stats.samples > 0 && stats.target > 0 && !stats.unknown &&
 		stats.attempted < stats.target*(1-goalShortfallTolerance)
 	spell, tracked := state.groupShortSince[name]
 	switch {
@@ -365,14 +378,14 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 	if state != nil && state.lastScaleAt != nil && now.Sub(*state.lastScaleAt) < goalScaleUpCadence {
 		return plan
 	}
-	targets := currentGoalTargetStatuses(test, now)
+	targets := effectiveGoalTargetStatuses(test, now)
 	if len(targets) == 0 {
 		return plan
 	}
 	samples := goalWindowSamples(state, goalThroughputSampleOf(test, live, targets))
 	for _, group := range test.Groups {
 		target, ok := targets[group.Name]
-		if !ok || target.TargetTPS <= 0 || group.Role == GroupRoleObserver {
+		if !ok || target.TargetTPS <= 0 || group.Role == GroupRoleObserver || group.RuntimeState == "ended" {
 			continue
 		}
 		current := groupCurrentVUsers(group)
@@ -388,9 +401,9 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			continue
 		}
 		floor := stats.target * (1 - goalShortfallTolerance)
-		if current > 0 && (stats.attempted >= floor || stats.capLimited() ||
-			(stats.samples >= goalMinSizingSamples && !stats.shortfallBeyondNoise(floor) &&
-				!goalShortfallPersisted(state, group.Name, stats.target, now))) {
+		persistedShortfall := goalShortfallPersisted(state, group.Name, stats.target, now)
+		if current > 0 && (stats.attempted >= floor || (stats.capLimited() && !persistedShortfall) ||
+			(stats.samples >= goalMinSizingSamples && !stats.shortfallBeyondNoise(floor) && !persistedShortfall)) {
 			// On target, held back by the cap rather than short of VUsers, or
 			// short by no more than chance.
 			if stats.samples >= goalMinSizingSamples {
@@ -410,6 +423,11 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 		}
 		desired := 0
 		if rate := stats.perVUserTPS(); rate > 0 {
+			if (persistedShortfall || stats.notAllShardsWaiting) && stats.waitingKnown && stats.waiting > 0 && stats.vusers > 0 && stats.attempted > 0 {
+				if fleetRate := stats.attempted / stats.vusers; fleetRate < rate {
+					rate = fleetRate
+				}
+			}
 			plan.sized = true
 			desired = goalVUsersForTPS(target.TargetTPS, rate)
 		} else if current > 0 {
@@ -437,7 +455,22 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			plan.attempted[group.Name] = stats.attempted
 		}
 	}
-	plan.targets = fitGoalGroupTargetsToMaxVUsers(test, plan.targets)
+	plan.targets = fitGoalGroupTargetsToMaxVUsers(test, plan.targets, targets)
+	if len(plan.targets) > 0 {
+		effectiveTargets := effectiveGoalTargetStatuses(test, now)
+		if plan.targetTPS == nil {
+			plan.targetTPS = make(map[string]float64, len(plan.targets))
+		}
+		for name := range plan.targets {
+			if _, ok := plan.targetTPS[name]; !ok {
+				if targetStatus, exists := effectiveTargets[name]; exists {
+					plan.targetTPS[name] = targetStatus.TargetTPS
+				} else if targetStatus, exists := targets[name]; exists {
+					plan.targetTPS[name] = targetStatus.TargetTPS
+				}
+			}
+		}
+	}
 	for _, group := range test.Groups {
 		if target, ok := plan.targets[group.Name]; ok {
 			plan.increase += target - groupCurrentVUsers(group)
@@ -484,10 +517,14 @@ type goalGroupScaleUp struct {
 // recordGoalGroupScaleUps remembers the per-group scale-ups a round applied.
 // Caller holds tr.mu.
 func recordGoalGroupScaleUps(state *goalControllerState, update goalControllerUpdate, before map[string]int, applied map[string]int, at time.Time) {
-	if state == nil || update.ScaleDirection != "up" || len(update.GroupTargets) == 0 {
+	if state == nil || len(update.GroupTargets) == 0 {
 		return
 	}
 	for name, after := range applied {
+		if after <= before[name] {
+			continue
+		}
+		delete(state.groupShortSince, name)
 		sizedFor, ok := update.GroupTargetTPS[name]
 		if !ok {
 			continue
@@ -531,14 +568,19 @@ func goalScaleUpWasIneffective(state *goalControllerState, group string, targetT
 }
 
 // fitGoalGroupTargetsToMaxVUsers shares the room under the run's max_vusers
-// among the proposed increases in proportion to them.
-func fitGoalGroupTargetsToMaxVUsers(test *ManagedTest, targets map[string]int) map[string]int {
+// among the proposed increases in proportion to them. When a zero-VUser group
+// with a positive TPS target cannot wake because existing load groups hold all
+// of max_vusers, it reclaims minimum slots from donor load groups first.
+func fitGoalGroupTargetsToMaxVUsers(test *ManagedTest, targets map[string]int, goalTargets map[string]GoalTargetStatus) map[string]int {
 	if len(targets) == 0 || test.GoalConfig == nil || test.GoalConfig.MaxVUsers == nil {
 		return targets
 	}
 	currentTotal, increase := 0, 0
 	current := make(map[string]int, len(targets))
 	for _, group := range test.Groups {
+		if group.Role == GroupRoleObserver || group.RuntimeState == "ended" {
+			continue
+		}
 		vusers := groupCurrentVUsers(group)
 		currentTotal += vusers
 		if target, ok := targets[group.Name]; ok {
@@ -550,29 +592,76 @@ func fitGoalGroupTargetsToMaxVUsers(test *ManagedTest, targets map[string]int) m
 	if increase <= room {
 		return targets
 	}
+	var zeroGroups []string
+	for name, target := range targets {
+		if current[name] == 0 && target > 0 {
+			zeroGroups = append(zeroGroups, name)
+		}
+	}
+	sort.Strings(zeroGroups)
+	var donorTargets map[string]int
+	if len(zeroGroups) > 0 && room < len(zeroGroups) {
+		var reclaimed int
+		donorTargets, reclaimed = reclaimDonorVUsersForZeroGroups(test, targets, goalTargets, len(zeroGroups)-room)
+		room += reclaimed
+	}
 	if room <= 0 {
 		return nil
 	}
-	names := make([]string, 0, len(targets))
-	for name := range targets {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	fitted := make(map[string]int, len(targets))
+	fitted := make(map[string]int, len(targets)+len(donorTargets))
 	given := 0
-	for _, name := range names {
-		share := (targets[name] - current[name]) * room / increase
-		fitted[name] = current[name] + share
-		given += share
-	}
-	// The rounding remainder goes to the groups in name order.
-	for _, name := range names {
+	// Ensure zero-VUser targeted groups receive at least 1 slot before sharing
+	// remaining room proportionally across all increases.
+	for _, name := range zeroGroups {
 		if given >= room {
 			break
 		}
-		if fitted[name] < targets[name] {
-			fitted[name]++
-			given++
+		fitted[name] = 1
+		given++
+	}
+	remRoom := room - given
+	if remRoom > 0 {
+		names := make([]string, 0, len(targets))
+		remIncrease := 0
+		for name, target := range targets {
+			if _, isDonor := donorTargets[name]; isDonor {
+				continue
+			}
+			base := current[name]
+			if existing, ok := fitted[name]; ok {
+				base = existing
+			}
+			if target > base {
+				names = append(names, name)
+				remIncrease += target - base
+			}
+		}
+		sort.Strings(names)
+		if remIncrease > 0 {
+			for _, name := range names {
+				base := current[name]
+				if existing, ok := fitted[name]; ok {
+					base = existing
+				} else {
+					fitted[name] = base
+				}
+				wantAdd := targets[name] - base
+				if wantAdd <= 0 {
+					continue
+				}
+				share := wantAdd * remRoom / remIncrease
+				fitted[name] = base + share
+				given += share
+			}
+			for _, name := range names {
+				if given >= room {
+					break
+				}
+				if fitted[name] < targets[name] {
+					fitted[name]++
+					given++
+				}
+			}
 		}
 	}
 	for name, target := range fitted {
@@ -580,7 +669,140 @@ func fitGoalGroupTargetsToMaxVUsers(test *ManagedTest, targets map[string]int) m
 			delete(fitted, name)
 		}
 	}
+	for name, target := range donorTargets {
+		fitted[name] = target
+	}
+	if len(fitted) == 0 {
+		return nil
+	}
 	return fitted
+}
+
+func reclaimDonorVUsersForZeroGroups(test *ManagedTest, targets map[string]int, goalTargets map[string]GoalTargetStatus, deficit int) (map[string]int, int) {
+	if test == nil || deficit <= 0 {
+		return nil, 0
+	}
+	firstPoints := trafficProfileFirstPointTargets(test.TrafficProfile)
+	hasTPSProfile := firstPoints != nil
+	type donor struct {
+		name      string
+		current   int
+		floor     int
+		surplus   int
+		reclaimed int
+	}
+	var zeroDonors, unplannedActiveDonors, plannedActiveDonors []donor
+	for _, group := range test.Groups {
+		if group.Role == GroupRoleObserver || group.RuntimeState == "ended" {
+			continue
+		}
+		vusers := groupCurrentVUsers(group)
+		if vusers <= 0 {
+			continue
+		}
+		status, hasTarget := goalTargets[group.Name]
+		if hasTPSProfile && !hasTarget {
+			// Unmapped static load groups in TPS traffic-profile runs have no
+			// GoalTargets entry; leave them pinned rather than treating TargetTPS == 0
+			// as a zeroed donor.
+			continue
+		}
+		targetTPS := status.TargetTPS
+		if hasTPSProfile {
+			if first, profiled := firstPoints[normalizeEffectiveGroupName(group.Name)]; profiled {
+				if _, applied := test.GoalTargets[group.Name]; !applied {
+					targetTPS = first
+				}
+			}
+		}
+		_, planned := targets[group.Name]
+		if !planned && hasTarget && targetTPS <= 0 {
+			zeroDonors = append(zeroDonors, donor{name: group.Name, current: vusers, floor: 0, surplus: vusers})
+			continue
+		}
+		if vusers <= 1 || (hasTarget && targetTPS <= 0) {
+			continue
+		}
+		surplus := 0
+		if rate := goalRememberedRate(test, test.goalControl, group.Name); rate > 0 {
+			need := max(1, goalVUsersForTPS(targetTPS, rate))
+			surplus = max(0, vusers-need)
+		}
+		d := donor{name: group.Name, current: vusers, floor: 1, surplus: surplus}
+		if planned {
+			plannedActiveDonors = append(plannedActiveDonors, d)
+		} else {
+			unplannedActiveDonors = append(unplannedActiveDonors, d)
+		}
+	}
+	sort.Slice(zeroDonors, func(i, j int) bool { return zeroDonors[i].name < zeroDonors[j].name })
+	reclaimed := 0
+	out := make(map[string]int)
+	for i := range zeroDonors {
+		if reclaimed >= deficit {
+			break
+		}
+		take := min(deficit-reclaimed, zeroDonors[i].current)
+		zeroDonors[i].reclaimed = take
+		reclaimed += take
+		out[zeroDonors[i].name] = zeroDonors[i].current - take
+	}
+	// Take surplus above active donors' estimated need first, then round-robin
+	// 1 VUser at a time from the largest donor with >1 VUser. Unplanned donors
+	// go first so an active scaling group only donates its spare head if no
+	// unscaled donor has slots above 1.
+	reclaimActive := func(donors []donor) {
+		for reclaimed < deficit {
+			best := -1
+			for i := range donors {
+				d := &donors[i]
+				avail := d.current - d.reclaimed - d.floor
+				if avail <= 0 {
+					continue
+				}
+				remSurplus := d.surplus - d.reclaimed
+				if best < 0 {
+					best = i
+					continue
+				}
+				b := &donors[best]
+				bestSurplus := b.surplus - b.reclaimed
+				if (remSurplus > 0) != (bestSurplus > 0) {
+					if remSurplus > 0 {
+						best = i
+					}
+					continue
+				}
+				if remSurplus > 0 && remSurplus != bestSurplus {
+					if remSurplus > bestSurplus {
+						best = i
+					}
+					continue
+				}
+				curRem, bestRem := d.current-d.reclaimed, b.current-b.reclaimed
+				if curRem != bestRem {
+					if curRem > bestRem {
+						best = i
+					}
+					continue
+				}
+				if d.name < b.name {
+					best = i
+				}
+			}
+			if best < 0 {
+				break
+			}
+			donors[best].reclaimed++
+			reclaimed++
+			out[donors[best].name] = donors[best].current - donors[best].reclaimed
+		}
+	}
+	reclaimActive(unplannedActiveDonors)
+	if reclaimed < deficit {
+		reclaimActive(plannedActiveDonors)
+	}
+	return out, reclaimed
 }
 
 // applyGoalGroupScalePlan lets a per-group scale-up replace the aggregate

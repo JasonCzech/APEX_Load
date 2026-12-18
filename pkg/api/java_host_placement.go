@@ -13,6 +13,8 @@ import (
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -323,7 +325,7 @@ func boundedJavaHostAllocations(total int, targets []string, ceilings map[string
 
 // A closed Java session cannot be resurrected by a rollback. On uncertain or
 // partially applied scale-down, the controller stops the run instead.
-func (b *distributedExecutionBackend) scaleJavaHostGroup(tr *TestRunner, test *ManagedTest, group TestGroup, shards []GeneratorShardSummary, clients map[string]generatorClient, ctx context.Context, generation, controlGeneration uint64, token []byte, target int) error {
+func (b *distributedExecutionBackend) scaleJavaHostGroup(tr *TestRunner, test *ManagedTest, group TestGroup, shards []GeneratorShardSummary, clients map[string]generatorClient, ctx context.Context, generation, controlGeneration, capEpoch uint64, token []byte, target int) error {
 	if len(shards) == 0 {
 		return errors.New("java_host_placement_missing")
 	}
@@ -365,6 +367,59 @@ func (b *distributedExecutionBackend) scaleJavaHostGroup(tr *TestRunner, test *M
 	}
 	next := cloneGeneratorShardSummaries(shards)
 	applied := false
+	retiredAny := false
+	retiredTargets := make(map[string]bool)
+	var preMutationRejectedErr error
+	defer func() {
+		if retiredAny {
+			tr.scheduleReconcileRetiredShardAccounting(test.ID)
+		}
+	}()
+	handlePreMutationRejection := func(shardTarget string, rpcErr error) (shardDone bool, errOut error) {
+		tr.mu.Lock()
+		activeRun := tr.tests[test.ID] == test && test.executionGeneration == generation
+		shardDone = activeRun && remoteTargetStateDone(test.remoteTargetStates[shardTarget])
+		if shardDone && retireGroupShardTargetLocked(test, group.Name, shardTarget) {
+			retiredAny = true
+		}
+		tr.mu.Unlock()
+		if shardDone {
+			retiredTargets[shardTarget] = true
+			if !applied {
+				return true, rpcErr
+			}
+			return true, nil
+		}
+		if !applied {
+			return false, rpcErr
+		}
+		return false, nil
+	}
+	handleRetiredOrGone := func(shardTarget string, rpcErr error) (handled bool, returnErr error) {
+		if !isDistributedGroupCompletedError(rpcErr) && !isDistributedAssignmentGoneError(rpcErr) {
+			return false, nil
+		}
+		tr.mu.Lock()
+		activeRun := tr.tests[test.ID] == test && test.executionGeneration == generation
+		canRetire := isDistributedGroupCompletedError(rpcErr) || (activeRun && remoteTargetStateDone(test.remoteTargetStates[shardTarget]))
+		if canRetire && activeRun {
+			if retireGroupShardTargetLocked(test, group.Name, shardTarget) {
+				retiredAny = true
+			}
+		}
+		tr.mu.Unlock()
+		if !canRetire {
+			if !applied {
+				return true, rpcErr
+			}
+			return true, uncertain(rpcErr)
+		}
+		retiredTargets[shardTarget] = true
+		if !applied {
+			return true, rpcErr
+		}
+		return true, nil
+	}
 	for i, shard := range shards {
 		n := allocation[shard.Target]
 		if n == shard.VUsers {
@@ -374,7 +429,24 @@ func (b *distributedExecutionBackend) scaleJavaHostGroup(tr *TestRunner, test *M
 		result, err := clients[shard.Target].AdjustVUsers(call, generatorrpc.VUserAdjustment{TestID: test.ID, ExecutionGeneration: generation, GroupName: group.Name, TargetVUsers: int32(n), RunSupervisionToken: token})
 		cancel()
 		if err != nil {
-			if !applied && errors.Is(err, engine.ErrInitialRampInProgress) {
+			if handled, retErr := handleRetiredOrGone(shard.Target, err); handled {
+				if retErr != nil {
+					return retErr
+				}
+				continue
+			}
+			if isDistributedEngineOrGroupExitedError(err) {
+				shardDone, retErr := handlePreMutationRejection(shard.Target, err)
+				if retErr != nil {
+					return retErr
+				}
+				if shardDone {
+					continue
+				}
+				preMutationRejectedErr = err
+				break
+			}
+			if !applied && isDistributedScalingRejectedBeforeMutationError(err) {
 				return err
 			}
 			return uncertain(err)
@@ -390,18 +462,164 @@ func (b *distributedExecutionBackend) scaleJavaHostGroup(tr *TestRunner, test *M
 		next[i].VUsers = n
 		next[i].JavaHost.AdmittedVUsers += int32(max(0, n-shard.VUsers))
 	}
+	// If earlier shards already mutated and later shard(s) retired cleanly,
+	// attempt to redistribute the remaining demand across surviving shards
+	// within their remaining PreparedVUsers capacity before committing.
+	if applied && len(retiredTargets) > 0 && preMutationRejectedErr == nil {
+		for pass := 0; pass < len(shards) && preMutationRejectedErr == nil; pass++ {
+			survIdx := make([]int, 0, len(next))
+			survTargets := make([]string, 0, len(next))
+			survTotal := 0
+			for idx, s := range next {
+				if retiredTargets[s.Target] {
+					continue
+				}
+				survIdx = append(survIdx, idx)
+				survTargets = append(survTargets, s.Target)
+				survTotal += max(s.VUsers, 0)
+			}
+			if len(survIdx) == 0 || survTotal == target {
+				break
+			}
+			redistroCeilings := make(map[string]int, len(survIdx))
+			redistroDemand := target
+			increaseRemaining := target > survTotal
+			if increaseRemaining {
+				redistroDemand = target - survTotal
+				totalHeadroom := 0
+				for _, idx := range survIdx {
+					s := next[idx]
+					headroom := max(0, int(s.JavaHost.PreparedVUsers)-int(s.JavaHost.AdmittedVUsers))
+					redistroCeilings[s.Target] = headroom
+					totalHeadroom += headroom
+				}
+				if totalHeadroom > 0 && totalHeadroom < redistroDemand {
+					redistroDemand = totalHeadroom
+				}
+			} else {
+				for _, idx := range survIdx {
+					s := next[idx]
+					redistroCeilings[s.Target] = max(0, s.VUsers)
+				}
+			}
+			redistro := boundedJavaHostAllocations(redistroDemand, survTargets, redistroCeilings)
+			if redistro == nil {
+				break
+			}
+			if increaseRemaining {
+				for _, idx := range survIdx {
+					redistro[next[idx].Target] += max(next[idx].VUsers, 0)
+				}
+			}
+			retriedAfterRetirement := false
+			for _, idx := range survIdx {
+				s := next[idx]
+				newN := redistro[s.Target]
+				if newN == s.VUsers {
+					continue
+				}
+				call, cancel := context.WithTimeout(ctx, b.timeout)
+				result, err := clients[s.Target].AdjustVUsers(call, generatorrpc.VUserAdjustment{TestID: test.ID, ExecutionGeneration: generation, GroupName: group.Name, TargetVUsers: int32(newN), RunSupervisionToken: token})
+				cancel()
+				if err != nil {
+					if handled, retErr := handleRetiredOrGone(s.Target, err); handled {
+						if retErr != nil {
+							return retErr
+						}
+						retriedAfterRetirement = true
+						continue
+					}
+					if isDistributedEngineOrGroupExitedError(err) {
+						shardDone, retErr := handlePreMutationRejection(s.Target, err)
+						if retErr != nil {
+							return retErr
+						}
+						if shardDone {
+							retriedAfterRetirement = true
+							continue
+						}
+						preMutationRejectedErr = err
+						break
+					}
+					return uncertain(err)
+				}
+				if !result.Accepted {
+					return uncertain(errors.New("java_host_scale_rejected"))
+				}
+				next[idx].VUsers = newN
+				next[idx].JavaHost.AdmittedVUsers += int32(max(0, newN-s.VUsers))
+			}
+			if !retriedAfterRetirement {
+				break
+			}
+		}
+	}
 	tr.mu.Lock()
-	defer tr.mu.Unlock()
 	if !distributedControlCommitCurrentLocked(tr, test, "RUNNING", controlGeneration) {
+		tr.mu.Unlock()
+		if !applied {
+			return errors.New("java_host_scale_commit_stale")
+		}
 		return uncertain(errors.New("java_host_scale_commit_stale"))
+	}
+	curShards, hasCur := test.remoteGroupShards[group.Name]
+	curTargetSet := make(map[string]struct{}, len(curShards))
+	for _, s := range curShards {
+		curTargetSet[s.Target] = struct{}{}
+	}
+	surviving := make([]GeneratorShardSummary, 0, len(next))
+	survivingVUsers := 0
+	allPresent := true
+	for _, shard := range next {
+		if retiredTargets[shard.Target] || remoteTargetStateDone(test.remoteTargetStates[shard.Target]) {
+			allPresent = false
+			continue
+		}
+		if hasCur {
+			if _, ok := curTargetSet[shard.Target]; !ok {
+				allPresent = false
+				continue
+			}
+		}
+		surviving = append(surviving, shard)
+		survivingVUsers += max(shard.VUsers, 0)
+	}
+	if !applied && (groupScaleFenceLocked(test, group.Name) != capEpoch || !allPresent) {
+		tr.mu.Unlock()
+		return errors.New("java_host_scale_commit_stale")
+	}
+	if !allPresent || len(retiredTargets) > 0 {
+		retiredAny = true
 	}
 	if test.remoteGroupShards == nil {
 		test.remoteGroupShards = map[string][]GeneratorShardSummary{}
 	}
-	test.remoteGroupShards[group.Name] = next
-	test.remoteGroupTargets = primaryTargetsFromShards(test.remoteGroupShards)
-	test.GeneratorShards = flattenGroupShards(test.remoteGroupShards)
-	return nil
+	test.remoteGroupShards[group.Name] = surviving
+	test.remoteGroupTargets = mergeRemoteGroupTargetsWithShardsLocked(test.remoteGroupTargets, test.remoteGroupShards)
+	applyRetiredShardGroupStateLocked(test, group.Name, len(surviving) == 0, survivingVUsers)
+	test.GeneratorShards = mergeActiveGroupShardsWithCompletedLocked(test, "")
+	bumpRemoteGroupScaleEpochLocked(test, group.Name)
+	var shardsSnapshot map[string][]GeneratorShardSummary
+	shouldArmContinuity := applied || !allPresent || len(retiredTargets) > 0
+	if shouldArmContinuity {
+		shardsSnapshot = cloneGroupShardMap(test.remoteGroupShards)
+	}
+	tr.mu.Unlock()
+	if shouldArmContinuity {
+		if _, ownerID, _, claimErr := tr.generatorExecutionClaim(); claimErr == nil && tr.runAdoptionEnabled() {
+			tr.armRunContinuity(ctx, test, generation, ownerID, token, shardsSnapshot)
+		}
+	}
+	if survivingVUsers != target {
+		if len(surviving) == 0 {
+			return status.Errorf(codes.FailedPrecondition, "%s: no surviving shards remain for java_vuser group %s", generatorrpc.GroupExecutionCompletedMessage, group.Name)
+		}
+		if preMutationRejectedErr != nil {
+			return preMutationRejectedErr
+		}
+		return fmt.Errorf("java_host_surviving_capacity_shortfall: achieved %d of %d VUsers on surviving shards", survivingVUsers, target)
+	}
+	return preMutationRejectedErr
 }
 
 // javaHostScheduleAdmissions prepares every fresh identity the authored schedule
