@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X ${BI}.Version=${VERSION} -X ${BI}.Commit=${COMMIT} -X ${BI}.BuildTime=${BUILD_TIME}" \
     -o /apexload-java-vuser-runner ./cmd/apexload-java-vuser-runner
 
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS harness-builder
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS harness-builder
 
 RUN apk add --no-cache openjdk21-jdk
 WORKDIR /src
@@ -37,7 +37,7 @@ RUN mkdir -p /slot-api /slot-shim \
     && javac --release 8 -cp /slot-api -d /slot-shim lrapi/lr.java lrapi/SlotBridge.java \
     && jar --create --file /apexload-slot-shim.jar -C /slot-shim .
 
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # A JDK, not just the runtime: the runner compiles imported Java Vuser source
 # (/v1/compile) with the script's runtime, as VuGen does. The jmods serve only
