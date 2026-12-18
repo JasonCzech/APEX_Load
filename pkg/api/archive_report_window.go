@@ -612,6 +612,8 @@ func observeScopedSummaryPoint(out *RunArchiveReport, telemetrySummary *RunArchi
 		AttemptedTPS:           summary.AttemptedTPS,
 		ThroughputGapPct:       summary.ThroughputGapPct,
 		ThroughputTargetMissed: summary.ThroughputTargetMissed,
+		SampleWindowSeconds:    summary.SampleWindowSeconds,
+		ActiveRuntimeSeconds:   cloneFloat64Ptr(summary.ActiveRuntimeSeconds),
 		ErrorPct:               summary.ErrorPct,
 		P95Ms:                  summary.P95Ms,
 		PercentileQuality:      summary.PercentileQuality,

@@ -136,6 +136,9 @@ func shiftGoalControllerForPause(state *goalControllerState, pauseDelta time.Dur
 	for group, entry := range state.groupScaleUps {
 		if !entry.at.IsZero() {
 			entry.at = entry.at.Add(pauseDelta)
+			if !entry.onTargetSince.IsZero() {
+				entry.onTargetSince = entry.onTargetSince.Add(pauseDelta)
+			}
 			state.groupScaleUps[group] = entry
 		}
 	}
@@ -1207,7 +1210,10 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 		tr.mu.RUnlock()
 		return scriptShakeoutInputFingerprint{}, fmt.Errorf("test not found: %s", id)
 	}
-	groups := decodeStoredGroups(encodeStoredGroups(test.Groups))
+	// The groups before the run's calibration raised or paced any: that is
+	// the run's output, not an input a shakeout or preparation vouched for.
+	authoredGroups, _, _ := preCalibrationInputsLocked(test)
+	groups := decodeStoredGroups(encodeStoredGroups(authoredGroups))
 	runtimeSecretValues := make([]map[string]string, len(test.Groups))
 	runtimeSecretNames := make([][]string, len(test.Groups))
 	for index, group := range test.Groups {

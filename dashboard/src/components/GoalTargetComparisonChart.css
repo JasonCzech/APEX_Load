@@ -1,7 +1,30 @@
 .goal-comparison {
   display: grid;
+  /* One column no wider than the card: without the 0 minimum the widest child
+     (the table) sets the column's width and everything else is clipped. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
+}
+
+.goal-comparison > * {
+  min-width: 0;
+}
+
+.goal-comparison .exportable-chart {
+  min-width: 0;
+}
+
+/* The export wrapper is a figure, with the browser's 40px side margins. A
+   Graph Wall card (about 300px wide in the three-column wall) cannot spare
+   them; the wider panels keep them. */
+.goal-comparison-card .goal-comparison .exportable-chart {
+  margin-inline: 0;
+}
+
+.goal-comparison .report-chart-note,
+.goal-comparison-empty p {
+  overflow-wrap: anywhere;
 }
 
 .goal-comparison-empty p {
@@ -11,7 +34,8 @@
 
 .goal-comparison-kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  /* Tiles wrap to fewer columns, down to one in a card narrower than a tile. */
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -33,13 +57,17 @@
   text-transform: var(--label-case, uppercase);
 }
 
+.goal-comparison-kpi span,
 .goal-comparison-kpi strong {
-  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Figures wrap rather than being cut off: "0 over · 12 under" in a narrow tile. */
+.goal-comparison-kpi strong {
   color: var(--text-primary);
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .goal-comparison-kpi.good {
@@ -66,6 +94,21 @@
   font-size: var(--font-size-sm, 13px);
 }
 
+.goal-comparison-controls > *,
+.goal-comparison-meta > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.goal-comparison-controls select {
+  max-width: 100%;
+}
+
+.goal-comparison-hint,
+.goal-comparison-scope {
+  overflow-wrap: anywhere;
+}
+
 .goal-comparison-controls label {
   display: inline-flex;
   align-items: center;
@@ -73,12 +116,20 @@
 }
 
 .goal-comparison-table-wrap {
+  max-width: 100%;
   max-height: 320px;
   overflow: auto;
 }
 
+.goal-comparison-table-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .goal-comparison-table {
-  width: 100%;
+  /* At least the card's width; wider columns scroll inside the wrapper. */
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }

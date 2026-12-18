@@ -1412,6 +1412,7 @@ func cloneManagedTestSummaryForReadLocked(test *ManagedTest) *ManagedTest {
 func cloneManagedTestFieldsLocked(test *ManagedTest) *ManagedTest {
 	cloned := *test
 	cloned.browserClockTracker = nil
+	cloned.archiveTargetLog = nil
 	cloned.FolderID = cloneStringPtr(test.FolderID)
 	cloned.DataPools = cloneScenarioDataPoolBindings(test.DataPools)
 	cloned.Groups = scrubTestGroupAssignments(cloneArchiveTestGroups(test.Groups))

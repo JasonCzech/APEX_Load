@@ -194,6 +194,14 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 // capLimited reports whether the group's VUsers wait on its throughput cap:
 // it then has VUsers to spare, and a shortfall is the cap's (a seed fading,
 // a step down settling), not one more VUsers would close.
+// vusersIdle reports whether the samples that reported waiting VUsers show
+// as many as capLimited asks for, whether or not every sample and shard
+// reported: one sample without the count must not lift the bound on growing
+// a group whose VUsers wait (boundGoalIdleScaleUp).
+func (stats goalGroupWindowStats) vusersIdle() bool {
+	return stats.waiting >= math.Max(goalCapWaitingMin, goalCapWaitingShare*stats.vusers)
+}
+
 func (stats goalGroupWindowStats) capLimited() bool {
 	return stats.waitingKnown && !stats.notAllShardsWaiting && stats.waiting >= math.Max(goalCapWaitingMin, goalCapWaitingShare*stats.vusers)
 }
@@ -402,6 +410,7 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 		}
 		floor := stats.target * (1 - goalShortfallTolerance)
 		persistedShortfall := goalShortfallPersisted(state, group.Name, stats.target, now)
+		noteGoalIneffectiveScaleStreak(state, group.Name, current > 0 && stats.attempted >= floor && stats.samples >= goalMinSizingSamples, now)
 		if current > 0 && (stats.attempted >= floor || (stats.capLimited() && !persistedShortfall) ||
 			(stats.samples >= goalMinSizingSamples && !stats.shortfallBeyondNoise(floor) && !persistedShortfall)) {
 			// On target, held back by the cap rather than short of VUsers, or
@@ -418,6 +427,13 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			// The last scale-up for this target added VUsers without adding
 			// attempts: the target system or the generators limit the group,
 			// not its VUsers.
+			plan.holding = true
+			continue
+		}
+		if current > 0 && goalScaleUpSettling(state, group.Name, target.TargetTPS, now) {
+			// The last scale-up for this target has not had time to show
+			// in the window: sizing again on the same shortfall would add
+			// VUsers for it twice, and again every window after.
 			plan.holding = true
 			continue
 		}
@@ -444,6 +460,12 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			desired = max(1, goalVUsersForTPS(target.TargetTPS, goalRememberedRate(test, state, group.Name)))
 		}
 		desired = boundGoalScaleUpStep(current, desired)
+		if desired > current && current > 0 && stats.vusersIdle() {
+			if desired = boundGoalIdleScaleUp(state, group.Name, target.TargetTPS, current, desired); desired <= current {
+				plan.holding = true
+				continue
+			}
+		}
 		if desired > current {
 			if plan.targets == nil {
 				plan.targets = make(map[string]int)
@@ -512,6 +534,94 @@ type goalGroupScaleUp struct {
 	targetTPS       float64
 	before, after   int
 	attemptedBefore float64
+	// judged is set once the scale-up's effect has been read, and
+	// ineffective when it added VUsers without adding attempts.
+	judged, ineffective bool
+	// ineffectiveStreak counts the consecutive ineffective scale-ups for
+	// this target, this one included once judged: each doubles the hold.
+	ineffectiveStreak int
+	// onTargetSince is when the group was last seen to reach its target and
+	// has stayed there since; zero while it is short.
+	onTargetSince time.Time
+}
+
+// goalScaleTargetTolerance is how far a group's target may move and still
+// be the target its last scale-up was sized for. An exact match let a
+// target that wobbles in its last decimal (a traffic profile's does) lift
+// every hold; a real step is a new demand and is answered at once.
+const goalScaleTargetTolerance = 0.05
+
+func goalSameScaleTarget(sizedFor, target float64) bool {
+	return math.Abs(sizedFor-target) <= goalScaleTargetTolerance*math.Max(math.Abs(sizedFor), math.Abs(target))
+}
+
+// goalScaleUpSettling reports whether a group's last scale-up, for the
+// target it still has, is too recent to have been judged. Without it a
+// group short with every VUser busy was scaled again each window on the
+// shortfall its last scale-up was already sized for, doubling every few
+// seconds until max_vusers, or without limit when none was set.
+func goalScaleUpSettling(state *goalControllerState, group string, targetTPS float64, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	last, ok := state.groupScaleUps[group]
+	if !ok || last.judged || last.after <= last.before || !goalSameScaleTarget(last.targetTPS, targetTPS) {
+		return false
+	}
+	since := now.Sub(last.at)
+	return since >= 0 && since < goalScaleUpJudgeDelay
+}
+
+// goalIdleCeiling is the VUsers and target a group had when it was first
+// grown while its VUsers waited on the cap.
+type goalIdleCeiling struct {
+	vusers    int
+	targetTPS float64
+}
+
+// goalIdleScaleUpLimit is how many times the VUsers a group had when first
+// grown with its VUsers waiting on the cap it may be grown to in that state.
+const goalIdleScaleUpLimit = 4
+
+// boundGoalIdleScaleUp bounds a scale-up of a group whose VUsers wait on the
+// cap, which is taken only because its shortfall persisted. VUsers that are
+// idle are not what such a group is short of, so the scale-up is a guess,
+// and holds between guesses do not bound them: delivery that dips and
+// recovers on its own ends every hold, and a group grew to a million VUsers
+// in an hour. The group is therefore never grown in that state past
+// goalIdleScaleUpLimit times the VUsers it had when first grown in it, more
+// in proportion when its target has risen since. A group whose VUsers are
+// all busy is not bounded here.
+func boundGoalIdleScaleUp(state *goalControllerState, group string, targetTPS float64, current, desired int) int {
+	if state == nil {
+		return desired
+	}
+	ceiling, ok := state.groupIdleCeilings[group]
+	if !ok {
+		if state.groupIdleCeilings == nil {
+			state.groupIdleCeilings = make(map[string]goalIdleCeiling)
+		}
+		ceiling = goalIdleCeiling{vusers: current, targetTPS: targetTPS}
+		state.groupIdleCeilings[group] = ceiling
+	}
+	limit := float64(ceiling.vusers) * goalIdleScaleUpLimit
+	if ceiling.targetTPS > 0 && targetTPS > ceiling.targetTPS {
+		limit *= targetTPS / ceiling.targetTPS
+	}
+	return min(desired, int(math.Ceil(limit)))
+}
+
+// goalIneffectiveScaleHoldDoublings bounds the hold at 64 times the base
+// (about two hours), so a target system that recovers late in a long run is
+// still tried again.
+const goalIneffectiveScaleHoldDoublings = 6
+
+// goalIneffectiveScaleHoldFor is how long a group is held after its
+// streak-th consecutive ineffective scale-up: the base hold, doubled by each
+// earlier one, so a group VUsers cannot help stops growing instead of
+// adding VUsers every hold for the rest of the run.
+func goalIneffectiveScaleHoldFor(streak int) time.Duration {
+	return goalIneffectiveScaleHold << min(max(streak-1, 0), goalIneffectiveScaleHoldDoublings)
 }
 
 // recordGoalGroupScaleUps remembers the per-group scale-ups a round applied.
@@ -532,23 +642,70 @@ func recordGoalGroupScaleUps(state *goalControllerState, update goalControllerUp
 		if state.groupScaleUps == nil {
 			state.groupScaleUps = make(map[string]goalGroupScaleUp)
 		}
+		// The streak survives a scale-up whose effect was never read; only
+		// an effective one, or a new target, ends it.
+		streak := 0
+		if previous, had := state.groupScaleUps[name]; had && !(previous.judged && !previous.ineffective) && goalSameScaleTarget(previous.targetTPS, sizedFor) {
+			streak = previous.ineffectiveStreak
+		}
 		state.groupScaleUps[name] = goalGroupScaleUp{
 			at: at, targetTPS: sizedFor, before: before[name], after: after, attemptedBefore: update.GroupAttempted[name],
+			ineffectiveStreak: streak,
 		}
 	}
+}
+
+// noteGoalIneffectiveScaleStreak ends a group's run of ineffective
+// scale-ups once it has stayed on target for as long as its current hold:
+// whatever limited it has passed, so a later shortfall is answered at the
+// base hold again. A scale-up that put the group on target is never judged
+// (only a group still short is), which is why the streak ends here and not
+// only on an effective verdict. One window on target is not enough, and
+// never lifts a hold that is running: a group that dips and recovers
+// whatever its VUsers would have its streak ended every cycle and grow
+// without limit.
+func noteGoalIneffectiveScaleStreak(state *goalControllerState, group string, onTarget bool, now time.Time) {
+	if state == nil {
+		return
+	}
+	last, ok := state.groupScaleUps[group]
+	if !ok || (last.ineffectiveStreak == 0 && !last.ineffective) {
+		return
+	}
+	switch {
+	case !onTarget:
+		if last.onTargetSince.IsZero() {
+			return
+		}
+		last.onTargetSince = time.Time{}
+	case last.onTargetSince.IsZero():
+		last.onTargetSince = now
+	case now.Sub(last.onTargetSince) >= goalIneffectiveScaleHoldFor(last.ineffectiveStreak):
+		last.judged, last.ineffective, last.ineffectiveStreak, last.onTargetSince = true, false, 0, time.Time{}
+	default:
+		return
+	}
+	state.groupScaleUps[group] = last
 }
 
 // goalScaleUpWasIneffective reports whether a group's last scale-up, for the
 // target it still has, added VUsers that did not add attempts: its window
 // at the new VUsers shows less than a quarter of the gain the added VUsers
-// should have brought. The hold lapses after goalIneffectiveScaleHold, so a
-// target system that recovers is tried again.
+// should have brought. The hold lapses after goalIneffectiveScaleHold, doubled
+// by each consecutive ineffective scale-up for the target, so a target system
+// that recovers is tried again but a group VUsers cannot help stops growing.
 func goalScaleUpWasIneffective(state *goalControllerState, group string, targetTPS float64, current int, stats goalGroupWindowStats, now time.Time) bool {
 	if state == nil {
 		return false
 	}
 	last, ok := state.groupScaleUps[group]
-	if !ok || math.Abs(last.targetTPS-targetTPS) > 1e-9 || last.after <= last.before || now.Sub(last.at) > goalIneffectiveScaleHold {
+	if !ok || !goalSameScaleTarget(last.targetTPS, targetTPS) || last.after <= last.before {
+		return false
+	}
+	if last.judged {
+		return last.ineffective && now.Sub(last.at) <= goalIneffectiveScaleHoldFor(last.ineffectiveStreak)
+	}
+	if now.Sub(last.at) > goalIneffectiveScaleHold {
 		return false
 	}
 	// Judge only a window settled at the scaled-up VUsers, once they have
@@ -564,7 +721,17 @@ func goalScaleUpWasIneffective(state *goalControllerState, group string, targetT
 	if !(expectedGain > 0) {
 		return false
 	}
-	return stats.attempted-last.attemptedBefore < goalScaleUpMinGain*expectedGain
+	// The verdict is kept: a later window must not re-open a scale-up the
+	// hold is for, and an effective one ends the streak.
+	last.judged = true
+	last.ineffective = stats.attempted-last.attemptedBefore < goalScaleUpMinGain*expectedGain
+	if last.ineffective {
+		last.ineffectiveStreak++
+	} else {
+		last.ineffectiveStreak = 0
+	}
+	state.groupScaleUps[group] = last
+	return last.ineffective
 }
 
 // fitGoalGroupTargetsToMaxVUsers shares the room under the run's max_vusers

@@ -8274,6 +8274,7 @@ export interface operations {
               "z_score"?: number;
             }>;
             "summary_timeline"?: Array<{
+              "active_runtime_seconds"?: (number) | null;
               "active_vusers"?: number;
               "attempted_tps"?: number;
               "browser_documents"?: ({
@@ -8330,6 +8331,7 @@ export interface operations {
               "error_pct"?: number;
               "p95_ms"?: number;
               "percentile_quality"?: string;
+              "sample_window_seconds"?: number;
               "sla_eligible"?: (number) | null;
               "sla_missed"?: (number) | null;
               "target_tps"?: number;
@@ -111593,6 +111595,7 @@ export interface operations {
               "z_score": number;
             }>;
             "summary_timeline"?: Array<{
+              "active_runtime_seconds"?: (number) | null;
               "active_vusers": number;
               "attempted_tps"?: number;
               "browser_documents"?: ({
@@ -111649,6 +111652,7 @@ export interface operations {
               "error_pct": number;
               "p95_ms": number;
               "percentile_quality"?: string;
+              "sample_window_seconds"?: number;
               "sla_eligible"?: (number) | null;
               "sla_missed"?: (number) | null;
               "target_tps"?: number;

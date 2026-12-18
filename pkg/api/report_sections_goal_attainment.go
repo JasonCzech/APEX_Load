@@ -253,21 +253,37 @@ type reportGoalOffTargetSpan struct {
 
 // reportGoalPointVerdicts judges the chart's points the way the attainment
 // judges a run's intervals: grouped into goal windows from the first point
-// with a target, each window's mean TPS against its mean target. Each point
-// gets its window's verdict (-1 under, 1 over, 0 within); a point without a
-// target (a profile paused at zero) is not judged and reads 0. It judges the
-// TPS the chart draws, every group's included.
+// with a target, each window's mean TPS against its mean target, both
+// weighed by the time each point covers (goalIntervalSeconds), and a point
+// whose target moved judged against the band it moved in
+// (goalIntervalTargetBand). Each point gets its window's verdict (-1 under,
+// 1 over, 0 within); a point without a target (a profile paused at zero) is
+// not judged and reads 0. It judges the TPS the chart draws, every group's
+// included.
+//
+// A point is weighed by its interval's sample window and one taken while
+// the run was paused is left out (goalPausedIntervals), as the attainment
+// does; a point from a report saved before points carried those is weighed
+// by the time since the point before it and always judged.
 func reportGoalPointVerdicts(points []RunArchiveSummaryPoint, tolerance float64) []int {
 	type window struct {
-		members     []int
-		tps, target float64
+		members                 []int
+		tps, low, high, seconds float64
+		moved                   int
 	}
+	intervals := make([]IntervalSummaryRecord, len(points))
+	for index, point := range points {
+		intervals[index] = IntervalSummaryRecord{Timestamp: point.Timestamp, TPS: point.TPS, TargetTPS: point.TargetTPS,
+			SampleWindowSeconds: point.SampleWindowSeconds, ActiveRuntimeSeconds: point.ActiveRuntimeSeconds}
+	}
+	seconds := goalIntervalSeconds(intervals)
+	paused := goalPausedIntervals(intervals, seconds)
 	var windows []*window
 	var first int64
 	firstSet := false
 	lastIndex := int64(-1)
 	for index, point := range points {
-		if !(point.TargetTPS > 0) || math.IsInf(point.TargetTPS, 0) || !finiteTPS(point.TPS) || point.Timestamp.IsZero() {
+		if !(point.TargetTPS > 0) || math.IsInf(point.TargetTPS, 0) || !finiteTPS(point.TPS) || point.Timestamp.IsZero() || paused[index] {
 			continue
 		}
 		at := point.Timestamp.UnixNano()
@@ -275,19 +291,32 @@ func reportGoalPointVerdicts(points []RunArchiveSummaryPoint, tolerance float64)
 			first, firstSet = at, true
 		}
 		windowIndex := (at - first) / int64(goalThroughputWindow)
+		if !(seconds[index] > 0) || math.IsInf(seconds[index], 0) {
+			continue
+		}
 		if len(windows) == 0 || windowIndex != lastIndex {
 			windows = append(windows, &window{})
 			lastIndex = windowIndex
 		}
 		current := windows[len(windows)-1]
 		current.members = append(current.members, index)
-		current.tps += max(point.TPS, 0)
-		current.target += point.TargetTPS
+		before := 0.0
+		if index > 0 {
+			before = points[index-1].TargetTPS
+		}
+		low, high := goalIntervalTargetBand(before, point.TargetTPS, seconds[index])
+		current.tps += max(point.TPS, 0) * seconds[index]
+		current.low += low * seconds[index]
+		current.high += high * seconds[index]
+		current.seconds += seconds[index]
+		if goalTargetMoved(low, high) {
+			current.moved++
+		}
 	}
 	verdicts := make([]int, len(points))
 	for _, current := range windows {
-		samples := float64(len(current.members))
-		gap, ok := goalWindowGapPct(current.tps/samples, current.target/samples)
+		low, high := goalWindowBand(current.low, current.high, current.moved, current.seconds)
+		gap, ok := goalWindowBandGapPct(current.tps/current.seconds, low, high)
 		if !ok {
 			continue
 		}

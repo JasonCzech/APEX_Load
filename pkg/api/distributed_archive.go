@@ -1915,6 +1915,187 @@ type remoteArchiveTargetSnapshot struct {
 	groups          map[string]float64
 	telemetry       *TelemetryHealth
 	telemetryStatus *TelemetryRunHealth
+	// activeRuntimeSeconds is the run's active clock at timestamp (it stops
+	// while the run is paused), or 0 when it was not read. It is what marks a
+	// merged interval as paused: generators do not know the run's clock.
+	activeRuntimeSeconds float64
+	// until is set on a snapshot that stands for a span of published rows
+	// which have left the live history (remoteArchiveTargetLog): every row
+	// from timestamp to until had these targets, and the active clock ran
+	// from activeRuntimeSeconds to activeRuntimeUntil over them.
+	until              time.Time
+	activeRuntimeUntil float64
+}
+
+// remoteArchiveTargetLogMaxSpans bounds a run's target log. A span is a
+// stretch of rows with one target, so a run with a fixed target has a handful
+// and a traffic profile that moves its target every second has one a second:
+// the bound holds a day of those. Past it the oldest spans go, as the oldest
+// rows of the live history do.
+const remoteArchiveTargetLogMaxSpans = 86400
+
+// remoteArchiveTargetLog is the targets of every row a run published, kept
+// as spans of consecutive rows with the same targets. The live history holds
+// only the latest maxManagedTestHistory rows, so on its own it leaves the
+// start of a longer run without targets, and so unjudged, in the archive.
+// It lives with the run's history and is read and written under the same
+// lock.
+type remoteArchiveTargetLog struct {
+	spans []remoteArchiveTargetSpan
+	// The first row's timestamp and active clock, and the furthest the clock
+	// has since been behind the timestamps while the run was running: what a
+	// pause is told from (goalPausedIntervals has the reasoning).
+	origin      time.Time
+	originClock float64
+	behind      float64
+}
+
+type remoteArchiveTargetSpan struct {
+	from, to               time.Time
+	targetTPS              float64
+	groups                 map[string]float64
+	activeFrom, activeTo   float64
+	activeKnown, pausedRun bool
+}
+
+func remoteArchiveGroupTargets(live *LiveMetrics) map[string]float64 {
+	var groups map[string]float64
+	for name, group := range live.GroupMetrics {
+		if group == nil || group.TargetTPS <= 0 {
+			continue
+		}
+		if groups == nil {
+			groups = make(map[string]float64)
+		}
+		groups[name] = group.TargetTPS
+	}
+	return groups
+}
+
+func sameRemoteArchiveGroupTargets(left, right map[string]float64) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for name, target := range left {
+		if other, ok := right[name]; !ok || other != target {
+			return false
+		}
+	}
+	return true
+}
+
+// remoteArchiveTargetsWanted reports a run whose archive is merged from its
+// generators' and so reads the target log. A local run's archive is written
+// row by row with its targets, so it keeps none.
+func remoteArchiveTargetsWanted(test *ManagedTest) bool {
+	switch test.executionBackend.(type) {
+	case nil, localExecutionBackend:
+		return false
+	}
+	return true
+}
+
+// recordRemoteArchiveTarget notes the targets of a row as it joins the run's
+// history. A row extends the last span when it has the same targets, the same
+// paused state and follows within a cadence and its clock-skew bound; a later
+// row starts a span of its own, so a span never carries a target across rows
+// that were not published.
+func recordRemoteArchiveTarget(test *ManagedTest, live *LiveMetrics) {
+	if test == nil || live == nil || live.Timestamp.IsZero() || !remoteArchiveTargetsWanted(test) {
+		return
+	}
+	at := live.Timestamp.UTC()
+	groups := remoteArchiveGroupTargets(live)
+	targets := test.archiveTargetLog
+	if targets == nil {
+		if !(live.TargetTPS > 0) && len(groups) == 0 {
+			// A run that has had no target needs no log.
+			return
+		}
+		targets = &remoteArchiveTargetLog{}
+		test.archiveTargetLog = targets
+	}
+	active := live.ActiveRuntimeSeconds
+	activeKnown := active > 0
+	paused := false
+	var last *remoteArchiveTargetSpan
+	if len(targets.spans) > 0 {
+		last = &targets.spans[len(targets.spans)-1]
+		if !at.After(last.to) {
+			return
+		}
+		switch {
+		case !activeKnown:
+		case !last.activeKnown || active < last.activeTo || targets.origin.IsZero():
+			// The first reading of this clock.
+			targets.origin, targets.originClock, targets.behind = at, active, 0
+		default:
+			// The clock is read as a row is published, so a short advance
+			// alone is only a row published less late than the one before
+			// it. A pause begins once the clock is also more than a second
+			// further behind than it has been, and lasts while it stands.
+			lag := at.Sub(targets.origin).Seconds() - (active - targets.originClock)
+			stood := active-last.activeTo < at.Sub(last.to).Seconds()/2
+			paused = stood && (last.pausedRun || lag > targets.behind+1)
+			if !stood {
+				// A row whose clock stood may be a pause's first second,
+				// which is not how far a running run falls behind.
+				targets.behind = max(targets.behind, lag)
+			}
+		}
+		if last.targetTPS == live.TargetTPS && last.activeKnown == activeKnown && last.pausedRun == paused &&
+			at.Sub(last.to) <= remoteArchiveSummaryCadence+remoteArchiveSummaryMaxClockSkew &&
+			sameRemoteArchiveGroupTargets(last.groups, groups) {
+			last.to, last.activeTo = at, active
+			return
+		}
+		if sameRemoteArchiveGroupTargets(last.groups, groups) {
+			// Spans are read only, so equal targets share one map.
+			groups = last.groups
+		}
+	}
+	targets.spans = append(targets.spans, remoteArchiveTargetSpan{
+		from: at, to: at, targetTPS: live.TargetTPS, groups: groups,
+		activeFrom: active, activeTo: active, activeKnown: activeKnown, pausedRun: paused,
+	})
+	// Trimmed an eighth at a time, so a full log is not copied for every row.
+	if len(targets.spans) > remoteArchiveTargetLogMaxSpans+remoteArchiveTargetLogMaxSpans/8 {
+		targets.spans = append([]remoteArchiveTargetSpan(nil), targets.spans[len(targets.spans)-remoteArchiveTargetLogMaxSpans:]...)
+	}
+}
+
+// spansBefore returns the log's spans as snapshots, cut off before limit (the
+// first row the live history still holds, which carries more than a span
+// does). A zero limit keeps them all.
+func (targets *remoteArchiveTargetLog) spansBefore(limit time.Time) []remoteArchiveTargetSnapshot {
+	if targets == nil {
+		return nil
+	}
+	var snapshots []remoteArchiveTargetSnapshot
+	for _, span := range targets.spans {
+		until := span.to
+		if !limit.IsZero() {
+			if !span.from.Before(limit) {
+				break
+			}
+			if !until.Before(limit) {
+				// Rows are published a cadence apart, so the span's last row
+				// before the history's first is at least this far ahead of it.
+				until = limit.Add(-remoteArchiveSummaryMaxClockSkew - time.Nanosecond)
+				if until.Before(span.from) {
+					until = span.from
+				}
+			}
+		}
+		snapshot := remoteArchiveTargetSnapshot{
+			timestamp: span.from, until: until, targetTPS: span.targetTPS, groups: span.groups,
+		}
+		if span.activeKnown {
+			snapshot.activeRuntimeSeconds, snapshot.activeRuntimeUntil = span.activeFrom, span.activeTo
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	return snapshots
 }
 
 func snapshotRemoteArchiveTargetHistory(tr *TestRunner, test *ManagedTest) []remoteArchiveTargetSnapshot {
@@ -1926,41 +2107,53 @@ func snapshotRemoteArchiveTargetHistory(tr *TestRunner, test *ManagedTest) []rem
 		if live == nil || live.Timestamp.IsZero() {
 			return
 		}
-		snapshot := remoteArchiveTargetSnapshot{
-			timestamp:       live.Timestamp.UTC(),
-			targetTPS:       live.TargetTPS,
-			telemetry:       archivedTelemetryHealth(live.Telemetry),
-			telemetryStatus: cloneTelemetryRunHealth(live.TelemetryStatus),
-		}
-		for name, group := range live.GroupMetrics {
-			if group == nil || group.TargetTPS <= 0 {
-				continue
-			}
-			if snapshot.groups == nil {
-				snapshot.groups = make(map[string]float64)
-			}
-			snapshot.groups[name] = group.TargetTPS
-		}
-		snapshots = append(snapshots, snapshot)
+		snapshots = append(snapshots, remoteArchiveTargetSnapshot{
+			timestamp:            live.Timestamp.UTC(),
+			targetTPS:            live.TargetTPS,
+			groups:               remoteArchiveGroupTargets(live),
+			telemetry:            archivedTelemetryHealth(live.Telemetry),
+			telemetryStatus:      cloneTelemetryRunHealth(live.TelemetryStatus),
+			activeRuntimeSeconds: live.ActiveRuntimeSeconds,
+		})
 	}
-	if tr != nil {
-		tr.mu.RLock()
-		if current := tr.tests[test.ID]; current == test {
-			for _, live := range test.History {
-				capture(live)
-			}
-			if test.LiveMetrics != nil && (len(test.History) == 0 || test.History[len(test.History)-1] != test.LiveMetrics) {
-				capture(test.LiveMetrics)
+	// The history's rows are exact and carry telemetry health; the target log
+	// covers the rows that have left it. The log's spans go first so a row of
+	// the history wins a shared timestamp below.
+	captureAll := func() {
+		var oldest time.Time
+		for _, live := range test.History {
+			if live != nil && !live.Timestamp.IsZero() && (oldest.IsZero() || live.Timestamp.Before(oldest)) {
+				oldest = live.Timestamp.UTC()
 			}
 		}
-		tr.mu.RUnlock()
-	} else {
+		if oldest.IsZero() && test.LiveMetrics != nil {
+			oldest = test.LiveMetrics.Timestamp.UTC()
+		}
+		snapshots = append(snapshots, test.archiveTargetLog.spansBefore(oldest)...)
 		for _, live := range test.History {
 			capture(live)
 		}
 		if test.LiveMetrics != nil && (len(test.History) == 0 || test.History[len(test.History)-1] != test.LiveMetrics) {
 			capture(test.LiveMetrics)
 		}
+		if test.CumulativePause <= 0 && test.PausedAt == nil {
+			// The active clock is archived only to mark paused intervals.
+			// In a run that was never paused it says nothing the rows' own
+			// timestamps do not, and the controller reads it a little off
+			// them, so it is left out.
+			for index := range snapshots {
+				snapshots[index].activeRuntimeSeconds, snapshots[index].activeRuntimeUntil = 0, 0
+			}
+		}
+	}
+	if tr != nil {
+		tr.mu.RLock()
+		if current := tr.tests[test.ID]; current == test {
+			captureAll()
+		}
+		tr.mu.RUnlock()
+	} else {
+		captureAll()
 	}
 	if len(snapshots) == 0 {
 		return nil
@@ -3712,6 +3905,10 @@ func applyRemoteArchiveTargetSnapshot(record *IntervalSummaryRecord, snapshots [
 		distance := snapshots[candidate].timestamp.Sub(record.Timestamp)
 		if distance < 0 {
 			distance = -distance
+			// A span covers every row up to its end.
+			if until := snapshots[candidate].until; !until.IsZero() {
+				distance = max(record.Timestamp.Sub(until), 0)
+			}
 		}
 		if distance < bestDistance {
 			best, bestDistance = candidate, distance
@@ -3739,6 +3936,15 @@ func applyRemoteArchiveTargetSnapshot(record *IntervalSummaryRecord, snapshots [
 	}
 	if snapshot.telemetryStatus != nil {
 		record.TelemetryStatus = cloneTelemetryRunHealth(snapshot.telemetryStatus)
+	}
+	if record.ActiveRuntimeSeconds == nil && snapshot.activeRuntimeSeconds > 0 {
+		active := snapshot.activeRuntimeSeconds
+		if !snapshot.until.IsZero() {
+			// A span is of rows that were all paused or all running, so its
+			// clock either stood still or ran with the rows' own.
+			active = min(active+max(record.Timestamp.Sub(snapshot.timestamp).Seconds(), 0), snapshot.activeRuntimeUntil)
+		}
+		record.ActiveRuntimeSeconds = &active
 	}
 	record.TargetTPS = snapshot.targetTPS
 	record.ThroughputGapPct, record.ThroughputTargetMissed = throughputGap(record.TPS, record.TargetTPS)

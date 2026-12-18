@@ -815,6 +815,10 @@ type ManagedTest struct {
 	// not wait for it). Both protected by tr.mu.
 	preparedWaiting   bool
 	preparedWaitAbort string
+	// preCalibration is the run's inputs as they stood before its pre-run
+	// calibration changed any (starting VUsers, paced scripts, receipts), so a
+	// revision of what the author set is still taken on them.
+	preCalibration *goalPreCalibrationInputs
 	// Immutable controller-resolved placement, protected by tr.mu. Preparations
 	// retain the authored assignment in their revision while provisioned targets
 	// are used for execution.
@@ -1060,6 +1064,9 @@ type ManagedTest struct {
 	expectedStartAdmissionRevision int64
 	historyBytes                   int64
 	historyWeights                 []int64
+	// archiveTargetLog holds the targets of every row History has held, for
+	// the distributed archive (remoteArchiveTargetLog).
+	archiveTargetLog *remoteArchiveTargetLog
 	// storedTerminalSummary is the row's undecoded terminal summary
 	// (tests.terminal_summary_json, WP5.3), carried from managedTestFromRecord
 	// to the hydration that applies it (loadStoredTerminalTestSummary), so a
@@ -1975,6 +1982,9 @@ type goalControllerState struct {
 	// groupScaleUps is each goal group's last per-group scale-up, so one that
 	// added VUsers without adding attempts is not repeated.
 	groupScaleUps map[string]goalGroupScaleUp
+	// groupIdleCeilings bounds how far each goal group is grown while its
+	// VUsers wait on the cap (see boundGoalIdleScaleUp).
+	groupIdleCeilings map[string]goalIdleCeiling
 	// groupShortSince is when each goal group's current shortfall began
 	// (see trackGoalGroupShortfall).
 	groupShortSince map[string]goalShortfallSpell

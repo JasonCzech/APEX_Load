@@ -887,6 +887,7 @@ func appendManagedTestHistoryPreweighted(test *ManagedTest, point *LiveMetrics, 
 		return false
 	}
 	test.History = append(test.History, point)
+	recordRemoteArchiveTarget(test, point)
 	test.historyWeights = append(test.historyWeights, weight)
 	test.historyBytes += weight
 	trimManagedTestHistoryToLimits(test, maxPoints, maxBytes)

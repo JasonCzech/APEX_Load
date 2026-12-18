@@ -65,6 +65,14 @@ describe('RunExecutionDetails load timeline', () => {
     expect(captured.exportRows.filter(row => 'vusers' in row).map(row => [row.second, row.vusers])).toEqual([[2, 1], [12, 2]])
   })
 
+  it('leaves calibration receipts of groups the run does not have out of the receipt table', async () => {
+    const receipt = { transactions_per_iter: 1, step1_tps: 5, step1_iter_ms: 400, step1_art_ms: 100, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1200, baseline_think_cushion_ms: 0, recommended_peak_vusers: 60 }
+    const goalRun = { ...run, goal_config: { target_average_tps: 10, calibration: { groups: { Browse: { ...receipt, group: 'Browse' }, Removed: { ...receipt, group: 'Removed' } } } } } as TestSummary
+    await act(async () => root.render(<RunExecutionDetails test={goalRun} report={null} history={[]} manifestModel={manifestModel} />))
+    const columns = Array.from(container.querySelectorAll('.goal-calibration-receipt-table thead th')).map(cell => cell.textContent)
+    expect(columns).toEqual(['Measure', 'Browse'])
+  })
+
   it('wraps its report cards in the page frame when given one', async () => {
     const frame = vi.fn((block: string, node: ReactNode) => <div data-frame={block}>{node}</div>)
     const report = { targets: [{ host: 'api.example.test', port: 443, protocol: 'HTTPS', requests: 10, share_pct: 100 }] } as unknown as RunArchiveReport

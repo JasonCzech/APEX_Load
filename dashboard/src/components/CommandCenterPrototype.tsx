@@ -58,7 +58,7 @@ import GroupRuntimeSettingsDialog from './GroupRuntimeSettingsDialog'
 import RuntimeAdjustmentDialog from './RuntimeAdjustmentDialog'
 import { CommandGroupActionsMenu, type GroupActionsMenuRequest, type GroupSettingsDialogKind } from './CommandGroupActionsMenu'
 import RunEventStreamPanel from './RunEventStreamPanel'
-import { goalCalibrationProgressLabel } from './goalCalibrationModel'
+import { goalCalibrationProgressLabel, latestGoalCalibrationProgress } from './goalCalibrationModel'
 import {
   advanceRunEventStreamAccumulator,
   appendOptimisticRunChange,
@@ -99,7 +99,7 @@ import { MISSING_VALUE } from './runReport/reportPresentation'
 import { formatGapToTarget, isOffTarget, profilePosition, throughputGapToTarget } from './goalThroughputModel'
 import GoalTargetComparisonChart from './GoalTargetComparisonChart'
 import GoalCalibrationBanner from './GoalCalibrationBanner'
-import { hasGoalTarget, LIVE_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
+import { goalHistoryIsPartial, hasGoalTarget, LIVE_GOAL_TOLERANCE_PCT } from './goalTargetComparisonModel'
 import LoadingState from './ux/LoadingState'
 import CommandCenterRightRail, { type CommandCenterRightRailTab } from './CommandCenterRightRail'
 import { isDistinctChartZoomSpan, type ChartZoomSpanState } from './commandCenterRightRailState'
@@ -1636,6 +1636,10 @@ export default function CommandCenterPrototype({
   const goalOriginMs = Date.parse(displayTest.started_at || displayTest.start_time || '')
   const goalCalibrationConfig = displayTest.goal_config?.calibration
   const goalRunCalibrated = displayTest.scenario_mode === 'goal_oriented'
+  // The run's groups by name: receipts of groups the scenario has since
+  // dropped stay in its goal settings and must not count as this run's.
+  const goalCalibrationGroupNamesKey = groups.map(group => group.name).join('\u001f')
+  const goalCalibrationGroupNames = useMemo(() => goalCalibrationGroupNamesKey ? goalCalibrationGroupNamesKey.split('\u001f') : [], [goalCalibrationGroupNamesKey])
   const renderGraphWallGoalComparison = useCallback((history: MetricsHistoryPoint[]) => (
     <GoalTargetComparisonChart
       history={history}
@@ -1644,13 +1648,15 @@ export default function CommandCenterPrototype({
       height={200}
       originMs={Number.isFinite(goalOriginMs) ? goalOriginMs : undefined}
       windowAnchor="origin"
-      historyTrimmed={history.length >= EXECUTION_STREAM_HISTORY_LIMIT}
+      historyTrimmed={goalHistoryIsPartial(history, Number.isFinite(goalOriginMs) ? goalOriginMs : undefined, EXECUTION_STREAM_HISTORY_LIMIT)}
       calibration={goalRunCalibrated ? goalCalibrationConfig ?? null : undefined}
+      calibrationGroupNames={goalCalibrationGroupNames}
     />
-  ), [goalCalibrationConfig, goalOriginMs, goalRunCalibrated])
-  // The calibration the run reports: the WebSocket's latest step, else the
-  // one the run record carries (a page opened mid-step shows it at once).
-  const goalCalibrationProgress = calibrationProgress ?? activeLiveTest?.goal_calibration_progress
+  ), [goalCalibrationConfig, goalCalibrationGroupNames, goalOriginMs, goalRunCalibrated])
+  // The calibration the run reports: whichever of the WebSocket's last step
+  // and the run record's (a page opened mid-step shows it at once) is further
+  // along, so a missed message does not hold the status on an old step.
+  const goalCalibrationProgress = latestGoalCalibrationProgress(calibrationProgress, activeLiveTest?.goal_calibration_progress)
   const calibrating = liveMode && activeLiveTest?.status === 'INITIALIZING' && goalCalibrationProgress !== undefined
 
   const feedback = loadError
@@ -4692,6 +4698,10 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
     let selectedVUsers = 0
     let vuserSamples = 0
     let selectedTps = 0
+    let selectedExactTps = 0
+    let exactTpsSamples = 0
+    let selectedAttemptedTps = 0
+    let attemptedTpsSamples = 0
     let selectedTargetTps = 0
     let selectedTransactions = 0
     let selectedErrors = 0
@@ -4705,6 +4715,8 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
       const groupVusers = point[`${group.name}_vusers`]
       const groupTps = point[`${group.name}_tps`]
       const groupArt = point[`${group.name}_avgMs`]
+      const groupExactTps = point[`${group.name}_exactTps`]
+      const groupAttemptedTps = point[`${group.name}_attemptedTps`]
       const groupTargetTps = point[`${group.name}_targetTps`]
       const groupTransactions = point[`${group.name}_transactions`]
       const groupErrors = point[`${group.name}_errors`]
@@ -4722,6 +4734,14 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
         selectedTps += groupTps
         tpsSamples += 1
         hasGroupData = true
+      }
+      if (typeof groupExactTps === 'number' && Number.isFinite(groupExactTps)) {
+        selectedExactTps += groupExactTps
+        exactTpsSamples += 1
+      }
+      if (typeof groupAttemptedTps === 'number' && Number.isFinite(groupAttemptedTps)) {
+        selectedAttemptedTps += groupAttemptedTps
+        attemptedTpsSamples += 1
       }
       if (typeof groupTargetTps === 'number' && Number.isFinite(groupTargetTps)) {
         selectedTargetTps += groupTargetTps
@@ -4775,9 +4795,22 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
       }
     })
 
+    // The point's exact and attempted TPS are the whole run's. A goal
+    // comparison reads them before `tps`, so left as they are it would set
+    // every group's throughput against the selected groups' target. They are
+    // rescoped only when every selected group reports its own; otherwise
+    // they are dropped and the rescoped `tps` stands.
+    const scopedPoint = { ...point }
+    if (exactTpsSamples === groups.length) scopedPoint.exactTps = selectedExactTps
+    else delete scopedPoint.exactTps
+    if (attemptedTpsSamples === groups.length && selectedAttemptedTps > 0) scopedPoint.attemptedTps = selectedAttemptedTps
+    else delete scopedPoint.attemptedTps
+
     if (!hasGroupData) {
+      delete scopedPoint.exactTps
+      delete scopedPoint.attemptedTps
       return {
-        ...point,
+        ...scopedPoint,
         vusers: 0,
         tps: 0,
         targetTps: 0,
@@ -4792,7 +4825,7 @@ export function selectedGroupLoadImpactData(data: MetricsHistoryPoint[], groups:
     const attempts = selectedTransactions + selectedErrors
 
     return {
-      ...point,
+      ...scopedPoint,
       vusers: vuserSamples > 0 ? selectedVUsers : point.vusers,
       tps: tpsSamples > 0 ? Math.round(selectedTps * 10) / 10 : point.tps,
       targetTps: selectedTargetTps > 0 ? Math.round(selectedTargetTps * 10) / 10 : point.targetTps,
@@ -5311,6 +5344,7 @@ function GoalAwareLoadPanel(props: Parameters<typeof LoadModelPanel>[0]) {
   const [view, setView] = useState<'throughput' | 'vusers'>('throughput')
   const startedAtMs = props.test.started_at ? Date.parse(props.test.started_at) : Number.NaN
   const showThroughput = measured && view === 'throughput'
+  const calibrationGroupNames = props.groups.map(group => group.name)
   // One wrapper whether or not a target has been measured yet, so the VUser
   // plan keeps its place (and its state) when the first target arrives.
   return (
@@ -5337,8 +5371,9 @@ function GoalAwareLoadPanel(props: Parameters<typeof LoadModelPanel>[0]) {
             originMs={Number.isFinite(startedAtMs) ? startedAtMs : undefined}
             // Windows stay on the run start's 10 s grid while old points leave the page.
             windowAnchor="origin"
-            historyTrimmed={props.history.length >= EXECUTION_STREAM_HISTORY_LIMIT}
+            historyTrimmed={goalHistoryIsPartial(props.history, Number.isFinite(startedAtMs) ? startedAtMs : undefined, EXECUTION_STREAM_HISTORY_LIMIT)}
             calibration={props.test.goal_config?.calibration ?? null}
+            calibrationGroupNames={calibrationGroupNames}
           />
         </section>
       )}

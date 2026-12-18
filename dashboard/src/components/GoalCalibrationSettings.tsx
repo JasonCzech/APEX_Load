@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 
 import type { GoalConfig, GoalGroupCalibration } from '../types/goals'
 import GoalCalibrationProbePanel, { type GoalCalibrationProbeCall, type GoalCalibrationProbeGroup } from './GoalCalibrationProbePanel'
@@ -8,7 +8,9 @@ import {
   MAX_GOAL_CALIBRATION_HEADROOM_PCT,
   goalCalibrationAppliesPacing,
   goalCalibrationEnabled,
+  goalCalibrationGroupsRemeasuredAt,
   goalCalibrationHeadroom,
+  goalCalibrationOutOfDateNotes,
   goalCalibrationRecommendedBounds,
   normalizeGoalCalibrationHeadroom,
   withGoalCalibration,
@@ -50,18 +52,28 @@ export default function GoalCalibrationSettings({ goalConfig, onChange, groups, 
   const headroom = goalCalibrationHeadroom(goalConfig)
   const groupNames = groups.map(group => group.name)
   const bounds = goalCalibrationRecommendedBounds(goalConfig, groupNames)
+  const outOfDate = useMemo(() => goalCalibrationOutOfDateNotes(goalConfig, groups), [goalConfig, groups])
 
   const onReceipt = useCallback((group: string, receipt: GoalGroupCalibration, runIdentity: string) => {
     if (runIdentity !== identity || (isCurrentIdentity && !isCurrentIdentity(runIdentity))) return
     onChange(previous => withGoalCalibrationReceipt(previous, group, receipt))
   }, [identity, isCurrentIdentity, onChange])
 
+  // A receipt is reused only while the group's share of max VUsers still fits
+  // it. Raising the limit to the suggestion normally does; when it would not
+  // (a capacity-limited receipt, a share below its peak VUsers), say so, since
+  // the next run then sends real probe traffic again.
+  const remeasured = useMemo(() => bounds ? goalCalibrationGroupsRemeasuredAt(goalConfig, groups, bounds.max) : [], [bounds, goalConfig, groups])
+  const remeasureNote = remeasured.length > 0
+    ? `With these bounds the results for ${remeasured.join(', ')} no longer fit: the next run will measure again before load starts unless you calibrate again here.`
+    : ''
+
   const applyBounds = () => {
     if (!bounds) return
     const was = `were ${goalConfig?.min_vusers?.toLocaleString() ?? 'not set'} and ${goalConfig?.max_vusers?.toLocaleString() ?? 'not set'}`
     if (onApplyBounds) onApplyBounds(bounds.min, bounds.max)
     else onChange(previous => ({ ...previous, min_vusers: bounds.min, max_vusers: bounds.max }))
-    setBoundsNotice(`Min VUsers set to ${bounds.min.toLocaleString()} and max VUsers to ${bounds.max.toLocaleString()} (${was}).`)
+    setBoundsNotice(`Min VUsers set to ${bounds.min.toLocaleString()} and max VUsers to ${bounds.max.toLocaleString()} (${was}).${remeasureNote ? ` ${remeasureNote}` : ''}`)
   }
 
   return (
@@ -117,7 +129,7 @@ export default function GoalCalibrationSettings({ goalConfig, onChange, groups, 
         onStart={() => onChange(previous => withGoalCalibration(previous, true))}
         onReceipt={onReceipt}
       />
-      <GoalCalibrationReceipt goalConfig={goalConfig} context="worksheet" groupNames={groupNames} />
+      <GoalCalibrationReceipt goalConfig={goalConfig} context="worksheet" groupNames={groupNames} outOfDate={outOfDate} />
       {bounds && (
         <div className="goal-calibration-probe-row">
           <button type="button" className="btn btn-secondary" onClick={applyBounds}>
@@ -125,6 +137,7 @@ export default function GoalCalibrationSettings({ goalConfig, onChange, groups, 
           </button>
           <small>
             Sets min and max VUsers to the sum of the groups&apos; suggestions; current {goalConfig?.min_vusers?.toLocaleString() ?? 'not set'}–{goalConfig?.max_vusers?.toLocaleString() ?? 'not set'}.
+            {remeasureNote && ` ${remeasureNote}`}
             {bounds.missing.length > 0 && ` ${bounds.missing.join(', ')} ${bounds.missing.length === 1 ? 'has' : 'have'} no suggestion; calibrate again to include ${bounds.missing.length === 1 ? 'it' : 'them'}.`}
           </small>
         </div>

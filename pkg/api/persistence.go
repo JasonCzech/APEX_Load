@@ -3070,6 +3070,8 @@ func compactTerminalManagedTestLocked(test *ManagedTest) {
 	if len(test.History) > 1 {
 		test.History = []*LiveMetrics{test.History[len(test.History)-1]}
 	}
+	test.archiveTargetLog = nil
+	test.preCalibration = nil
 	// The single retained point stays resident for the lifetime of the process,
 	// so release the cardinality-unbounded breakdowns it carries. A run that is
 	// terminalized in-process otherwise pins one map entry per distinct

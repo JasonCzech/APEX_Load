@@ -59,10 +59,18 @@ test('Graph Wall shows target vs. achieved throughput with over and under window
   await expect(card.getByTestId('goal-comparison-scope')).toHaveText('Whole run')
   // One window over (warning band) and one under (danger band).
   await expect(card.locator('.recharts-reference-area-rect')).toHaveCount(2)
+  // In the three-column wall the card is about 300px wide: its tiles, notes
+  // and table must fit inside it, not run under its clipped right edge.
+  const horizontalOverflow = () => card.evaluate(element => element.scrollWidth - element.clientWidth)
+  await expect.poll(horizontalOverflow).toBeLessThanOrEqual(1)
 
   await card.getByRole('button', { name: 'Show table', exact: true }).click()
   await expect(card.getByRole('button', { name: 'Show chart', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const standings = card.locator('table tbody tr[data-standing]')
   await expect.poll(() => standings.evaluateAll(rows => new Set(rows.map(row => row.getAttribute('data-standing'))).size)).toBeGreaterThanOrEqual(3)
+  // The table scrolls inside its own region, which the keyboard can reach.
+  const tableRegion = card.getByRole('region', { name: /^Target vs\. achieved throughput table/ })
+  await expect(tableRegion).toHaveAttribute('tabindex', '0')
+  await expect.poll(horizontalOverflow).toBeLessThanOrEqual(1)
   await card.screenshot({ path: testInfo.outputPath('graph-wall-goal-comparison.png') })
 })

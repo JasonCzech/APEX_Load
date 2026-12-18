@@ -14,6 +14,7 @@ import CommandCenterPrototype, {
 import { buildRunLoadPlan, loadPlanPhaseAt, observedVUsersSince, plannedVUsersAt, runLoadStatus } from './commandCenterLoadModel'
 import { buildTransactionRunRows, type CommandGroup } from './commandCenterScenarioRows'
 import { liveEvidenceCacheKey } from './commandCenterEvidenceModel'
+import { buildGoalComparisonSeries } from './goalTargetComparisonModel'
 import { transactionChartSeriesKey } from './transactionChartSeries'
 import { mapExecutionMetricToHistoryPoint } from './testExecutionMetricsModel'
 import { refreshScopedLiveHistory, type ScopedLiveHistory } from './commandCenterScopedHistory'
@@ -317,6 +318,58 @@ describe('CommandCenterPrototype', () => {
     expect(browseAvgKey in scoped).toBe(false)
     expect(data[0][checkoutTpsKey]).toBe(4)
     expect(data[0][browseAvgKey]).toBe(900)
+  })
+
+  it('rescopes exact and attempted TPS to the selected groups, so a goal comparison does not set every group against their target', () => {
+    const base: MetricsHistoryPoint = {
+      time: '12:00',
+      timestampMs: Date.parse('2026-06-08T12:00:00Z'),
+      vusers: 20,
+      tps: 200,
+      exactTps: 200.04,
+      attemptedTps: 220,
+      targetTps: 200,
+      avgMs: 150,
+      errorPct: 0,
+      p50: 100,
+      p90: 200,
+      p95: 250,
+      p99: 300,
+      Checkout_vusers: 10,
+      Checkout_tps: 100,
+      Checkout_exactTps: 100.02,
+      Checkout_attemptedTps: 104,
+      Checkout_targetTps: 100,
+      Browse_vusers: 10,
+      Browse_tps: 100,
+      Browse_exactTps: 100.02,
+      Browse_attemptedTps: 116,
+      Browse_targetTps: 100,
+    }
+    const [scoped] = selectedGroupLoadImpactData([base], [commandGroup('Checkout', 10)])
+    expect(scoped).toMatchObject({ tps: 100, exactTps: 100.02, attemptedTps: 104, targetTps: 100 })
+    // Achieved is read from exactTps first: 100 against 100, not 200 against 100.
+    const { points } = buildGoalComparisonSeries([scoped], 'run', 5)
+    expect(points[0]).toMatchObject({ target: 100, achieved: 100.02, attempted: 104 })
+
+    const [both] = selectedGroupLoadImpactData([base], [commandGroup('Checkout', 10), commandGroup('Browse', 10)])
+    expect(both.exactTps).toBeCloseTo(200.04)
+    expect(both.attemptedTps).toBe(220)
+
+    // A selected group without its own exact or attempted figure: the whole
+    // run's are dropped and the rescoped tps stands.
+    const partial: Record<string, unknown> = { ...base }
+    delete partial.Checkout_exactTps
+    delete partial.Checkout_attemptedTps
+    const [rounded] = selectedGroupLoadImpactData([partial as unknown as MetricsHistoryPoint], [commandGroup('Checkout', 10), commandGroup('Browse', 10)])
+    expect('exactTps' in rounded).toBe(false)
+    expect('attemptedTps' in rounded).toBe(false)
+    expect(rounded.tps).toBe(200)
+    const [single] = selectedGroupLoadImpactData([partial as unknown as MetricsHistoryPoint], [commandGroup('Checkout', 10)])
+    expect('exactTps' in single).toBe(false)
+    expect(buildGoalComparisonSeries([single], 'run', 5).points[0]).toMatchObject({ target: 100, achieved: 100 })
+    // The original point is not changed.
+    expect(base.exactTps).toBe(200.04)
   })
 
   it('preserves a reported selected-group zero and only falls back when VUsers are absent', () => {

@@ -123,6 +123,92 @@ export function goalCalibrationRecommendedBounds(goalConfig?: GoalConfig, groupN
   }
 }
 
+/** What a group's stored receipt is compared with: the goal the worksheet shows now. */
+export interface GoalCalibrationCurrentGroup {
+  name: string
+  peakTps: number
+  /** The group's share of the run's VUser limit (unset or 0: no limit). */
+  maxVUsers?: number
+}
+
+/**
+ * Whether a receipt's fit holds under a group's share of max VUsers, as the
+ * controller decides (goalCalibrationReceiptShareFits): the share it was
+ * fitted to, or, when that share did not shorten the cycle at all, any share
+ * (0: no limit) that carries the same cycle. Whether it shortened the cycle
+ * is worked out from the receipt's own measurements, as the fit does: the
+ * constants are the controller's (baseline 2.5 x the unloaded iteration,
+ * 250 ms minimum cycle, 12% VUser reserve).
+ */
+function goalCalibrationReceiptShareFits(receipt: GoalGroupCalibration, maxVUsers: number): boolean {
+  if ((receipt.max_vusers ?? 0) === maxVUsers) return true
+  const peakTps = receipt.peak_tps ?? 0
+  if (!(receipt.projected_peak_iter_ms > 0) || !(receipt.step1_iter_ms > 0) || !(receipt.transactions_per_iter > 0) || !(peakTps > 0)) return false
+  const headroom = receipt.headroom_pct ?? DEFAULT_GOAL_CALIBRATION_HEADROOM_PCT
+  const freeCycleMs = Math.max(Math.ceil((1 + headroom / 100) * receipt.projected_peak_iter_ms), Math.ceil(2.5 * receipt.step1_iter_ms), 250)
+  if (receipt.calibrated_cycle_ms < freeCycleMs) return false
+  return maxVUsers === 0 || freeCycleMs <= maxVUsers * receipt.transactions_per_iter * 1000 / (peakTps * 1.12)
+}
+
+/**
+ * Why a stored receipt no longer matches the goal being edited, in words for
+ * the author: the peak target moved by more than 1% (the controller's own
+ * tolerance), the group's share of max VUsers no longer fits it, or the headroom
+ * changed. Empty when it still matches. A script change is not seen here:
+ * only the controller can compare the script with the one that was measured.
+ */
+export function goalCalibrationReceiptChanges(receipt: GoalGroupCalibration, group: GoalCalibrationCurrentGroup, headroomPct: number): string[] {
+  if (receipt.deferred) return []
+  const changes: string[] = []
+  const peak = receipt.peak_tps ?? 0
+  if (group.peakTps > 0 && (!(peak > 0) || Math.abs(peak - group.peakTps) > 0.01 * group.peakTps)) changes.push('target')
+  if (!goalCalibrationReceiptShareFits(receipt, group.maxVUsers ?? 0)) changes.push('max VUsers')
+  // A receipt from before headroom was recorded was fitted with the default.
+  if (Math.abs((receipt.headroom_pct ?? DEFAULT_GOAL_CALIBRATION_HEADROOM_PCT) - headroomPct) > 1e-9) changes.push('headroom')
+  return changes
+}
+
+/**
+ * What changed for each current group whose stored receipt no longer matches
+ * the goal, keyed by group name; groups whose receipt still matches are left
+ * out. Shares of max VUsers are split as the editor's probe splits them.
+ */
+export function goalCalibrationOutOfDateChanges(goalConfig: GoalConfig | undefined, groups: readonly { name: string; scriptId: string; peakTps: number }[]): Map<string, string[]> {
+  // A Map: a group may be named like an Object property ("constructor").
+  const found = new Map<string, string[]>()
+  const receipts = Object.values(goalConfig?.calibration?.groups ?? {})
+  if (receipts.length === 0) return found
+  const probeable = groups.filter(group => group.scriptId.trim() && group.peakTps > 0)
+  const shares = goalCalibrationProbeShares(probeable.map(group => group.peakTps), goalConfig?.max_vusers)
+  const headroom = goalCalibrationHeadroom(goalConfig)
+  probeable.forEach((group, index) => {
+    const receipt = receipts.find(candidate => candidate.group === group.name)
+    if (!receipt) return
+    const changes = goalCalibrationReceiptChanges(receipt, { name: group.name, peakTps: group.peakTps, maxVUsers: shares[index] }, headroom)
+    if (changes.length > 0) found.set(group.name, changes)
+  })
+  return found
+}
+
+/** Each out-of-date group's note for the worksheet's receipt table, keyed by group name. */
+export function goalCalibrationOutOfDateNotes(goalConfig: GoalConfig | undefined, groups: readonly { name: string; scriptId: string; peakTps: number }[]): Map<string, string> {
+  const notes = new Map<string, string>()
+  goalCalibrationOutOfDateChanges(goalConfig, groups).forEach((changes, name) => {
+    const list = changes.length > 1 ? `${changes.slice(0, -1).join(', ')} and ${changes[changes.length - 1]}` : changes[0]
+    notes.set(name, `Out of date: the ${list} changed since this was measured. The next run measures again before load starts.`)
+  })
+  return notes
+}
+
+/**
+ * The groups whose receipt would stop fitting if max VUsers were set to
+ * `maxVUsers`: the next run would probe them again with real traffic.
+ */
+export function goalCalibrationGroupsRemeasuredAt(goalConfig: GoalConfig | undefined, groups: readonly { name: string; scriptId: string; peakTps: number }[], maxVUsers: number): string[] {
+  const changes = goalCalibrationOutOfDateChanges({ ...goalConfig, max_vusers: maxVUsers }, groups)
+  return [...changes].filter(([, changed]) => changed.includes('max VUsers')).map(([name]) => name)
+}
+
 function ms(value?: number): string {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return '—'
   return value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`
@@ -159,6 +245,8 @@ export interface GoalCalibrationTableColumn {
   measuredBy?: string
   /** Warnings and reasons to read with the figures. */
   notes: string[]
+  /** Why the receipt no longer matches the goal being edited (the worksheet), when it does not. */
+  outOfDate?: string
 }
 
 export interface GoalCalibrationTableRow {
@@ -222,7 +310,7 @@ function receiptNotes(receipt: GoalGroupCalibration, context: GoalCalibrationTab
  * and one row per measure. Rows no receipt has a figure for are left out;
  * figures that describe a run are left out of the editor's table.
  */
-export function goalCalibrationTable(goalConfig: GoalConfig | undefined, context: GoalCalibrationTableContext, groupNames?: readonly string[]): GoalCalibrationTable {
+export function goalCalibrationTable(goalConfig: GoalConfig | undefined, context: GoalCalibrationTableContext, groupNames?: readonly string[], outOfDate?: ReadonlyMap<string, string>): GoalCalibrationTable {
   const receipts = Object.values(goalConfig?.calibration?.groups ?? {})
     .filter(receipt => !groupNames || groupNames.includes(receipt.group))
     .sort((a, b) => a.group.localeCompare(b.group))
@@ -231,6 +319,7 @@ export function goalCalibrationTable(goalConfig: GoalConfig | undefined, context
     status: receipt.deferred ? 'deferred' as const : 'calibrated' as const,
     measuredBy: measuredByLabel(receipt),
     notes: receiptNotes(receipt, context),
+    ...(outOfDate?.has(receipt.group) ? { outOfDate: outOfDate.get(receipt.group) } : {}),
   }))
   const rows = MEASURES
     .filter(measure => context === 'run' || !measure.runOnly)
@@ -239,7 +328,7 @@ export function goalCalibrationTable(goalConfig: GoalConfig | undefined, context
   return { columns, rows }
 }
 
-const GOAL_CALIBRATION_PROGRESS_STATES = new Set(['probing', 'reused', 'calibrated', 'deferred'])
+const GOAL_CALIBRATION_PROGRESS_STATES = new Set(['warming', 'probing', 'reused', 'calibrated', 'deferred'])
 
 /** The calibration progress a WebSocket message carries, if it is one. */
 export function goalCalibrationProgressFromMessage(message: { type: string; data?: unknown }): GoalCalibrationProgress | undefined {
@@ -248,6 +337,27 @@ export function goalCalibrationProgressFromMessage(message: { type: string; data
   if (typeof data.group !== 'string' || typeof data.index !== 'number' || typeof data.groups !== 'number') return undefined
   if (typeof data.state !== 'string' || !GOAL_CALIBRATION_PROGRESS_STATES.has(data.state)) return undefined
   return data as GoalCalibrationProgress
+}
+
+/** How far a progress report is within its group: warm-up, step 1, step 2, then done. */
+function goalCalibrationProgressRank(progress: GoalCalibrationProgress): number {
+  if (progress.state === 'warming') return 0
+  if (progress.state === 'probing') return Math.max(1, progress.step ?? 1)
+  // reused, calibrated, deferred: the group is finished.
+  return 10
+}
+
+/**
+ * The later of the WebSocket's last calibration progress and the one the
+ * polled run record carries. Either can be behind: a page that misses a
+ * message keeps an old step, and a poll can predate the last message. The
+ * later one is further along: a later group, else a later step of the same
+ * group. When they tie, the WebSocket's is kept.
+ */
+export function latestGoalCalibrationProgress<S extends GoalCalibrationProgress, P extends GoalCalibrationProgress>(streamed: S | undefined, polled: P | undefined): S | P | undefined {
+  if (!streamed || !polled) return streamed ?? polled
+  if (polled.index !== streamed.index) return polled.index > streamed.index ? polled : streamed
+  return goalCalibrationProgressRank(polled) > goalCalibrationProgressRank(streamed) ? polled : streamed
 }
 
 /** One line for the Command Center status while a run calibrates. */

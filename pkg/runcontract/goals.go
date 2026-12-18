@@ -251,6 +251,10 @@ type GoalGroupCalibration struct {
 	RecommendedMinVUsers   int `json:"recommended_min_vusers,omitempty"`
 	RecommendedMaxVUsers   int `json:"recommended_max_vusers,omitempty"`
 	AppliedStartVUsers     int `json:"applied_start_vusers,omitempty"`
+	// AuthoredStartVUsers is the group's starting VUsers before the run
+	// raised them to AppliedStartVUsers, so what the author asked for stays
+	// known to a reader. Nothing is decided on it.
+	AuthoredStartVUsers int `json:"authored_start_vusers,omitempty"`
 	// CapacityLimited is set when max_vusers forced a cycle shorter than the
 	// projected iteration time: the pacing cannot absorb rising latency.
 	CapacityLimited bool `json:"capacity_limited,omitempty"`
@@ -270,4 +274,9 @@ type GoalGroupCalibration struct {
 	// MeasuredBy says where the probe ran: "editor" (the goal worksheet,
 	// before the run) or "run" (the run's own pre-run calibration).
 	MeasuredBy string `json:"measured_by,omitempty"`
+	// TargetHostsFingerprint identifies the hosts the probe sent traffic to.
+	// A run whose script resolves to other hosts (another environment's base
+	// URL, say) measures again instead of reusing the receipt. Empty when the
+	// hosts are known only while the script runs.
+	TargetHostsFingerprint string `json:"target_hosts_fingerprint,omitempty"`
 }

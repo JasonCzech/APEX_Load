@@ -6,6 +6,7 @@ import {
   formatGoalSpan,
   goalCalibrationChip,
   goalComparisonGroups,
+  goalHistoryIsPartial,
   goalHistoryInWindow,
   goalSeriesSpanSeconds,
   hasGoalTarget,
@@ -178,16 +179,68 @@ describe('goalTargetComparisonModel', () => {
   it('names the calibration and the planned throughput stages', () => {
     expect(goalCalibrationChip(null).label).toBe('Uncalibrated')
     const receipt = { group: 'checkout', transactions_per_iter: 1, step1_tps: 1, step1_iter_ms: 1, step1_art_ms: 1, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1000, baseline_think_cushion_ms: 0, recommended_peak_vusers: 10 }
-    expect(goalCalibrationChip({ groups: { checkout: receipt } }).label).toBe('Calibrated · 1,000 ms cycle')
-    expect(goalCalibrationChip({ groups: { checkout: { ...receipt, pacing_applied: true, applied_cycle_ms: 1250 } } }).label).toBe('Calibrated · 1,250 ms cycle')
+    const paced = { ...receipt, pacing_applied: true }
+    expect(goalCalibrationChip({ groups: { checkout: paced } })).toMatchObject({ label: 'Calibrated · 1,000 ms cycle', tone: 'good' })
+    expect(goalCalibrationChip({ groups: { checkout: { ...paced, applied_cycle_ms: 1250 } } }).label).toBe('Calibrated · 1,250 ms cycle')
     expect(goalCalibrationChip({ groups: { checkout: { ...receipt, deferred: true, deferred_reason: 'no script' } } })).toMatchObject({ label: 'Calibration skipped', tone: 'warning' })
-    expect(goalCalibrationChip({ groups: { checkout: receipt, browse: { ...receipt, group: 'browse', deferred: true } } }).label).toBe('Calibrated · 1,000 ms cycle · 1 skipped')
+    expect(goalCalibrationChip({ groups: { checkout: paced, browse: { ...receipt, group: 'browse', deferred: true } } }).label).toBe('Calibrated · 1,000 ms cycle · 1 skipped')
     const history = Array.from({ length: 30 }, (_, second) => point(second, { tps: 5, targetTps: second < 10 ? 10 : second < 20 ? 20 : 10 }))
     expect(plannedThroughputStages(history, 1_700_000_000_000)).toEqual([
       { fromSecond: 0, toSecond: 10, targetTps: 10 },
       { fromSecond: 10, toSecond: 20, targetTps: 20 },
       { fromSecond: 20, toSecond: 29, targetTps: 10 },
     ])
+  })
+
+  it('does not present a cycle that is not in force (calibration chip overstates)', () => {
+    const receipt = { group: 'checkout', transactions_per_iter: 1, step1_tps: 1, step1_iter_ms: 1, step1_art_ms: 1, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1000, baseline_think_cushion_ms: 0, recommended_peak_vusers: 10 }
+    const paced = { ...receipt, pacing_applied: true }
+    // Calibration off: no calibrated pacing or starting VUsers were applied.
+    const off = goalCalibrationChip({ pre_run_mode: 'disabled', groups: { checkout: paced } })
+    expect(off).toMatchObject({ label: 'Calibration off', tone: 'neutral' })
+    expect(off.detail).toContain('no calibrated pacing')
+    expect(goalCalibrationChip({ pre_run_mode: 'disabled' }).label).toBe('Uncalibrated')
+    // Pacing not applied: calibrated, but the calibrated cycle is not shown as the cycle.
+    const unpaced = goalCalibrationChip({ groups: { checkout: { ...receipt, pacing_applied: false, pacing_skipped_reason: 'pacing is set on the group' } } })
+    expect(unpaced).toMatchObject({ label: 'Calibrated · pacing not applied', tone: 'neutral' })
+    expect(unpaced.label).not.toContain('ms')
+    expect(unpaced.detail).toContain('not applied as pacing: pacing is set on the group')
+    expect(unpaced.detail).not.toContain('1,000')
+    expect(goalCalibrationChip({ groups: { checkout: receipt } }).label).toBe('Calibrated · pacing not applied')
+    // Mixed: only applied cycles are shown.
+    const mixed = goalCalibrationChip({ groups: { checkout: { ...paced, applied_cycle_ms: 1250 }, browse: { ...receipt, group: 'browse', calibrated_cycle_ms: 400 } } })
+    expect(mixed.label).toBe('Calibrated · 1,250 ms cycle · pacing not applied for 1')
+    expect(mixed.detail).toContain('not applied as pacing for browse')
+    // Receipts of groups the run no longer has are left out.
+    const stale = { groups: { checkout: paced, removed: { ...paced, group: 'removed', calibrated_cycle_ms: 5000 } } }
+    expect(goalCalibrationChip(stale).label).toBe('Calibrated · 1,000 ms–5,000 ms cycles')
+    expect(goalCalibrationChip(stale, 'run', ['checkout']).label).toBe('Calibrated · 1,000 ms cycle')
+    expect(goalCalibrationChip(stale, 'run', ['browse']).label).toBe('Uncalibrated')
+    expect(goalCalibrationChip(stale, 'removed', ['checkout']).label).toBe('Uncalibrated')
+    // No names known: nothing is left out.
+    expect(goalCalibrationChip(stale, 'run', []).label).toBe('Calibrated · 1,000 ms–5,000 ms cycles')
+  })
+
+  it('says when the history is only part of the run (whole-run label on partial data)', () => {
+    const origin = 1_700_000_000_000
+    const seconds = (from: number, count: number, step = 1) => Array.from({ length: count }, (_, index) => point(from + index * step, { tps: 1 }))
+    // Starts with the run, under both limits: the whole run.
+    expect(goalHistoryIsPartial(seconds(0, 600), origin, 5000)).toBe(false)
+    expect(goalHistoryIsPartial(seconds(3, 600), origin, 5000)).toBe(false)
+    // A 2 h run of which the controller kept the last hour, short of its count limit.
+    expect(goalHistoryIsPartial(seconds(3600, 3500), origin, 5000)).toBe(true)
+    // The controller's 3,600 points, though the page would hold 5,000.
+    expect(goalHistoryIsPartial(seconds(0, 3600), origin, 5000)).toBe(true)
+    expect(goalHistoryIsPartial(seconds(0, 3599), origin, 5000)).toBe(false)
+    expect(goalHistoryIsPartial(seconds(0, 100), origin, 100)).toBe(true)
+    // The tolerance is two sample intervals: a 10 s sampled history may start 20 s in.
+    expect(goalHistoryIsPartial(seconds(20, 50, 10), origin, 5000)).toBe(false)
+    expect(goalHistoryIsPartial(seconds(30, 50, 10), origin, 5000)).toBe(true)
+    // Without a run start only the count can tell; nothing is partial when empty.
+    expect(goalHistoryIsPartial(seconds(3600, 100), undefined, 5000)).toBe(false)
+    expect(goalHistoryIsPartial([], origin, 5000)).toBe(false)
+    // Points before the run start (a shakeout) are not a late start.
+    expect(goalHistoryIsPartial(seconds(-30, 100), origin, 5000)).toBe(false)
   })
 
   it('takes a report summary from the archive', () => {

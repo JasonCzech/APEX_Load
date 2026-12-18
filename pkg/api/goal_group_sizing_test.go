@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"path/filepath"
@@ -606,8 +607,10 @@ func TestPlanGoalGroupScaleUpHoldsAfterAnIneffectiveScaleUp(t *testing.T) {
 	// Judged only once the new VUsers have had time to start iterating.
 	early := now.Add(10 * time.Second)
 	live = recordGoalSizingWindow(test, early, 5, map[string]goalGroupSample{"checkout": {tps: 52, transactions: 52, vusers: 45}})
-	if plan = planGoalGroupScaleUp(test, early, live); plan.holding {
-		t.Fatalf("plan %v after the scale-up = %#v, want no hold yet", early.Sub(now), plan)
+	// Until then the group waits for the scale-up to settle: no verdict, and
+	// no second scale-up on the same shortfall.
+	if plan = planGoalGroupScaleUp(test, early, live); len(plan.targets) != 0 || test.goalControl.groupScaleUps["checkout"].judged {
+		t.Fatalf("plan %v after the scale-up = %#v (record %+v), want no scale-up and no verdict yet", early.Sub(now), plan, test.goalControl.groupScaleUps["checkout"])
 	}
 	later := now.Add(goalScaleUpJudgeDelay + 5*time.Second)
 	live = recordGoalSizingWindow(test, later, 5, map[string]goalGroupSample{"checkout": {tps: 52, transactions: 52, vusers: 45}})
@@ -3830,4 +3833,234 @@ func (s *finalizingOnSaveStore) SaveTest(record *storage.TestRecord) error {
 		return s.saveErr
 	}
 	return s.testPersistence.SaveTest(record)
+}
+
+// A group its cap limits that stays short of target for a reason VUsers
+// cannot fix must stop growing: each ineffective scale-up doubles the hold.
+// With a fixed two-minute hold it went from 20 to 30,876 VUsers in an hour.
+func TestPlanGoalGroupScaleUpStopsGrowingAGroupVUsersCannotHelp(t *testing.T) {
+	// Delivery that dips and recovers whatever the VUsers must not end the
+	// streak each time it recovers: a window on target lifted the hold and
+	// the group grew to tens of thousands of VUsers.
+	patterns := map[string]func(second int) float64{
+		"88%":                       func(int) float64 { return 0.88 },
+		"93%":                       func(int) float64 { return 0.93 },
+		"30 s on target, 90 s 88%":  func(second int) float64 { return dipping(second, 120, 30, 1, 0.88) },
+		"15 s at 96%, 45 s at 88%":  func(second int) float64 { return dipping(second, 60, 15, 0.96, 0.88) },
+		"60 s on target, 4 min 80%": func(second int) float64 { return dipping(second, 300, 60, 1, 0.80) },
+	}
+	for name, pattern := range patterns {
+		now := time.Unix(1_700_000_000, 0).UTC()
+		test := newGoalSizingTest(map[string]float64{"checkout": 10}, map[string]int{"checkout": 20})
+		vusers, scaleUps := 20, 0
+		for second := 0; second <= 3600; second++ {
+			at := now.Add(time.Duration(second) * time.Second)
+			waiting := float64(vusers) * 0.6
+			delivered := pattern(second)
+			live := goalSizingLive(at, map[string]goalGroupSample{
+				"checkout": {tps: 10 * delivered, transactions: int64(10*delivered + 0.5), vusers: vusers, waiting: &waiting},
+			})
+			recordPublishedGoalThroughput(test, live)
+			plan := planGoalGroupScaleUp(test, at, live)
+			if next := plan.targets["checkout"]; next > vusers {
+				recordGoalGroupScaleUps(test.goalControl, goalControllerUpdate{
+					ScaleDirection: "up", GroupTargets: plan.targets, GroupTargetTPS: plan.targetTPS, GroupAttempted: plan.attempted,
+				}, map[string]int{"checkout": vusers}, plan.targets, at)
+				vusers = next
+				test.Groups[0].VUsers = next
+				scaledAt := at
+				test.goalControl.lastScaleAt = &scaledAt
+				scaleUps++
+			}
+		}
+		if scaleUps < 1 {
+			t.Fatalf("delivering %s: no scale-up in an hour, want the persistent shortfall answered once", name)
+		}
+		t.Logf("delivering %s: %d VUsers after %d scale-ups", name, vusers, scaleUps)
+		if scaleUps > 6 || vusers > 150 {
+			t.Fatalf("delivering %s: %d VUsers after %d scale-ups in an hour, want growth to stop", name, vusers, scaleUps)
+		}
+	}
+}
+
+// dipping is the share of the target delivered in a cycle of period seconds
+// that starts with high for the first seconds and is low for the rest.
+func dipping(second, period, first int, high, low float64) float64 {
+	if second%period < first {
+		return high
+	}
+	return low
+}
+
+// An effective scale-up ends the streak, so a later ineffective one is held
+// for the base hold only.
+func TestGoalIneffectiveScaleHoldDoublesAndResets(t *testing.T) {
+	if got := goalIneffectiveScaleHoldFor(1); got != goalIneffectiveScaleHold {
+		t.Fatalf("first hold = %v, want %v", got, goalIneffectiveScaleHold)
+	}
+	if got := goalIneffectiveScaleHoldFor(3); got != 4*goalIneffectiveScaleHold {
+		t.Fatalf("third hold = %v, want %v", got, 4*goalIneffectiveScaleHold)
+	}
+	at := time.Unix(1_700_000_000, 0).UTC()
+	state := &goalControllerState{groupScaleUps: map[string]goalGroupScaleUp{
+		"checkout": {at: at, targetTPS: 10, before: 10, after: 20, attemptedBefore: 5, ineffectiveStreak: 2},
+	}}
+	settled := goalGroupWindowStats{samples: goalMinSizingSamples, vusers: 20, attempted: 9.5, target: 10}
+	if goalScaleUpWasIneffective(state, "checkout", 10, 20, settled, at.Add(goalScaleUpJudgeDelay+time.Second)) {
+		t.Fatal("a scale-up that brought its gain was judged ineffective")
+	}
+	if got := state.groupScaleUps["checkout"]; !got.judged || got.ineffective || got.ineffectiveStreak != 0 {
+		t.Fatalf("after an effective scale-up = %+v, want judged, effective and the streak ended", got)
+	}
+	recordGoalGroupScaleUps(state, goalControllerUpdate{GroupTargets: map[string]int{"checkout": 24}, GroupTargetTPS: map[string]float64{"checkout": 10}, GroupAttempted: map[string]float64{"checkout": 9.5}},
+		map[string]int{"checkout": 20}, map[string]int{"checkout": 24}, at.Add(time.Minute))
+	if got := state.groupScaleUps["checkout"].ineffectiveStreak; got != 0 {
+		t.Fatalf("streak after an effective scale-up = %d, want 0", got)
+	}
+}
+
+// A group that stays on target for as long as its hold ends its streak of
+// ineffective scale-ups: a scale-up that works is never judged (only a group
+// still short is), and the streak it inherited held a later, unrelated
+// shortfall for 16 minutes. A single window on target does not end it.
+func TestPlanGoalGroupScaleUpEndsTheIneffectiveStreakAfterStayingOnTarget(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	test := newGoalSizingTest(map[string]float64{"checkout": 10}, map[string]int{"checkout": 20})
+	test.goalControl.groupScaleUps = map[string]goalGroupScaleUp{
+		"checkout": {at: now.Add(-time.Hour), targetTPS: 10, before: 16, after: 20, attemptedBefore: 8, judged: true, ineffective: true, ineffectiveStreak: 3},
+	}
+	onTarget := map[string]goalGroupSample{"checkout": {tps: 10, transactions: 10, vusers: 20}}
+	hold := goalIneffectiveScaleHoldFor(3)
+	var live *LiveMetrics
+	for second := 0; second <= int(hold.Seconds())+20; second++ {
+		at := now.Add(time.Duration(second) * time.Second)
+		live = goalSizingLive(at, onTarget)
+		recordPublishedGoalThroughput(test, live)
+		if second >= 10 {
+			planGoalGroupScaleUp(test, at, live)
+		}
+		if second == 15 {
+			if got := test.goalControl.groupScaleUps["checkout"]; got.ineffectiveStreak != 3 || !got.ineffective {
+				t.Fatalf("scale-up record after one window on target = %+v, want the streak kept", got)
+			}
+		}
+	}
+	if got := test.goalControl.groupScaleUps["checkout"]; got.ineffectiveStreak != 0 || got.ineffective {
+		t.Fatalf("scale-up record after %v on target = %+v, want the streak ended", hold, got)
+	}
+	if got := goalIneffectiveScaleHoldFor(100); got != goalIneffectiveScaleHold<<goalIneffectiveScaleHoldDoublings {
+		t.Fatalf("longest hold = %v, want it bounded at %v", got, goalIneffectiveScaleHold<<goalIneffectiveScaleHoldDoublings)
+	}
+}
+
+// Holds between scale-ups do not bound a group whose delivery dips and
+// recovers whatever its VUsers: a recovery ends the hold, and a dip shorter
+// than the window reads as a scale-up that worked. Whatever the pattern, a
+// group whose VUsers wait on the cap is grown to no more than
+// goalIdleScaleUpLimit times the VUsers it had (20 here) over three hours.
+func TestPlanGoalGroupScaleUpBoundsAGroupWhoseVUsersAreIdle(t *testing.T) {
+	worst, worstName := 0, ""
+	for _, low := range []float64{0.5, 0.80, 0.88} {
+		for _, on := range []int{0, 5, 15, 30, 100, 125, 130, 245, 600, 1000} {
+			for _, short := range []int{20, 30, 45, 60, 90, 150, 240, 400, 900} {
+				now := time.Unix(1_700_000_000, 0).UTC()
+				test := newGoalSizingTest(map[string]float64{"checkout": 10}, map[string]int{"checkout": 20})
+				vusers := 20
+				for second := 0; second <= 3*3600; second++ {
+					at := now.Add(time.Duration(second) * time.Second)
+					waiting := float64(vusers) * 0.6
+					delivered := dipping(second, on+short, on, 1, low)
+					live := goalSizingLive(at, map[string]goalGroupSample{
+						"checkout": {tps: 10 * delivered, transactions: int64(10*delivered + 0.5), vusers: vusers, waiting: &waiting},
+					})
+					recordPublishedGoalThroughput(test, live)
+					plan := planGoalGroupScaleUp(test, at, live)
+					if next := plan.targets["checkout"]; next > vusers {
+						recordGoalGroupScaleUps(test.goalControl, goalControllerUpdate{
+							ScaleDirection: "up", GroupTargets: plan.targets, GroupTargetTPS: plan.targetTPS, GroupAttempted: plan.attempted,
+						}, map[string]int{"checkout": vusers}, plan.targets, at)
+						vusers = next
+						test.Groups[0].VUsers = next
+						scaledAt := at
+						test.goalControl.lastScaleAt = &scaledAt
+					}
+				}
+				if vusers > worst {
+					worst, worstName = vusers, fmt.Sprintf("%d s on target, %d s at %.0f%%", on, short, low*100)
+				}
+			}
+		}
+	}
+	if worst > 20*goalIdleScaleUpLimit {
+		t.Fatalf("%s: %d VUsers after three hours, want at most %d", worstName, worst, 20*goalIdleScaleUpLimit)
+	}
+	// A target that rises lifts the bound in proportion, and one that
+	// wobbles does not reset it.
+	state := &goalControllerState{}
+	if got := boundGoalIdleScaleUp(state, "checkout", 10, 20, 30); got != 30 {
+		t.Fatalf("first idle scale-up = %d, want 30", got)
+	}
+	if got := boundGoalIdleScaleUp(state, "checkout", 10.001, 80, 120); got > 81 {
+		t.Fatalf("idle scale-up past the bound under a wobbling target = %d, want it held near 80", got)
+	}
+	if got := boundGoalIdleScaleUp(state, "checkout", 20, 80, 200); got != 160 {
+		t.Fatalf("idle scale-up at twice the target = %d, want 160", got)
+	}
+}
+
+// A group short with every VUser busy was scaled again each window on the
+// shortfall its last scale-up was sized for: at half its target it doubled
+// every few seconds, 20 to 389,120 VUsers in 41 s. It now waits for the
+// scale-up to settle, and a target that wobbles in its last decimal does
+// not lift the wait or the hold; a real step is still answered at once.
+func TestPlanGoalGroupScaleUpWaitsForTheLastScaleUpToSettle(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	test := newGoalSizingTest(map[string]float64{"checkout": 10}, map[string]int{"checkout": 20})
+	vusers, scaleUps := 20, 0
+	busy := 0.0
+	for second := 0; second <= 60; second++ {
+		at := now.Add(time.Duration(second) * time.Second)
+		live := goalSizingLive(at, map[string]goalGroupSample{
+			"checkout": {tps: 5, transactions: 5, vusers: vusers, waiting: &busy},
+		})
+		recordPublishedGoalThroughput(test, live)
+		plan := planGoalGroupScaleUp(test, at, live)
+		if next := plan.targets["checkout"]; next > vusers {
+			recordGoalGroupScaleUps(test.goalControl, goalControllerUpdate{
+				ScaleDirection: "up", GroupTargets: plan.targets, GroupTargetTPS: plan.targetTPS, GroupAttempted: plan.attempted,
+			}, map[string]int{"checkout": vusers}, plan.targets, at)
+			vusers = next
+			test.Groups[0].VUsers = next
+			scaledAt := at
+			test.goalControl.lastScaleAt = &scaledAt
+			scaleUps++
+		}
+	}
+	if scaleUps < 1 {
+		t.Fatal("a group short with every VUser busy was never scaled up")
+	}
+	if maxScaleUps := int(60/goalScaleUpJudgeDelay.Seconds()) + 1; scaleUps > maxScaleUps {
+		t.Fatalf("%d scale-ups to %d VUsers in a minute, want at most one per %v", scaleUps, vusers, goalScaleUpJudgeDelay)
+	}
+
+	state := &goalControllerState{groupScaleUps: map[string]goalGroupScaleUp{
+		"checkout": {at: now, targetTPS: 10, before: 20, after: 40, attemptedBefore: 5},
+	}}
+	if !goalScaleUpSettling(state, "checkout", 10.001, now.Add(3*time.Second)) {
+		t.Fatal("a target wobbling in its last decimal lifted the wait for the last scale-up")
+	}
+	if goalScaleUpSettling(state, "checkout", 20, now.Add(3*time.Second)) {
+		t.Fatal("a target that doubled still waits on the scale-up sized for the old one")
+	}
+	if goalScaleUpSettling(state, "checkout", 10, now.Add(goalScaleUpJudgeDelay)) {
+		t.Fatal("the wait outlasts the time a scale-up takes to show")
+	}
+	held := goalGroupScaleUp{at: now, targetTPS: 10, before: 20, after: 40, attemptedBefore: 5, judged: true, ineffective: true, ineffectiveStreak: 1}
+	state.groupScaleUps["checkout"] = held
+	if !goalScaleUpWasIneffective(state, "checkout", 10.001, 40, goalGroupWindowStats{}, now.Add(30*time.Second)) {
+		t.Fatal("a target wobbling in its last decimal lifted the hold after an ineffective scale-up")
+	}
+	if goalScaleUpWasIneffective(state, "checkout", 20, 40, goalGroupWindowStats{}, now.Add(30*time.Second)) {
+		t.Fatal("the hold outlasts a target that doubled")
+	}
 }
