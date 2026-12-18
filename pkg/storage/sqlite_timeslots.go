@@ -838,6 +838,14 @@ func (s *SQLiteStore) deleteRetainedCapacityReservations(filter string, cutoff t
 		return 0, err
 	}
 	defer tx.Rollback()
+	// Two retention passes can delete overlapping batches in different row
+	// orders. Serialize both filters per schema before locking any runs or
+	// reservations. The lock survives the batch savepoint rollback.
+	if tx.dialect == storeDialectPostgres {
+		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext('apexload.reservation_retention'), hashtext(current_schema()))`); err != nil {
+			return 0, err
+		}
+	}
 	const batch = "apexload_reservation_retention"
 	if _, err := tx.Exec(`SAVEPOINT ` + batch); err != nil {
 		return 0, err

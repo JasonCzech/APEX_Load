@@ -1,3 +1,4 @@
+import { restoreImportAliases } from '../src/hooks/api/importResponse'
 import { chromium } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { test, expect } from './support/fixtures'
@@ -64,16 +65,16 @@ test('HTTP proxy captures HTTP and HTTPS, edits requests, correlates and replays
     const har=JSON.parse(await readFile((await (await downloadPromise).path())!,'utf8'))
     expect(har.log.entries.length).toBeGreaterThan(0)
     await info.attach('proxy.har', {body:JSON.stringify(har,null,2),contentType:'application/json'})
-    const reviewed=page.waitForResponse(r=>r.url().endsWith(`/recorder/${session.id}/convert/preview`))
+    const reviewed=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith(`/recorder/${session.id}/convert/preview`))
     await page.getByRole('button',{name:'Convert to script',exact:true}).click()
     const convertedResponse=await reviewed; expect(convertedResponse.ok(),await convertedResponse.text()).toBeTruthy()
-    const converted=await convertedResponse.json()
+    const converted=restoreImportAliases(await convertedResponse.json())
     expect(converted.script.protocol).toBe('http')
     expect(JSON.stringify(converted.script)).not.toContain('name=https')
     expect(converted.correlations.find((c:{expression:string})=>c.expression==='$.csrf_token')?.pre_applied).toBe(true)
     expect(converted.correlations.find((c:{expression:string})=>c.expression==='$.order_id')?.review_action).toBe('manual_review_required')
     await info.attach('proxy-conversion',{body:JSON.stringify(converted,null,2),contentType:'application/json'})
-    const saved=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/scripts/import/commit-batch'))
+    const saved=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/scripts/import/commit-batch'))
     await page.getByRole('button',{name:'Save to script library',exact:true}).click()
     const savedResponse=await saved; expect(savedResponse.ok(),await savedResponse.text()).toBeTruthy()
     const payload=await savedResponse.json()

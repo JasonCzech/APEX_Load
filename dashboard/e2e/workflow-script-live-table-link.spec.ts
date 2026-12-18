@@ -82,6 +82,8 @@ test('a script links a live table, Debug replays a sampled copy and a run provis
   await page.reload()
   const panel = page.getByRole('region', { name: 'Live data tables', exact: true })
   await expect(panel.getByRole('heading', { name: 'orders', exact: true })).toBeVisible({ timeout: 30_000 })
+  // Connecting replaces the preview component and clears disclosed rows.
+  await expect(panel).toContainText('Live updates connected.')
   await panel.getByRole('button', { name: 'Preview up to 100 rows', exact: true }).click()
   await expect(panel.getByRole('table', { name: 'Live rows for orders' })).toContainText('A-002')
 })

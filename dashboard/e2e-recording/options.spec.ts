@@ -74,8 +74,12 @@ test('recording verification promotes a working fallback selector and re-verifie
     await suggestion.getByRole('button',{name:'Accept',exact:true}).click()
     await expect.poll(async()=>(await snapshot(h,rec.id)).steps.find((s:{kind:string})=>s.kind==='click')?.candidates[0].value).not.toBe(original.candidates[0].value)
     await expect(page.getByText('Verification passed for this conversion',{exact:true})).toBeVisible({timeout:60_000})
+    // Promotion verifies the patched recording, but the old preview is stale.
+    // Review and verify the regenerated draft before saving it.
+    await preview(page,info)
+    await verifyOutputs(page,1)
     const ids=await saveRecording(page);await editor(page,h,ids[0]);await debug(page,info)
-    expect(h.target.events).toHaveLength(4)
+    expect(h.target.events).toHaveLength(5)
   }finally{await rec.browser.close().catch(()=>{})}
 })
 

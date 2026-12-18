@@ -300,6 +300,8 @@ test('slide-over drawer docks to viewport right edge and dismisses on Escape at 
     await page.evaluate(z => {
       localStorage.setItem('apexload.dashboardZoom', z)
     }, zoom)
+    // Start a fresh document so pending hash updates cannot replace the report deep link.
+    await page.goto('about:blank')
     await page.goto(`/#/report/${currentId}?section=comparison&comparison_id=saved-comp-ux&${scopeQuery(workspace)}`)
     await page.evaluate(z => {
       document.documentElement.style.setProperty('--dashboard-zoom', z)

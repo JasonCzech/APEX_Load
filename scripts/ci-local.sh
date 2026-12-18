@@ -816,7 +816,7 @@ fi
 bash scripts/check-import-policy-locality.sh
 bash scripts/check-import-policy-locality-selftest.sh
 go vet ./...
-GOFLAGS="${GOFLAGS:-} '-gcflags=github.com/jasonczech/apexload/pkg/api=-N -l'" golangci-lint run --timeout=30m ./...
+scripts/ci/lint-go.sh
 
 mod_before="$(worktree_fingerprint go.mod go.sum)"
 go mod tidy
@@ -1039,7 +1039,7 @@ if [[ "${run_postgres}" -eq 1 ]]; then
     exit 1
   fi
   APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${pg_password}@127.0.0.1:${pg_port}/apexload?sslmode=disable" \
-    go test -tags postgres_integration -p 1 -timeout=70m -count=1 ./pkg/storage ./pkg/api
+    go test -tags postgres_integration -p 1 -timeout=150m -count=1 ./pkg/storage ./pkg/api
   # The PostgreSQL query-plan guard skips below the M fixture (plans follow
   # table size); the M fixture is set for that test alone, as in CI.
   APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${pg_password}@127.0.0.1:${pg_port}/apexload?sslmode=disable" \

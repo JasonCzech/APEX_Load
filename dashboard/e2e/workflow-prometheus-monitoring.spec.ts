@@ -163,6 +163,8 @@ test('Prometheus live and archived evidence preserve delayed collection, freshne
       await route.fulfill({ response, json: report })
     })
     await page.route(`**/api/v1/tests/${run.testId}/archive/files/monitor_evidence.v1.jsonl`, route => route.fulfill({ contentType: 'application/x-ndjson', body: points.map(value => JSON.stringify(value)).join('\n') + '\n' }))
+    // Start a fresh document so pending hash updates cannot replace the report deep link.
+    await page.goto('about:blank')
     await page.goto(`/#/report/${run.testId}?section=infrastructure&focus=monitor-evidence`)
     const archive = page.getByRole('region', { name: 'Archived Prometheus evidence', exact: true }).first()
     await expect(archive).toContainText('Monitoring: incomplete')

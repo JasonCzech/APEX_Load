@@ -475,13 +475,18 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 	// The project goes first, as project delete locks it before the
 	// project's scenarios: the schedule's project_id key would otherwise
 	// key-share it while this writer holds the scenario row (a deadlock).
+	// Under READ COMMITTED, a missing scenario can appear before the UPDATE,
+	// or the same ID can be recreated in another project. Lock the observed
+	// owner in the lookup itself and only update a scenario of that owner.
+	ownerQuery := `SELECT project_id FROM scenarios WHERE id = ?`
+	if tx, ok := executor.(*storeTx); ok && tx.dialect == storeDialectPostgres {
+		ownerQuery = `SELECT p.id FROM scenarios s JOIN projects p ON p.id = s.project_id WHERE s.id = ? FOR KEY SHARE OF p`
+	}
 	var ownerProjectID string
-	switch err := executor.QueryRow(`SELECT project_id FROM scenarios WHERE id = ?`, schedule.ScenarioID).Scan(&ownerProjectID); {
-	case err == nil:
-		if err := keyShareOwningProjectFirst(executor, ownerProjectID); err != nil {
-			return err
+	if err := executor.QueryRow(ownerQuery, schedule.ScenarioID).Scan(&ownerProjectID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return use.deletedOr(fmt.Errorf("scenario %q does not exist", schedule.ScenarioID))
 		}
-	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
 	// The timeslot's reservation is read, and on PostgreSQL key-shared (the
@@ -517,7 +522,7 @@ func bindScenarioScheduleParent(executor testSaveExecutor, schedule *ScenarioSch
 			}
 		}
 	}
-	lockedScenario, err := executor.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ?`, schedule.ScenarioID)
+	lockedScenario, err := executor.Exec(`UPDATE scenarios SET updated_at = updated_at WHERE id = ? AND project_id = ?`, schedule.ScenarioID, ownerProjectID)
 	if err != nil {
 		return err
 	}
