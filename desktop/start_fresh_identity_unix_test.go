@@ -39,7 +39,7 @@ func TestDeviceRenumberKeepsAMidMoveIntentBlocking(t *testing.T) {
 			Original: db + s,
 		})
 	}
-	if err := writeStartFreshMarkerFile(db, startFreshMarkerMoving, startFreshDatabaseIdentity{file: fmt.Sprintf("%v:%v", uint64(stat.Dev)+1, stat.Ino)}, planned); err != nil {
+	if err := writeStartFreshMarkerFile(db, startFreshMarkerMoving, startFreshDatabaseIdentity{file: fmt.Sprintf("%v:%v", stat.Dev^1, stat.Ino)}, planned); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(planned[0].Current); err != nil {
