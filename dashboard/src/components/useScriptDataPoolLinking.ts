@@ -6,7 +6,7 @@ import type { ScriptDataSource, ScriptDefinition } from '../types/scripts'
 import { getErrorMessage } from '../utils/errorUtils'
 import { datasetPoolCSV } from './datasetPoolMoveModel'
 import { summarizeInlineData } from './inlineDataCodec'
-import type { LinkDataPoolMode } from './LinkDataPoolDialog'
+import type { LinkDataPoolMode, LinkDataPoolParameterResolution } from './LinkDataPoolDialog'
 import type { LinkDataPoolDialogMountProps } from './LinkDataPoolDialogMount'
 import type { LinkLiveTableMode } from './LinkLiveTableDialog'
 import type { LinkLiveTableDialogMountProps } from './LinkLiveTableDialogMount'
@@ -14,12 +14,21 @@ import { isLiveTableDataset } from './liveTableDatasetLabels'
 import type { DataPoolLinking } from './LinkedDatasetWorkspace'
 import {
   isLinkedDataset,
+  linkColumnProblems,
   linkedDatasetFor,
-  parameterColumnForLink,
+  linkRunReadColumns,
   sameDataset,
   tableStepNameProblem,
+  type RunColumnFacts,
 } from './linkedDatasetModel'
 import type { MoveDatasetToPoolDialogProps } from './MoveDatasetToPoolDialog'
+import {
+  analyzeParameterTableSwitch,
+  applyParameterTableSwitch,
+  scriptWithoutParameterSourceBindings,
+} from './parameterTableSwitchModel'
+import { canonicalParameterType, parameterReadsDataset, parameterUsesInlineValues } from './dslParameterCatalog'
+import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
 import type { LinkedColumns } from './referenceScopeModel'
 import { DATA_POOL_ACCESS_REASON, type DataPoolManageAccess } from './useCanManageDataPools'
 import { invalidateDataPools } from './useDataPools'
@@ -37,6 +46,11 @@ const namedPool = (source: Pick<ScriptDataSource, 'pool_name'>) => {
   return name ? `the data pool ${name}` : 'the data pool'
 }
 
+const datasetCapableInlineValues = (parameter: { type?: string | null; values?: readonly string[] | null }): boolean => {
+  const canonical = canonicalParameterType(parameter.type)
+  return (canonical === '' || canonical === 'file' || canonical === 'list') && parameterUsesInlineValues(parameter)
+}
+
 export interface ScriptDataPoolLinkingOptions {
   projectId: string | null | undefined
   /** Debug and other read-only views can open a data pool but not link one. */
@@ -51,6 +65,8 @@ export interface ScriptDataPoolLinkingOptions {
    * `navigate` is false for a copy that finished in the background: the author may be elsewhere.
    */
   onReplaced?: (index: number, source: ScriptDataSource, message: string, navigate: boolean) => void
+  /** Called after an unused local dataset was removed during a parameter switch so positional dataset state can reset. */
+  onRemovedDataset?: (removedIndex: number, nextOpenDatasetIndex: number | null, removedName: string) => void
   /** Reports an edit done where the author is (a parameter was pointed at a new link). */
   onNotice?: (message: string) => void
   /** Why the dataset at index cannot be replaced now (data edits not applied yet), or ''. */
@@ -117,6 +133,7 @@ export function useScriptDataPoolLinking({
   const onNotice = useCallback((message: string) => callbacks.current.onNotice?.(message), [])
   const onLinked = useCallback((index: number, source: ScriptDataSource) => callbacks.current.onLinked(index, source), [])
   const onReplaced = useCallback((index: number, source: ScriptDataSource, message: string, navigate: boolean) => callbacks.current.onReplaced?.(index, source, message, navigate), [])
+  const onRemovedDataset = useCallback((removedIndex: number, nextOpenDatasetIndex: number | null, removedName: string) => callbacks.current.onRemovedDataset?.(removedIndex, nextOpenDatasetIndex, removedName), [])
   const replaceScript = useCallback((next: ScriptDefinition, before: ScriptDefinition) => callbacks.current.replaceScript(next, before), [])
   const replaceBlocker = useCallback((index: number) => callbacks.current.replaceBlocker?.(index) || '', [])
   const editBlocker = useCallback(() => callbacks.current.editBlocker?.() || '', [])
@@ -241,6 +258,14 @@ export function useScriptDataPoolLinking({
       onLinkForParameter: readOnly ? undefined : parameterIndex => {
         const parameter = scriptRef.current.parameters?.[parameterIndex]
         if (!parameter || blocked()) return
+        if (!parameterReadsDataset(parameter)) {
+          onError?.(
+            datasetCapableInlineValues(parameter)
+              ? `${parameter.name} uses inline values rather than a dataset. Clear its inline values first to link a data pool.`
+              : `${parameter.name} is a ${parameter.type || 'non-dataset'} parameter and does not read a dataset.`,
+          )
+          return
+        }
         setMode({ kind: 'add', parameter: { index: parameterIndex, name: parameter.name } })
       },
       onLinkAlias: readOnly ? undefined : alias => { if (!blocked()) setMode({ kind: 'alias', alias }) },
@@ -309,7 +334,11 @@ export function useScriptDataPoolLinking({
     onRetryAccess: manageAccess === 'failed' && hasRetry ? retryManageAccess : undefined,
     exportFormat: (mode.kind === 'replace' ? (mode.expected.type || 'csv') : 'csv').trim().toUpperCase(),
     onExportRows: mode.kind === 'replace' && exportRows && exportable ? () => exportExpected(mode.index, mode.expected) : undefined,
-    onLink: source => {
+    onExportLocalRows: mode.kind === 'add' && mode.parameter && exportRows
+      ? (index, expected) => exportExpected(index, expected)
+      : undefined,
+    replaceBlocker: mode.kind === 'add' && mode.parameter ? replaceBlocker : undefined,
+    onLink: (source: ScriptDataSource, resolution?: LinkDataPoolParameterResolution) => {
       setMode(null)
       const report = (mode.kind === 'add' && mode.onRefused) || onError
       // The Source pane may have been edited while the dialog was open.
@@ -321,25 +350,238 @@ export function useScriptDataPoolLinking({
       } else {
         const current = scriptRef.current
         const sources = current.data_sources || []
+        const parameterAt = mode.kind === 'add' && mode.parameter ? mode.parameter : null
+        const parameter = parameterAt ? current.parameters?.[parameterAt.index] : undefined
+        if (parameterAt && (!parameter || parameter.name !== parameterAt.name)) {
+          onError?.(`The parameter ${parameterAt.name} was renamed or removed while the dialog was open, so nothing was linked. Try again.`)
+          return
+        }
+        if (parameterAt && parameter && !parameterReadsDataset(parameter)) {
+          onError?.(
+            !resolution && datasetCapableInlineValues(parameter)
+              ? `${parameter.name} uses inline values rather than a dataset. Clear its inline values first to link a data pool.`
+              : CHANGED_MESSAGE,
+          )
+          return
+        }
+
+        const unusedLocalRemovalBlocker = (index: number, sourceName: string): string => (
+          replaceBlocker(index) || (sourceName ? tableStepNameProblem(current, sourceName) : '')
+        )
+        const matchesExpectedPoolLink = (existingLink: ScriptDataSource | undefined, expectedLink?: ScriptDataSource): existingLink is ScriptDataSource => Boolean(
+          existingLink
+          && isLinkedDataset(existingLink)
+          && (!expectedLink || (
+            sameDataset(existingLink, expectedLink)
+            && JSON.stringify(existingLink.columns || []) === JSON.stringify(expectedLink.columns || [])
+          ))
+          && (existingLink.pool_id || '').trim() === (source.pool_id || '').trim(),
+        )
+
+        if (parameterAt && resolution?.kind === 'replace_local') {
+          const { localIndex, expected } = resolution
+          if (
+            !sameDataset(sources[localIndex], expected)
+            || normalizeParameterDataLookup(parameter?.data_source) !== normalizeParameterDataLookup(expected.name)
+          ) {
+            onError?.(CHANGED_MESSAGE)
+            return
+          }
+          const blocker = unusedLocalRemovalBlocker(localIndex, expected.name)
+          if (blocker) {
+            onError?.(blocker)
+            return
+          }
+          const liveDirectRead = linkRunReadColumns(scriptWithoutParameterSourceBindings(current), expected.name)
+          const checkFacts: RunColumnFacts | null = resolution.facts || (source.columns
+            ? {
+              columns: source.columns,
+              row_columns: source.columns,
+              empty_columns: [],
+              active_rows: 1,
+              scanned_rows: 1,
+              complete: resolution.columnsComplete ?? true,
+            }
+            : null)
+          if (liveDirectRead.length > 0 && checkFacts) {
+            const refusals = linkColumnProblems(liveDirectRead, checkFacts)
+            if (refusals.length > 0) {
+              onError?.(`${refusals.join(' ')} Choose another data pool, or add the column in Test data.`)
+              return
+            }
+          }
+          const nextSource: ScriptDataSource = { ...source, name: expected.name }
+          const withReplacedSource: ScriptDefinition = {
+            ...current,
+            data_sources: sources.map((existing, at) => (at === localIndex ? nextSource : existing)),
+          }
+          const plan = analyzeParameterTableSwitch(withReplacedSource, parameterAt.index, expected.name, source.columns || [], {
+            columnsComplete: resolution.columnsComplete ?? true,
+          })
+          const result = applyParameterTableSwitch(withReplacedSource, plan, { scope: 'all', removeUnusedSource: false })
+          replaceScript(result.script, current)
+          const movedNames = [plan.selectedParameter?.name, ...plan.siblingParameters.map(item => item.name)].filter(Boolean)
+          const movedIndices = [parameterAt.index, ...plan.siblingParameters.map(item => item.index)]
+          const keptSameLine = movedIndices.some(idx => Boolean(result.script.parameters?.[idx]?.same_line_as?.trim()))
+          const detachedSuffix = result.detachedNames.length > 0
+            ? ` Reset Same row as to Sequential on ${result.detachedNames.join(', ')}.`
+            : ''
+          const fallbackNotices = plan.columnMappings
+            .filter(mapping => mapping.match === 'fallback')
+            .map(mapping => `Mapped ${mapping.parameterName} to ${mapping.nextColumn} (column "${mapping.previousColumn || 'none'}" was not found in ${expected.name}).`)
+          const fallbackSuffix = fallbackNotices.length > 0 ? ` ${fallbackNotices.join(' ')}` : ''
+          const nextCol = result.script.parameters?.[parameterAt.index]?.column
+          const notice = movedNames.length > 1
+            ? `Linked ${expected.name} to ${namedPool(nextSource)} for ${movedNames.length} parameters (${movedNames.join(', ')})${result.detachedNames.length === 0 && keptSameLine ? ', preserving Same row as settings' : ''}.${detachedSuffix}${fallbackSuffix} Save the script to keep the link.`
+            : `Linked ${expected.name} to ${namedPool(nextSource)}; ${parameter!.name} reads ${nextCol ? `its column ${nextCol}` : 'it'}.${detachedSuffix}${fallbackSuffix} Save the script to keep the link.`
+          onReplaced?.(localIndex, nextSource, notice, false)
+          mode.then?.(nextSource)
+          return
+        }
+
+        if (parameterAt && resolution?.kind === 'reuse_existing_all') {
+          const { localIndex, expected, existingIndex, existingExpected, removeLocalSource } = resolution
+          const existingLink = sources[existingIndex]
+          if (
+            !sameDataset(sources[localIndex], expected)
+            || normalizeParameterDataLookup(parameter?.data_source) !== normalizeParameterDataLookup(expected.name)
+            || !matchesExpectedPoolLink(existingLink, existingExpected)
+          ) {
+            onError?.(CHANGED_MESSAGE)
+            return
+          }
+          const blocker = removeLocalSource ? unusedLocalRemovalBlocker(localIndex, expected.name) : ''
+          if (blocker) {
+            onError?.(blocker)
+            return
+          }
+          const refreshedLink: ScriptDataSource = {
+            ...existingLink,
+            pool_name: source.pool_name || existingLink.pool_name,
+            columns: source.columns !== undefined ? source.columns : existingLink.columns,
+          }
+          const withRefreshedLink: ScriptDefinition = {
+            ...current,
+            data_sources: sources.map((item, at) => (at === existingIndex ? refreshedLink : item)),
+          }
+          const plan = analyzeParameterTableSwitch(withRefreshedLink, parameterAt.index, refreshedLink.name, refreshedLink.columns || [], {
+            columnsComplete: resolution.columnsComplete ?? true,
+          })
+          const result = applyParameterTableSwitch(withRefreshedLink, plan, { scope: 'all', removeUnusedSource: removeLocalSource })
+          replaceScript(result.script, current)
+          if (result.removedSourceIndex !== null) {
+            onRemovedDataset(
+              result.removedSourceIndex,
+              findDataSourceIndexByName(result.script.data_sources, refreshedLink.name),
+              result.removedSourceName || expected.name,
+            )
+          }
+          onNotice?.(result.notice)
+          mode.then?.(refreshedLink)
+          return
+        }
+
+        const verifySingleLocalRemoval = (): string | null => {
+          if (!parameter) {
+            onError?.(CHANGED_MESSAGE)
+            return null
+          }
+          if (resolution?.kind === 'single_parameter' && resolution.expectedLocalName !== undefined) {
+            if (normalizeParameterDataLookup(parameter.data_source) !== normalizeParameterDataLookup(resolution.expectedLocalName)) {
+              onError?.(CHANGED_MESSAGE)
+              return null
+            }
+          }
+          if (resolution?.kind !== 'single_parameter' || !resolution.removeLocalSource) return ''
+          if (
+            resolution.localIndex === undefined
+            || !resolution.expectedLocal
+            || !sameDataset(sources[resolution.localIndex], resolution.expectedLocal)
+            || normalizeParameterDataLookup(parameter.data_source) !== normalizeParameterDataLookup(resolution.expectedLocal.name)
+          ) {
+            onError?.(CHANGED_MESSAGE)
+            return null
+          }
+          return unusedLocalRemovalBlocker(resolution.localIndex, resolution.expectedLocal.name)
+        }
+
+        if (parameterAt && resolution?.kind === 'single_parameter' && resolution.reuseExistingIndex !== undefined) {
+          const existingIndex = resolution.reuseExistingIndex
+          const existingLink = sources[existingIndex]
+          if (!matchesExpectedPoolLink(existingLink, resolution.existingExpected)) {
+            onError?.(CHANGED_MESSAGE)
+            return
+          }
+          const removeBlocker = verifySingleLocalRemoval()
+          if (removeBlocker === null) return
+          if (removeBlocker) {
+            onError?.(removeBlocker)
+            return
+          }
+          const refreshedLink: ScriptDataSource = {
+            ...existingLink,
+            pool_name: source.pool_name || existingLink.pool_name,
+            columns: source.columns !== undefined ? source.columns : existingLink.columns,
+          }
+          const withRefreshedLink: ScriptDefinition = {
+            ...current,
+            data_sources: sources.map((item, at) => (at === existingIndex ? refreshedLink : item)),
+          }
+          const plan = analyzeParameterTableSwitch(withRefreshedLink, parameterAt.index, refreshedLink.name, refreshedLink.columns || [], {
+            columnsComplete: resolution.columnsComplete ?? true,
+          })
+          const result = applyParameterTableSwitch(withRefreshedLink, plan, {
+            scope: 'single',
+            removeUnusedSource: Boolean(resolution.removeLocalSource),
+          })
+          replaceScript(result.script, current)
+          if (result.removedSourceIndex !== null) {
+            onRemovedDataset(
+              result.removedSourceIndex,
+              findDataSourceIndexByName(result.script.data_sources, refreshedLink.name),
+              result.removedSourceName || '',
+            )
+          }
+          onNotice?.(result.notice)
+          mode.then?.(refreshedLink)
+          return
+        }
+
         if (sources.some(existing => existing.name.trim().toLowerCase() === source.name.trim().toLowerCase())) {
           report(`The script already has a dataset named ${source.name}. Choose another name.`)
           return
         }
-        const parameterAt = mode.kind === 'add' && mode.parameter ? mode.parameter : null
-        const parameter = parameterAt ? current.parameters?.[parameterAt.index] : undefined
-        if (parameterAt && parameter && parameter.name === parameterAt.name) {
-          // One edit: the link and the parameter that reads it, so one Undo takes both back.
-          const column = parameterColumnForLink(source.columns || [], parameter.column, parameter.name)
-          replaceScript({
-            ...current,
-            data_sources: [...sources, source],
-            parameters: (current.parameters || []).map((item, at) => (at === parameterAt.index ? { ...item, data_source: source.name, column } : item)),
-          }, current)
-          onNotice?.(`Linked ${source.name} to ${namedPool(source)}; ${parameter.name} reads ${column ? `its column ${column}` : 'it'}. Save the script to keep the link.`)
-          return
-        }
-        if (parameterAt) {
-          onError?.(`The parameter ${parameterAt.name} was renamed or removed while the dialog was open, so nothing was linked. Try again.`)
+        if (parameterAt && parameter) {
+          const removeLocal = Boolean(resolution?.kind === 'single_parameter' && resolution.removeLocalSource)
+          const removeBlocker = verifySingleLocalRemoval()
+          if (removeBlocker === null) return
+          if (removeBlocker) {
+            onError?.(removeBlocker)
+            return
+          }
+          // One edit: the link and the parameter that reads it, detaching any crossed same_line_as link cleanly.
+          const withNewSource: ScriptDefinition = { ...current, data_sources: [...sources, source] }
+          const columnsComplete = resolution?.kind === 'single_parameter' ? (resolution.columnsComplete ?? true) : true
+          const plan = analyzeParameterTableSwitch(withNewSource, parameterAt.index, source.name, source.columns || [], { columnsComplete })
+          const result = applyParameterTableSwitch(withNewSource, plan, { scope: 'single', removeUnusedSource: removeLocal })
+          replaceScript(result.script, current)
+          if (result.removedSourceIndex !== null) {
+            onRemovedDataset(
+              result.removedSourceIndex,
+              findDataSourceIndexByName(result.script.data_sources, source.name),
+              result.removedSourceName || '',
+            )
+          }
+          const column = result.script.parameters?.[parameterAt.index]?.column || ''
+          const baseMessage = `Linked ${source.name} to ${namedPool(source)}; ${parameter.name} reads ${column ? `its column ${column}` : 'it'}. Save the script to keep the link.`
+          const detachedSuffix = result.detachedNames.length > 0
+            ? ` Reset Same row as to Sequential on ${result.detachedNames.join(', ')}.`
+            : ''
+          const removedSuffix = result.removedSourceName
+            ? ` Removed unused local dataset ${result.removedSourceName}.`
+            : ''
+          onNotice?.(`${baseMessage}${detachedSuffix}${removedSuffix}`)
+          mode.then?.(source)
           return
         }
         replaceScript({ ...current, data_sources: [...sources, source] }, current)

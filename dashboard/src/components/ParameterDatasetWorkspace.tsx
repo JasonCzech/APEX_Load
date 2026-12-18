@@ -34,9 +34,11 @@ export function ParameterDatasetWorkspace(props: ParameterDataDialogProps & {
   const requestRemoveDataSource = async (name: string) => {
     const impact = datasetRemovalImpact(props.script, name)
     if (impact.parameters.length > 0 || impact.stepPaths.length > 0) {
+      const hasParamRef = impact.stepPaths.some(path => path.startsWith('parameters['))
+      const refLabel = hasParamRef ? 'script field' : 'step field'
       const used = [
         impact.parameters.length ? `${impact.parameters.length} parameter${impact.parameters.length === 1 ? '' : 's'} (${impact.parameters.slice(0, 3).join(', ')}${impact.parameters.length > 3 ? ', …' : ''})` : '',
-        impact.stepPaths.length ? `${impact.stepPaths.length} step field${impact.stepPaths.length === 1 ? '' : 's'}` : '',
+        impact.stepPaths.length ? `${impact.stepPaths.length} ${refLabel}${impact.stepPaths.length === 1 ? '' : 's'}` : '',
       ].filter(Boolean).join(' and ')
       const accepted = await confirmAction(`"${name}" is used by ${used}. They will stop resolving until you fix them. Undo structural edit restores the dataset.`, { title: 'Delete dataset?', confirmLabel: 'Delete dataset', destructive: true })
       if (!accepted) return

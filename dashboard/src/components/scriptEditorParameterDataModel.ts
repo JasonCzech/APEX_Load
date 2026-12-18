@@ -24,6 +24,7 @@ import { applyParameterTypeDefaults } from './scriptParameterFormat'
 import { getCachedDslParameterCatalog, parameterReadsDataset, pruneParameterForType } from './dslParameterCatalog'
 import { FALLBACK_DSL_PARAMETER_CATALOG } from './dslParameterCatalogFallback'
 import { findDataSourceIndexByName, normalizeParameterDataLookup } from './scriptEditorImportModel'
+import { areDataSourcesSameSharedTable, wouldCreateSameLineCycle } from './parameterTableSwitchModel'
 
 type ScriptData = ScriptDefinition
 type DataSourceConfig = ScriptDataSource
@@ -37,20 +38,33 @@ export interface ParameterSameLineOption {
 export function getSameLineParameterOptions(
   parameters: ParameterConfig[],
   idx: number | null,
+  dataSources?: readonly DataSourceConfig[],
 ): ParameterSameLineOption[] {
   if (idx === null) return []
   const catalog = getCachedDslParameterCatalog() ?? FALLBACK_DSL_PARAMETER_CATALOG
   const current = parameters[idx]
   const sourceName = normalizeParameterDataLookup(current?.data_source)
   if (!current || !sourceName || !parameterReadsDataset(current, catalog)) return []
+  const currentSourceList = dataSources ? [...dataSources] : undefined
+  const currentSourceIdx = currentSourceList ? findDataSourceIndexByName(currentSourceList, current.data_source) : null
+  const currentSource = currentSourceIdx !== null ? currentSourceList?.[currentSourceIdx] : null
   return parameters
     .map((parameter, index) => ({ parameter, index }))
-    .filter(({ parameter, index }) =>
-      index !== idx
-      && Boolean(parameter.name?.trim())
-      && parameterReadsDataset(parameter, catalog)
-      && normalizeParameterDataLookup(parameter.data_source) === sourceName,
-    )
+    .filter(({ parameter, index }) => {
+      if (index === idx || !parameter.name?.trim() || !parameterReadsDataset(parameter, catalog)) {
+        return false
+      }
+      if (wouldCreateSameLineCycle(parameters, current.name || '', parameter.name)) {
+        return false
+      }
+      const candidateSourceName = normalizeParameterDataLookup(parameter.data_source)
+      if (!candidateSourceName) return false
+      if (candidateSourceName === sourceName) return true
+      if (!currentSource || !currentSourceList) return false
+      const candidateSourceIdx = findDataSourceIndexByName(currentSourceList, parameter.data_source)
+      const candidateSource = candidateSourceIdx !== null ? currentSourceList[candidateSourceIdx] : null
+      return Boolean(candidateSource && areDataSourcesSameSharedTable(currentSource, candidateSource))
+    })
     .map(({ parameter }) => ({
       label: `${parameter.name}${parameter.column ? ` (${parameter.column})` : ''}`,
       value: parameter.name || '',
@@ -62,7 +76,9 @@ export function getSameLineParameterSelectOptions(
   sameLineOptions: ParameterSameLineOption[],
 ): ParameterSameLineOption[] {
   const currentValue = parameter.same_line_as?.trim()
-  if (!currentValue || sameLineOptions.some(option => option.value === currentValue)) return sameLineOptions
+  if (!currentValue || sameLineOptions.some(option => option.value.toLowerCase() === currentValue.toLowerCase())) {
+    return sameLineOptions
+  }
   return [{ label: `${currentValue} (unmatched)`, value: currentValue }, ...sameLineOptions]
 }
 
@@ -698,4 +714,33 @@ export function parseFirstDataSourceValue(script: ScriptDefinition, parameter: S
   }
   const raw = dataRows[targetIdx]?.[colIndex] ?? ''
   return /\[REDACTED\]|\[MASKED\]|<redacted>/i.test(raw) ? '[REDACTED]' : raw.trim()
+}
+
+export function findParameterByName(parameters: readonly ParameterConfig[], name: string): ParameterConfig | undefined {
+  const wanted = name.trim()
+  if (!wanted) return undefined
+  return parameters.find(candidate => candidate.name === wanted)
+    || parameters.find(candidate => candidate.name?.trim().toLowerCase() === wanted.toLowerCase())
+}
+
+/**
+ * The update cadence the run applies. A same-row parameter follows its root
+ * master's cadence (matching `pkg/engine/parameters.go`
+ * `effectiveParameterUpdateInSet`) instead of its own update field, which may
+ * be omitted or stale.
+ */
+export function effectiveParameterUpdate(parameter: ParameterConfig, parameters: readonly ParameterConfig[]): string {
+  const own = parameter.update || 'each_iteration'
+  if (!parameter.same_line_as?.trim()) return own
+  const seen = new Set<string>()
+  if (parameter.name?.trim()) seen.add(parameter.name.trim().toLowerCase())
+  let current: ParameterConfig = parameter
+  while (current.same_line_as?.trim()) {
+    const master = findParameterByName(parameters, current.same_line_as)
+    const masterKey = master?.name?.trim().toLowerCase()
+    if (!master || !masterKey || seen.has(masterKey)) return own
+    seen.add(masterKey)
+    current = master
+  }
+  return current.update || 'each_iteration'
 }

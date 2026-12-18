@@ -400,11 +400,11 @@ export function useScriptJsonNavigationController({
     return { fileName, rows, unique }
   }, [selectedOutlineParameter, script.data_sources])
   const selectedParameterSameLineOptions = useMemo(() => {
-    const options = getSameLineParameterOptions(script.parameters || [], selectedOutlineParameterIndex)
+    const options = getSameLineParameterOptions(script.parameters || [], selectedOutlineParameterIndex, script.data_sources)
     return selectedOutlineParameter
       ? getSameLineParameterSelectOptions(selectedOutlineParameter, options)
       : options
-  }, [script.parameters, selectedOutlineParameterIndex, selectedOutlineParameter])
+  }, [script.data_sources, script.parameters, selectedOutlineParameterIndex, selectedOutlineParameter])
   const activeAutoParameterCandidate = useMemo(
     () => parameterCandidates.find(candidate => candidate.id === activeAutoParameterCandidateId) || parameterCandidates[0] || null,
     [activeAutoParameterCandidateId, parameterCandidates],

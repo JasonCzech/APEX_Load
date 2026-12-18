@@ -14,9 +14,21 @@ import {
   linkNameProblem,
   linkPickerVerdict,
   linkRunReadColumns,
+  linkedSourceColumns,
   runColumnFacts,
+  tableStepNameProblem,
   type RunColumnFacts,
 } from './linkedDatasetModel'
+import { isLiveTableDataset } from './liveTableDatasetLabels'
+import { datasetRemovalImpact } from './parameterIntegrity'
+import {
+  analyzeParameterTableSwitch,
+  findExistingPoolLinkIndex,
+  formatColumnMappingSummary,
+  scriptWithoutParameterSourceBindings,
+} from './parameterTableSwitchModel'
+import { parameterReadsDataset } from './dslParameterCatalog'
+import { findDataSourceIndexByName } from './scriptEditorImportModel'
 import { STRATEGY_OPTION_LABELS } from './scriptEditorParameterDataModel'
 import { DATA_POOL_ACCESS_REASON } from './useCanManageDataPools'
 import { useDataPools } from './useDataPools'
@@ -50,6 +62,29 @@ function fixedName(mode: LinkDataPoolMode): string {
 
 const STRATEGIES = ['sequential', 'random', 'unique', 'pop']
 
+export type LinkDataPoolParameterResolution =
+  | { kind: 'replace_local'; localIndex: number; expected: ScriptDataSource; columnsComplete?: boolean; facts?: RunColumnFacts }
+  | {
+    kind: 'reuse_existing_all'
+    localIndex: number
+    expected: ScriptDataSource
+    existingIndex: number
+    existingExpected: ScriptDataSource
+    removeLocalSource: boolean
+    columnsComplete?: boolean
+  }
+  | (
+    { kind: 'single_parameter'; expectedLocalName?: string; columnsComplete?: boolean }
+    & (
+      | { removeLocalSource: true; localIndex: number; expectedLocal: ScriptDataSource }
+      | { removeLocalSource?: false; localIndex?: undefined; expectedLocal?: undefined }
+    )
+    & (
+      | { reuseExistingIndex: number; existingExpected: ScriptDataSource }
+      | { reuseExistingIndex?: undefined; existingExpected?: undefined }
+    )
+  )
+
 export default function LinkDataPoolDialog({
   projectId,
   script,
@@ -60,6 +95,8 @@ export default function LinkDataPoolDialog({
   createDataPoolBlocker = '',
   onRetryAccess,
   onExportRows,
+  onExportLocalRows,
+  replaceBlocker,
   exportFormat = 'CSV',
   refreshKey = 0,
 }: {
@@ -67,7 +104,7 @@ export default function LinkDataPoolDialog({
   script: ScriptDefinition
   mode: LinkDataPoolMode
   /** Called with the new link; the editor adds it to the script. */
-  onLink: (source: ScriptDataSource) => void
+  onLink: (source: ScriptDataSource, resolution?: LinkDataPoolParameterResolution) => void
   onClose: () => void
   /** Opens Test data to create a data pool. */
   onCreateDataPool?: () => void
@@ -77,11 +114,35 @@ export default function LinkDataPoolDialog({
   onRetryAccess?: () => void
   /** Replace mode: downloads the rows the script holds now, before they are removed. */
   onExportRows?: () => void
+  /** Parameter-scoped local-to-shared replacement: exports a specific local dataset's rows first. */
+  onExportLocalRows?: (index: number, expected: ScriptDataSource) => void
+  /** Why a local dataset at index cannot currently be replaced or removed (pending edits), or ''. */
+  replaceBlocker?: (index: number) => string
   /** The format onExportRows saves the rows in (the dataset's own: CSV, DAT, JSONL). */
   exportFormat?: string
   /** The editor's data pool refresh key: the dialog's read is the one the new link's views reuse. */
   refreshKey?: number
 }) {
+  const parameterContext = mode.kind === 'add' && mode.parameter ? mode.parameter : null
+  const rawParameter = parameterContext ? script.parameters?.[parameterContext.index] || null : null
+  const activeParameter = rawParameter && rawParameter.name === parameterContext?.name ? rawParameter : null
+  const localIndex = parameterContext && activeParameter && parameterReadsDataset(activeParameter) && activeParameter.data_source?.trim()
+    ? findDataSourceIndexByName(script.data_sources, activeParameter.data_source)
+    : null
+  const candidateLocalSource = localIndex !== null ? script.data_sources?.[localIndex] || null : null
+  const localSource = candidateLocalSource
+    && (candidateLocalSource.type || '').trim().toLowerCase() !== 'data_pool'
+    && !isLiveTableDataset(candidateLocalSource)
+    ? candidateLocalSource
+    : null
+  const localPendingBlocker = localSource && localIndex !== null ? (replaceBlocker?.(localIndex) || '') : ''
+  const tableStepProblem = localSource ? tableStepNameProblem(script, localSource.name) : ''
+  const replaceLocalBlockedReason = localPendingBlocker || tableStepProblem
+  const localStepReferences = useMemo(
+    () => (localSource ? datasetRemovalImpact(script, localSource.name).stepPaths : []),
+    [localSource, script],
+  )
+
   const api = useMaybeApi()
   const { getDataPool: scriptGetDataPool } = useScriptApi()
   const getDataPool = api?.getDataPool ?? scriptGetDataPool
@@ -91,7 +152,16 @@ export default function LinkDataPoolDialog({
   const [selectedId, setSelectedId] = useState(mode.kind === 'replace' ? mode.preselectPoolId || '' : '')
   const [name, setName] = useState(fixedName(mode))
   const [nameTouched, setNameTouched] = useState(false)
-  const [strategy, setStrategy] = useState((mode.kind === 'replace' || mode.kind === 'change') && mode.strategy ? mode.strategy : 'sequential')
+  const normalizedLocalStrategy = (localSource?.strategy || '').trim().toLowerCase()
+  const defaultLocalStrategy = STRATEGIES.includes(normalizedLocalStrategy) ? normalizedLocalStrategy : 'sequential'
+  const [strategy, setStrategy] = useState(
+    (mode.kind === 'replace' || mode.kind === 'change') && mode.strategy
+      ? mode.strategy
+      : defaultLocalStrategy,
+  )
+  const [parameterScope, setParameterScope] = useState<'all' | 'single'>(() => (replaceLocalBlockedReason ? 'single' : 'all'))
+  const [removeUnusedLocal, setRemoveUnusedLocal] = useState(() => !replaceLocalBlockedReason)
+  const [reuseExistingAlias, setReuseExistingAlias] = useState(true)
   const [busy, setBusy] = useState(false)
   // What a run reads of the chosen data pool's columns, once read.
   const [chosen, setChosen] = useState<{ poolId: string; facts: RunColumnFacts } | null>(null)
@@ -148,7 +218,107 @@ export default function LinkDataPoolDialog({
     return () => { cancelled = true }
   }, [selectedId, retry]) // eslint-disable-line react-hooks/exhaustive-deps
   const selectedError = chosenError && chosenError.poolId === selectedId ? chosenError.message : ''
-  const nameProblem = mode.kind === 'add' ? linkNameProblem(script, name) : ''
+  const activeReadsDataset = Boolean(activeParameter && parameterReadsDataset(activeParameter))
+  const existingPoolLinkIndex = mode.kind === 'add' && parameterContext && activeReadsDataset && selectedId
+    ? findExistingPoolLinkIndex(script.data_sources, selectedId, localIndex ?? undefined)
+    : -1
+  const existingPoolLink = existingPoolLinkIndex >= 0 ? script.data_sources?.[existingPoolLinkIndex] || null : null
+  const effectiveParameterScope: 'all' | 'single' = replaceLocalBlockedReason ? 'single' : parameterScope
+  const replacesLocalInPlace = Boolean(
+    parameterContext
+    && activeReadsDataset
+    && localSource
+    && effectiveParameterScope === 'all'
+    && !replaceLocalBlockedReason
+    && !(existingPoolLink && localStepReferences.length === 0),
+  )
+  const reusesExistingForAll = Boolean(
+    parameterContext
+    && activeReadsDataset
+    && localSource
+    && effectiveParameterScope === 'all'
+    && !replaceLocalBlockedReason
+    && existingPoolLink
+    && localStepReferences.length === 0,
+  )
+  const reusesExistingForSingle = Boolean(
+    parameterContext
+    && activeReadsDataset
+    && (!localSource || effectiveParameterScope === 'single')
+    && existingPoolLink
+    && reuseExistingAlias,
+  )
+  const usesExistingLink = reusesExistingForAll || reusesExistingForSingle
+  const needsNewDatasetName = mode.kind === 'add' && !replacesLocalInPlace && !usesExistingLink
+  const nameProblem = needsNewDatasetName ? linkNameProblem(script, name) : ''
+  const parameterSwitchPlan = useMemo(() => {
+    if (!parameterContext || !activeParameter || !parameterReadsDataset(activeParameter)) return null
+    const rawPreviewCols = selectedFacts
+      ? selectedFacts.columns
+      : selected
+        ? dataPoolColumns(selected)
+        : []
+    const previewCols = usesExistingLink && existingPoolLink && selected
+      ? (selectedFacts
+        ? linkedSourceColumns(existingPoolLink, { pool: selected, facts: selectedFacts })
+        : Array.from(new Set([...(existingPoolLink.columns || []), ...rawPreviewCols])))
+      : rawPreviewCols
+    const columnsComplete = !selected || !selectedFacts || selectedFacts.complete
+    let previewTargetSource: ScriptDataSource | null = null
+    if (usesExistingLink && existingPoolLink) {
+      previewTargetSource = {
+        ...existingPoolLink,
+        columns: previewCols.length ? previewCols : existingPoolLink.columns,
+      }
+    } else if (selected) {
+      const aliasName = replacesLocalInPlace && localSource
+        ? localSource.name
+        : (name.trim() || datasetNameForPool(script, selected.name))
+      previewTargetSource = linkedDatasetFor(selected, aliasName, previewCols, strategy)
+    }
+    return analyzeParameterTableSwitch(
+      script,
+      parameterContext.index,
+      previewTargetSource?.name || '',
+      previewCols,
+      { targetSourceOverride: previewTargetSource, columnsComplete },
+    )
+  }, [
+    activeParameter,
+    existingPoolLink,
+    localSource,
+    name,
+    parameterContext,
+    replacesLocalInPlace,
+    script,
+    selected,
+    selectedFacts,
+    strategy,
+    usesExistingLink,
+  ])
+  const localSiblings = parameterSwitchPlan?.siblingParameters || []
+  const activeDetachedSameLine = parameterContext && selected
+    ? (effectiveParameterScope === 'all' && localSource
+      ? parameterSwitchPlan?.detachedSameLineOnAllSwitch || []
+      : parameterSwitchPlan?.detachedSameLineOnSingleSwitch || [])
+    : []
+  const shownColumnMappings = useMemo(() => {
+    if (!parameterContext || !selected || !parameterSwitchPlan) return []
+    const allMoving = effectiveParameterScope === 'all' && Boolean(localSource) && !replaceLocalBlockedReason
+    return allMoving
+      ? parameterSwitchPlan.columnMappings
+      : parameterSwitchPlan.columnMappings.filter(mapping => mapping.parameterIndex === parameterSwitchPlan.parameterIndex)
+  }, [effectiveParameterScope, localSource, parameterContext, parameterSwitchPlan, replaceLocalBlockedReason, selected])
+  const directStepRunRead = useMemo(
+    () => (localSource ? linkRunReadColumns(scriptWithoutParameterSourceBindings(script), localSource.name) : []),
+    [localSource, script],
+  )
+  const localExportable = Boolean(
+    localSource
+    && (localSource.inline_data || '').trim()
+    && !(localSource.encoding || '').trim(),
+  )
+  const localExportFormat = localSource ? (localSource.type || 'csv').trim().toUpperCase() : 'CSV'
 
   const choose = (pool: SharedDataPool) => {
     setSelectedId(pool.id)
@@ -185,6 +355,81 @@ export default function LinkDataPoolDialog({
         setError(`${refusals.join(' ')} Choose another data pool, or add the column in Test data.`)
         return
       }
+    }
+    if (replacesLocalInPlace && localSource && localIndex !== null) {
+      if (directStepRunRead.length > 0) {
+        const refusals = linkColumnProblems(directStepRunRead, facts)
+        if (refusals.length > 0) {
+          setError(`${refusals.join(' ')} Choose another data pool, or add the column in Test data.`)
+          return
+        }
+      }
+      const link = linkedDatasetFor(selected, localSource.name, facts.columns, strategy)
+      onLink(link, { kind: 'replace_local', localIndex, expected: localSource, columnsComplete: facts.complete, facts })
+      return
+    }
+    if (reusesExistingForAll && localSource && localIndex !== null && existingPoolLink) {
+      const reusedCols = linkedSourceColumns(existingPoolLink, { pool: selected, facts })
+      const link = linkedDatasetFor(selected, existingPoolLink.name, reusedCols, existingPoolLink.strategy || 'sequential')
+      onLink(link, {
+        kind: 'reuse_existing_all',
+        localIndex,
+        expected: localSource,
+        existingIndex: existingPoolLinkIndex,
+        existingExpected: existingPoolLink,
+        removeLocalSource: removeUnusedLocal && !replaceLocalBlockedReason && localStepReferences.length === 0,
+        columnsComplete: facts.complete,
+      })
+      return
+    }
+    if (parameterContext) {
+      const linkForConcurrent = linkedDatasetFor(selected, name.trim(), facts.columns, strategy)
+      if (!activeParameter) {
+        onLink(linkForConcurrent)
+        return
+      }
+      if (!activeReadsDataset) {
+        onLink(linkForConcurrent, {
+          kind: 'single_parameter',
+          expectedLocalName: activeParameter.data_source || '',
+          columnsComplete: facts.complete,
+          removeLocalSource: false,
+        })
+        return
+      }
+      const expectedLocalName = activeParameter.data_source || ''
+      const canRemoveSingle = Boolean(
+        localSource
+        && localIndex !== null
+        && localSiblings.length === 0
+        && localStepReferences.length === 0
+        && !replaceLocalBlockedReason
+        && removeUnusedLocal,
+      )
+      const localRemovalProps = canRemoveSingle && localSource && localIndex !== null
+        ? { localIndex, expectedLocal: localSource, removeLocalSource: true as const }
+        : { removeLocalSource: false as const }
+      if (reusesExistingForSingle && existingPoolLink) {
+        const reusedCols = linkedSourceColumns(existingPoolLink, { pool: selected, facts })
+        const link = linkedDatasetFor(selected, existingPoolLink.name, reusedCols, existingPoolLink.strategy || 'sequential')
+        onLink(link, {
+          kind: 'single_parameter',
+          reuseExistingIndex: existingPoolLinkIndex,
+          existingExpected: existingPoolLink,
+          expectedLocalName,
+          columnsComplete: facts.complete,
+          ...localRemovalProps,
+        })
+        return
+      }
+      const link = linkedDatasetFor(selected, name.trim(), facts.columns, strategy)
+      onLink(link, {
+        kind: 'single_parameter',
+        expectedLocalName,
+        columnsComplete: facts.complete,
+        ...localRemovalProps,
+      })
+      return
     }
     const link = linkedDatasetFor(selected, name.trim(), facts.columns, strategy)
     if (mode.kind === 'replace') {
@@ -335,21 +580,176 @@ export default function LinkDataPoolDialog({
                   ? <ul className="new-test-inline-note" role="status">{notes.map(note => <li key={note}>{note}</li>)}</ul>
                   : null
               })()}
-              {mode.kind === 'add' && (
+              {replacesLocalInPlace && directStepRunRead.length > 0 && selectedFacts && (() => {
+                const notes = linkColumnProblems(directStepRunRead, selectedFacts)
+                return notes.length > 0
+                  ? <ul className="new-test-inline-note" role="status">{notes.map(note => <li key={note}>{note}</li>)}</ul>
+                  : null
+              })()}
+              {parameterContext && localSource && (
+                <fieldset
+                  style={{
+                    display: 'grid',
+                    gap: '0.25rem',
+                    margin: 0,
+                    padding: '0.25rem 0.375rem',
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                  }}
+                  disabled={busy}
+                >
+                  <legend className="setting-label" style={{ padding: '0 4px' }}>
+                    {localSiblings.length > 0
+                      ? `Parameters sharing ${localSource.name}`
+                      : `Replace ${localSource.name} or add separate link`}
+                  </legend>
+                  <label className={`link-data-pool-option${effectiveParameterScope === 'all' && !replaceLocalBlockedReason ? ' is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name={`${titleId}-param-scope`}
+                      checked={effectiveParameterScope === 'all' && !replaceLocalBlockedReason}
+                      disabled={busy || Boolean(replaceLocalBlockedReason)}
+                      onChange={() => { setParameterScope('all'); setRemoveUnusedLocal(true) }}
+                    />
+                    <span>
+                      <strong>
+                        {localSiblings.length > 0
+                          ? `Switch dataset ${localSource.name} (${1 + localSiblings.length} parameters)`
+                          : existingPoolLink && localStepReferences.length === 0
+                            ? `Use existing link "${existingPoolLink.name}"`
+                            : `Replace local dataset ${localSource.name} in place`}
+                      </strong>
+                      <small style={{ display: 'block' }}>
+                        {(() => {
+                          const detachedOnAll = new Set((parameterSwitchPlan?.detachedSameLineOnAllSwitch || []).map(item => item.parameterIndex))
+                          const hasKeptIntraTableSameLine = (
+                            Boolean(activeParameter?.same_line_as?.trim()) && !detachedOnAll.has(parameterContext.index)
+                          ) || localSiblings.some(item => Boolean(item.parameter.same_line_as?.trim()) && !detachedOnAll.has(item.index))
+                          const keepClause = hasKeptIntraTableSameLine
+                            ? (detachedOnAll.size > 0
+                              ? 'intra-table Same row as settings'
+                              : 'Same row as settings')
+                            : ''
+                          if (existingPoolLink && localStepReferences.length === 0) {
+                            return `Uses existing link "${existingPoolLink.name}" for ${localSiblings.length > 0 ? `all ${1 + localSiblings.length} parameters` : parameterContext.name}${localSiblings.length > 0 && keepClause ? ` and keeps ${keepClause} intact` : ''}.`
+                          }
+                          if (localSiblings.length > 0) {
+                            return `Replaces ${localSource.name} in place for ${parameterContext.name} and ${localSiblings.map(item => item.name).join(', ')}${keepClause ? `, keeping ${keepClause} intact` : ''}.`
+                          }
+                          return `Replaces ${localSource.name}'s local rows with this data pool. Undo structural edit restores its rows.`
+                        })()}
+                      </small>
+                    </span>
+                  </label>
+                  <label className={`link-data-pool-option${effectiveParameterScope === 'single' ? ' is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name={`${titleId}-param-scope`}
+                      checked={effectiveParameterScope === 'single'}
+                      disabled={busy}
+                      onChange={() => { setParameterScope('single'); setRemoveUnusedLocal(false) }}
+                    />
+                    <span>
+                      <strong>Switch only {parameterContext.name}</strong>
+                      <small style={{ display: 'block' }}>
+                        {localSiblings.length > 0
+                          ? `Leaves ${localSiblings.map(item => item.name).join(', ')} on local dataset ${localSource.name}.`
+                          : (effectiveParameterScope === 'single' && localStepReferences.length === 0 && !replaceLocalBlockedReason && removeUnusedLocal
+                            ? `Switches ${parameterContext.name} and removes unused local dataset ${localSource.name}.`
+                            : `Keeps local dataset ${localSource.name} separate.`)}
+                      </small>
+                    </span>
+                  </label>
+                  {replaceLocalBlockedReason && (
+                    <p className="new-test-inline-note" role="status" style={{ margin: '4px 6px' }}>{replaceLocalBlockedReason}</p>
+                  )}
+                  {((reusesExistingForAll && localStepReferences.length === 0)
+                    || (effectiveParameterScope === 'single' && localSiblings.length === 0 && localStepReferences.length === 0))
+                    && !replaceLocalBlockedReason && (
+                    <label className="link-data-pool-option" style={{ alignItems: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={removeUnusedLocal}
+                        disabled={busy}
+                        onChange={event => setRemoveUnusedLocal(event.target.checked)}
+                      />
+                      <span>Remove unused local dataset {localSource.name}</span>
+                    </label>
+                  )}
+                  {(replacesLocalInPlace
+                    || (((reusesExistingForAll && localStepReferences.length === 0)
+                      || (effectiveParameterScope === 'single' && localSiblings.length === 0 && localStepReferences.length === 0))
+                      && !replaceLocalBlockedReason
+                      && removeUnusedLocal))
+                    && onExportLocalRows && localExportable && localIndex !== null && (
+                    <div style={{ padding: '4px 6px' }}>
+                      Keep a copy first:{' '}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        disabled={busy}
+                        onClick={() => onExportLocalRows(localIndex, localSource)}
+                      >
+                        Export rows as {localExportFormat}
+                      </button>
+                    </div>
+                  )}
+                </fieldset>
+              )}
+              {parameterContext && activeDetachedSameLine.length > 0 && (
+                <p className="new-test-inline-note" role="alert">
+                  {effectiveParameterScope === 'all' && localSource
+                    ? 'Linking this dataset resets '
+                    : `Switching only ${parameterContext.name} resets `}
+                  <strong>Same row as</strong> to Sequential on{' '}
+                  {activeDetachedSameLine.map(item => item.parameterName).join(', ')}.
+                </p>
+              )}
+              {shownColumnMappings.length > 0 && selectedFacts && (
+                <div>
+                  <strong className="setting-label" style={{ display: 'block', marginBottom: 4 }}>Column mapping</strong>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
+                    {shownColumnMappings.map(mapping => (
+                      <li key={mapping.parameterIndex}>
+                        <strong>{mapping.parameterName}</strong>: {formatColumnMappingSummary(mapping)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {parameterContext && activeReadsDataset && existingPoolLink && (!localSource || effectiveParameterScope === 'single') && (
+                <div className="new-test-inline-note" role="status">
+                  <span>
+                    This script already links <strong>{existingPoolLink.pool_name || existingPoolLink.name}</strong> as <code>{existingPoolLink.name}</code>.
+                  </span>
+                  <label className="link-data-pool-option" style={{ alignItems: 'center', marginTop: 4 }}>
+                    <input
+                      type="checkbox"
+                      checked={reuseExistingAlias}
+                      disabled={busy}
+                      onChange={event => setReuseExistingAlias(event.target.checked)}
+                    />
+                    <span>Use {existingPoolLink.name} (keeps Same row as compatible across parameters)</span>
+                  </label>
+                </div>
+              )}
+              {needsNewDatasetName && (
                 <label>
                   Dataset name
                   <input value={name} disabled={busy} onChange={event => { setName(event.target.value); setNameTouched(true) }} aria-invalid={Boolean(name && nameProblem)} aria-describedby={name && nameProblem ? `${titleId}-name-problem` : undefined} />
                   <small>Steps read it as <code>{`{{data.${name.trim() || '<name>'}.<column>}}`}</code>.</small>
                 </label>
               )}
-              {mode.kind === 'add' && name && nameProblem && <p id={`${titleId}-name-problem`} role="alert">{nameProblem}</p>}
-              <label>
-                Row strategy
-                <select value={strategy} disabled={busy} onChange={event => setStrategy(event.target.value)}>
-                  {STRATEGIES.map(option => <option key={option} value={option}>{STRATEGY_OPTION_LABELS[option] || option}</option>)}
-                </select>
-                <small>How steps take rows from the copy a test makes of the data pool&apos;s active rows. Rows are not used up across runs or scripts.</small>
-              </label>
+              {needsNewDatasetName && name && nameProblem && <p id={`${titleId}-name-problem`} role="alert">{nameProblem}</p>}
+              {!usesExistingLink && (
+                <label>
+                  Row strategy
+                  <select value={strategy} disabled={busy} onChange={event => setStrategy(event.target.value)}>
+                    {STRATEGIES.map(option => <option key={option} value={option}>{STRATEGY_OPTION_LABELS[option] || option}</option>)}
+                  </select>
+                  <small>How steps take rows from the copy a test makes of the data pool&apos;s active rows. Rows are not used up across runs or scripts.</small>
+                </label>
+              )}
               {error && <p role="alert">{error}</p>}
     </ModalDialog>
   )

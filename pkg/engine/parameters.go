@@ -108,26 +108,38 @@ func (pr *ParameterRuntime) primeExcluding(skip map[string]bool) {
 	if pr == nil {
 		return
 	}
-	for _, name := range pr.order {
-		if skip[name] {
-			continue
+	refreshed := make(map[string]bool, len(pr.order))
+	for name, skipped := range skip {
+		if skipped {
+			refreshed[name] = true
 		}
-		param := pr.params[name]
-		if effectiveParameterUpdate(param) == "each_occurrence" || hasSameLineReference(param) {
-			continue
-		}
-		pr.refresh(name)
 	}
 	for _, name := range pr.order {
 		if skip[name] {
 			continue
 		}
 		param := pr.params[name]
-		if effectiveParameterUpdate(param) == "each_occurrence" {
+		if pr.effectiveUpdate(param) == "each_occurrence" || hasSameLineReference(param) {
 			continue
 		}
-		if hasSameLineReference(param) {
-			pr.refresh(name)
+		pr.refreshWithStack(name, nil, refreshed)
+	}
+	for _, name := range pr.order {
+		if skip[name] {
+			continue
+		}
+		param := pr.params[name]
+		if hasSameLineReference(param) && pr.effectiveUpdate(param) != "each_occurrence" {
+			pr.states[name].hasRowPick = false
+		}
+	}
+	for _, name := range pr.order {
+		if skip[name] {
+			continue
+		}
+		param := pr.params[name]
+		if hasSameLineReference(param) && pr.effectiveUpdate(param) != "each_occurrence" {
+			pr.refreshWithStack(name, nil, refreshed)
 		}
 	}
 }
@@ -154,40 +166,69 @@ func (pr *ParameterRuntime) RefreshIteration() {
 	if pr == nil {
 		return
 	}
+	refreshed := make(map[string]bool, len(pr.order))
 	for _, name := range pr.order {
 		param := pr.params[name]
 		if effectiveParameterUpdate(param) == "each_iteration" && !hasSameLineReference(param) {
-			pr.refresh(name)
+			pr.refreshWithStack(name, nil, refreshed)
 		}
 	}
 	for _, name := range pr.order {
 		param := pr.params[name]
 		if hasSameLineReference(param) && pr.sameLineRefreshesEachIteration(param) {
-			pr.refresh(name)
+			pr.states[name].hasRowPick = false
 		}
 	}
+	for _, name := range pr.order {
+		param := pr.params[name]
+		if hasSameLineReference(param) && pr.sameLineRefreshesEachIteration(param) {
+			pr.refreshWithStack(name, nil, refreshed)
+		}
+	}
+}
+
+// effectiveParameterUpdateInSet resolves the update cadence that actually
+// governs param by following SameLineAs links to the root master (matching
+// VuGen semantics). On a missing reference or cycle, param's own effective
+// update cadence is returned.
+func effectiveParameterUpdateInSet(param dsl.Parameter, find func(string) (string, dsl.Parameter, bool)) string {
+	if !hasSameLineReference(param) || find == nil {
+		return effectiveParameterUpdate(param)
+	}
+	seen := map[string]bool{}
+	if selfName, _, ok := find(param.Name); ok {
+		seen[selfName] = true
+	}
+	cur := param
+	for hasSameLineReference(cur) {
+		name, master, ok := find(cur.SameLineAs)
+		if !ok || seen[name] {
+			return effectiveParameterUpdate(param)
+		}
+		seen[name] = true
+		cur = master
+	}
+	return effectiveParameterUpdate(cur)
+}
+
+// effectiveUpdate returns the update cadence that actually governs param.
+// For a same-line parameter, VuGen follows its root master's cadence instead
+// of the follower's own update field (which may be omitted or stale).
+func (pr *ParameterRuntime) effectiveUpdate(param dsl.Parameter) string {
+	if pr == nil {
+		return effectiveParameterUpdate(param)
+	}
+	return effectiveParameterUpdateInSet(param, func(name string) (string, dsl.Parameter, bool) {
+		foundName, foundParam, _, ok := pr.findParameter(name)
+		return foundName, foundParam, ok
+	})
 }
 
 // sameLineRefreshesEachIteration reports whether a same-line parameter moves to
 // a new row each iteration. VuGen ignores a same-line parameter's own update
 // setting (a stale "Once" is common): it always follows its master's row.
 func (pr *ParameterRuntime) sameLineRefreshesEachIteration(param dsl.Parameter) bool {
-	if effectiveParameterUpdate(param) == "each_iteration" {
-		return true
-	}
-	seen := map[string]bool{}
-	for hasSameLineReference(param) {
-		name, master, _, ok := pr.findParameter(param.SameLineAs)
-		if !ok || seen[name] {
-			return false
-		}
-		seen[name] = true
-		if effectiveParameterUpdate(master) == "each_iteration" {
-			return true
-		}
-		param = master
-	}
-	return false
+	return pr.effectiveUpdate(param) == "each_iteration"
 }
 
 func (pr *ParameterRuntime) ResolveNamed(name string) (string, bool) {
@@ -204,8 +245,8 @@ func (pr *ParameterRuntime) ResolveNamed(name string) (string, bool) {
 		param = pr.params[paramName]
 	}
 	state := pr.states[paramName]
-	if effectiveParameterUpdate(param) == "each_occurrence" {
-		value, found := pr.generate(param, state, nil)
+	if pr.effectiveUpdate(param) == "each_occurrence" {
+		value, found := pr.generate(param, state, nil, nil)
 		if found {
 			pr.recordRuntimeObservation(paramName, "observed", value, true)
 		} else {
@@ -250,13 +291,19 @@ func hasSameLineReference(param dsl.Parameter) bool {
 }
 
 func (pr *ParameterRuntime) refresh(name string) {
-	pr.refreshWithStack(name, nil)
+	pr.refreshWithStack(name, nil, nil)
 }
 
-func (pr *ParameterRuntime) refreshWithStack(name string, visiting map[string]bool) {
+func (pr *ParameterRuntime) refreshWithStack(name string, visiting, refreshed map[string]bool) {
+	if refreshed != nil {
+		if refreshed[name] {
+			return
+		}
+		refreshed[name] = true
+	}
 	param := pr.params[name]
 	state := pr.states[name]
-	value, ok := pr.generate(param, state, visiting)
+	value, ok := pr.generate(param, state, visiting, refreshed)
 	if !ok {
 		state.cached = ""
 		state.hasCached = false
@@ -269,7 +316,7 @@ func (pr *ParameterRuntime) refreshWithStack(name string, visiting map[string]bo
 	pr.recordRuntimeObservation(name, "prepared", value, true)
 }
 
-func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState, visiting map[string]bool) (string, bool) {
+func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState, visiting, refreshed map[string]bool) (string, bool) {
 	if param.Scope == "source_engine" {
 		if pr.sourceState == nil {
 			return "", false
@@ -285,7 +332,7 @@ func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState,
 	switch dsl.CanonicalParameterType(param.Type) {
 	case "", "file", "list":
 		if hasSameLineReference(param) {
-			return pr.generateSameLineValue(param, state, visiting)
+			return pr.generateSameLineValue(param, state, visiting, refreshed)
 		}
 		values, ok := pr.valuesForParameter(param, state)
 		if !ok || len(values) == 0 {
@@ -390,20 +437,51 @@ func (pr *ParameterRuntime) generate(param dsl.Parameter, state *parameterState,
 	}
 }
 
-func (pr *ParameterRuntime) generateSameLineValue(param dsl.Parameter, state *parameterState, visiting map[string]bool) (string, bool) {
-	referenceName, _, referenceState, ok := pr.findParameter(param.SameLineAs)
+func (pr *ParameterRuntime) generateSameLineValue(param dsl.Parameter, state *parameterState, visiting, refreshed map[string]bool) (string, bool) {
+	referenceName, referenceParam, referenceState, ok := pr.findParameter(param.SameLineAs)
 	if !ok || referenceState == state {
 		return "", false
 	}
 	if !referenceState.hasRowPick {
+		if refreshed != nil && refreshed[referenceName] {
+			return "", false
+		}
 		if visiting == nil {
 			visiting = make(map[string]bool)
+			if selfName, _, _, selfOK := pr.findParameter(param.Name); selfOK {
+				visiting[selfName] = true
+			}
 		}
 		if visiting[referenceName] {
 			return "", false
 		}
 		visiting[referenceName] = true
-		pr.refreshWithStack(referenceName, visiting)
+		pr.refreshWithStack(referenceName, visiting, refreshed)
+		delete(visiting, referenceName)
+	} else if hasSameLineReference(referenceParam) && pr.effectiveUpdate(referenceParam) == "each_occurrence" {
+		if refreshed != nil && refreshed[referenceName] {
+			return "", false
+		}
+		if visiting == nil {
+			visiting = make(map[string]bool)
+			if selfName, _, _, selfOK := pr.findParameter(param.Name); selfOK {
+				visiting[selfName] = true
+			}
+		}
+		if visiting[referenceName] {
+			return "", false
+		}
+		visiting[referenceName] = true
+		if genVal, genOK := pr.generate(referenceParam, referenceState, visiting, refreshed); !genOK {
+			referenceState.cached = ""
+			referenceState.hasCached = false
+			referenceState.hasRowPick = false
+			pr.recordRuntimeObservation(referenceName, runtimeObservationState(referenceParam.Type), "", true)
+		} else {
+			referenceState.cached = genVal
+			referenceState.hasCached = true
+			pr.recordRuntimeObservation(referenceName, "observed", genVal, true)
+		}
 		delete(visiting, referenceName)
 	}
 	if !referenceState.hasRowPick {

@@ -448,7 +448,7 @@ export default function ParameterForm({
               onChange={event => {
                 const value = event.target.value
                 if (value === 'same_line_as') {
-                  onChange({ same_line_as: parameter.same_line_as || parameterNames[0] })
+                  onChange({ same_line_as: parameter.same_line_as?.trim() || parameterNames[0] })
                   return
                 }
                 const patch: ParameterPatch = {
@@ -645,7 +645,8 @@ export default function ParameterForm({
           break
         }
         case 'reference': {
-          const currentRef = typeof rawValue === 'string' ? rawValue : ''
+          const rawString = typeof rawValue === 'string' ? rawValue : ''
+          const currentRef = fieldName === 'same_line_as' ? rawString.trim() : rawString
           let candidates: string[] = []
           if (fieldName === 'data_source') {
             candidates = Array.from(new Set(dataSources.map(source => source.name).filter(Boolean)))
@@ -657,7 +658,7 @@ export default function ParameterForm({
             candidates = parameterNames
           }
 
-          if (candidates.length === 0) {
+          if (candidates.length === 0 && (!currentRef || fieldName !== 'same_line_as')) {
             if (fieldName === 'same_line_as') {
               control = (
                 <select aria-label={ariaLabel} disabled value="">
@@ -676,13 +677,32 @@ export default function ParameterForm({
               )
             }
           } else {
-            const unmatched = Boolean(currentRef) && !candidates.includes(currentRef)
+            const matchedCandidate = currentRef && fieldName === 'same_line_as'
+              ? candidates.find(candidate => candidate.toLowerCase() === currentRef.toLowerCase())
+              : undefined
+            const selectValue = matchedCandidate ?? currentRef
+            const unmatched = Boolean(currentRef) && (
+              fieldName === 'same_line_as' ? !matchedCandidate : !candidates.includes(currentRef)
+            )
             control = (
               <select
                 aria-label={ariaLabel}
                 disabled={fieldDisabled}
-                value={currentRef}
-                onChange={event => onChange({ [key]: event.target.value === '' ? clearString(fieldName) : event.target.value })}
+                value={selectValue}
+                onChange={event => {
+                  const nextVal = event.target.value
+                  if (fieldName === 'same_line_as' && nextVal === '') {
+                    onChange(isOverride
+                      ? { same_line_as: clearString('same_line_as') }
+                      : {
+                        same_line_as: undefined,
+                        selection: 'sequential',
+                        ...(parameter.auto_allocate ? { auto_allocate: undefined } : {}),
+                      })
+                    return
+                  }
+                  onChange({ [key]: nextVal === '' ? clearString(fieldName) : nextVal })
+                }}
               >
                 <option value="">— None —</option>
                 {unmatched && (

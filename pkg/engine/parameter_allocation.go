@@ -54,10 +54,49 @@ func allocationValues(p dsl.Parameter, d *DataProvider) ([]string, bool) {
 	v, ok := ds.columnValues[strings.TrimSpace(p.Column)]
 	return v, ok
 }
+
+// EffectiveParameterUpdateLookup returns a lookup resolving the update cadence
+// that actually governs each parameter, following SameLineAs chains to the
+// root master (matching ParameterRuntime.effectiveUpdate).
+func EffectiveParameterUpdateLookup(params []dsl.Parameter) func(dsl.Parameter) string {
+	return parameterEffectiveUpdateLookup(params)
+}
+
+func parameterEffectiveUpdateLookup(params []dsl.Parameter) func(dsl.Parameter) string {
+	byName := make(map[string]dsl.Parameter, len(params))
+	canonical := make(map[string]string, len(params))
+	for _, p := range params {
+		byName[p.Name] = p
+		key := strings.ToLower(strings.TrimSpace(p.Name))
+		if _, exists := canonical[key]; key != "" && !exists {
+			canonical[key] = p.Name
+		}
+	}
+	find := func(name string) (string, dsl.Parameter, bool) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return "", dsl.Parameter{}, false
+		}
+		if p, ok := byName[name]; ok {
+			return name, p, true
+		}
+		canon, ok := canonical[strings.ToLower(name)]
+		if !ok {
+			return "", dsl.Parameter{}, false
+		}
+		return canon, byName[canon], true
+	}
+	return func(p dsl.Parameter) string {
+		return effectiveParameterUpdateInSet(p, find)
+	}
+}
+
 func CompileParameterAllocation(params []dsl.Parameter, d *DataProvider, a ParameterAllocation) ([]dsl.Parameter, []ParameterAllocationPreview, error) {
 	out := append([]dsl.Parameter(nil), params...)
+	effectiveUpdateOf := parameterEffectiveUpdateLookup(out)
 	var preview []ParameterAllocationPreview
 	for i, p := range out {
+		effectiveUpdate := effectiveUpdateOf(p)
 		if dsl.CanonicalParameterType(p.Type) == "counter" && p.Selection == "unique" {
 			if a.Population <= 0 || a.Offset < 0 || a.Offset >= a.Population {
 				return nil, nil, fmt.Errorf("parameter %q requires a valid logical VUser allocation", p.Name)
@@ -65,7 +104,7 @@ func CompileParameterAllocation(params []dsl.Parameter, d *DataProvider, a Param
 			if _, err := uniqueCounterBlockStart(p, a.Population-1); err != nil {
 				return nil, nil, err
 			}
-			if effectiveOnExhaustion(p) == "error" && a.Iterations > p.BlockSize && effectiveParameterUpdate(p) == "each_iteration" {
+			if effectiveOnExhaustion(p) == "error" && a.Iterations > p.BlockSize && effectiveUpdate == "each_iteration" {
 				return nil, nil, fmt.Errorf("parameter %q has a number block smaller than the planned iteration requirement", p.Name)
 			}
 			preview = append(preview, ParameterAllocationPreview{Name: p.Name, BlockSize: p.BlockSize, Population: a.Population})
@@ -88,9 +127,9 @@ func CompileParameterAllocation(params []dsl.Parameter, d *DataProvider, a Param
 		size := p.BlockSize
 		if dsl.AutoAllocatesUniqueRows(p) && size == 0 {
 			switch {
-			case p.Update == "once":
+			case effectiveUpdate == "once":
 				size = 1
-			case p.Update == "each_occurrence":
+			case effectiveUpdate == "each_occurrence":
 				return nil, nil, fmt.Errorf("parameter %q requires an explicit block size for each-occurrence allocation", p.Name)
 			case a.Iterations > 0:
 				size = a.Iterations
@@ -101,10 +140,10 @@ func CompileParameterAllocation(params []dsl.Parameter, d *DataProvider, a Param
 		if size <= 0 || (a.Population-1) >= (rows+size-1)/size {
 			return nil, nil, fmt.Errorf("parameter %q has insufficient unique rows for %d VUsers", p.Name, a.Population)
 		}
-		if effectiveOnExhaustion(p) == "error" && a.Iterations > size && effectiveParameterUpdate(p) == "each_iteration" {
+		if effectiveOnExhaustion(p) == "error" && a.Iterations > size && effectiveUpdate == "each_iteration" {
 			return nil, nil, fmt.Errorf("parameter %q has a block smaller than the planned iteration requirement", p.Name)
 		}
-		if effectiveOnExhaustion(p) == "error" && a.Iterations > 0 && effectiveParameterUpdate(p) != "once" && rows-(a.Population-1)*size < min(size, a.Iterations) {
+		if effectiveOnExhaustion(p) == "error" && a.Iterations > 0 && effectiveUpdate != "once" && rows-(a.Population-1)*size < min(size, a.Iterations) {
 			return nil, nil, fmt.Errorf("parameter %q would exhaust its final VUser block before the planned iterations complete", p.Name)
 		}
 		out[i].BlockSize = size
@@ -178,9 +217,10 @@ func ValidateParameterAllocationTopology(s *dsl.Script) error {
 	if !HasAllocatedParameters(s) {
 		return nil
 	}
+	effectiveUpdateOf := parameterEffectiveUpdateLookup(s.Parameters)
 	var eachOccurrence bool
 	for _, p := range s.Parameters {
-		if dsl.AllocatesUniqueRows(p) && effectiveParameterUpdate(p) == "each_occurrence" {
+		if dsl.AllocatesUniqueRows(p) && effectiveUpdateOf(p) == "each_occurrence" {
 			eachOccurrence = true
 		}
 	}

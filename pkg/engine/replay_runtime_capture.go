@@ -492,7 +492,7 @@ func (vu *VUser) captureReplayRuntimeSnapshot(boundary string, location ReplayDe
 			}
 			parameter := pr.params[name]
 			o, found := pr.runtimeObservations[name]
-			row := ReplayRuntimeParameter{Name: p.name(name), State: "not_evaluated", ValueState: "omitted", UpdatePolicy: effectiveParameterUpdate(parameter)}
+			row := ReplayRuntimeParameter{Name: p.name(name), State: "not_evaluated", ValueState: "omitted", UpdatePolicy: pr.effectiveUpdate(parameter)}
 			if !runtimeEnum(row.UpdatePolicy, "once", "each_iteration", "each_occurrence") {
 				row.UpdatePolicy = "unavailable"
 			}

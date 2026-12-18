@@ -906,21 +906,53 @@ func (vu *VUser) javaVuserRuntimeParameterSnapshot(method string, overridden map
 	}
 	if vu.Parameters != nil {
 		advanceOccurrences := javaVuserMethodConsumesOccurrenceRows(method)
-		for _, name := range vu.Parameters.order {
-			if _, isOverridden := overridden[name]; isOverridden {
-				// The explicitly authored lr_parameters entry is the final
-				// authority for this name; resolving it here would advance
-				// each_occurrence selection state for a value the JVM never sees.
-				continue
+		chainOverridden := func(param dsl.Parameter) bool {
+			seen := map[string]bool{}
+			if selfName, _, _, ok := vu.Parameters.findParameter(param.Name); ok {
+				seen[selfName] = true
 			}
-			if !advanceOccurrences && effectiveParameterUpdate(vu.Parameters.params[name]) == "each_occurrence" {
-				// LoadRunner consumes each_occurrence rows at substitution sites in
-				// the iteration body. init/end phase invocations must not burn
-				// data rows the Java iteration code never read.
-				continue
+			cur := param
+			for hasSameLineReference(cur) {
+				masterName, master, _, ok := vu.Parameters.findParameter(cur.SameLineAs)
+				if !ok || seen[masterName] {
+					return false
+				}
+				if _, isOverridden := overridden[masterName]; isOverridden {
+					return true
+				}
+				seen[masterName] = true
+				cur = master
 			}
-			if value, ok := vu.Parameters.ResolveNamed(name); ok {
-				values[name] = value
+			return false
+		}
+		// Resolve root parameters before same_line_as followers so reverse-order
+		// [follower, master] declarations stay on the same each_occurrence row.
+		for pass := 0; pass < 2; pass++ {
+			for _, name := range vu.Parameters.order {
+				param := vu.Parameters.params[name]
+				isFollower := hasSameLineReference(param)
+				if (pass == 0) == isFollower {
+					continue
+				}
+				if _, isOverridden := overridden[name]; isOverridden {
+					// The explicitly authored lr_parameters entry is the final
+					// authority for this name; resolving it here would advance
+					// each_occurrence selection state for a value the JVM never sees.
+					continue
+				}
+				if isFollower && chainOverridden(param) {
+					// Do not advance an overridden master indirectly via a follower.
+					continue
+				}
+				if !advanceOccurrences && vu.Parameters.effectiveUpdate(param) == "each_occurrence" {
+					// LoadRunner consumes each_occurrence rows at substitution sites in
+					// the iteration body. init/end phase invocations must not burn
+					// data rows the Java iteration code never read.
+					continue
+				}
+				if value, ok := vu.Parameters.ResolveNamed(name); ok {
+					values[name] = value
+				}
 			}
 		}
 	}

@@ -459,6 +459,317 @@ func TestParameterRuntime_SameLineFollowsMasterUpdate(t *testing.T) {
 	}
 }
 
+func TestParameterRuntime_SameLineFollowsMasterEachOccurrenceAndOnce(t *testing.T) {
+	provider, err := NewDataProvider([]dsl.DataSource{{
+		Name: "servers", Type: "csv", InlineData: "url,user,role\nu1,a,r1\nu2,b,r2\nu3,c,r3\n", FirstRowHeader: true,
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+
+	for _, followerUpdate := range []string{"", "once", "each_iteration"} {
+		t.Run("each_occurrence_follower_"+followerUpdate, func(t *testing.T) {
+			runtime := NewParameterRuntime([]dsl.Parameter{
+				{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_occurrence"},
+				{Name: "user", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "url", Update: followerUpdate},
+			}, provider, 0)
+			runtime.Prime()
+			if runtime.effectiveUpdate(runtime.params["user"]) != "each_occurrence" {
+				t.Fatalf("effectiveUpdate(user) = %q, want each_occurrence", runtime.effectiveUpdate(runtime.params["user"]))
+			}
+			for occ, want := range []struct{ url, user string }{{"u1", "a"}, {"u2", "b"}} {
+				gotURL, okURL := runtime.ResolveNamed("url")
+				gotUser, okUser := runtime.ResolveNamed("user")
+				if !okURL || !okUser || gotURL != want.url || gotUser != want.user {
+					t.Fatalf("occurrence %d = %q/%q (%v/%v), want %q/%q", occ, gotURL, gotUser, okURL, okUser, want.url, want.user)
+				}
+			}
+			// Using 3 rows distinguishes 0 advances (u3/c) from 1 (u1/a) or 2 (u2/b) unwanted advances.
+			runtime.RefreshIteration()
+			gotURL, _ := runtime.ResolveNamed("url")
+			gotUser, _ := runtime.ResolveNamed("user")
+			if gotURL != "u3" || gotUser != "c" {
+				t.Fatalf("after RefreshIteration got %q/%q, want u3/c", gotURL, gotUser)
+			}
+		})
+	}
+
+	for _, followerUpdate := range []string{"", "each_iteration"} {
+		t.Run("once_follower_"+followerUpdate, func(t *testing.T) {
+			runtime := NewParameterRuntime([]dsl.Parameter{
+				{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "once"},
+				{Name: "user", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "url", Update: followerUpdate},
+			}, provider, 0)
+			runtime.Prime()
+			for iter := 0; iter < 3; iter++ {
+				gotURL, _ := runtime.ResolveNamed("url")
+				gotUser, _ := runtime.ResolveNamed("user")
+				if gotURL != "u1" || gotUser != "a" {
+					t.Fatalf("iteration %d got %q/%q, want u1/a", iter, gotURL, gotUser)
+				}
+				runtime.RefreshIteration()
+			}
+		})
+	}
+}
+
+func TestParameterRuntime_SameLineTransitiveChainAndCycles(t *testing.T) {
+	provider, err := NewDataProvider([]dsl.DataSource{{
+		Name: "servers", Type: "csv", InlineData: "url,user,role\nu1,a,r1\nu2,b,r2\nu3,c,r3\n", FirstRowHeader: true,
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+
+	// Reverse-ordered chain [role -> user -> url] under each_iteration.
+	iterRT := NewParameterRuntime([]dsl.Parameter{
+		{Name: "role", Type: "file", DataSource: "servers", Column: "role", SameLineAs: "user", Update: "once"},
+		{Name: "user", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "url", Update: "once"},
+		{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_iteration"},
+	}, provider, 0)
+	iterRT.Prime()
+	for iter, want := range []struct{ url, user, role string }{{"u1", "a", "r1"}, {"u2", "b", "r2"}} {
+		gotURL, _ := iterRT.ResolveNamed("url")
+		gotUser, _ := iterRT.ResolveNamed("user")
+		gotRole, _ := iterRT.ResolveNamed("role")
+		if gotURL != want.url || gotUser != want.user || gotRole != want.role {
+			t.Fatalf("each_iteration %d = %q/%q/%q, want %q/%q/%q", iter, gotURL, gotUser, gotRole, want.url, want.user, want.role)
+		}
+		iterRT.RefreshIteration()
+	}
+
+	// Reverse-ordered chain [role -> user -> url] under each_occurrence with runtime snapshot capture.
+	occVU := runtimeTestVUser([]dsl.Parameter{
+		{Name: "role", Type: "file", DataSource: "servers", Column: "role", SameLineAs: "user"},
+		{Name: "user", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "url"},
+		{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_occurrence"},
+	}, provider)
+	occVU.Parameters.Prime()
+	// Occurrence 1: resolve role BEFORE url to prove reverse resolution pulls row 0 cleanly.
+	if role, ok := occVU.Parameters.ResolveNamed("role"); !ok || role != "r1" {
+		t.Fatalf("occ 1 role = %q (%v), want r1/true", role, ok)
+	}
+	// Occurrence 2: resolve url then role without resolving user directly; snapshot must show user=b at row 2.
+	if url, ok := occVU.Parameters.ResolveNamed("url"); !ok || url != "u2" {
+		t.Fatalf("occ 2 url = %q (%v), want u2/true", url, ok)
+	}
+	if role, ok := occVU.Parameters.ResolveNamed("role"); !ok || role != "r2" {
+		t.Fatalf("occ 2 role = %q (%v), want r2/true", role, ok)
+	}
+	snap := occVU.captureReplayRuntimeSnapshot("after_action", runtimeTestLocation())
+	userParam := runtimeParameter(t, snap, "user")
+	userRow := runtimeRow(t, snap, "parameter", "user")
+	if runtimeValue(t, userParam.Value) != "b" || userParam.State != "observed" || userRow.RowOrdinal == nil || *userRow.RowOrdinal != 2 {
+		t.Fatalf("stale intermediate observation on occ 2: param=%+v row=%+v, want b/observed/ordinal 2", userParam, userRow)
+	}
+
+	// Transitive each_occurrence chain with on_exhaustion: "empty" updates intermediate observation cleanly.
+	oneRowProvider, err := NewDataProvider([]dsl.DataSource{{
+		Name: "one", Type: "csv", InlineData: "url,user,role\nu1,a,r1\n", FirstRowHeader: true,
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+	emptyVU := runtimeTestVUser([]dsl.Parameter{
+		{Name: "role", Type: "file", DataSource: "one", Column: "role", SameLineAs: "user", OnExhaustion: "empty"},
+		{Name: "user", Type: "file", DataSource: "one", Column: "user", SameLineAs: "url", OnExhaustion: "empty"},
+		{Name: "url", Type: "file", DataSource: "one", Column: "url", Selection: "sequential", Update: "each_occurrence", OnExhaustion: "empty"},
+	}, oneRowProvider)
+	emptyVU.Parameters.Prime()
+	if got, ok := emptyVU.Parameters.ResolveNamed("url"); !ok || got != "u1" {
+		t.Fatalf("empty occ 1 url = %q (%v), want u1/true", got, ok)
+	}
+	if got, ok := emptyVU.Parameters.ResolveNamed("role"); !ok || got != "r1" {
+		t.Fatalf("empty occ 1 role = %q (%v), want r1/true", got, ok)
+	}
+	if got, ok := emptyVU.Parameters.ResolveNamed("url"); !ok || got != "" {
+		t.Fatalf("empty occ 2 url = %q (%v), want empty/true", got, ok)
+	}
+	if got, ok := emptyVU.Parameters.ResolveNamed("role"); !ok || got != "" {
+		t.Fatalf("empty occ 2 role = %q (%v), want empty/true", got, ok)
+	}
+	emptySnap := emptyVU.captureReplayRuntimeSnapshot("after_action", runtimeTestLocation())
+	emptyUserParam := runtimeParameter(t, emptySnap, "user")
+	emptyUserRow := runtimeRow(t, emptySnap, "parameter", "user")
+	if runtimeValue(t, emptyUserParam.Value) != "" || emptyUserRow.State != "exhausted" || emptyUserRow.RowOrdinal != nil {
+		t.Fatalf("stale intermediate empty observation: param=%+v row=%+v, want \"\"/exhausted/nil", emptyUserParam, emptyUserRow)
+	}
+
+	// Transitive each_occurrence chain where intermediate fails (!genOK) clears cached/hasCached/hasRowPick
+	// and marks the intermediate observation exhausted with nil RowOrdinal.
+	jaggedProvider, err := NewDataProvider([]dsl.DataSource{{
+		Name: "jagged", Type: "csv", InlineData: "url,user,role\nu1,a,r1\nu2,,r2\n", FirstRowHeader: true,
+		ColumnRowCounts: map[string]int{"url": 2, "user": 1, "role": 2},
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+	errVU := runtimeTestVUser([]dsl.Parameter{
+		{Name: "role", Type: "file", DataSource: "jagged", Column: "role", SameLineAs: "user", OnExhaustion: "error"},
+		{Name: "user", Type: "file", DataSource: "jagged", Column: "user", SameLineAs: "url", OnExhaustion: "error"},
+		{Name: "url", Type: "file", DataSource: "jagged", Column: "url", Selection: "sequential", Update: "each_occurrence", OnExhaustion: "error"},
+	}, jaggedProvider)
+	errVU.Parameters.Prime()
+	if got, ok := errVU.Parameters.ResolveNamed("url"); !ok || got != "u1" {
+		t.Fatalf("jagged occ 1 url = %q (%v), want u1/true", got, ok)
+	}
+	if got, ok := errVU.Parameters.ResolveNamed("role"); !ok || got != "r1" {
+		t.Fatalf("jagged occ 1 role = %q (%v), want r1/true", got, ok)
+	}
+	if got, ok := errVU.Parameters.ResolveNamed("url"); !ok || got != "u2" {
+		t.Fatalf("jagged occ 2 url = %q (%v), want u2/true", got, ok)
+	}
+	if _, ok := errVU.Parameters.ResolveNamed("role"); ok {
+		t.Fatalf("jagged occ 2 role resolved, want failure on exhausted intermediate column")
+	}
+	midState := errVU.Parameters.states["user"]
+	if midState.hasRowPick || midState.hasCached || midState.cached != "" {
+		t.Fatalf("intermediate failure left stale state: %+v", midState)
+	}
+	errSnap := errVU.captureReplayRuntimeSnapshot("after_action", runtimeTestLocation())
+	errUserRow := runtimeRow(t, errSnap, "parameter", "user")
+	if errUserRow.State != "exhausted" || errUserRow.RowOrdinal != nil {
+		t.Fatalf("intermediate failure row = %+v, want exhausted/nil", errUserRow)
+	}
+
+	// Self-cycle, 2-cycle, rho-cycle, mixed-case/padded ref, and dangling reference terminate cleanly.
+	edgeRT := NewParameterRuntime([]dsl.Parameter{
+		{Name: "self", Type: "file", DataSource: "servers", Column: "url", SameLineAs: " self ", Update: "once"},
+		{Name: "a", Type: "file", DataSource: "servers", Column: "url", SameLineAs: "b", Update: "once"},
+		{Name: "b", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "a", Update: "each_iteration"},
+		{Name: "r0", Type: "file", DataSource: "servers", Column: "url", SameLineAs: " R1 ", Update: "each_occurrence"},
+		{Name: "r1", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "r2", Update: "once"},
+		{Name: "r2", Type: "file", DataSource: "servers", Column: "role", SameLineAs: "r1", Update: "once"},
+		{Name: "dangling", Type: "file", DataSource: "servers", Column: "role", SameLineAs: "missing", Update: "once"},
+	}, provider, 0)
+	for name, want := range map[string]string{"self": "once", "a": "once", "r0": "each_occurrence", "dangling": "once"} {
+		if got := edgeRT.effectiveUpdate(edgeRT.params[name]); got != want {
+			t.Fatalf("effectiveUpdate(%s) = %q, want %q", name, got, want)
+		}
+	}
+	edgeRT.Prime()
+	edgeRT.RefreshIteration()
+	for _, name := range []string{"self", "a", "r0", "dangling"} {
+		if _, ok := edgeRT.ResolveNamed(name); ok {
+			t.Fatalf("expected %s to remain unresolved", name)
+		}
+	}
+
+	// primeExcluding(skip) must not pull a skipped master through a 3-hop chain of unskipped followers.
+	skipRT := NewParameterRuntime([]dsl.Parameter{
+		{Name: "master", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_iteration"},
+		{Name: "mid", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "master", Update: "each_iteration"},
+		{Name: "follower", Type: "file", DataSource: "servers", Column: "role", SameLineAs: "mid", Update: "each_iteration"},
+	}, provider, 0)
+	skipRT.primeExcluding(map[string]bool{"master": true})
+	if skipRT.states["master"].hasRowPick || skipRT.states["master"].nextIndex != 0 || skipRT.states["follower"].hasRowPick {
+		t.Fatalf("primeExcluding refreshed skipped master chain: master=%+v follower=%+v", skipRT.states["master"], skipRT.states["follower"])
+	}
+}
+
+func TestJavaVuserSnapshotAndAllocationRespectSameLineMasterUpdate(t *testing.T) {
+	provider, err := NewDataProvider([]dsl.DataSource{{
+		Name: "servers", Type: "csv", InlineData: "url,user\nu1,a\nu2,b\nu3,c\nu4,d\n", FirstRowHeader: true,
+	}})
+	if err != nil {
+		t.Fatalf("NewDataProvider: %v", err)
+	}
+
+	// Reverse-order [user -> url] under each_occurrence: init consumes 0 rows, action gets matching u1/a,
+	// and overriding url prevents advancing url indirectly via user.
+	vu := &VUser{
+		Variables: map[string]string{},
+		Script: &dsl.Script{
+			Parameters: []dsl.Parameter{
+				{Name: "user", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "url"},
+				{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_occurrence"},
+			},
+		},
+	}
+	vu.Parameters = NewParameterRuntime(vu.Script.Parameters, provider, 0)
+	vu.Parameters.Prime()
+	if initSnap := vu.javaVuserRuntimeParameterSnapshot("vuser_init", nil); len(initSnap) != 0 {
+		t.Fatalf("init snapshot consumed each_occurrence params: %#v", initSnap)
+	}
+	actionSnap := vu.javaVuserRuntimeParameterSnapshot("action", nil)
+	if actionSnap["url"] != "u1" || actionSnap["user"] != "a" {
+		t.Fatalf("action snapshot = %#v, want url=u1 user=a", actionSnap)
+	}
+	overriddenSnap := vu.javaVuserRuntimeParameterSnapshot("action", map[string]any{"url": "custom"})
+	if _, leaked := overriddenSnap["user"]; leaked || vu.Parameters.states["url"].lastIndex != 0 {
+		t.Fatalf("overridden master advanced via follower: snap=%#v lastIndex=%d", overriddenSnap, vu.Parameters.states["url"].lastIndex)
+	}
+
+	// Fresh un-primed VUser: overriding an each_occurrence master prevents advancing it at all.
+	freshVU := &VUser{
+		Variables: map[string]string{},
+		Script: &dsl.Script{
+			Parameters: []dsl.Parameter{
+				{Name: "user", Type: "file", DataSource: "servers", Column: "user", SameLineAs: "url"},
+				{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_occurrence"},
+			},
+		},
+	}
+	freshVU.Parameters = NewParameterRuntime(freshVU.Script.Parameters, provider, 0)
+	freshVU.Parameters.Prime()
+	freshOverridden := freshVU.javaVuserRuntimeParameterSnapshot("action", map[string]any{"url": "custom"})
+	if _, leaked := freshOverridden["user"]; leaked || freshVU.Parameters.states["url"].hasRowPick || freshVU.Parameters.states["url"].nextIndex != 0 {
+		t.Fatalf("fresh overridden master advanced via follower: snap=%#v url=%+v", freshOverridden, freshVU.Parameters.states["url"])
+	}
+
+	// CompileParameterAllocation follows root master update (each_iteration -> BlockSize=2, not 1 from stale "once").
+	compiled, _, err := CompileParameterAllocation([]dsl.Parameter{
+		{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_iteration"},
+		{Name: "user", Type: "file", DataSource: "servers", Column: "user", Selection: "unique", AutoAllocate: true, SameLineAs: "url", Update: "once"},
+	}, provider, ParameterAllocation{Population: 2, Offset: 0, Iterations: 2})
+	if err != nil {
+		t.Fatalf("CompileParameterAllocation: %v", err)
+	}
+	if compiled[1].BlockSize != 2 {
+		t.Fatalf("compiled follower BlockSize = %d, want 2 (from master each_iteration)", compiled[1].BlockSize)
+	}
+
+	// CompileParameterAllocation rejects auto_allocate without explicit block_size when following an each_occurrence master.
+	if _, _, err := CompileParameterAllocation([]dsl.Parameter{
+		{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_occurrence"},
+		{Name: "user", Type: "file", DataSource: "servers", Column: "user", Selection: "unique", AutoAllocate: true, SameLineAs: "url", Update: "once"},
+	}, provider, ParameterAllocation{Population: 2, Offset: 0, Iterations: 2}); err == nil {
+		t.Fatalf("expected CompileParameterAllocation to reject auto_allocate follower of each_occurrence master")
+	}
+
+	// ValidateParameterAllocationTopology rejects parallel branches when follower follows an each_occurrence master.
+	script := &dsl.Script{
+		Parameters: []dsl.Parameter{
+			{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "each_occurrence"},
+			{Name: "user", Type: "file", DataSource: "servers", Column: "user", Selection: "unique", BlockSize: 2, SameLineAs: "url", Update: "each_iteration"},
+		},
+		Actions: []dsl.Action{{
+			Name: "Par",
+			Type: "control_parallel",
+			Control: &dsl.ControlFlow{
+				Branches: []dsl.ParallelBranch{
+					{Name: "B1", Steps: []dsl.Action{{Name: "S1", Type: "request", Method: "GET", Target: "/{{param.user}}"}}},
+				},
+			},
+		}},
+	}
+	if err := ValidateParameterAllocationTopology(script); err == nil {
+		t.Fatalf("expected ValidateParameterAllocationTopology to reject each_occurrence follower in parallel branch")
+	}
+
+	// ValidateParameterAllocationTopology allows stale each_occurrence follower when root master is once.
+	onceScript := &dsl.Script{
+		Parameters: []dsl.Parameter{
+			{Name: "url", Type: "file", DataSource: "servers", Column: "url", Selection: "sequential", Update: "once"},
+			{Name: "user", Type: "file", DataSource: "servers", Column: "user", Selection: "unique", BlockSize: 2, SameLineAs: "url", Update: "each_occurrence"},
+		},
+		Actions: script.Actions,
+	}
+	if err := ValidateParameterAllocationTopology(onceScript); err != nil {
+		t.Fatalf("expected ValidateParameterAllocationTopology to allow stale each_occurrence follower of once master, got %v", err)
+	}
+}
+
 func TestFormatNumericValuePadsWithFirstCharacter(t *testing.T) {
 	cases := []struct {
 		name  string

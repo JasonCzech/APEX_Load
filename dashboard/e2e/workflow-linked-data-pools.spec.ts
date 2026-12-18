@@ -253,3 +253,112 @@ test('a replay and a debug run read a row of the linked data pool, and an archiv
     await new Promise<void>((resolve, reject) => target.close(err => err ? reject(err) : resolve()))
   }
 })
+
+test('switching a local parameter table to a shared data pool handles sibling parameters and keeps Same row as working', async ({ page }, testInfo) => {
+  const paths: string[] = []
+  const target = createServer((req, res) => {
+    paths.push(req.url || '')
+    res.setHeader('Content-Type', 'application/json')
+    res.end('{"ok":true}')
+  })
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve))
+  try {
+    const targetURL = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+    if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+    const request = page.context().request
+    const workspace = await createWorkspace(request)
+    const pool = idOf(await json(await request.post('/api/v1/data-pools', {
+      data: { project_id: workspace.projectId, name: 'Shared credentials', columns: ['username', 'password'] },
+    })))
+    await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: { username: 'alice_shared', password: 'pw_alice' } } }))
+    await json(await request.post(`/api/v1/data-pools/${pool}/rows`, { data: { data: { username: 'bob_shared', password: 'pw_bob' } } }))
+
+    const scriptId = idOf(await json(await request.post('/api/v1/scripts', {
+      data: {
+        project_id: workspace.projectId,
+        script: {
+          name: 'Switch credentials',
+          version: '1.0',
+          protocol: 'http',
+          config: { base_url: targetURL },
+          actions: [
+            { name: 'Sign in 1', type: 'request', method: 'GET', target: '/login?u={{param.username}}&p={{param.password}}' },
+            { name: 'Sign in 2', type: 'request', method: 'GET', target: '/login?u={{param.username}}&p={{param.password}}' },
+          ],
+          data_sources: [
+            { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice_local,pw_local\n' },
+            { name: 'shared_creds', type: 'data_pool', pool_id: pool, pool_name: 'Shared credentials', columns: ['username', 'password'], strategy: 'sequential' },
+          ],
+          parameters: [
+            { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential', update: 'each_occurrence' },
+            { name: 'password', type: 'file', data_source: 'users', column: 'password', same_line_as: 'username' },
+          ],
+        },
+      },
+    })))
+
+    await page.setViewportSize({ width: 1440, height: 1100 })
+    await page.goto(`/#/scripts?mode=edit&scriptId=${scriptId}&${scopeQuery(workspace)}`)
+    await page.reload()
+    await page.getByRole('tab', { name: 'Data and parameters', exact: true }).click()
+    await page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: /^Parameters/ }).click()
+    await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^username/ }).click()
+
+    // Switching only username detaches password's Same row as to Sequential; Undo structural edit restores it.
+    await page.getByRole('combobox', { name: 'Data source for username', exact: true }).selectOption('shared_creds')
+    const switchDialog = page.getByRole('dialog', { name: 'Switch parameters from users' })
+    await expect(switchDialog.getByRole('radio', { name: /Switch all 2 parameters together/ })).toBeChecked()
+    await switchDialog.getByRole('radio', { name: /Switch only username/ }).check()
+    await expect(switchDialog.getByRole('alert')).toContainText('Switching only username resets Same row as to Sequential on password')
+    await switchDialog.getByRole('button', { name: 'Switch parameter', exact: true }).click()
+    await expect(switchDialog).toBeHidden()
+
+    await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^password/ }).click()
+    await expect(page.getByRole('combobox', { name: 'Data source for password', exact: true })).toHaveValue('users')
+    await expect(page.getByRole('combobox', { name: 'Selection for password', exact: true })).toHaveValue('sequential')
+
+    await page.getByRole('button', { name: 'Undo structural edit', exact: true }).click()
+    await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^password/ }).click()
+    await expect(page.getByRole('combobox', { name: 'Data source for password', exact: true })).toHaveValue('users')
+    await expect(page.getByRole('combobox', { name: 'Selection for password', exact: true })).toHaveValue('same_line_as')
+    await expect(page.getByRole('combobox', { name: 'Same row as for password', exact: true })).toHaveValue('username')
+
+    // Switching all parameters together removes the unused local dataset and preserves Same row as on shared_creds.
+    await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^username/ }).click()
+    await page.getByRole('combobox', { name: 'Data source for username', exact: true }).selectOption('shared_creds')
+    await expect(switchDialog.getByRole('radio', { name: /Switch all 2 parameters together/ })).toBeChecked()
+    await expect(switchDialog.getByRole('checkbox', { name: /Remove unused local dataset users from this script/ })).toBeChecked()
+    await switchDialog.getByRole('button', { name: 'Switch all parameters', exact: true }).click()
+    await expect(switchDialog).toBeHidden()
+
+    await expect(page.getByRole('group', { name: 'Data workspace section' }).getByRole('button', { name: 'Datasets (1)', exact: true })).toBeVisible()
+    await page.getByRole('navigation', { name: 'Parameter selection' }).getByRole('button', { name: /^password/ }).click()
+    await expect(page.getByRole('combobox', { name: 'Data source for password', exact: true })).toHaveValue('shared_creds')
+    await expect(page.getByRole('combobox', { name: 'Selection for password', exact: true })).toHaveValue('same_line_as')
+    await expect(page.getByRole('combobox', { name: 'Same row as for password', exact: true })).toHaveValue('username')
+    await page.screenshot({ path: testInfo.outputPath('parameter-switch-same-row.png'), fullPage: true })
+
+    const saved = mutation(page, 'PUT', `/api/v1/scripts/${scriptId}`)
+    await page.getByRole('button', { name: 'Save script', exact: true }).click()
+    expect((await saved).ok()).toBe(true)
+
+    const stored = (await json(await request.get(`/api/v1/scripts/${scriptId}`))) as {
+      script: { data_sources: Array<{ name: string; type: string; pool_id?: string }>; parameters: Array<Record<string, unknown>> }
+    }
+    expect(stored.script.data_sources).toEqual([
+      expect.objectContaining({ name: 'shared_creds', type: 'data_pool', pool_id: pool }),
+    ])
+    expect(stored.script.parameters).toEqual([
+      expect.objectContaining({ name: 'username', data_source: 'shared_creds', column: 'username', update: 'each_occurrence' }),
+      expect.objectContaining({ name: 'password', data_source: 'shared_creds', column: 'password', same_line_as: 'username' }),
+    ])
+    expect(stored.script.parameters[1]?.update).toBeUndefined()
+
+    const replay = await json(await request.post(`/api/v1/scripts/${scriptId}/replay`, { data: {} }))
+    expect(replay).toMatchObject({ report: { success: true } })
+    expect(paths).toEqual(['/login?u=alice_shared&p=pw_alice', '/login?u=bob_shared&p=pw_bob'])
+  } finally {
+    target.closeAllConnections()
+    await new Promise<void>((resolve, reject) => target.close(err => err ? reject(err) : resolve()))
+  }
+})

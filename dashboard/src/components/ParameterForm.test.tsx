@@ -494,4 +494,95 @@ describe('ParameterForm', () => {
     expect(container.querySelector('[aria-label="Imported behavior"] .parameter-info-help')).not.toBeNull()
     expect(container.querySelector('[aria-label="Ignored settings"] .parameter-info-help')).not.toBeNull()
   })
+
+  it('keeps an unmatched same_line_as reference visible and clearable when parameterNames is empty', () => {
+    const onChange = vi.fn()
+    renderForm({
+      parameter: {
+        name: 'password',
+        type: 'file',
+        data_source: 'shared_creds',
+        column: 'password',
+        selection: 'unique',
+        auto_allocate: true,
+        same_line_as: 'username',
+      },
+      dataSources: [{ name: 'shared_creds', type: 'data_pool', strategy: 'sequential', first_row_header: false, pool_id: 'p1', columns: ['password'] }],
+      parameterNames: [],
+      onChange,
+    })
+
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Same row as for password"]')!
+    expect(select.disabled).toBe(false)
+    expect(select.value).toBe('username')
+    expect(Array.from(select.options).map(opt => opt.textContent)).toEqual(['— None —', 'username (unmatched)'])
+
+    act(() => {
+      setControlValue(select, '')
+    })
+    expect(onChange).toHaveBeenCalledWith({ same_line_as: undefined, selection: 'sequential', auto_allocate: undefined })
+  })
+
+  it('matches same_line_as candidates case-insensitively and ignores whitespace-only same_line_as', () => {
+    renderForm({
+      parameter: {
+        name: 'password',
+        type: 'file',
+        data_source: 'users',
+        column: 'password',
+        same_line_as: 'Username',
+      },
+      dataSources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,pw\n' }],
+      parameterNames: ['username'],
+      onChange: vi.fn(),
+    })
+
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Same row as for password"]')!
+    expect(select.value).toBe('username')
+    expect(Array.from(select.options).map(opt => opt.textContent)).toEqual(['— None —', 'username'])
+
+    renderForm({
+      parameter: {
+        name: 'password',
+        type: 'file',
+        data_source: 'users',
+        column: 'password',
+        same_line_as: '   ',
+      },
+      dataSources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,pw\n' }],
+      parameterNames: [],
+      onChange: vi.fn(),
+    })
+    const selectionSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Selection for password"]')!
+    expect(selectionSelect.value).toBe('sequential')
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Same row as for password"]')).toBeNull()
+
+    // In override mode, clearing unmatched same_line_as clears only same_line_as without forcing selection.
+    const overrideOnChange = vi.fn()
+    renderForm({
+      mode: 'override',
+      parameter: {
+        name: 'password',
+        type: 'file',
+        data_source: 'shared_creds',
+        column: 'password',
+        same_line_as: 'username',
+      },
+      inherited: {
+        name: 'password',
+        type: 'file',
+        data_source: 'users',
+        column: 'password',
+        same_line_as: 'username',
+      },
+      dataSources: [{ name: 'shared_creds', type: 'data_pool', strategy: 'sequential', first_row_header: false, pool_id: 'p1', columns: ['password'] }],
+      parameterNames: [],
+      onChange: overrideOnChange,
+    })
+    const overrideSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Same row as for password"]')!
+    act(() => {
+      setControlValue(overrideSelect, '')
+    })
+    expect(overrideOnChange).toHaveBeenCalledWith({ same_line_as: '' })
+  })
 })

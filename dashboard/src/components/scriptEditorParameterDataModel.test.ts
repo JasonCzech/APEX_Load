@@ -8,6 +8,7 @@ import {
   buildMergedParameterSourceScript,
   customDelimiterError,
   dataSourceRowMatchesFilter,
+  effectiveParameterUpdate,
   focusedRawWidthWarning,
   formatDataSourceColumnLabel,
   formatDataSourceDelimiterLabel,
@@ -16,6 +17,7 @@ import {
   getExactParameterDataColumnIndexes,
   getParameterDataColumnIndexes,
   getSameLineParameterOptions,
+  getSameLineParameterSelectOptions,
   mergeFocusedParameterData,
   parseFirstDataSourceValue,
   resolveBuiltinParameterRequest,
@@ -639,6 +641,65 @@ describe('custom delimiter helpers', () => {
     expect(getSameLineParameterOptions(parameters, 2)).toEqual([])
   })
 
+  it('includes sibling aliases pointing to the same data pool and prevents same_line_as cycles', () => {
+    const dataSources = [
+      linkedDatasetFor({ id: 'pool-1', name: 'Creds' }, 'creds_a', ['user', 'pass']),
+      linkedDatasetFor({ id: 'pool-1', name: 'Creds' }, 'creds_b', ['user', 'pass']),
+      linkedDatasetFor({ id: 'pool-2', name: 'Other' }, 'other', ['x']),
+    ]
+    const parameters = [
+      { name: 'user', type: 'file', data_source: 'creds_a', column: 'user' },
+      { name: 'pass', type: 'file', data_source: 'creds_b', column: 'pass', same_line_as: 'user' },
+      { name: 'token', type: 'file', data_source: 'creds_a', column: 'token', same_line_as: 'pass' },
+      { name: 'extra', type: 'file', data_source: 'creds_b', column: 'extra' },
+      { name: 'other', type: 'file', data_source: 'other', column: 'x' },
+    ]
+    // `user` cannot follow `pass` or `token` (would create a cycle), nor `other` (different pool).
+    expect(getSameLineParameterOptions(parameters, 0, dataSources)).toEqual([
+      { label: 'extra (extra)', value: 'extra' },
+    ])
+    // `extra` can follow `user`, `pass`, and `token` (same pool across two aliases).
+    expect(getSameLineParameterOptions(parameters, 3, dataSources)).toEqual([
+      { label: 'user (user)', value: 'user' },
+      { label: 'pass (pass)', value: 'pass' },
+      { label: 'token (token)', value: 'token' },
+    ])
+
+    // Project live tables match by project_table_id, while run-scoped live tables do not.
+    const liveDataSources = [
+      { name: 'lt_a', type: 'live_table', strategy: 'sequential', first_row_header: false, live_table: { scope: 'project', project_table_id: 'tbl-1' } },
+      { name: 'lt_b', type: 'live_table', strategy: 'sequential', first_row_header: false, live_table: { scope: 'project', project_table_id: 'tbl-1' } },
+      { name: 'lt_run_a', type: 'live_table', strategy: 'sequential', first_row_header: false, live_table: { scope: 'run' } },
+      { name: 'lt_run_b', type: 'live_table', strategy: 'sequential', first_row_header: false, live_table: { scope: 'run' } },
+    ]
+    const liveParams = [
+      { name: 'p1', type: 'file', data_source: 'lt_a', column: 'a' },
+      { name: 'p2', type: 'file', data_source: 'lt_b', column: 'b' },
+      { name: 'r1', type: 'file', data_source: 'lt_run_a', column: 'a' },
+      { name: 'r2', type: 'file', data_source: 'lt_run_b', column: 'b' },
+    ]
+    expect(getSameLineParameterOptions(liveParams, 0, liveDataSources)).toEqual([
+      { label: 'p2 (b)', value: 'p2' },
+    ])
+    expect(getSameLineParameterOptions(liveParams, 2, liveDataSources)).toEqual([])
+
+    // Select-options matching is case-insensitive so `'Username'` does not render as `(unmatched)`.
+    const mixedCaseOptions = getSameLineParameterOptions(
+      [
+        { name: 'username', type: 'file', data_source: 'creds_a', column: 'username' },
+        { name: 'password', type: 'file', data_source: 'creds_b', column: 'password', same_line_as: 'Username' },
+      ],
+      1,
+      dataSources,
+    )
+    expect(
+      getSameLineParameterSelectOptions(
+        { name: 'password', type: 'file', data_source: 'creds_b', column: 'password', same_line_as: 'Username' },
+        mixedCaseOptions,
+      ),
+    ).toEqual([{ label: 'username (username)', value: 'username' }])
+  })
+
   it('normalizes padded or mixed-case source strategy when merging parameter sources', () => {
     const paddedStrategyScript: ScriptDefinition = {
       ...EMPTY_SCRIPT,
@@ -720,5 +781,30 @@ describe('custom delimiter helpers', () => {
       start_row: 550,
       on_exhaustion: 'error',
     })).toBeUndefined()
+  })
+
+  it('resolves effectiveParameterUpdate from the root same_line_as master and guards cycles', () => {
+    const eachOccMaster = { name: 'username', type: 'file', data_source: 'users', column: 'username', update: 'each_occurrence' }
+    const omittedFollower = { name: 'password', type: 'file', data_source: 'users', column: 'password', same_line_as: 'username' }
+    const onceFollower = { name: 'token', type: 'file', data_source: 'users', column: 'token', same_line_as: 'password', update: 'once' }
+    expect(effectiveParameterUpdate(omittedFollower, [eachOccMaster, omittedFollower, onceFollower])).toBe('each_occurrence')
+    expect(effectiveParameterUpdate(onceFollower, [eachOccMaster, omittedFollower, onceFollower])).toBe('each_occurrence')
+
+    const onceMaster = { name: ' url ', type: 'file', data_source: 'users', column: 'url', update: 'once' }
+    const midIter = { name: 'user', type: 'file', data_source: 'users', column: 'user', same_line_as: ' URL ', update: 'each_iteration' }
+    const leafIter = { name: 'role', type: 'file', data_source: 'users', column: 'role', same_line_as: 'user', update: 'each_iteration' }
+    expect(effectiveParameterUpdate(leafIter, [onceMaster, midIter, leafIter])).toBe('once')
+
+    const selfCycle = { name: 'self', type: 'file', data_source: 'users', column: 'self', same_line_as: ' self ', update: 'once' }
+    const rho0 = { name: 'r0', type: 'file', data_source: 'users', column: 'r0', same_line_as: 'r1', update: 'each_occurrence' }
+    const rho1 = { name: 'r1', type: 'file', data_source: 'users', column: 'r1', same_line_as: 'r2', update: 'once' }
+    const rho2 = { name: 'r2', type: 'file', data_source: 'users', column: 'r2', same_line_as: 'r1', update: 'each_iteration' }
+    const cycA = { name: 'a', type: 'file', data_source: 'users', column: 'a', same_line_as: 'b', update: 'once' }
+    const cycB = { name: 'b', type: 'file', data_source: 'users', column: 'b', same_line_as: 'a', update: 'each_iteration' }
+    const dangling = { name: 'd', type: 'file', data_source: 'users', column: 'd', same_line_as: 'missing', update: 'once' }
+    expect(effectiveParameterUpdate(selfCycle, [selfCycle])).toBe('once')
+    expect(effectiveParameterUpdate(rho0, [rho0, rho1, rho2])).toBe('each_occurrence')
+    expect(effectiveParameterUpdate(cycA, [cycA, cycB])).toBe('once')
+    expect(effectiveParameterUpdate(dangling, [dangling])).toBe('once')
   })
 })

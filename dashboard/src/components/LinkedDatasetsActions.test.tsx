@@ -394,6 +394,612 @@ describe('linking a data pool for a parameter', () => {
     expect(parameterColumnForLink([], 'b', 'x')).toBe('b')
     expect(parameterColumnForLink([], undefined, 'x')).toBe('')
   })
+
+  it('replaces a parameter local table in place by default and preserves same_line_as across siblings', async () => {
+    let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
+    function Harness(props: ScriptDataPoolLinkingOptions) {
+      latest = useScriptDataPoolLinking(props)
+      return null
+    }
+    const localScript = script({
+      actions: [{ name: 'Login', type: 'request', method: 'POST', target: '/login', body: '{{param.username}}:{{param.password}}' } as ScriptDefinition['actions'][number]],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,secret\n' }],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' },
+        { name: 'password', type: 'file', data_source: 'users', column: 'password', selection: 'sequential', same_line_as: 'username' },
+      ],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('pool-creds', 'Shared credentials', { columns: ['username', 'password'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool('pool-creds', 'Shared credentials', { columns: ['username', 'password'] }),
+      rows: [],
+      total: 1,
+      run_columns: { columns: ['username', 'password'], row_columns: ['username', 'password'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: true },
+    })
+
+    const onReplaced = vi.fn()
+    const options: ScriptDataPoolLinkingOptions = { projectId: `p-${project}`, readOnly: false, script: localScript, replaceScript: vi.fn(), onLinked: vi.fn(), onReplaced, openDataPool: vi.fn() }
+    await act(async () => root.render(<Harness {...options} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={options.projectId!}
+          script={localScript}
+          mode={latest!.dialog!.mode}
+          onLink={latest!.dialog!.onLink}
+          onClose={latest!.dialog!.onClose}
+        />,
+      )
+    })
+    await flush()
+    // Before choosing a data pool, no false-positive Same row as detach alert appears.
+    expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+    expect(document.body.textContent).toContain('Switch dataset users (2 parameters)')
+    await act(async () => { button('Link data pool')!.click() })
+
+    expect(options.replaceScript).toHaveBeenCalledWith(expect.objectContaining({
+      data_sources: [expect.objectContaining({ name: 'users', type: 'data_pool', pool_id: 'pool-creds', columns: ['username', 'password'] })],
+      parameters: [
+        expect.objectContaining({ name: 'username', data_source: 'users', column: 'username' }),
+        expect.objectContaining({ name: 'password', data_source: 'users', column: 'password', same_line_as: 'username' }),
+      ],
+    }), localScript)
+    expect(onReplaced).toHaveBeenCalledWith(0, expect.objectContaining({ pool_id: 'pool-creds' }), expect.stringContaining('preserving Same row as settings'), false)
+  })
+
+  it('detaches cross-table same_line_as when switching only one parameter via Link a data pool and reuses existing pool links', async () => {
+    let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
+    function Harness(props: ScriptDataPoolLinkingOptions) {
+      latest = useScriptDataPoolLinking(props)
+      return null
+    }
+    const existingLink = linkedDatasetFor({ id: 'pool-creds', name: 'Shared credentials' }, 'shared_creds', ['username', 'password'])
+    const splitScript = script({
+      actions: [{ name: 'Login', type: 'request', method: 'POST', target: '/login', body: '{{param.username}}:{{param.password}}' } as ScriptDefinition['actions'][number]],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,secret\n' },
+        existingLink,
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' },
+        { name: 'password', type: 'file', data_source: 'users', column: 'password', selection: 'unique', same_line_as: 'username' },
+      ],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('pool-creds', 'Shared credentials', { columns: ['username', 'password'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool('pool-creds', 'Shared credentials', { columns: ['username', 'password'] }),
+      rows: [],
+      total: 1,
+      run_columns: { columns: ['username', 'password'], row_columns: ['username', 'password'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: true },
+    })
+
+    const onNotice = vi.fn()
+    const options: ScriptDataPoolLinkingOptions = { projectId: `p-${project}`, readOnly: false, script: splitScript, replaceScript: vi.fn(), onLinked: vi.fn(), onNotice, openDataPool: vi.fn() }
+    await act(async () => root.render(<Harness {...options} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={options.projectId!}
+          script={splitScript}
+          mode={latest!.dialog!.mode}
+          onLink={latest!.dialog!.onLink}
+          onClose={latest!.dialog!.onClose}
+        />,
+      )
+    })
+    await flush()
+    // Before choosing a data pool, no false-positive Same row as detach alert appears.
+    expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+    const scopeRadios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name$="-param-scope"]'))
+    expect(scopeRadios).toHaveLength(2)
+    await act(async () => { scopeRadios[1].click() })
+    expect(document.body.textContent).toContain('resets Same row as to Sequential on password')
+    expect(document.body.textContent).toContain('This script already links Shared credentials as shared_creds')
+
+    await act(async () => { button('Link data pool')!.click() })
+    const nextScript = (options.replaceScript as ReturnType<typeof vi.fn>).mock.calls[0][0] as ScriptDefinition
+    // Reuses `shared_creds` without creating a second alias and leaves `users` intact for `password`.
+    expect(nextScript.data_sources?.map(s => s.name)).toEqual(['users', 'shared_creds'])
+    expect(nextScript.parameters?.[0]).toMatchObject({ name: 'username', data_source: 'shared_creds', column: 'username' })
+    expect(nextScript.parameters?.[1]).toMatchObject({ name: 'password', data_source: 'users', column: 'password', selection: 'sequential' })
+    expect(nextScript.parameters?.[1]?.same_line_as).toBeUndefined()
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('Reset Same row as to Sequential on password'))
+  })
+
+  it('reuses an existing pool link for all siblings, removes unused local table via onRemovedDataset, and guards stale existing pool_id', async () => {
+    let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
+    function Harness(props: ScriptDataPoolLinkingOptions) {
+      latest = useScriptDataPoolLinking(props)
+      return null
+    }
+    const existingLink = linkedDatasetFor({ id: 'pool-creds', name: 'Shared credentials' }, 'shared_creds', ['username', 'saved_extra'])
+    const reuseScript = script({
+      actions: [{ name: 'Login', type: 'request', method: 'POST', target: '/login', body: '{{param.username}}:{{param.password}}' } as ScriptDefinition['actions'][number]],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,secret\n' },
+        existingLink,
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' },
+        { name: 'password', type: 'file', data_source: 'users', column: 'password', same_line_as: 'username' },
+      ],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('pool-creds', 'Shared credentials', { columns: ['username'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool('pool-creds', 'Shared credentials', { columns: ['username'] }),
+      rows: [],
+      total: 1,
+      run_columns: { columns: ['username'], row_columns: ['username'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: true },
+    })
+
+    const onRemovedDataset = vi.fn()
+    const onError = vi.fn()
+    const onNotice = vi.fn()
+    const options: ScriptDataPoolLinkingOptions = {
+      projectId: `p-${project}`,
+      readOnly: false,
+      script: reuseScript,
+      replaceScript: vi.fn(),
+      onLinked: vi.fn(),
+      onRemovedDataset,
+      onNotice,
+      onError,
+      openDataPool: vi.fn(),
+    }
+    await act(async () => root.render(<Harness {...options} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={options.projectId!}
+          script={reuseScript}
+          mode={latest!.dialog!.mode}
+          onLink={latest!.dialog!.onLink}
+          onClose={latest!.dialog!.onClose}
+        />,
+      )
+    })
+    await flush()
+    // Before choosing a data pool, no false-positive Same row as detach alert appears.
+    expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+    // Column mapping preview highlights fallback when target pool lacks `password`.
+    expect(document.body.textContent).toContain('password: password → username (fallback — column not found)')
+
+    await act(async () => { button('Link data pool')!.click() })
+    const nextScript = (options.replaceScript as ReturnType<typeof vi.fn>).mock.calls[0][0] as ScriptDefinition
+    expect(nextScript.data_sources?.map(s => s.name)).toEqual(['shared_creds'])
+    expect(nextScript.parameters?.[1]?.same_line_as).toBe('username')
+    expect(onRemovedDataset).toHaveBeenCalledWith(0, 0, 'users')
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('Removed unused local dataset users'))
+
+    // Stale existingIndex whose pool_id changed concurrently is rejected instead of clobbering pool-other.
+    const changedScript: ScriptDefinition = {
+      ...reuseScript,
+      data_sources: [
+        reuseScript.data_sources![0],
+        linkedDatasetFor({ id: 'pool-other', name: 'Other pool' }, 'shared_creds', ['username']),
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={changedScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      await latest!.dialog!.onLink(existingLink, {
+        kind: 'reuse_existing_all',
+        localIndex: 0,
+        expected: reuseScript.data_sources![0],
+        existingIndex: 1,
+        existingExpected: existingLink,
+        removeLocalSource: true,
+      })
+    })
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('datasets changed'))
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+    expect(onRemovedDataset).toHaveBeenCalledTimes(1)
+
+    // Concurrent repointing of parameter.data_source is rejected with CHANGED_MESSAGE before mutating datasets.
+    const repointedScript: ScriptDefinition = {
+      ...reuseScript,
+      data_sources: [
+        reuseScript.data_sources![0],
+        existingLink,
+        { name: 'other_local', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nbob\n' },
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'other_local', column: 'username', selection: 'sequential' },
+        reuseScript.parameters![1],
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={repointedScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      await latest!.dialog!.onLink(existingLink, {
+        kind: 'reuse_existing_all',
+        localIndex: 0,
+        expected: reuseScript.data_sources![0],
+        existingIndex: 1,
+        existingExpected: existingLink,
+        removeLocalSource: true,
+      })
+    })
+    expect(onError).toHaveBeenCalledTimes(2)
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+  })
+
+  it('defaults unused-local cleanup unchecked on Switch only <param> for a single-parameter local table and keeps copy coherent', async () => {
+    const singleParamScript = script({
+      actions: [{ name: 'Login', type: 'request', method: 'GET', target: '/?u={{param.username}}' } as ScriptDefinition['actions'][number]],
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username\nalice\n' }],
+      parameters: [{ name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' }],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('pool-creds', 'Shared credentials', { columns: ['username'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool('pool-creds', 'Shared credentials', { columns: ['username'] }),
+      rows: [],
+      total: 1,
+      run_columns: { columns: ['username'], row_columns: ['username'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: true },
+    })
+
+    const onLink = vi.fn()
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={`p-${project}`}
+          script={singleParamScript}
+          mode={{ kind: 'add', parameter: { index: 0, name: 'username' } }}
+          onLink={onLink}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+
+    const scopeRadios = Array.from(document.querySelectorAll<HTMLInputElement>('input[name$="-param-scope"]'))
+    await act(async () => { scopeRadios[1].click() })
+    const removeCheck = Array.from(document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')).find(
+      el => el.parentElement?.textContent?.includes('Remove unused local dataset users'),
+    )!
+    expect(removeCheck.checked).toBe(false)
+    expect(document.body.textContent).toContain('Keeps local dataset users separate.')
+
+    await act(async () => { button('Link data pool')!.click() })
+    expect(onLink).toHaveBeenCalledWith(
+      expect.objectContaining({ pool_id: 'pool-creds' }),
+      expect.objectContaining({ kind: 'single_parameter', expectedLocalName: 'users', removeLocalSource: false }),
+    )
+  })
+
+  it('blocks single-parameter local removal when a live_table step references it and avoids false-positive detach warnings on matching aliases', async () => {
+    const existingLink = linkedDatasetFor({ id: 'pool-creds', name: 'Shared credentials' }, 'shared_creds', ['username', 'password'])
+    const followerScript = script({
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'password\nsecret\n' },
+        existingLink,
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'shared_creds', column: 'username', selection: 'sequential' },
+        { name: 'password', type: 'file', data_source: 'users', column: 'password', same_line_as: 'username' },
+      ],
+      actions: [{ name: 'Step', type: 'live_table', target: '', params: { alias: 'users', operation: 'read' } }],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('pool-creds', 'Shared credentials', { columns: ['username', 'password'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool('pool-creds', 'Shared credentials', { columns: ['username', 'password'] }),
+      rows: [],
+      total: 1,
+      run_columns: { columns: ['username', 'password'], row_columns: ['username', 'password'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: true },
+    })
+
+    const onLink = vi.fn()
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={`p-${project}`}
+          script={followerScript}
+          mode={{ kind: 'add', parameter: { index: 1, name: 'password' } }}
+          onLink={onLink}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    await flush()
+    // Before choosing a data pool, no false-positive Same row as detach alert appears.
+    expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+
+    // `live_table` step keeps `users` from being removed, and reusing `shared_creds` where `username` lives produces NO false detach warning.
+    expect(document.body.textContent).not.toContain('Remove unused local dataset users')
+    expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull()
+    await act(async () => { button('Link data pool')!.click() })
+    expect(onLink).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'shared_creds', pool_id: 'pool-creds' }),
+      expect.objectContaining({ kind: 'single_parameter', reuseExistingIndex: 1, removeLocalSource: false }),
+    )
+  })
+
+  it('preserves unseen saved columns when reusing an existing pool on incomplete scans, guards inline-values races, and skips stale activeParameter previews', async () => {
+    let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
+    function Harness(props: ScriptDataPoolLinkingOptions) {
+      latest = useScriptDataPoolLinking(props)
+      return null
+    }
+    const existingLink = linkedDatasetFor({ id: 'pool-creds', name: 'Shared credentials' }, 'shared_creds', ['username', 'saved_extra'])
+    const reuseScript = script({
+      actions: [{ name: 'Login', type: 'request', method: 'POST', target: '/login', body: '{{param.username}}:{{param.password}}' } as ScriptDefinition['actions'][number]],
+      data_sources: [
+        { name: 'users', type: 'csv', strategy: 'sequential', first_row_header: true, inline_data: 'username,password\nalice,secret\n' },
+        existingLink,
+      ],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' },
+        { name: 'password', type: 'file', data_source: 'users', column: 'password', same_line_as: 'username' },
+      ],
+    })
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [pool('pool-creds', 'Shared credentials', { columns: ['username'] })], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({
+      data_pool: pool('pool-creds', 'Shared credentials', { columns: ['username'] }),
+      rows: [{ id: 'r1', pool_id: 'pool-creds', data: { username: 'alice' } }],
+      total: 100,
+      run_columns: { columns: ['username'], row_columns: ['username'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: false },
+    })
+
+    const onError = vi.fn()
+    const options: ScriptDataPoolLinkingOptions = {
+      projectId: `p-${project}`,
+      readOnly: false,
+      script: reuseScript,
+      replaceScript: vi.fn(),
+      onLinked: vi.fn(),
+      onRemovedDataset: vi.fn(),
+      onNotice: vi.fn(),
+      onError,
+      openDataPool: vi.fn(),
+    }
+    await act(async () => root.render(<Harness {...options} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={options.projectId!}
+          script={reuseScript}
+          mode={latest!.dialog!.mode}
+          onLink={latest!.dialog!.onLink}
+          onClose={latest!.dialog!.onClose}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+    // Incomplete scan (`complete: false`) keeps `password` untouched as `(target columns unknown)` even when `existingLink.columns` lacks it.
+    expect(document.body.textContent).toContain('password: password → password (target columns unknown)')
+    expect(document.body.textContent).not.toContain('fallback — column not found')
+
+    await act(async () => { button('Link data pool')!.click() })
+    const updatedScript = (options.replaceScript as ReturnType<typeof vi.fn>).mock.calls[0][0] as ScriptDefinition
+    expect(updatedScript.data_sources?.[0]?.columns).toEqual(['username', 'saved_extra'])
+    expect(updatedScript.parameters?.[1]?.column).toBe('password')
+
+    // Opening on an inline-values parameter refuses cleanly with an inline-values message instead of a false concurrency error.
+    const inlineOnlyScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        { name: 'inline_list', type: 'list', values: ['a', 'b'], data_source: 'users', column: 'username' },
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={inlineOnlyScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('inline values'))
+    expect(latest!.dialog).toBeNull()
+
+    // A host parameter with override `values` is a non-dataset parameter (never blamed on inline values).
+    const hostOverrideScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        { name: 'host_param', type: 'host', values: ['gen-1'] },
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={hostOverrideScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('does not read a dataset'))
+    expect(latest!.dialog).toBeNull()
+
+    // Concurrent direct `{{data.users.missing_col}}` in a step or parameter template ref during replace_local refuses using forwarded facts.
+    const concurrentParamTokenScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        reuseScript.parameters![0],
+        { ...reuseScript.parameters![1], format: '{{data.users.empty_col}}' },
+      ],
+    }
+    const localUsers = reuseScript.data_sources![0]
+    await act(async () => root.render(<Harness {...options} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => root.render(<Harness {...options} script={concurrentParamTokenScript} />))
+    await act(async () => {
+      await latest!.dialog!.onLink(
+        linkedDatasetFor({ id: 'pool-creds', name: 'Shared credentials' }, 'users', ['username', 'empty_col']),
+        {
+          kind: 'replace_local',
+          localIndex: 0,
+          expected: localUsers,
+          columnsComplete: true,
+          facts: {
+            columns: ['username', 'empty_col'],
+            row_columns: ['username'],
+            empty_columns: ['empty_col'],
+            active_rows: 1,
+            scanned_rows: 1,
+            complete: true,
+          },
+        },
+      )
+    })
+    expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('empty_col'))
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+
+    // Concurrent edit switching parameter to inline `values` while leaving stale `data_source: 'users'` is rejected.
+    const valuesScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        { name: 'username', type: 'file', values: ['inline'], data_source: 'users', column: 'username' },
+        reuseScript.parameters![1],
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => root.render(<Harness {...options} script={valuesScript} />))
+    await act(async () => {
+      await latest!.dialog!.onLink(existingLink, {
+        kind: 'reuse_existing_all',
+        localIndex: 0,
+        expected: reuseScript.data_sources![0],
+        existingIndex: 1,
+        existingExpected: existingLink,
+        removeLocalSource: true,
+      })
+    })
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('datasets changed'))
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+
+    // single_parameter with removeLocalSource: false also rejects inline-values concurrent edit.
+    await act(async () => root.render(<Harness {...options} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => root.render(<Harness {...options} script={valuesScript} />))
+    await act(async () => {
+      await latest!.dialog!.onLink(existingLink, {
+        kind: 'single_parameter',
+        reuseExistingIndex: 1,
+        existingExpected: existingLink,
+        expectedLocalName: 'users',
+        removeLocalSource: false,
+      })
+    })
+    expect(onError).toHaveBeenCalledTimes(5)
+    expect(onError).toHaveBeenLastCalledWith('The datasets changed while this was running, so nothing was replaced. Try again.')
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+
+    // Concurrent change to host parameter with `values` + `resolution = undefined` rejects with CHANGED_MESSAGE.
+    const concurrentHostScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        { name: 'username', type: 'host', values: ['gen-1'] },
+        reuseScript.parameters![1],
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => root.render(<Harness {...options} script={concurrentHostScript} />))
+    await act(async () => {
+      await latest!.dialog!.onLink(linkedDatasetFor({ id: 'pool-other', name: 'Other' }, 'other_pool', ['username']))
+    })
+    expect(onError).toHaveBeenCalledTimes(6)
+    expect(onError).toHaveBeenLastCalledWith('The datasets changed while this was running, so nothing was replaced. Try again.')
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+
+    // Concurrent change to non-dataset type (`random_number`) rejects with CHANGED_MESSAGE (never inline-values copy).
+    const randomScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        { name: 'username', type: 'random_number', min: 1, max: 10 },
+        reuseScript.parameters![1],
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => root.render(<Harness {...options} script={randomScript} />))
+    await act(async () => {
+      await latest!.dialog!.onLink(existingLink)
+    })
+    expect(onError).toHaveBeenCalledTimes(7)
+    expect(onError).toHaveBeenLastCalledWith('The datasets changed while this was running, so nothing was replaced. Try again.')
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+
+    // Concurrent addition to existingLink.columns rejects with CHANGED_MESSAGE rather than overwriting.
+    const expandedColumnsScript: ScriptDefinition = {
+      ...reuseScript,
+      data_sources: [
+        reuseScript.data_sources![0],
+        linkedDatasetFor({ id: 'pool-creds', name: 'Shared credentials' }, 'shared_creds', ['username', 'extra_col']),
+      ],
+    }
+    await act(async () => root.render(<Harness {...options} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => root.render(<Harness {...options} script={expandedColumnsScript} />))
+    await act(async () => {
+      await latest!.dialog!.onLink(existingLink, {
+        kind: 'reuse_existing_all',
+        localIndex: 0,
+        expected: reuseScript.data_sources![0],
+        existingIndex: 1,
+        existingExpected: existingLink,
+        removeLocalSource: true,
+      })
+    })
+    expect(onError).toHaveBeenCalledTimes(8)
+    expect(onError).toHaveBeenLastCalledWith('The datasets changed while this was running, so nothing was replaced. Try again.')
+    expect(options.replaceScript).toHaveBeenCalledTimes(1)
+
+    // Renamed parameter at `mode.parameter.index` (`activeParameter === null`) does not show stale column previews.
+    const renamedScript: ScriptDefinition = {
+      ...reuseScript,
+      parameters: [
+        { name: 'different_param', type: 'file', data_source: 'users', column: 'username' },
+        reuseScript.parameters![1],
+      ],
+    }
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          projectId={options.projectId!}
+          script={renamedScript}
+          mode={{ kind: 'add', parameter: { index: 0, name: 'username' } }}
+          onLink={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+    expect(document.body.textContent).not.toContain('Column mapping')
+
+    // Submitting a rendered LinkDataPoolDialog after a concurrent inline-values edit passes `single_parameter` resolution -> CHANGED_MESSAGE.
+    const uiDialogOnError = vi.fn()
+    const uiOptions: ScriptDataPoolLinkingOptions = { ...options, onError: uiDialogOnError }
+    await act(async () => root.render(<Harness {...uiOptions} script={reuseScript} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    await act(async () => {
+      root.render(
+        <>
+          <Harness {...uiOptions} script={valuesScript} />
+          <LinkDataPoolDialog
+            projectId={uiOptions.projectId!}
+            script={valuesScript}
+            mode={latest!.dialog!.mode}
+            onLink={latest!.dialog!.onLink}
+            onClose={latest!.dialog!.onClose}
+          />
+        </>,
+      )
+    })
+    await flush()
+    await act(async () => { (document.querySelector('input[name$="-pool"]') as HTMLInputElement).click() })
+    await flush()
+    await act(async () => { button('Link data pool')!.click() })
+    await flush()
+    expect(uiDialogOnError).toHaveBeenCalledWith('The datasets changed while this was running, so nothing was replaced. Try again.')
+  })
 })
 
 describe('copying a data pool into the script', () => {
@@ -820,5 +1426,114 @@ describe('linkedSourceLabel', () => {
   it('names the data pool a link reads', () => {
     expect(linkedSourceLabel(linkedDatasetFor({ id: 'p', name: 'Customers' }, 'users', []))).toBe('users (data pool Customers)')
     expect(linkedSourceLabel({ name: 'rows', type: 'csv' })).toBe('rows')
+  })
+})
+
+describe('Round 12 parameter link safeguards', () => {
+  it('normalizes local dataset strategy values when pre-filling LinkDataPoolDialog and offers export on non-in-place removal', async () => {
+    const onExportLocalRows = vi.fn()
+    const poolRow = pool('pool-shared', 'Shared Creds', { columns: ['username'] })
+    const existingLink = linkedDatasetFor({ id: 'pool-shared', name: 'Shared Creds' }, 'shared_creds', ['username'])
+    apiMock.listDataPools.mockResolvedValue({ data_pools: [poolRow], count: 1 })
+    apiMock.getDataPool.mockResolvedValue({ data_pool: poolRow, rows: [{ id: 'r1', pool_id: 'pool-shared', data: { username: 'alice' } }], total: 1 })
+
+    // Invalid file strategy ('round_robin') defaults to 'sequential' instead of leaking raw string.
+    const invalidStrategyScript = script({
+      data_sources: [{ name: 'users', type: 'csv', strategy: 'round_robin', inline_data: 'username\nalice\n', columns: ['username'], first_row_header: true }],
+      parameters: [{ name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' }],
+    })
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          key="invalid-strategy"
+          projectId="p1"
+          script={invalidStrategyScript}
+          mode={{ kind: 'add', parameter: { index: 0, name: 'username' } }}
+          onLink={vi.fn()}
+          onClose={vi.fn()}
+          onExportLocalRows={onExportLocalRows}
+        />,
+      )
+    })
+    await flush()
+    const strategySelect = document.querySelector('[role="dialog"] select') as HTMLSelectElement
+    expect(strategySelect.value).toBe('sequential')
+
+    // Case/whitespace-padded strategy (' RANDOM ') normalizes to 'random'.
+    const paddedStrategyScript = script({
+      data_sources: [
+        { name: 'users', type: 'jsonl', strategy: ' RANDOM ', inline_data: '{"username":"alice"}\n', columns: ['username'], first_row_header: false },
+        existingLink,
+      ],
+      parameters: [{ name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' }],
+    })
+    await act(async () => {
+      root.render(
+        <LinkDataPoolDialog
+          key="padded-strategy"
+          projectId="p1"
+          script={paddedStrategyScript}
+          mode={{ kind: 'add', parameter: { index: 0, name: 'username' } }}
+          onLink={vi.fn()}
+          onClose={vi.fn()}
+          onExportLocalRows={onExportLocalRows}
+        />,
+      )
+    })
+    await flush()
+    expect((document.querySelector('[role="dialog"] select') as HTMLSelectElement).value).toBe('random')
+    // Select the existing pool -> reusesExistingForAll with removeUnusedLocal checked offers export rows.
+    const poolRadio = document.querySelector('[role="dialog"] input[type="radio"]') as HTMLInputElement
+    await act(async () => { poolRadio.click() })
+    await flush()
+    const exportBtn = button('Export rows as JSONL')
+    expect(exportBtn).not.toBeNull()
+    await act(async () => { exportBtn!.click() })
+    expect(onExportLocalRows).toHaveBeenCalledWith(0, expect.objectContaining({ name: 'users' }))
+  })
+
+  it('omits spurious Same row as claim and includes fallback column notice on replace_local', async () => {
+    let latest: ReturnType<typeof useScriptDataPoolLinking> | undefined
+    function Harness(props: ScriptDataPoolLinkingOptions) {
+      latest = useScriptDataPoolLinking(props)
+      return null
+    }
+    const localSource = { name: 'users', type: 'csv', strategy: 'sequential', inline_data: 'username,secret\nalice,pw\n', columns: ['username', 'secret'], first_row_header: true }
+    const startScript = script({
+      actions: [{ name: 'Login', type: 'request', method: 'GET', target: '/{{param.username}}/{{param.secret}}' } as ScriptDefinition['actions'][number]],
+      data_sources: [localSource],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' },
+        { name: 'secret', type: 'file', data_source: 'users', column: 'secret', selection: 'sequential' },
+      ],
+    })
+    const onReplaced = vi.fn()
+    const replaceScript = vi.fn()
+    const options: ScriptDataPoolLinkingOptions = {
+      projectId: 'p1',
+      readOnly: false,
+      script: startScript,
+      replaceScript,
+      onLinked: vi.fn(),
+      onReplaced,
+      openDataPool: vi.fn(),
+      onError: vi.fn(),
+    }
+    await act(async () => root.render(<Harness {...options} />))
+    await act(async () => { latest!.linking!.onLinkForParameter!(0) })
+    const replacement = linkedDatasetFor({ id: 'pool-1', name: 'Shared' }, 'users', ['username'])
+    await act(async () => {
+      latest!.dialog!.onLink(replacement, {
+        kind: 'replace_local',
+        localIndex: 0,
+        expected: localSource,
+        columnsComplete: true,
+        facts: { columns: ['username'], row_columns: ['username'], empty_columns: [], active_rows: 1, scanned_rows: 1, complete: true },
+      })
+    })
+    expect(onReplaced).toHaveBeenCalledTimes(1)
+    const notice = onReplaced.mock.calls[0][2] as string
+    expect(notice).not.toContain('preserving Same row as settings')
+    expect(notice).toContain('Mapped secret to username (column "secret" was not found in users).')
   })
 })

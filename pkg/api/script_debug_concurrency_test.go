@@ -2420,6 +2420,79 @@ func TestScriptDebugConcurrencyPreflightUniqueBlockSizeSmallerThanIterations(t *
 			t.Fatalf("expected block size exhaustion warning for each_occurrence, got warnings=%v", resp.Warnings)
 		}
 	})
+
+	t.Run("same_line_follower_uses_root_master_update_policy", func(t *testing.T) {
+		buildSameLine := func(masterUpdate, followerUpdate, csvRows string, iters int) map[string]any {
+			scr := basicHTTPEchoScript("https://example.test", nil)
+			scr["data_sources"] = []map[string]any{{
+				"name":             "users",
+				"type":             "csv",
+				"inline_data":      csvRows,
+				"first_row_header": true,
+			}}
+			scr["parameters"] = []map[string]any{
+				{
+					"name":        "url",
+					"type":        "file",
+					"data_source": "users",
+					"column":      "url",
+					"selection":   "sequential",
+					"update":      masterUpdate,
+				},
+				{
+					"name":          "user",
+					"type":          "file",
+					"data_source":   "users",
+					"column":        "user",
+					"selection":     "unique",
+					"auto_allocate": true,
+					"same_line_as":  "url",
+					"update":        followerUpdate,
+					"on_exhaustion": "error",
+				},
+			}
+			return map[string]any{
+				"project_id": "proj-same-line",
+				"script":     scr,
+				"concurrency": map[string]any{
+					"vusers": 2,
+					"stop":   map[string]any{"mode": "iterations", "iterations_per_vuser": iters},
+				},
+			}
+		}
+
+		// Once master with stale each_iteration follower: 2 rows suffice for 2 VUsers x 2 iterations.
+		rec := doConcurrencyJSONRequest(t, server, http.MethodPost, "/api/v1/scripts/debug/concurrency/preflight", buildSameLine("once", "each_iteration", "url,user\nu1,a\nu2,b\n", 2))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preflight status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var onceResp ScriptDebugConcurrencyPreflightResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &onceResp); err != nil {
+			t.Fatal(err)
+		}
+		if !onceResp.Valid || len(onceResp.DataRequirements) != 1 {
+			t.Fatalf("expected valid once master preflight with 1 requirement, got valid=%v issues=%v reqs=%+v", onceResp.Valid, onceResp.Issues, onceResp.DataRequirements)
+		}
+		if got, ok := onceResp.DataRequirements[0].RowsNeeded.(float64); !ok || got != 2 {
+			t.Fatalf("expected RowsNeeded=2 for once master, got %#v", onceResp.DataRequirements[0].RowsNeeded)
+		}
+
+		// each_occurrence master with stale once follower: rejected and omits DataRequirements.
+		rec = doConcurrencyJSONRequest(t, server, http.MethodPost, "/api/v1/scripts/debug/concurrency/preflight", buildSameLine("each_occurrence", "once", "url,user\nu1,a\nu2,b\nu3,c\nu4,d\n", 2))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preflight status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var occResp ScriptDebugConcurrencyPreflightResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &occResp); err != nil {
+			t.Fatal(err)
+		}
+		if occResp.Valid || len(occResp.DataRequirements) != 0 {
+			t.Fatalf("expected invalid preflight with omitted DataRequirements for each_occurrence master, got valid=%v issues=%v reqs=%+v", occResp.Valid, occResp.Issues, occResp.DataRequirements)
+		}
+		if !strings.Contains(strings.Join(occResp.Issues, " | "), "requires an explicit block size for each-occurrence allocation") {
+			t.Fatalf("expected explicit block size issue, got issues=%v", occResp.Issues)
+		}
+	})
 }
 
 func TestScriptDebugConcurrencyNoSpuriousProgressBroadcastAfterTerminal(t *testing.T) {

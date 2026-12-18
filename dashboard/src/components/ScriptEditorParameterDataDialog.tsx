@@ -74,6 +74,8 @@ import {
   normalizeParameterDataLookup,
 } from './scriptEditorImportModel'
 import {
+  effectiveParameterUpdate,
+  findParameterByName,
   getExactParameterDataColumnIndexes,
   getSameLineParameterOptions,
   hasUnreviewedRawDraft,
@@ -83,7 +85,20 @@ import {
 } from './scriptEditorParameterDataModel'
 import { ParameterDataEditor, type DatasetRawDraft } from './ScriptEditorParameterDataSources'
 import { groupThousands } from '../utils/numberFormat'
+import {
+  analyzeParameterTableSwitch,
+  applyParameterTableSwitch,
+} from './parameterTableSwitchModel'
+import ParameterTableSwitchDialog from './ParameterTableSwitchDialog'
 import type { CreateParameterRequest, ParameterDetailTab } from './ScriptEditorParameterFeatures'
+
+export interface ParameterTableSwitchCommit {
+  script: ScriptDefinition
+  removedSourceIndex: number | null
+  removedSourceName: string | null
+  targetSourceName: string
+  notice: string
+}
 
 type ScriptData = ScriptDefinition
 type DataSourceConfig = ScriptDataSource
@@ -114,6 +129,10 @@ export interface ParameterDataDialogProps {
   onAddDataset?: () => void
   /** Linking datasets to project data pools; absent without a project. */
   dataPoolLinking?: DataPoolLinking
+  /** Why a dataset cannot currently be removed (e.g., pending cell/raw edits), or ''. */
+  replaceDatasetBlocker?: (index: number) => string
+  /** Atomically commits a parameter data-source switch (single or all table parameters). */
+  onCommitParameterTableSwitch?: (commit: ParameterTableSwitchCommit) => void
   /** Deletes the named parameter. The dialog confirms first when it is referenced. */
   onRemoveParameter?: (name: string, index?: number) => void
   /** Deletes the named dataset. The dialog confirms first when it is referenced. */
@@ -157,6 +176,7 @@ export interface ParameterDataDialogProps {
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
   onReplaceDataSource?: (idx: number, next: DataSourceConfig, trackHistory?: boolean, validationError?: string) => void
   onUpdateParameter: (idx: number, field: keyof ParameterConfig, value: unknown) => void
+  onUpdateParameterPatch?: (idx: number, patch: Partial<Record<keyof ParameterConfig, unknown>>) => void
   onUpdateParameterDraftName: (value: string) => void
   onUpdateParameterDraftValue: (value: string) => void
   onSelectDataSource: (idx: number | null) => void
@@ -237,6 +257,7 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   onPasteDataCells,
   onUpdateDataSource,
   onUpdateParameter,
+  onUpdateParameterPatch,
   onUpdateParameterDraftName,
   onUpdateParameterDraftValue,
   onSelectDataSource,
@@ -282,6 +303,38 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
     if (onSelectSharedAlias) onSelectSharedAlias(alias)
     else setInternalSharedAlias(alias)
   }
+  const [pendingSwitchRequest, setPendingSwitchRequest] = useState<{
+    parameterIndex: number
+    parameterName: string
+    fromSourceName: string
+    targetSourceName: string
+  } | null>(null)
+  const pendingTableSwitchPlan = useMemo(() => {
+    if (!pendingSwitchRequest || readOnly) return null
+    const paramAt = script.parameters?.[pendingSwitchRequest.parameterIndex]
+    if (!paramAt || paramAt.name !== pendingSwitchRequest.parameterName) return null
+    if (normalizeParameterDataLookup(paramAt.data_source) !== normalizeParameterDataLookup(pendingSwitchRequest.fromSourceName)) {
+      return null
+    }
+    const targetIdx = findDataSourceIndexByName(script.data_sources, pendingSwitchRequest.targetSourceName)
+    const targetSource = targetIdx !== null ? script.data_sources?.[targetIdx] || null : null
+    if (!targetSource) return null
+    const targetColumns = referenceColumns(targetSource, props.dataPoolLinking?.linkedColumns).columns
+    const targetKey = normalizeParameterDataLookup(targetSource.name)
+    const targetComplete = isLinkedDataset(targetSource)
+      ? (props.dataPoolLinking?.linkedColumns?.[targetKey]?.complete ?? true)
+      : true
+    const plan = analyzeParameterTableSwitch(script, pendingSwitchRequest.parameterIndex, pendingSwitchRequest.targetSourceName, targetColumns, {
+      columnsComplete: targetComplete,
+    })
+    if (!plan.isLocalFromSource || !plan.isSharedTargetSource) return null
+    return plan
+  }, [pendingSwitchRequest, props.dataPoolLinking?.linkedColumns, readOnly, script])
+  useEffect(() => {
+    if (pendingSwitchRequest && !pendingTableSwitchPlan) {
+      setPendingSwitchRequest(null)
+    }
+  }, [pendingSwitchRequest, pendingTableSwitchPlan])
   const dialogRef = useRef<HTMLDivElement | null>(null)
   useModalDialog({
     dialogRef,
@@ -311,7 +364,10 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
   const selectedParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] || null : null
   const previousSelectedSourceRef = useRef<{ index: number; source: string } | null>(null)
   useEffect(() => {
-    if (openDataEditor === null) return
+    if (openDataEditor === null) {
+      previousSelectedSourceRef.current = null
+      return
+    }
     const sourceName = script.data_sources?.[openDataEditor]?.name
     const currentParameter = selectedParameterIdx !== null ? script.parameters?.[selectedParameterIdx] : null
     const currentReadsDataset = parameterReadsDataset(currentParameter)
@@ -607,10 +663,66 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onRawDraftChange={updateRawDraftForSource}
             onUpdateParameter={(field, value) => {
               if (selectedParameterIdx === null) return
+              if (
+                field === 'data_source'
+                && props.onCommitParameterTableSwitch
+                && (script.data_sources?.length || 0) > 0
+                && (!selectedParameter || parameterReadsDataset(selectedParameter))
+              ) {
+                const nextSourceName = typeof value === 'string' ? value : ''
+                const targetIdx = findDataSourceIndexByName(script.data_sources, nextSourceName)
+                const targetSource = targetIdx !== null ? script.data_sources?.[targetIdx] || null : null
+                const targetColumns = targetSource ? referenceColumns(targetSource, props.dataPoolLinking?.linkedColumns).columns : []
+                const targetKey = normalizeParameterDataLookup(targetSource?.name)
+                const targetComplete = targetSource && isLinkedDataset(targetSource)
+                  ? (props.dataPoolLinking?.linkedColumns?.[targetKey]?.complete ?? true)
+                  : true
+                const plan = analyzeParameterTableSwitch(script, selectedParameterIdx, nextSourceName, targetColumns, {
+                  columnsComplete: targetComplete,
+                })
+                if (plan.fromSource || plan.targetSource || selectedParameter?.same_line_as?.trim()) {
+                  if (
+                    plan.isLocalFromSource
+                    && plan.isSharedTargetSource
+                    && (plan.siblingParameters.length > 0 || plan.detachedSameLineOnSingleSwitch.length > 0 || plan.canRemoveFromSource)
+                  ) {
+                    setPendingSwitchRequest({
+                      parameterIndex: selectedParameterIdx,
+                      parameterName: selectedParameter?.name || '',
+                      fromSourceName: plan.fromSource?.name || selectedParameter?.data_source || '',
+                      targetSourceName: plan.targetSourceName,
+                    })
+                    return
+                  }
+                  const applied = applyParameterTableSwitch(script, plan, { scope: 'single', removeUnusedSource: false })
+                  const primaryMapping = plan.columnMappings[0]
+                  const fallbackNotice = applied.movedCount > 0 && primaryMapping?.match === 'fallback'
+                    ? `Mapped ${primaryMapping.parameterName} to ${primaryMapping.nextColumn} (column "${primaryMapping.previousColumn || 'none'}" was not found in ${plan.targetSourceName}).`
+                    : ''
+                  props.onCommitParameterTableSwitch({
+                    script: applied.script,
+                    removedSourceIndex: applied.removedSourceIndex,
+                    removedSourceName: applied.removedSourceName,
+                    targetSourceName: plan.targetSourceName,
+                    notice: [applied.detachedNames.length > 0 ? applied.notice : '', fallbackNotice].filter(Boolean).join(' '),
+                  })
+                  return
+                }
+              }
               onUpdateParameter(selectedParameterIdx, field, value)
               if (field === 'data_source') {
                 onSelectDataSource(findDataSourceIndexByName(script.data_sources, String(value || '')))
               }
+            }}
+            onUpdateParameterPatch={patch => {
+              if (selectedParameterIdx === null) return
+              if ('data_source' in patch || !onUpdateParameterPatch) {
+                for (const [field, value] of Object.entries(patch)) {
+                  onUpdateParameter(selectedParameterIdx, field as keyof ParameterConfig, value)
+                }
+                return
+              }
+              onUpdateParameterPatch(selectedParameterIdx, patch)
             }}
             selectedParameterIdx={selectedParameterIdx}
             selectedParameter={selectedParameter}
@@ -683,6 +795,36 @@ export function ParameterDataDialog(props: ParameterDataDialogProps) {
             onScanAutoParameters={onScanAutoParameters}
             script={script}
             linkedColumns={props.dataPoolLinking?.linkedColumns}
+          />
+        )}
+        {!readOnly && pendingTableSwitchPlan && props.onCommitParameterTableSwitch && (
+          <ParameterTableSwitchDialog
+            open
+            plan={pendingTableSwitchPlan}
+            fromSourceBlocker={
+              pendingTableSwitchPlan.fromSourceIndex !== null
+                ? props.replaceDatasetBlocker?.(pendingTableSwitchPlan.fromSourceIndex) || ''
+                : ''
+            }
+            onCancel={() => setPendingSwitchRequest(null)}
+            onConfirm={options => {
+              const plan = pendingTableSwitchPlan
+              setPendingSwitchRequest(null)
+              if (!plan?.selectedParameter || !plan.targetSource) return
+              const blocked = plan.fromSourceIndex !== null
+                && Boolean(props.replaceDatasetBlocker?.(plan.fromSourceIndex))
+              const applied = applyParameterTableSwitch(script, plan, {
+                ...options,
+                removeUnusedSource: options.removeUnusedSource && !blocked,
+              })
+              props.onCommitParameterTableSwitch!({
+                script: applied.script,
+                removedSourceIndex: applied.removedSourceIndex,
+                removedSourceName: applied.removedSourceName,
+                targetSourceName: plan.targetSourceName,
+                notice: applied.notice,
+              })
+            }}
           />
         )}
       </div>
@@ -777,13 +919,34 @@ function AddParameterDialog({
     })
   }
 
-  const applyDraftPatch = (patch: ParameterPatch) => setDraft(prev => {
+  const applyDraftPatch = (patch: ParameterPatch, extraSource?: DataSourceConfig) => setDraft(prev => {
     const next: ParameterConfig = { ...prev, ...patch } as ParameterConfig
-    if ('data_source' in patch && typeof patch.data_source === 'string') {
-      const allSources = importedSource ? [...existingSources, importedSource] : existingSources
-      const index = findDataSourceIndexByName(allSources, patch.data_source)
-      const columns = index !== null && allSources[index] ? referenceColumns(allSources[index], linkedColumns).columns : []
-      if (columns.length && !columns.includes(next.column || '')) next.column = columns[0]
+    if ('data_source' in patch) {
+      const nextSourceName = typeof patch.data_source === 'string' ? patch.data_source : ''
+      const baseSources = importedSource ? [...existingSources, importedSource] : existingSources
+      const allSources = extraSource && !baseSources.some(source => source.name.toLowerCase() === extraSource.name.toLowerCase())
+        ? [...baseSources, extraSource]
+        : baseSources
+      if (nextSourceName) {
+        const index = findDataSourceIndexByName(allSources, nextSourceName)
+        const columns = index !== null && allSources[index] ? referenceColumns(allSources[index], linkedColumns).columns : []
+        if (columns.length && !columns.includes(next.column || '')) next.column = columns[0]
+      }
+      if (next.same_line_as?.trim()) {
+        const nextType = canonicalParameterType(next.type, catalog) || 'list'
+        const compat = nextSourceName
+          ? getSameLineParameterOptions(
+            [...existingParameters, { ...next, name: ensureUniqueParameterName(next.name?.trim() || defaultParameterName, existingParameters), type: nextType }],
+            existingParameters.length,
+            allSources,
+          )
+          : []
+        if (!compat.some(opt => opt.value.toLowerCase() === next.same_line_as?.trim().toLowerCase())) {
+          delete next.same_line_as
+          delete next.auto_allocate
+          next.selection = 'sequential'
+        }
+      }
     }
     return next
   })
@@ -821,12 +984,18 @@ function AddParameterDialog({
       setDraft(prev => {
         const prevCanonical = canonicalParameterType(prev.type, catalog) || 'list'
         const nextType = prevCanonical === 'file' || prevCanonical === 'list' ? prevCanonical : 'file'
-        return pruneParameterForType({
+        const cleaned = pruneParameterForType({
           ...applyParameterTypeDefaults({ ...prev, type: nextType }, nextType),
           type: nextType,
           data_source: uniqueSourceName,
           column: firstColumn,
         }, catalog)
+        if (cleaned.same_line_as?.trim()) {
+          delete cleaned.same_line_as
+          delete cleaned.auto_allocate
+          cleaned.selection = 'sequential'
+        }
+        return cleaned
       })
     } catch {
       setFileError('Failed to read parameter data file.')
@@ -837,11 +1006,19 @@ function AddParameterDialog({
     setImportedFileName('')
     setImportedSource(null)
     setFileError('')
-    setDraft(prev => ({
-      ...prev,
-      data_source: undefined,
-      column: undefined,
-    }))
+    setDraft(prev => {
+      const next: ParameterConfig = {
+        ...prev,
+        data_source: undefined,
+        column: undefined,
+      }
+      if (next.same_line_as?.trim()) {
+        delete next.same_line_as
+        delete next.auto_allocate
+        next.selection = 'sequential'
+      }
+      return next
+    })
   }
 
   const handleImportedHeaderToggle = (firstRowHeader: boolean) => {
@@ -934,7 +1111,7 @@ function AddParameterDialog({
                         dataPoolLinking.onLinkNew!(source => applyDraftPatch({
                           data_source: source.name,
                           column: parameterColumnForLink(source.columns || [], draft.column, resolvedName),
-                        }), setLinkRefusal)
+                        }, source), setLinkRefusal)
                       }}
                     />{' '}
                     <small>or import a file into the script below.</small>
@@ -990,7 +1167,11 @@ function AddParameterDialog({
               parameter={{ ...draft, name: resolvedName, type: parameterType }}
               catalog={catalog}
               dataSources={importedSource ? [...existingSources, importedSource] : existingSources}
-              parameterNames={[]}
+              parameterNames={getSameLineParameterOptions(
+                [...existingParameters, { ...draft, name: resolvedName, type: parameterType }],
+                existingParameters.length,
+                importedSource ? [...existingSources, importedSource] : existingSources,
+              ).map(option => option.value)}
               readOnlyFields={importedSource ? ['data_source'] : undefined}
               columnsForSource={source => referenceColumns(source, linkedColumns).columns}
               sourceLabel={linkedSourceLabel}
@@ -1091,6 +1272,7 @@ interface ParameterDataDetailProps {
   onUpdateDataSource: (idx: number, field: keyof DataSourceConfig, value: unknown, trackHistory?: boolean) => void
   onReplaceDataSource?: (idx: number, next: DataSourceConfig, trackHistory?: boolean, validationError?: string) => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
+  onUpdateParameterPatch?: (patch: Partial<Record<keyof ParameterConfig, unknown>>) => void
   script: ScriptData
   selectedParameter: ParameterConfig | null
   selectedParameterIdx: number | null
@@ -1129,6 +1311,7 @@ function ParameterDataDetail({
   onUpdateDataSource,
   onReplaceDataSource,
   onUpdateParameter,
+  onUpdateParameterPatch,
   script,
   selectedParameter,
   selectedParameterIdx,
@@ -1385,6 +1568,7 @@ function ParameterDataDetail({
           dataSources={script.data_sources || []}
           onOpenDataset={onOpenDataset}
           onUpdateParameter={onUpdateParameter}
+          onUpdateParameterPatch={onUpdateParameterPatch}
           parameter={selectedParameter}
           parameters={script.parameters || []}
           selectedParameterIdx={selectedParameterIdx}
@@ -1408,6 +1592,7 @@ interface ParameterInfoPanelProps {
   dataSources: DataSourceConfig[]
   onOpenDataset?: () => void
   onUpdateParameter: (field: keyof ParameterConfig, value: unknown) => void
+  onUpdateParameterPatch?: (patch: Partial<Record<keyof ParameterConfig, unknown>>) => void
   parameter: ParameterConfig
   parameters?: ParameterConfig[]
   selectedParameterIdx: number | null
@@ -1422,6 +1607,7 @@ function ParameterInfoPanel({
   dataSources,
   onOpenDataset,
   onUpdateParameter,
+  onUpdateParameterPatch,
   parameter,
   parameters = [],
   selectedParameterIdx,
@@ -1434,7 +1620,7 @@ function ParameterInfoPanel({
   const parameterType = canonicalParameterType(parameter.type, catalog) || 'list'
   const isDataBacked = parameterType === 'file' || parameterType === 'list'
   const readsDataset = parameterReadsDataset(parameter, catalog)
-  const sameLineOptions = getSameLineParameterOptions(parameters, selectedParameterIdx)
+  const sameLineOptions = getSameLineParameterOptions(parameters, selectedParameterIdx, dataSources)
   const sameRowAs = parameter.same_line_as?.trim()
     ? findParameterByName(parameters, parameter.same_line_as)?.name || parameter.same_line_as.trim()
     : ''
@@ -1484,7 +1670,7 @@ function ParameterInfoPanel({
           parameterNames={sameLineOptions.map(option => option.value)}
           columnsForSource={source => referenceColumns(source, linkedColumns).columns}
           sourceLabel={linkedSourceLabel}
-          fieldActions={dataPoolLinking && !readOnly && isDataBacked ? {
+          fieldActions={dataPoolLinking && !readOnly && readsDataset ? {
             data_source: <LinkDataPoolForParameterButton
               onLink={dataPoolLinking.onLinkForParameter && selectedParameterIdx !== null ? () => dataPoolLinking.onLinkForParameter!(selectedParameterIdx) : undefined}
             />,
@@ -1503,6 +1689,10 @@ function ParameterInfoPanel({
           } : undefined}
           nameControl={<ParameterRenameInput key={parameter.name} name={parameter.name} disabled={readOnly} onRename={name => onUpdateParameter('name', name)} />}
           onChange={patch => {
+            if (!('data_source' in patch) && onUpdateParameterPatch) {
+              onUpdateParameterPatch(patch)
+              return
+            }
             for (const [field, value] of Object.entries(patch)) {
               onUpdateParameter(field as keyof ParameterConfig, value)
             }
@@ -1587,32 +1777,6 @@ const SAME_ROW_SELECTION_OPTION: ParameterChoiceOption = {
   value: SAME_ROW_SELECTION_VALUE,
   label: 'Same row as parameter',
   description: 'Use the row selected by another parameter in this source file, keeping related random or unique values together.',
-}
-
-// A parameter by name, as the engine finds one: exact, else ignoring case.
-function findParameterByName(parameters: readonly ParameterConfig[], name: string): ParameterConfig | undefined {
-  const wanted = name.trim()
-  if (!wanted) return undefined
-  return parameters.find(candidate => candidate.name === wanted)
-    || parameters.find(candidate => candidate.name?.toLowerCase() === wanted.toLowerCase())
-}
-
-// The update cadence the run applies. A same-row parameter moves to a new row
-// each iteration when it, or any parameter it follows, updates each
-// iteration: the engine ignores a stale own "Once" there.
-function effectiveParameterUpdate(parameter: ParameterConfig, parameters: readonly ParameterConfig[]): string {
-  const own = parameter.update || 'each_iteration'
-  if (own === 'each_iteration' || !parameter.same_line_as?.trim()) return own
-  const seen = new Set<string>()
-  let current: ParameterConfig | undefined = parameter
-  while (current?.same_line_as?.trim()) {
-    const master = findParameterByName(parameters, current.same_line_as)
-    if (!master?.name || seen.has(master.name)) break
-    seen.add(master.name)
-    if ((master.update || 'each_iteration') === 'each_iteration') return 'each_iteration'
-    current = master
-  }
-  return own
 }
 
 function formatParameterChoiceLabel(field: ParameterChoiceField, value: string): string {

@@ -372,6 +372,7 @@ import type {
   JsonParameterOccurrenceReviewState,
   ParameterDetailTab,
 } from './ScriptEditorParameterFeatures'
+import type { ParameterTableSwitchCommit } from './ScriptEditorParameterDataDialog'
 import {
   ParameterDataCellDraftProvider,
   type DatasetRawDraft,
@@ -3492,10 +3493,16 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const editCoalesceRef = useRef<EditCoalesceEntry<ScriptData> | null>(null)
   const pushEditorHistory = useCallback((before: ScriptData) => {
     editCoalesceRef.current = null
-    setEditorHistory(previous => ({
-      past: [...previous.past, cloneScriptForHistory(before)].slice(-30),
-      future: [],
-    }))
+    setEditorHistory(previous => {
+      const top = previous.past[previous.past.length - 1]
+      if (top && scriptsEqual(top, before)) {
+        return previous.future.length === 0 ? previous : { past: previous.past, future: [] }
+      }
+      return {
+        past: [...previous.past, cloneScriptForHistory(before)].slice(-30),
+        future: [],
+      }
+    })
   }, [setEditorHistory])
 
   // One undo entry per burst of edits to one field (typing), not one per keystroke.
@@ -3588,6 +3595,9 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       showDataset: index => { setFocusedDataField(null); setDataWorkspaceSection('datasets'); setOpenDataEditor(index) },
       notify: message => { setError(''); setSuccess(message) },
     }),
+    onRemovedDataset: (_removedIndex, nextOpenDatasetIndex) => {
+      setOpenDataEditor(nextOpenDatasetIndex)
+    },
     onError: message => {
       setSuccess('')
       setError(message)
@@ -8932,12 +8942,26 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     setSuccess(`Deleted dataset ${name}. Undo structural edit restores it.`)
   }
 
-  const updateParameter = (idx: number, field: keyof ParameterConfig, value: unknown) => {
+  const commitParameterTableSwitch = (commit: ParameterTableSwitchCommit) => {
     if (structuralEditBlocked()) return
+    replaceScriptWithHistory(commit.script)
+    setOpenDataEditor(
+      commit.targetSourceName
+        ? findDataSourceIndexByName(commit.script.data_sources, commit.targetSourceName)
+        : null,
+    )
+    setError('')
+    if (commit.notice) setSuccess(commit.notice)
+  }
+
+  const updateParameterPatch = (idx: number, patch: Partial<Record<keyof ParameterConfig, unknown>>) => {
+    if (structuralEditBlocked()) return
+    const entries = Object.entries(patch)
+    if (entries.length === 0) return
     const liveScript = latestCommittedScriptRef.current
-    if (field === 'name') {
+    if (entries.length === 1 && entries[0][0] === 'name') {
       try {
-        const next = renameScriptParameter(liveScript, idx, String(value))
+        const next = renameScriptParameter(liveScript, idx, String(entries[0][1]))
         if (next.parameters?.[idx]?.name === liveScript.parameters?.[idx]?.name) return
         replaceScriptWithHistory(next)
         setSelectedOutlineParameterName(next.parameters?.[idx]?.name || null)
@@ -8946,17 +8970,24 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       } catch (error) { setError(error instanceof Error ? error.message : 'Unable to rename parameter.') }
       return
     }
-    const coalesceEntry = pushCoalescedEditorHistory(`parameter:${idx}:${String(field)}`, liveScript)
+    const sortedKey = entries.map(([field]) => field).sort().join(',')
+    const coalesceEntry = pushCoalescedEditorHistory(`parameter:${idx}:${sortedKey}`, liveScript)
     setScript(prev => {
       const parameters = [...(prev.parameters || [])]
       const next = { ...(parameters[idx] || EMPTY_PARAMETER) } as Record<string, unknown>
-      if (value === undefined) delete next[field]
-      else next[field] = value
+      for (const [field, value] of entries) {
+        if (value === undefined) delete next[field]
+        else next[field] = value
+      }
       parameters[idx] = next as unknown as ParameterConfig
       const updated = { ...prev, parameters }
       if (editCoalesceRef.current === coalesceEntry) coalesceEntry.after = updated
       return updated
     })
+  }
+
+  const updateParameter = (idx: number, field: keyof ParameterConfig, value: unknown) => {
+    updateParameterPatch(idx, { [field]: value })
   }
 
   const upsertParameterFromActionEditor = ({ selectedText, requestedName, existingName, parameterType, typeConfig, reuseExisting }: ActionEditorParameterRequest): string => {
@@ -16204,6 +16235,10 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         }}
                       onAddDataset={addParameterDataset}
                       dataPoolLinking={dataPoolLinking.linking}
+                      replaceDatasetBlocker={index => (hasUnreviewedRawDraft(latestCommittedScriptRef.current.data_sources?.[index], parameterRawDrafts) || hasPendingCellEditsFor(index)
+                        ? 'Apply or discard the data edits not applied yet before removing this local dataset.'
+                        : '')}
+                      onCommitParameterTableSwitch={commitParameterTableSwitch}
                       onRemoveParameter={removeParameter}
                       onRemoveDataSource={removeDataSource}
                   onCreateParameter={createParameterFromDialog}
@@ -16267,6 +16302,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                   onUpdateDataSource={updateDataSource}
                   onReplaceDataSource={replaceDataSourceWithReview}
                   onUpdateParameter={updateParameter}
+                  onUpdateParameterPatch={updateParameterPatch}
                   onUpdateParameterDraftName={updatePendingParameterDraftName}
                   onUpdateParameterDraftValue={updatePendingParameterDraftValue}
                   onSelectDataSource={setOpenDataEditor}

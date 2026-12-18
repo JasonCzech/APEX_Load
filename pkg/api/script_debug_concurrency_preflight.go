@@ -235,20 +235,21 @@ func evaluateScriptDebugConcurrencyPreflight(
 			if stopMode != dsl.TerminationIterations || evalIterations <= 0 {
 				evalIterations = 1
 			}
+			effectiveUpdateOf := engine.EffectiveParameterUpdateLookup(script.Parameters)
 			for _, p := range script.Parameters {
 				if !dsl.AllocatesUniqueRows(p) || dsl.CanonicalParameterType(p.Type) == "counter" {
 					continue
 				}
 				rowsAvail := availableRowsForParameter(p, dataProvider)
 				exhaustionPolicy := effectivePreflightExhaustionPolicy(p)
-				updatePolicy := strings.ToLower(strings.TrimSpace(p.Update))
+				updatePolicy := strings.ToLower(strings.TrimSpace(effectiveUpdateOf(p)))
 				isEachIteration := updatePolicy == "" || updatePolicy == "each_iteration"
-				effectiveBlockSize, autoEachOccErr := effectiveUniqueBlockSize(p, req.VUsers, evalIterations, rowsAvail, stopMode)
+				effectiveBlockSize, autoEachOccErr := effectiveUniqueBlockSize(p, updatePolicy, req.VUsers, evalIterations, rowsAvail, stopMode)
 				var rowsNeededField any = "unbounded"
 				blockTooSmall := stopMode == dsl.TerminationIterations && updatePolicy != "once" && effectiveBlockSize > 0 && effectiveBlockSize < evalIterations
 				if stopMode == dsl.TerminationIterations {
 					minStartRows := minUniqueStartRows(req.VUsers, effectiveBlockSize)
-					zeroExhaustRows := zeroExhaustionRowsForUniqueParameter(p, req.VUsers, evalIterations, effectiveBlockSize)
+					zeroExhaustRows := zeroExhaustionRowsForUniqueParameter(updatePolicy, req.VUsers, evalIterations, effectiveBlockSize)
 					needed := zeroExhaustRows
 					if updatePolicy == "once" {
 						needed = minStartRows
@@ -368,9 +369,9 @@ func availableRowsForParameter(p dsl.Parameter, d *engine.DataProvider) int {
 	return max(0, len(vals)-max(0, p.StartRow-1))
 }
 
-func effectiveUniqueBlockSize(p dsl.Parameter, vusers, evalIterations, rowsAvail int, stopMode string) (int, bool) {
+func effectiveUniqueBlockSize(p dsl.Parameter, updatePolicy string, vusers, evalIterations, rowsAvail int, stopMode string) (int, bool) {
 	size := p.BlockSize
-	update := strings.ToLower(strings.TrimSpace(p.Update))
+	update := strings.ToLower(strings.TrimSpace(updatePolicy))
 	if dsl.AutoAllocatesUniqueRows(p) && size == 0 {
 		switch {
 		case update == "once":
@@ -398,12 +399,12 @@ func minUniqueStartRows(vusers, effectiveBlockSize int) int {
 	return vusers
 }
 
-func zeroExhaustionRowsForUniqueParameter(p dsl.Parameter, vusers, iterations, effectiveBlockSize int) int {
+func zeroExhaustionRowsForUniqueParameter(updatePolicy string, vusers, iterations, effectiveBlockSize int) int {
 	if vusers <= 0 {
 		return 0
 	}
 	iters := max(1, iterations)
-	update := strings.ToLower(strings.TrimSpace(p.Update))
+	update := strings.ToLower(strings.TrimSpace(updatePolicy))
 	if update == "once" {
 		return minUniqueStartRows(vusers, effectiveBlockSize)
 	}

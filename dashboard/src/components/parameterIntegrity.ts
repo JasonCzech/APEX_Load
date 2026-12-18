@@ -248,6 +248,23 @@ export function datasetRemovalImpact(script: ScriptDefinition, name: string): Da
       if (['data', 'var'].includes(match[1]) && canonical(match[2].split('.')[0]) === target && match[2].includes('.')) stepPaths.push(path)
     }
   })
+  const scanParameterValue = (value: unknown, path: string) => {
+    if (typeof value === 'string') {
+      for (const match of value.matchAll(tokenPattern)) {
+        if (['data', 'var'].includes(match[1]) && canonical(match[2].split('.')[0]) === target && match[2].includes('.')) stepPaths.push(path)
+      }
+      return
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => scanParameterValue(item, `${path}[${i}]`))
+      return
+    }
+    if (value && typeof value === 'object') {
+      const record = value as Record<string, unknown>
+      for (const key of Object.keys(record)) scanParameterValue(record[key], `${path}.${key}`)
+    }
+  }
+  script.parameters?.forEach((parameter, index) => scanParameterValue(parameter, `parameters[${index}]`))
   return { parameters, stepPaths: [...new Set(stepPaths)] }
 }
 

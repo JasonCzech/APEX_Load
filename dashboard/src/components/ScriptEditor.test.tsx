@@ -9265,6 +9265,180 @@ describe('ScriptEditor', () => {
     expect((container.querySelector('.parameter-data-dialog input[aria-label="Parameter name"]') as HTMLInputElement | null)?.value).toBe('username')
   })
 
+  it('prompts when switching a local-table parameter to a shared data pool, preserves same_line_as across siblings, and detaches on single-parameter split with Undo support', async () => {
+    const sharedScript: ScriptDefinition = {
+      ...initialScript,
+      actions: [{ name: 'Call', type: 'request', method: 'GET', target: '/?u={{param.username}}&p={{param.password}}' }],
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'users', column: 'username', selection: 'sequential' },
+        { name: 'password', type: 'file', data_source: 'users', column: 'password', selection: 'sequential', same_line_as: 'username' },
+      ],
+      data_sources: [
+        { name: 'users', type: 'csv', inline_data: 'username,password\nalice,old1\nbob,old2\n', first_row_header: true, strategy: 'sequential' },
+        { name: 'shared_creds', type: 'data_pool', pool_id: 'pool-creds', pool_name: 'Shared credentials', columns: ['username', 'password'], strategy: 'sequential', first_row_header: false },
+        { name: 'other_local', type: 'csv', inline_data: 'note\nhello\n', first_row_header: true, strategy: 'sequential' },
+      ],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={sharedScript} projectId="p1" initialFocusedSection="parameter-data" />)
+    })
+
+    // Open `other_local` in Datasets and switch its editor mode to Raw; removing `users` below must preserve `other_local`'s mode.
+    const initialDatasetsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button')).find(btn => btn.textContent?.startsWith('Datasets'))!
+    await act(async () => {
+      initialDatasetsBtn.click()
+    })
+    const otherLocalBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')).find(btn => btn.textContent?.includes('other_local'))!
+    await act(async () => {
+      otherLocalBtn.click()
+    })
+    const rawModeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Raw mode')!
+    await act(async () => {
+      rawModeBtn.click()
+    })
+    const backToParamsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button')).find(btn => btn.textContent?.startsWith('Parameters'))!
+    await act(async () => {
+      backToParamsBtn.click()
+    })
+    const userParamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(btn => btn.textContent?.includes('username'))!
+    await act(async () => {
+      userParamBtn.click()
+    })
+
+    const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    const sourceSelect = container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement
+    await act(async () => {
+      selectValueSetter?.call(sourceSelect, 'shared_creds')
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const switchDialog = document.body.querySelector('[role="dialog"][aria-label="Switch parameters from users"]') || document.body.querySelector('[role="dialog"]')
+    expect(switchDialog?.textContent).toContain('Switch all 2 parameters together')
+    const switchAllBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(btn => btn.textContent?.trim() === 'Switch all parameters')!
+    await act(async () => {
+      switchAllBtn.click()
+    })
+
+    // Both parameters moved to `shared_creds`, unused local `users` was removed, `other_local` kept its Raw mode, and `password` still follows `username`.
+    expect(container.querySelector('.parameter-workspace-toolbar')?.textContent).toContain('Datasets (2)')
+    const datasetsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button')).find(btn => btn.textContent?.startsWith('Datasets'))!
+    await act(async () => {
+      datasetsBtn.click()
+    })
+    expect(Array.from(container.querySelectorAll('nav[aria-label="Dataset selection"] button')).map(btn => btn.textContent)).toEqual([
+      expect.stringContaining('shared_creds'),
+      expect.stringContaining('other_local'),
+    ])
+    const shiftedOtherBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Dataset selection"] button')).find(btn => btn.textContent?.includes('other_local'))!
+    await act(async () => {
+      shiftedOtherBtn.click()
+    })
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Grid mode')).toBeTruthy()
+    const paramsSectionBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Data workspace section"] button')).find(btn => btn.textContent?.startsWith('Parameters'))!
+    await act(async () => {
+      paramsSectionBtn.click()
+    })
+    const passwordBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(btn => btn.textContent?.includes('password'))!
+    await act(async () => {
+      passwordBtn.click()
+    })
+    expect((container.querySelector('select[aria-label="Data source for password"]') as HTMLSelectElement)?.value).toBe('shared_creds')
+    const sameRowSelect = container.querySelector('select[aria-label="Same row as for password"]') as HTMLSelectElement | null
+    expect(sameRowSelect?.disabled).toBe(false)
+    expect(sameRowSelect?.value).toBe('username')
+
+    // Undo restores `users` and both original mappings.
+    const undoBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Undo structural edit')!
+    await act(async () => {
+      undoBtn.click()
+    })
+    expect(container.querySelector('.parameter-workspace-toolbar')?.textContent).toContain('Datasets (3)')
+    expect((container.querySelector('select[aria-label="Data source for password"]') as HTMLSelectElement)?.value).toBe('users')
+    expect((container.querySelector('select[aria-label="Same row as for password"]') as HTMLSelectElement)?.value).toBe('username')
+
+    // Repeat choosing "Switch only password": detaches `password.same_line_as` back to Sequential.
+    const passSourceSelect = container.querySelector('select[aria-label="Data source for password"]') as HTMLSelectElement
+    await act(async () => {
+      selectValueSetter?.call(passSourceSelect, 'shared_creds')
+      passSourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const radios = Array.from(document.body.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="radio"]'))
+    await act(async () => {
+      radios[1].click()
+    })
+    const switchOneBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(btn => btn.textContent?.trim() === 'Switch parameter')!
+    await act(async () => {
+      switchOneBtn.click()
+    })
+    expect((container.querySelector('select[aria-label="Data source for password"]') as HTMLSelectElement)?.value).toBe('shared_creds')
+    expect((container.querySelector('select[aria-label="Selection for password"]') as HTMLSelectElement)?.value).toBe('sequential')
+  })
+
+  it('surfaces a fallback notice on direct Data source switches without a dialog and hides Link a data pool for inline-values parameters', async () => {
+    const directScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'username', type: 'file', data_source: 'shared_a', column: 'username', selection: 'sequential' },
+        { name: 'inline_list', type: 'list', values: ['a', 'b'], data_source: 'shared_a', column: 'username' },
+      ],
+      data_sources: [
+        { name: 'shared_a', type: 'data_pool', pool_id: 'pool-a', pool_name: 'Pool A', columns: ['username'], strategy: 'sequential', first_row_header: false },
+        { name: 'shared_b', type: 'data_pool', pool_id: 'pool-b', pool_name: 'Pool B', columns: ['tenant_id'], strategy: 'sequential', first_row_header: false },
+      ],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={directScript} projectId="p1" initialFocusedSection="parameter-data" />)
+    })
+
+    const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    const sourceSelect = container.querySelector('select[aria-label="Data source for username"]') as HTMLSelectElement
+    await act(async () => {
+      selectValueSetter?.call(sourceSelect, 'shared_b')
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('Mapped username to tenant_id (column "username" was not found in shared_b).')
+
+    const inlineBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Parameter selection"] button')).find(btn => btn.textContent?.includes('inline_list'))!
+    await act(async () => {
+      inlineBtn.click()
+    })
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Link a data pool')).toBeUndefined()
+  })
+
+  it('clears unmatched same_line_as and auto_allocate in a single undo entry', async () => {
+    const unmatchedScript: ScriptDefinition = {
+      ...initialScript,
+      parameters: [
+        { name: 'password', type: 'file', data_source: 'shared_a', column: 'password', selection: 'unique', auto_allocate: true, same_line_as: 'missing_leader' },
+      ],
+      data_sources: [
+        { name: 'shared_a', type: 'data_pool', pool_id: 'pool-a', pool_name: 'Pool A', columns: ['password'], strategy: 'sequential', first_row_header: false },
+      ],
+    }
+    await act(async () => {
+      root.render(<ScriptEditor initialScript={unmatchedScript} projectId="p1" initialFocusedSection="parameter-data" />)
+    })
+
+    const selectValueSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    const sameRowSelect = container.querySelector('select[aria-label="Same row as for password"]') as HTMLSelectElement
+    expect(sameRowSelect.value).toBe('missing_leader')
+    await act(async () => {
+      selectValueSetter?.call(sameRowSelect, '')
+      sameRowSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect((container.querySelector('select[aria-label="Selection for password"]') as HTMLSelectElement).value).toBe('sequential')
+
+    const undoBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.trim() === 'Undo structural edit')!
+    expect(undoBtn.disabled).toBe(false)
+    await act(async () => {
+      undoBtn.click()
+    })
+    expect((container.querySelector('select[aria-label="Same row as for password"]') as HTMLSelectElement).value).toBe('missing_leader')
+    expect((container.querySelector('input[aria-label="Allocate blocks automatically for password"]') as HTMLInputElement).checked).toBe(true)
+    expect(undoBtn.disabled).toBe(true)
+  })
+
   it('opens the requested data source when a draft opens with a data source focus hint', async () => {
     const focusedScript: ScriptDefinition = {
       ...initialScript,
