@@ -20,6 +20,7 @@ func TestBrowserAuthoredPageNativeNavigation(t *testing.T) {
 			var requests atomic.Int64
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
+				w.Header().Set("Cache-Control", "no-store")
 				if r.URL.Path == "/redirect" {
 					http.Redirect(w, r, "/final", http.StatusFound)
 					return
@@ -62,6 +63,15 @@ func TestBrowserAuthoredPageNativeNavigation(t *testing.T) {
 					t.Fatal("receipt did not join observed document")
 				}
 				pages = append(pages, receipt)
+				// Let WebKit finish the preceding document's network activity
+				// before replacing it with another load of the same URL.
+				if tc.engine == "webkit" {
+					if err := b.currentPage().WaitForLoadState(playwright.PageWaitForLoadStateOptions{
+						State: playwright.LoadStateNetworkidle, Timeout: playwright.Float(5000),
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			if pages[0].PageID != pages[2].PageID || pages[0].PageID == pages[1].PageID || pages[0].DocumentID == pages[2].DocumentID {
 				t.Fatal("authored and runtime page identities conflated")
