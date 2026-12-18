@@ -775,7 +775,7 @@ func fitGoalGroupTargetsToMaxVUsers(test *ManagedTest, targets map[string]int, g
 	if room <= 0 {
 		return nil
 	}
-	fitted := make(map[string]int, len(targets)+len(donorTargets))
+	fitted := make(map[string]int, len(targets))
 	given := 0
 	// Ensure zero-VUser targeted groups receive at least 1 slot before sharing
 	// remaining room proportionally across all increases.

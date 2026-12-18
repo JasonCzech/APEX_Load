@@ -508,7 +508,7 @@ func (tr *TestRunner) wakeStarvedTrafficProfileGroups(testID, excludeGroup strin
 	tr.mu.RUnlock()
 	for _, groupName := range starved {
 		if err := tr.wakeTrafficProfileGroup(testID, groupName); err != nil {
-			slog.Warn("traffic profile sibling wake failed", "test_id", testID, "group", groupName, "error", err)
+			slog.Warn("traffic profile sibling wake failed", "test_id", singleLogLine(testID), "group", singleLogLine(groupName), "error", singleLogLine(err.Error()))
 		}
 	}
 }
@@ -642,4 +642,11 @@ func clampGroupVUsersToGoalBounds(test *ManagedTest, groupName string, desired i
 		desired = max(desired, *test.GoalConfig.MinVUsers-others)
 	}
 	return max(desired, 0)
+}
+
+// singleLogLine removes line breaks from a value a caller supplied (a run id,
+// a group name, an error that quotes either) before it is logged, so it
+// cannot start a forged log line.
+func singleLogLine(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\n", ""), "\r", "")
 }

@@ -5410,7 +5410,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 			}
 			if reconciled {
 				if persistErr := tr.persistManagedTestVUserScale(cur); persistErr != nil && !errors.Is(persistErr, errStoredTestTransitionFenced) {
-					slog.Warn("persist retired shard VUser scale after rollback", "test_id", id, "group", groupName, "error", persistErr)
+					slog.Warn("persist retired shard VUser scale after rollback", "test_id", singleLogLine(id), "group", singleLogLine(groupName), "error", singleLogLine(persistErr.Error()))
 				}
 				shrinkFloorAfterRollback = activeAndRampFloorVUsersLocked(cur)
 				needShrinkAfterRollback = shrinkFloorAfterRollback < cur.reservedVUsers
@@ -5497,7 +5497,7 @@ func (tr *TestRunner) scaleVUsersNowWithAdmissionGuardInternal(id string, groupN
 	}
 	if reconciledPostSuccess {
 		if persistErr := tr.persistManagedTestVUserScale(test); persistErr != nil && !errors.Is(persistErr, errStoredTestTransitionFenced) {
-			slog.Warn("persist retired shard VUser scale after scale", "test_id", id, "group", groupName, "error", persistErr)
+			slog.Warn("persist retired shard VUser scale after scale", "test_id", singleLogLine(id), "group", singleLogLine(groupName), "error", singleLogLine(persistErr.Error()))
 		}
 	}
 	totalVUsers = test.TotalVUsers
