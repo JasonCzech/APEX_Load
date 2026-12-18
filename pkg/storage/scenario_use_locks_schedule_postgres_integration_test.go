@@ -210,3 +210,57 @@ func TestPostgresProjectDeleteDoesNotDeadlockWithScenarioFirstWriters(t *testing
 		})
 	}
 }
+
+// A scenario created between the owner lookup and the scenario UPDATE must
+// never be bound without first locking its project. Hold the optional slot
+// to expose that gap deterministically on the old path.
+func TestPostgresScheduleCannotBindLateScenario(t *testing.T) {
+	store := openRaceStore(t, "sched_late")
+	const project = "late-project"
+	script := seedScriptsOnlyProject(t, store.SQLiteStore, project)
+	start := time.Now().UTC().Add(time.Hour)
+	if err := store.SaveCapacityReservation(&CapacityReservation{ID: "slot", ProjectID: project, StartAt: start, EndAt: start.Add(time.Hour), ApprovalState: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	var slot string
+	if err := holder.QueryRow("SELECT id FROM capacity_reservations WHERE id = ? FOR UPDATE", "slot").Scan(&slot); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- store.SaveScenarioSchedule(&ScenarioSchedule{ID: "schedule", ScenarioID: "late", ProjectID: project, TimeslotID: slot, Name: "s", CronExpr: "0 * * * *", Timezone: "UTC"})
+	}()
+	deadline := time.After(15 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), `scenario "late" does not exist`) {
+				t.Fatalf("schedule save = %v, want missing scenario", err)
+			}
+			return
+		case <-deadline:
+			t.Fatal("schedule save did not finish")
+		case <-time.After(20 * time.Millisecond):
+			if raceStoreLockWaiters(t, store) == 0 {
+				continue
+			}
+			if err := store.SaveScenario(&Scenario{ID: "late", ProjectID: project, Name: "late", Duration: "1m"}, []ScenarioScript{{ScriptID: script, Name: "s", VUsers: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := holder.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("schedule reached slot lock without a parent project, late save returned %v", err)
+			case <-deadline:
+				t.Fatal("schedule save remained blocked")
+			}
+		}
+	}
+}

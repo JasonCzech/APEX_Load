@@ -1201,7 +1201,7 @@ func TestContainerBuildIsSelfContainedAndProfiled(t *testing.T) {
 // Every tagged test in the two active packages must run, including new
 // regression tests whose names have not been added to an explicit selector.
 func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
-	for _, path := range []string{"../.github/workflows/ci.yml", "run-optin-suites.sh"} {
+	for _, path := range []string{"../.github/workflows/ci.yml", "run-optin-suites.sh", "ci-local.sh"} {
 		t.Run(path, func(t *testing.T) {
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -1216,10 +1216,10 @@ func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 				// CI compiles pkg/api in groups that fit the runner; the runner
 				// script runs every group's tests unless given --run.
 				api := regexp.MustCompile(`scripts/ci/go-test-api\.sh --tags postgres_integration[^\n]*`).FindString(text)
-				if !strings.HasSuffix(strings.TrimSpace(command), "./pkg/storage") || !full(command, "70m") || !full(api, "35m") || strings.Contains(api, "--lane") {
+				if !strings.HasSuffix(strings.TrimSpace(command), "./pkg/storage") || !full(command, "150m") || !full(api, "35m") || strings.Contains(api, "--lane") {
 					t.Fatalf("PostgreSQL lane must run both full active suites with a deadline: %q and %q", command, api)
 				}
-			} else if !strings.Contains(command, "./pkg/storage ./pkg/api") || !full(command, "70m") {
+			} else if !strings.Contains(command, "./pkg/storage ./pkg/api") || !full(command, "150m") {
 				t.Fatalf("PostgreSQL lane must run both full active suites with a deadline: %q", command)
 			}
 			if strings.HasSuffix(path, ".yml") {
@@ -1230,7 +1230,7 @@ func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 				}
 				minutes, _ := strconv.Atoi(limit[1])
 				// pkg/api's tagged suite now compiles each of its groups in turn.
-				if minutes < 150 {
+				if minutes < 300 {
 					t.Fatal("job deadline cannot fit the storage suite, pkg/api's grouped suite and the soak plus build/setup")
 				}
 			}

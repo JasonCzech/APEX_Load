@@ -163,6 +163,18 @@ func TestPostgresReservationRetentionSkipsReservationReferencedMidBatch(t *testi
 		done <- outcome{n, err}
 	}()
 	waitForLockWaiters(t, store, 1)
+	// A competing pass must wait on the first pass, before either can
+	// acquire the same reservations in the opposite order.
+	second := make(chan outcome, 1)
+	go func() {
+		n, err := s.DeleteCapacityReservationsEndedBefore(now)
+		second <- outcome{n, err}
+	}()
+	waitForLockWaiters(t, store, 2)
+	var waiting int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory' AND ` + postgresOwnSessionCondition("application_name", "current_setting('application_name')")).Scan(&waiting); err != nil || waiting != 1 {
+		t.Fatalf("waiting retention passes = %d, %v, want one advisory lock waiter", waiting, err)
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +186,14 @@ func TestPostgresReservationRetentionSkipsReservationReferencedMidBatch(t *testi
 	}
 	if got.err != nil || got.n != 2 {
 		t.Fatalf("retention = %d, %v; want 2 deleted, the referenced one kept", got.n, got.err)
+	}
+	select {
+	case next := <-second:
+		if next.err != nil || next.n != 0 {
+			t.Fatalf("second retention = %d, %v, want no deletions", next.n, next.err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("second retention did not finish")
 	}
 	if kept, err := s.GetCapacityReservation("resret-b"); err != nil || kept == nil {
 		t.Fatalf("referenced reservation: %v, %v", kept, err)
