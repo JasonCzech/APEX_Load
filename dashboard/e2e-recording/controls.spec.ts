@@ -83,6 +83,12 @@ test('dashboard and closed-shadow toolbar control the same live session', async 
     await expect.poll(async()=> (await snapshot(h,rec.id)).section).toBe('init')
     await expect.poll(async () => (await readRecorderShadow(shadowCDP, 'toolbar', '[data-section="init"]'))?.ariaPressed).toBe('true')
     expect((await readRecorderShadow(shadowCDP, 'toolbar', '[data-section="actions"]'))?.ariaPressed).toBe('false')
+    // The starting URL belongs to Actions. Init replays before it and
+    // needs its own navigation before interacting with the form.
+    await bar.fill('.navUrl',h.target.url+'/?init=1')
+    await bar.click('.navGo')
+    await expect(rec.target).toHaveURL(/init=1/)
+    await expect.poll(()=>bar.shown('.panel')).toBe(true)
     await rec.target.getByLabel('Customer',{exact:true}).fill('init-value')
     await rec.target.getByRole('button',{name:'Record event',exact:true}).click()
     await expect.poll(async()=> (await snapshot(h,rec.id)).steps.length).toBe(2)

@@ -128,8 +128,8 @@ func TestAuthoritativeCIWorkflowContract(t *testing.T) {
 	workflow := string(content)
 	for _, required := range []string{
 		"name: CI",
-		"args: --timeout=30m ./...",
-		"'-gcflags=github.com/jasonczech/apexload/pkg/api=-N -l'",
+		"install-only: true",
+		"run: scripts/ci/lint-go.sh",
 		"-race -shuffle=on -count=1 -timeout=60m -coverprofile=test-results/coverage.out",
 		"workflow_call:",
 		"checkout-ref:",
@@ -1693,4 +1693,49 @@ func runArchiveTestCheck(fnDef, archivePath string) (string, error) {
 	cmd := exec.Command("bash", "-c", script, "bash", archivePath)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func TestGroupedGoLint(t *testing.T) {
+	for _, fail := range []string{"", "missing", "second"} {
+		t.Run("failure_"+fail, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, body := range map[string]string{
+				"go": `[[ "$*" == 'run ./cmd/apitestshards -lint -out '* ]]
+if [[ "$FAIL" != missing ]]; then
+  touch "$5"/group-{1,2,3}.overlay.json
+fi`,
+				"golangci-lint": `[[ "$GOFLAGS" == *"-gcflags=github.com/jasonczech/apexload/pkg/api=-N -l"* ]]
+[[ "$GOFLAGS" == *"-overlay="* ]]
+echo "$* ${GOFLAGS##*/group-}" >> "$LOG"
+if [[ "$FAIL" == second && "$GOFLAGS" == *group-2.* ]]; then exit 1; fi`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/usr/bin/env bash\nset -eu\n"+body+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := filepath.Join(dir, "log")
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("RUNNER_TEMP", dir)
+			t.Setenv("LOG", log)
+			t.Setenv("FAIL", fail)
+			out, err := exec.Command("bash", "ci/lint-go.sh").CombinedOutput()
+			if (err != nil) != (fail != "") {
+				t.Fatalf("lint: %v, %s", err, out)
+			}
+			lines, err := os.ReadFile(log)
+			if fail == "missing" {
+				if !os.IsNotExist(err) {
+					t.Fatal("lint ran without a plan")
+				}
+				return
+			}
+			want := "run --timeout=30m ./... 1.overlay.json'\nrun --timeout=30m ./pkg/api 2.overlay.json'\n"
+			if fail == "" {
+				want += "run --timeout=30m ./pkg/api 3.overlay.json'\n"
+			}
+			if err != nil || string(lines) != want {
+				t.Fatalf("lint calls %q, %v, want %q", lines, err, want)
+			}
+		})
+	}
 }

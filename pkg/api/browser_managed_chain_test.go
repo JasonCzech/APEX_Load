@@ -233,7 +233,9 @@ func browserManagedAuthorReplayRunArchiveHARChain(t *testing.T, browserEngine, p
 		}
 		documentIDs[observation.DocumentID] = true
 	}
-	joined := false
+	if !documentIDs[pageBinding.DocumentID] {
+		t.Fatal("authored page document missing from native HAR generation")
+	}
 	documentJoined := false
 	seenURLs := map[string]int{}
 	for _, item := range resources.Items {
@@ -241,16 +243,32 @@ func browserManagedAuthorReplayRunArchiveHARChain(t *testing.T, browserEngine, p
 		if item.BrowserEngine != browserEngine || item.DeviceProfile != profile || item.StatusCode == nil || *item.StatusCode != 200 {
 			t.Fatalf("resource cohort/status: engine=%q profile=%q status=%v", item.BrowserEngine, item.DeviceProfile, item.StatusCode)
 		}
-		if item.BrowserEvidence != nil && item.BrowserEvidence.SourceGeneration == native.EvidenceGeneration {
-			joined = true
-			documentJoined = documentJoined || documentIDs[item.BrowserEvidence.DocumentID]
+		evidence := item.BrowserEvidence
+		if evidence == nil || evidence.SourceGeneration != native.EvidenceGeneration || evidence.RequestID == "" {
+			t.Fatalf("resource %q lacks request identity in the native HAR generation", item.URL)
+		}
+		if browserEngine == "webkit" {
+			// Navigation has no Resource Timing entry. A subresource's
+			// observer callback can arrive after the request was retained.
+			switch {
+			case item.URL == target.URL+"/":
+				if evidence.DocumentID != "" || evidence.DocumentAssociation != "" {
+					t.Fatal("WebKit navigation unexpectedly joined a document")
+				}
+			case evidence.DocumentID == "" && evidence.DocumentAssociation == "" && evidence.IdentityUnavailableReason == "resource_timing_unobserved":
+			case evidence.DocumentAssociation == "page_resource_timing_join" && evidence.DocumentID == pageBinding.DocumentID && evidence.DocumentOffsetMS != nil:
+			default:
+				t.Fatalf("unexpected WebKit resource association for %q: %+v", item.URL, evidence)
+			}
+		} else if documentIDs[evidence.DocumentID] {
+			documentJoined = true
 		}
 	}
 	wantNavigation := 1
 	if seenURLs[target.URL+"/"] != wantNavigation || seenURLs[target.URL+"/style.css"] != 1 || seenURLs[target.URL+"/clicked"] != 1 {
 		t.Fatalf("retained subresource population: %v", seenURLs)
 	}
-	if !joined || !documentJoined {
+	if browserEngine != "webkit" && !documentJoined {
 		t.Fatal("retained resource did not join native HAR generation")
 	}
 	artifactPath := base + "/browser/har/" + native.Name
@@ -265,9 +283,6 @@ func browserManagedAuthorReplayRunArchiveHARChain(t *testing.T, browserEngine, p
 	call("GET", artifactPath, nil, harViewer, 403, nil)
 	call("GET", artifactPath, nil, harOtherEditor, 403, nil)
 	for _, item := range resources.Items {
-		if item.BrowserEvidence == nil || item.BrowserEvidence.RequestID == "" {
-			t.Fatal("resource request identity unavailable")
-		}
 		entryPath := base + "/browser/har-entry?request_id=" + item.BrowserEvidence.RequestID
 		var entry BrowserHAREntryResponse
 		call("GET", entryPath, nil, harEditor, 200, &entry)

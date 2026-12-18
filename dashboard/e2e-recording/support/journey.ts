@@ -1,3 +1,4 @@
+import { restoreImportAliases } from '../../src/hooks/api/importResponse'
 import { chromium, expect, test as playwrightTest, type Page, type Browser, type TestInfo, type CDPSession } from '@playwright/test'
 import { appendFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -89,10 +90,10 @@ export async function stopRecording(page: Page) {
   await expect(page.getByRole('button', { name: 'Preview conversion', exact: true })).toBeVisible({ timeout: 30_000 })
 }
 export async function preview(page: Page, info: TestInfo) {
-  const response = page.waitForResponse(r => r.url().endsWith('/convert/preview') && r.request().method() === 'POST')
+  const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/convert/preview') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Preview conversion', exact: true }).click()
   const result = await response; expect(result.ok(), await result.text()).toBeTruthy()
-  const payload = await result.json()
+  const payload = restoreImportAliases(await result.json())
   await info.attach('converted-dsl', { body: JSON.stringify(payload, null, 2), contentType: 'application/json' })
   return payload as { script: Script; scripts?: Script[]; warnings?: string[] }
 }
@@ -247,7 +248,7 @@ export class Toolbar {
 }
 
 export async function executeSaved(page:Page,h:Harness,id:string,info:TestInfo) {
-  const {buildScenarioUI}=await import('../../e2e/support/workflow')
+  const {configureScenarioUI}=await import('../../e2e/support/workflow')
   const response=await h.request.get(`/api/v1/scripts/${id}`)
   expect(response.ok()).toBeTruthy()
   const script=(await response.json()).script
@@ -255,7 +256,10 @@ export async function executeSaved(page:Page,h:Harness,id:string,info:TestInfo) 
   script.config.run_logic={...script.config.run_logic,iterations:1,auto_transactions:'per_iteration'}
   script.teardown=[{name:'Teardown ledger',type:script.protocol==='browser'?'browser_navigate':'request',...(script.protocol==='http'?{method:'GET'}:{}),target:'/event?name=teardown'}]
   await editor(page,h,id);await editSource(page,script)
-  await buildScenarioUI(page,script.name,`Workload ${id.slice(0,8)}`)
+  // New run can preselect the last saved scenario. Start a fresh builder
+  // for each output so the second save cannot overwrite the first.
+  await page.goto(`${h.url}/#/tests?view=builder&${scopeQuery(h.workspace)}`)
+  await configureScenarioUI(page,script.name,`Workload ${id.slice(0,8)}`)
   await page.getByText('Apply runtime defaults to all script groups',{exact:true}).click()
   await page.getByRole('button',{name:/^Iterations /}).click()
   const override=page.getByRole('dialog',{name:'Edit Iterations',exact:true})

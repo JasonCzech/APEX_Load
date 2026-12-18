@@ -305,6 +305,10 @@ export async function importOpenAPI(page: Page, name: string, target: string) {
 export async function buildScenarioUI(page: Page, scriptName: string, name: string) {
   await page.getByRole('button', { name: 'New run', exact: true }).first().click()
   await page.getByRole('button', { name: 'Open scenario builder' }).click()
+  return configureScenarioUI(page, scriptName, name)
+}
+
+export async function configureScenarioUI(page: Page, scriptName: string, name: string) {
   const steps = page.locator('[aria-label="Scenario builder steps"]')
   await page.getByPlaceholder('Scenario name').fill(name)
   await page.getByRole('button', { name: 'Add script to Group 1' }).click()

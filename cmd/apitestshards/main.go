@@ -10,7 +10,7 @@
 // group. Nothing in the tree changes: a plain `go test ./pkg/api` still builds
 // and runs everything, and there is nothing to regenerate.
 //
-//	apitestshards -out DIR [-run REGEXP] [-groups N | -max-bytes B]
+//	apitestshards -out DIR [-run REGEXP | -lint] [-groups N | -max-bytes B]
 //
 // writes DIR/group-G.overlay.json and DIR/group-G.tests (one test per line)
 // for G = 1..n and prints a line per group. -run selects tests whose name
@@ -47,15 +47,16 @@ const defaultMaxBytes = 8_700_000
 func main() {
 	dir := flag.String("dir", "pkg/api", "package directory")
 	out := flag.String("out", "", "directory for the plan (required)")
+	lint := flag.Bool("lint", false, "include every internal test file, even without a Test function")
 	run := flag.String("run", "", "select tests matching this regexp (default: all)")
 	groups := flag.Int("groups", 0, "split into at least this many groups")
 	maxBytes := flag.Int64("max-bytes", defaultMaxBytes, "largest test source of a group, in bytes")
 	flag.Parse()
 	if *out == "" || flag.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: apitestshards -out DIR [-run REGEXP] [-groups N | -max-bytes B]")
+		fmt.Fprintln(os.Stderr, "usage: apitestshards -out DIR [-run REGEXP | -lint] [-groups N | -max-bytes B]")
 		os.Exit(2)
 	}
-	p, err := makePlan(*dir, *run, *groups, *maxBytes)
+	p, err := makePlan(*dir, *run, *groups, *maxBytes, *lint)
 	if err == nil {
 		err = p.write(*out)
 	}
@@ -90,7 +91,10 @@ type plan struct {
 	groups []*group
 }
 
-func makePlan(dir, run string, groups int, maxBytes int64) (*plan, error) {
+func makePlan(dir, run string, groups int, maxBytes int64, lint bool) (*plan, error) {
+	if lint && run != "" {
+		return nil, fmt.Errorf("-lint cannot filter tests with -run")
+	}
 	if groups < 0 {
 		return nil, fmt.Errorf("-groups must not be negative")
 	}
@@ -127,6 +131,7 @@ func makePlan(dir, run string, groups int, maxBytes int64) (*plan, error) {
 	// A unit is one file's selected tests and the files they need; cost is
 	// the test source of a group holding only it.
 	type unit struct {
+		file  string
 		tests []string
 		need  map[string]bool
 		size  int64
@@ -140,7 +145,7 @@ func makePlan(dir, run string, groups int, maxBytes int64) (*plan, error) {
 				tests = append(tests, name)
 			}
 		}
-		if len(tests) == 0 {
+		if len(tests) == 0 && !lint {
 			continue
 		}
 		need := map[string]bool{}
@@ -155,7 +160,7 @@ func makePlan(dir, run string, groups int, maxBytes int64) (*plan, error) {
 				cost += byName[name].size
 			}
 		}
-		units = append(units, unit{tests, need, size, cost})
+		units = append(units, unit{f.name, tests, need, size, cost})
 	}
 	sort.SliceStable(units, func(i, j int) bool { return units[i].size > units[j].size })
 
@@ -164,7 +169,7 @@ func makePlan(dir, run string, groups int, maxBytes int64) (*plan, error) {
 	// only by holding such a unit, never past that unit's own size.
 	for _, u := range units {
 		if u.cost > maxBytes {
-			fmt.Fprintf(os.Stderr, "apitestshards: warning: %s needs %.1f MB of test source, over the %.1f MB cap; its group will be larger\n", u.tests[0], float64(u.cost)/1e6, float64(maxBytes)/1e6)
+			fmt.Fprintf(os.Stderr, "apitestshards: warning: %s needs %.1f MB of test source, over the %.1f MB cap; its group will be larger\n", u.file, float64(u.cost)/1e6, float64(maxBytes)/1e6)
 		}
 	}
 	// One pass, largest unit first (by all the files it needs, shared ones
@@ -215,7 +220,7 @@ func makePlan(dir, run string, groups int, maxBytes int64) (*plan, error) {
 	}
 	kept := result[:0]
 	for _, g := range result {
-		if len(g.tests) > 0 {
+		if len(g.tests) > 0 || (lint && len(g.files) > 0) {
 			sort.Strings(g.tests)
 			kept = append(kept, g)
 		}

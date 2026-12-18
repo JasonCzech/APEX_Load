@@ -816,7 +816,7 @@ fi
 bash scripts/check-import-policy-locality.sh
 bash scripts/check-import-policy-locality-selftest.sh
 go vet ./...
-GOFLAGS="${GOFLAGS:-} '-gcflags=github.com/jasonczech/apexload/pkg/api=-N -l'" golangci-lint run --timeout=30m ./...
+scripts/ci/lint-go.sh
 
 mod_before="$(worktree_fingerprint go.mod go.sum)"
 go mod tidy

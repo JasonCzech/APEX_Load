@@ -36,7 +36,7 @@ func TestPkgAPIPlanRunsEveryTestOnce(t *testing.T) {
 		{"a selection in as few groups as fit", "HAR|BrowserReplay", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := makePlan(dir, tc.run, tc.groups, defaultMaxBytes)
+			p, err := makePlan(dir, tc.run, tc.groups, defaultMaxBytes, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +94,7 @@ func TestPlanKeepsEachTestWithItsDependencies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := makePlan(dir, "", 3, defaultMaxBytes)
+	p, err := makePlan(dir, "", 3, defaultMaxBytes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestPlanKeepsEachTestWithItsDependencies(t *testing.T) {
 	}
 
 	// A selection that fits one budget compiles once.
-	p, err = makePlan(dir, "Alone", 0, defaultMaxBytes)
+	p, err = makePlan(dir, "Alone", 0, defaultMaxBytes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestPlanKeepsEachTestWithItsDependencies(t *testing.T) {
 		t.Fatalf("selection planned %d groups %v, want one with TestAloneA TestAloneB", len(p.groups), p.groups)
 	}
 	// One over budget splits.
-	p, err = makePlan(dir, "Alone", 0, 2000)
+	p, err = makePlan(dir, "Alone", 0, 2000, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPlanKeepsEachTestWithItsDependencies(t *testing.T) {
 	}
 	// A cap no unit can meet ends with each group no larger than its own
 	// largest unit, instead of splitting forever.
-	p, err = makePlan(dir, "", 1, 10)
+	p, err = makePlan(dir, "", 1, 10, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestPlanKeepsEachTestWithItsDependencies(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "big_test.go"), []byte("package api\n\nimport \"testing\"\n\nfunc TestBig(t *testing.T) {\n"+big+"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err = makePlan(dir, "", 1, 3000)
+	p, err = makePlan(dir, "", 1, 3000, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestPlanKeepsEachTestWithItsDependencies(t *testing.T) {
 			t.Errorf("the oversized test's group %v has %d bytes, more than the test needs on its own (%d)", g.tests, g.bytes, g.largestUnit)
 		}
 	}
-	if _, err := makePlan(dir, "TestUsesAll/sub", 0, defaultMaxBytes); err == nil {
+	if _, err := makePlan(dir, "TestUsesAll/sub", 0, defaultMaxBytes, false); err == nil {
 		t.Fatal("a subtest pattern should be refused")
 	}
 }
@@ -242,7 +242,7 @@ func TestPlanWithManyOversizedUnitsIsBounded(t *testing.T) {
 		}
 	}
 	start := time.Now()
-	p, err := makePlan(dir, "", 4, 100)
+	p, err := makePlan(dir, "", 4, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,5 +264,37 @@ func TestPlanWithManyOversizedUnitsIsBounded(t *testing.T) {
 		if actual != g.bytes || g.bytes > g.largestUnit {
 			t.Errorf("group %v has %d bytes of files (tracked %d), over its largest unit's %d", g.tests, actual, g.bytes, g.largestUnit)
 		}
+	}
+}
+
+func TestLintPlanIncludesStandaloneFiles(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"helper_test.go":  "package api\nfunc helper() {}",
+		"example_test.go": "package api\nfunc Example() { helper() }",
+		"empty_test.go":   "package api",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := makePlan(dir, "TestOne", 0, defaultMaxBytes, true); err == nil {
+		t.Fatal("lint accepted a test filter")
+	}
+	p, err := makePlan(dir, "", 2, defaultMaxBytes, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, g := range p.groups {
+		if g.files["example_test.go"] && !g.files["helper_test.go"] {
+			t.Fatal("example missing its helper")
+		}
+		for name := range g.files {
+			seen[name] = true
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("lint files = %v", seen)
 	}
 }

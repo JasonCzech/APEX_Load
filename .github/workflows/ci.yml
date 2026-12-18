@@ -248,7 +248,7 @@ jobs:
     needs: pr-scope
     if: needs.pr-scope.outputs.full-ci == 'true'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -294,16 +294,14 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Lint
-        # go list builds all API tests together for export data. Skip code
-        # optimization only for this lint step to fit the hosted runner.
-        env:
-          GOFLAGS: "'-gcflags=github.com/jasonczech/apexload/pkg/api=-N -l'"
+      - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.12.2
-          args: --timeout=30m ./...
-          only-new-issues: false
+          install-only: true
+
+      - name: Lint
+        run: scripts/ci/lint-go.sh
 
       - name: Verify module files are tidy
         run: |
