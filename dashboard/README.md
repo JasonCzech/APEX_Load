@@ -4,7 +4,7 @@ React 18 + TypeScript + Vite single-page application for authoring, scheduling, 
 
 ## Toolchain & Build Output
 
-- **Node.js**: `22.23.5` (enforced by `engines.node`, `preinstall` / `npm run check:node`, `.nvmrc`, and CI).
+- **Node.js**: `24.24.0` (enforced by `engines.node`, `preinstall` / `npm run check:node`, `.nvmrc`, and CI).
 - **Embedded static output**: `npm run build` typechecks `tsconfig.build.json` (production application sources, excluding test files), then emits production assets directly into `../pkg/api/static/`, which `cmd/controller` and `desktop/` embed via `embed.FS`.
 - **Generated OpenAPI contract**: `src/types/generated/openapi.ts` is generated from [../docs/swagger.yaml](../docs/swagger.yaml) by `cmd/openapits` (`npm run contracts:generate` or `go generate ./pkg/api`); never hand-edit it.
 - **Styling & UI conventions**: Standard `.css` stylesheets co-located with components plus global design tokens in `src/index.css` (no CSS Modules or Tailwind). Sentence-case labels (`src/labelCasing.test.ts`), canonical metric headers/units (`src/metricLabels.ts`), and distinct `LoadingState` / `EmptyState` UX primitives are test-enforced; see [../AGENTS.md](../AGENTS.md).
@@ -23,7 +23,7 @@ React 18 + TypeScript + Vite single-page application for authoring, scheduling, 
 | `npm run contracts:generate` | Regenerates `src/types/generated/openapi.ts` from `../docs/swagger.yaml` via `cmd/openapits`. |
 | `npm run contracts:check` | Verifies `src/types/generated/openapi.ts` matches `../docs/swagger.yaml` without drift. |
 | `npm run bundle:check` | Verifies production bundle chunk sizes against budget limits (`scripts/run-bundle-budget.mjs`). |
-| `npm run check:node` | Verifies the active Node.js runtime matches `engines.node` (`22.23.5`). |
+| `npm run check:node` | Verifies the active Node.js runtime matches `engines.node` (`24.24.0`). |
 | `npm run e2e` | Runs Playwright tests directly against an already-running controller (`playwright test`). |
 | `npm run test:workflows` | Runs [../scripts/run-dashboard-workflows.sh](../scripts/run-dashboard-workflows.sh) across managed controller instances and Playwright workflow suites. |
 | `npm run test:cycle` | Full local pre-merge frontend gate: `typecheck` → `lint` → `test` → `build` → `test:workflows`. |
