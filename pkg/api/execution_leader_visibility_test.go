@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/internal/testlog"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -71,7 +72,11 @@ func assertNotExecutionLeaderAnswer(t *testing.T, resp *httptest.ResponseRecorde
 func TestFollowerRefusesExecutionMutationsWithACodedRetryableAnswer(t *testing.T) {
 	store := openLeaseTestStore(t)
 	server, _ := newFollowerServer(t, store, "controller-a")
-	logs := captureLogs(t)
+	logger, logs := newCapturedRequestLogger()
+	testlog.SetDefault(t, logger)
+	// Background workers share the default logger with the request handlers.
+	// An unrelated warning must not change the verdict for these requests.
+	slog.Warn("unrelated background warning")
 	for _, request := range []*http.Request{
 		httptest.NewRequest(http.MethodPost, "/api/v1/tests", strings.NewReader(`{"name":"x"}`)),
 		httptest.NewRequest(http.MethodPost, "/api/v1/tests/missing/stop", nil),
@@ -81,14 +86,28 @@ func TestFollowerRefusesExecutionMutationsWithACodedRetryableAnswer(t *testing.T
 		resp := httptest.NewRecorder()
 		server.mux.ServeHTTP(resp, request)
 		assertNotExecutionLeaderAnswer(t, resp)
-	}
-	text := logs.String()
-	if strings.Contains(text, "internal server error") || strings.Contains(text, "level=ERROR") || strings.Contains(text, "level=WARN") {
-		t.Fatalf("HA-11: a follower's refusal was logged as a server error:\n%s", text)
-	}
-	// Each refusal still has its access line, at INFO, with its code.
-	if got := strings.Count(text, `level=INFO msg="http request"`); got != 3 || strings.Count(text, "code="+notExecutionLeaderCode) != 3 {
-		t.Fatalf("want three INFO access lines coded %s, got %d:\n%s", notExecutionLeaderCode, got, text)
+		id := resp.Header().Get(requestIDHeader)
+		if !validRequestID(id) {
+			t.Fatalf("invalid refusal request ID %q", id)
+		}
+		access := 0
+		for _, record := range logRecords(t, logs) {
+			if record["request_id"] != id {
+				continue
+			}
+			if record["level"] == "WARN" || record["level"] == "ERROR" || record["msg"] == "internal server error" {
+				t.Fatalf("HA-11: refusal logged as a server error: %v", record)
+			}
+			if record["msg"] == "http request" {
+				access++
+				if record["level"] != "INFO" || record["code"] != notExecutionLeaderCode || record["status"] != float64(http.StatusServiceUnavailable) {
+					t.Fatalf("unexpected refusal access record: %v", record)
+				}
+			}
+		}
+		if access != 1 {
+			t.Fatalf("got %d access records for request %s, want one", access, id)
+		}
 	}
 }
 
