@@ -2,9 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -81,12 +85,17 @@ func goalCalibrationAuthoredPacing(script *dsl.Script) bool {
 }
 
 type goalCalibrationJob struct {
-	index     int
-	group     engine.GroupConfig
-	peakTPS   float64
-	stored    *runcontract.GoalGroupCalibration
-	resolver  engine.SecretResolver
-	maxVUsers int
+	// targetFingerprint identifies the hosts the group reaches in this run.
+	targetFingerprint string
+	// storedFromEarlierRun marks a stored receipt taken from an earlier run
+	// of the scenario rather than from the run's own goal settings.
+	storedFromEarlierRun bool
+	index                int
+	group                engine.GroupConfig
+	peakTPS              float64
+	stored               *runcontract.GoalGroupCalibration
+	resolver             engine.SecretResolver
+	maxVUsers            int
 	// libraryFingerprint is the library script's fingerprint, which a
 	// receipt measured from the goal worksheet carries.
 	libraryFingerprint string
@@ -102,6 +111,14 @@ type goalCalibrationJob struct {
 // have without calibration; only cancellation stops the run. distributed is
 // set for a run whose groups run on generators.
 func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *ManagedTest, distributed bool) error {
+	tr.mu.Lock()
+	if goalCalibrationEnabled(test) && !isTerminalTestStatus(test.Status) && test.preCalibration != nil {
+		restorePreCalibrationInputsLocked(test)
+		if test.CapacityAdvisory != nil {
+			tr.refreshCapacityAdvisoryLocked(test)
+		}
+	}
+	tr.mu.Unlock()
 	tr.mu.RLock()
 	if !goalCalibrationEnabled(test) {
 		tr.mu.RUnlock()
@@ -170,6 +187,7 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		}
 		if earlier, ok := tr.earlierGoalCalibrationLocked(test, job.group.Name); ok {
 			job.stored = &earlier
+			job.storedFromEarlierRun = true
 		}
 	}
 	testID := test.ID
@@ -185,6 +203,7 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	// hosts, so its group is probed again.
 	for index := range jobs {
 		job := &jobs[index]
+		job.targetFingerprint = tr.goalCalibrationTargetFingerprint(job.group.Script, job.resolver)
 		if job.worksheetScript == nil {
 			continue
 		}
@@ -202,8 +221,12 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		}
 		progress := goalCalibrationProgress{Group: job.group.Name, Index: position + 1, Groups: len(jobs)}
 		if config.PreRunMode != runcontract.GoalCalibrationAlways && goalCalibrationReceiptReusable(job.stored, job.group.Script, job.peakTPS, job.maxVUsers, job.libraryFingerprint) &&
-			goalCalibrationReceiptHeadroomMatches(job.stored, headroom) {
-			receipts[job.group.Name] = *job.stored
+			goalCalibrationReceiptHeadroomMatches(job.stored, headroom) && goalCalibrationReceiptTargetMatches(job.stored, job.targetFingerprint, job.storedFromEarlierRun) {
+			reused := *job.stored
+			// The receipt may have been fitted under another share that did
+			// not bind; it now stands for this run's.
+			reused.MaxVUsers = job.maxVUsers
+			receipts[job.group.Name] = reused
 			progress.State = "reused"
 			tr.broadcastGoalCalibrationProgress(test, progress)
 			continue
@@ -230,6 +253,7 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 			return err
 		}
 		receipt.MeasuredBy = "run"
+		receipt.TargetHostsFingerprint = job.targetFingerprint
 		progress.State = "calibrated"
 		if receipt.Deferred {
 			progress.State = "deferred"
@@ -240,19 +264,50 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		receipts[job.group.Name] = receipt
 	}
 
+	// The quota evidence a raise of the starting VUsers is admitted on is
+	// read before the lock, as a runtime scale-up reads it.
+	tr.mu.RLock()
+	admissionNow := time.Now().UTC()
+	admissionWindow := launchWindowForTestAt(test, admissionNow, admissionNow)
+	admissionProject, admissionPool := test.ProjectID, testAssignedPoolID(test)
+	admissionTimeslot := ""
+	if test.TimeslotID != nil {
+		admissionTimeslot = *test.TimeslotID
+	}
+	tr.mu.RUnlock()
+	admissionEvidence := tr.loadLaunchWindowEvidenceWithBoundTimeslotForProject(admissionWindow, admissionTimeslot, admissionProject, admissionPool)
+
 	tr.mu.Lock()
 	tr.clearGoalCalibrationProgressLocked(test)
 	defer tr.mu.Unlock()
 	if isTerminalTestStatus(test.Status) || test.GoalConfig == nil {
 		return nil
 	}
+	rememberPreCalibrationInputsLocked(test)
 	applyPacing := config.ApplyCyclePacing == nil || *config.ApplyCyclePacing
 	initialCaps := goalThroughputCapsLocked(test, time.Now().UTC())
-	room := goalCalibrationStartVUserRoomLocked(test)
+	raisedAny := false
 	shares := make(map[string]int, len(jobs))
 	for _, job := range jobs {
 		shares[job.group.Name] = job.maxVUsers
 	}
+	// Each group's raise toward its recommended start is planned first, so
+	// admission judges the run as it would start, group by group.
+	raises := make(map[string]int, len(jobs))
+	planRoom := goalCalibrationStartVUserRoomLocked(test)
+	for index := range test.groupSpecs {
+		spec := test.groupSpecs[index]
+		planned, ok := receipts[spec.Name]
+		if !ok || planned.Deferred {
+			continue
+		}
+		setGoalCalibrationVUserGuardrails(&planned, initialCaps[spec.Name])
+		if raised := goalCalibrationStartVUsers(spec.VUsers, planned.RecommendedStartVUsers, shares[spec.Name], planRoom); raised > spec.VUsers {
+			raises[spec.Name] = raised - spec.VUsers
+			planRoom -= raised - spec.VUsers
+		}
+	}
+	raises = tr.goalCalibrationAdmittedStartRaisesLocked(test, raises, admissionNow, admissionEvidence)
 	for index := range test.groupSpecs {
 		spec := &test.groupSpecs[index]
 		receipt, ok := receipts[spec.Name]
@@ -264,17 +319,19 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 		receipt.PacingNote = ""
 		receipt.PacingSkippedReason = ""
 		receipt.AppliedStartVUsers = 0
+		receipt.AuthoredStartVUsers = 0
 		if !receipt.Deferred {
 			spec.ThroughputCapInitialCost = receipt.TransactionsPerIter
 			setGoalCalibrationVUserGuardrails(&receipt, initialCaps[spec.Name])
 			// Start the group with the VUsers its starting target needs at
 			// the calibrated cycle, so the cycle need not be shortened and
 			// the controller does not spend its first windows catching up.
-			// Only within max_vusers, which admission reserved for the run.
-			if raised := goalCalibrationStartVUsers(spec.VUsers, receipt.RecommendedStartVUsers, shares[spec.Name], room); raised > spec.VUsers {
-				room -= raised - spec.VUsers
+			// Only within max_vusers and what the project's quota admits.
+			if raised := spec.VUsers + raises[spec.Name]; raised > spec.VUsers {
+				receipt.AuthoredStartVUsers = spec.VUsers
 				spec.VUsers = raised
 				receipt.AppliedStartVUsers = raised
+				raisedAny = true
 				if index < len(test.Groups) && test.Groups[index].Name == spec.Name {
 					test.Groups[index].VUsers = raised
 				}
@@ -288,6 +345,13 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 			}
 		}
 		receipts[spec.Name] = receipt
+	}
+	if raisedAny {
+		// The run's VUser total is what quota and capacity count it by.
+		test.TotalVUsers = capacityVUsersForGroups(test.Groups)
+		if test.CapacityAdvisory != nil {
+			tr.refreshCapacityAdvisoryLocked(test)
+		}
 	}
 	goalConfig := cloneGoalConfig(test.GoalConfig)
 	if goalConfig.Calibration == nil {
@@ -306,9 +370,78 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 	return nil
 }
 
+// goalCalibrationAdmittedStartRaisesLocked narrows the planned raises of a
+// run's starting VUsers (by group) to what admission allows. With scale-out
+// on, admission reserved max_vusers for the run, so they stand. Without it
+// the run was admitted on its authored VUsers: the raised run is admitted
+// like a runtime scale-up, against the project's per-test cap, its quota
+// beside the other runs, the timeslot the run is bound to and any adjustment
+// window, and the largest admitted share of every raise is kept. The proposal raises each group by its own amount, because a run's
+// capacity is the peak of the groups that overlap in time. Caller holds
+// tr.mu.
+func (tr *TestRunner) goalCalibrationAdmittedStartRaisesLocked(test *ManagedTest, raises map[string]int, now time.Time, evidence launchWindowEvidence) map[string]int {
+	total := 0
+	for _, raise := range raises {
+		total += raise
+	}
+	if total <= 0 || tr == nil || tr.scaleOutEnabled {
+		return raises
+	}
+	scaled := func(part int) map[string]int {
+		out := make(map[string]int, len(raises))
+		for name, raise := range raises {
+			out[name] = raise * part / total
+		}
+		return out
+	}
+	admitted := func(part int) bool {
+		proposal := *test
+		proposal.Groups = append([]TestGroup(nil), test.Groups...)
+		share := scaled(part)
+		for index := range proposal.Groups {
+			proposal.Groups[index].VUsers += share[proposal.Groups[index].Name]
+		}
+		proposal.TotalVUsers = capacityVUsersForGroups(proposal.Groups)
+		if test.CapacityAdvisory != nil {
+			tr.refreshCapacityAdvisoryLocked(&proposal)
+			if err := buildStartGovernanceError(test.ID, proposal.CapacityAdvisory, StartTestOptions{}); err != nil {
+				return false
+			}
+		}
+		quota, ok := evidence.projectQuota.quotaFor(&proposal)
+		if !ok {
+			return false
+		}
+		if err := enforceTestQuotaWithProjectQuota(quota, managedTestCapacityVUsers(&proposal), proposal.Duration, proposal.Status); err != nil {
+			return false
+		}
+		if blocked, _ := tr.evaluateQuotaBlockWithLaunchEvidenceLocked(&proposal, test.ID, now, evidence); blocked {
+			return false
+		}
+		// What a bound timeslot reserves and an adjustment window allows.
+		if err := tr.launchTimeslotRevalidationErrorWithEvidenceLocked(&proposal, now, evidence); err != nil {
+			return false
+		}
+		return tr.runtimeAdjustmentWindowErrorWithEvidenceLocked(&proposal, now, evidence) == nil
+	}
+	if admitted(total) {
+		return raises
+	}
+	low, high := 0, total
+	for low < high {
+		middle := (low + high + 1) / 2
+		if admitted(middle) {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	return scaled(low)
+}
+
 // goalCalibrationStartVUserRoomLocked is how many VUsers calibration may add
-// to a run's starting VUsers: what max_vusers leaves (admission reserves
-// max_vusers for a goal run), none without it. Caller holds tr.mu.
+// to a run's starting VUsers: what max_vusers leaves, none without it.
+// Caller holds tr.mu.
 func goalCalibrationStartVUserRoomLocked(test *ManagedTest) int {
 	if test.GoalConfig == nil || test.GoalConfig.MaxVUsers == nil {
 		return 0
@@ -422,10 +555,91 @@ func goalCalibrationReceiptReusable(stored *runcontract.GoalGroupCalibration, sc
 	if !sameScript {
 		return false
 	}
-	if !(stored.PeakTPS > 0) || math.Abs(stored.PeakTPS-peakTPS) > 0.01*peakTPS || stored.MaxVUsers != maxVUsers {
+	if !(stored.PeakTPS > 0) || math.Abs(stored.PeakTPS-peakTPS) > 0.01*peakTPS {
 		return false
 	}
-	return true
+	return goalCalibrationReceiptShareFits(stored, maxVUsers)
+}
+
+// goalCalibrationReceiptShareFits reports whether a receipt's fit holds under
+// a group's share of max_vusers: the share it was fitted to, or, when that
+// share did not shorten the cycle at all, any share (none included) that
+// carries the same cycle. Raising max_vusers to the worksheet's
+// recommendation therefore keeps a receipt the old limit did not bind, and
+// refits one it did. Whether it bound is worked out from the receipt's own
+// measurements, as the fit does.
+func goalCalibrationReceiptShareFits(stored *runcontract.GoalGroupCalibration, maxVUsers int) bool {
+	if stored.MaxVUsers == maxVUsers {
+		return true
+	}
+	free, ok := goalCalibrationUnboundCycleMs(stored)
+	if !ok || float64(stored.CalibratedCycleMs) < free {
+		return false
+	}
+	return maxVUsers == 0 || free <= goalCalibrationShareCycleLimitMs(maxVUsers, stored.TransactionsPerIter, stored.PeakTPS)
+}
+
+// goalCalibrationUnboundCycleMs is the cycle a receipt's measurements fit
+// with no max_vusers share: its projected iteration time with headroom, never
+// under the baseline cushion or the minimum cycle.
+func goalCalibrationUnboundCycleMs(stored *runcontract.GoalGroupCalibration) (float64, bool) {
+	if !(stored.ProjectedPeakIterMs > 0) || !(stored.Step1IterMs > 0) || !(stored.TransactionsPerIter > 0) || !(stored.PeakTPS > 0) {
+		return 0, false
+	}
+	headroom := goalCalibrationDefaultHeadroomPct
+	if stored.HeadroomPct != nil {
+		headroom = *stored.HeadroomPct
+	}
+	return goalCalibrationFreeCycleMs(stored.ProjectedPeakIterMs, stored.Step1IterMs, headroom), true
+}
+
+// goalCalibrationTargetFingerprint identifies the hosts a group's script
+// sends traffic to, as resolved for this run; empty when they are known only
+// while it runs. It is keyed with the controller's own key: host names may
+// come from secrets and are easy to guess, and the receipt is shown to
+// anyone who can read the run. The key lasts as long as the controller
+// process: a receipt a run measured under another process's key never
+// matches, so that run's groups are measured again.
+func (tr *TestRunner) goalCalibrationTargetFingerprint(script *dsl.Script, resolver engine.SecretResolver) string {
+	if script == nil || tr == nil {
+		return ""
+	}
+	hosts, incomplete, err := collectCITargetHosts(script, "", resolver)
+	if err != nil || incomplete {
+		return ""
+	}
+	return goalCalibrationHostsFingerprint(tr.scriptShakeoutFingerprintKey[:], hosts)
+}
+
+// goalCalibrationHostsFingerprint is a keyed hash of a complete host list; a
+// script with no hosts at all (a protocol without them) has one of its own.
+func goalCalibrationHostsFingerprint(key []byte, hosts []string) string {
+	normalized := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {
+			normalized = append(normalized, host)
+		}
+	}
+	sort.Strings(normalized)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("goal-calibration-target-hosts\n" + strings.Join(normalized, "\n")))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// goalCalibrationReceiptTargetMatches reports whether a stored receipt
+// measured the hosts this run reaches. A receipt taken from an earlier run
+// (fromEarlierRun) must have recorded the same hosts. One stored with the
+// scenario from before hosts were recorded is a worksheet receipt, covered by
+// the worksheet's own rules (the saved script, its own secret binding, no
+// run-time overrides), unless a run measured it.
+func goalCalibrationReceiptTargetMatches(stored *runcontract.GoalGroupCalibration, fingerprint string, fromEarlierRun bool) bool {
+	if stored == nil {
+		return false
+	}
+	if stored.TargetHostsFingerprint == "" {
+		return !fromEarlierRun && stored.MeasuredBy != "run"
+	}
+	return fingerprint != "" && stored.TargetHostsFingerprint == fingerprint
 }
 
 // earlierGoalCalibrationLocked is a group's receipt from the latest earlier
@@ -517,4 +731,72 @@ func goalCalibrationWorksheetScriptLocked(test *ManagedTest, index int) *dsl.Scr
 		return nil
 	}
 	return group.baseScript
+}
+
+// goalPreCalibrationInputs is what a run's pre-run calibration is about to
+// change: the groups (their starting VUsers and scripts), the goal settings
+// and the VUser total.
+type goalPreCalibrationInputs struct {
+	groups      []TestGroup
+	specs       []engine.GroupConfig
+	goalConfig  *GoalConfig
+	totalVUsers int
+}
+
+// rememberPreCalibrationInputsLocked keeps the run's inputs before the first
+// calibration of an execution changes them. Calibration replaces a group's
+// script rather than editing it, so the copied groups keep the authored one.
+// Caller holds tr.mu.
+func rememberPreCalibrationInputsLocked(test *ManagedTest) {
+	if test.preCalibration != nil {
+		return
+	}
+	test.preCalibration = &goalPreCalibrationInputs{
+		groups:      append([]TestGroup(nil), test.Groups...),
+		specs:       append([]engine.GroupConfig(nil), test.groupSpecs...),
+		goalConfig:  cloneGoalConfig(test.GoalConfig),
+		totalVUsers: test.TotalVUsers,
+	}
+}
+
+// restorePreCalibrationInputsLocked puts back the starting VUsers, scripts
+// and cap costs an earlier calibration of this run changed, before it is
+// calibrated again (a distributed run requeued after calibrating). The
+// second pass then starts from what the author set, as the first did, and
+// its receipts say what it applied; left raised and paced, it would report
+// no raise and take the first pass's pacing for the script's own. The
+// receipts stay, to be reused. Caller holds tr.mu.
+func restorePreCalibrationInputsLocked(test *ManagedTest) {
+	before := test.preCalibration
+	if before == nil {
+		return
+	}
+	for index := range test.Groups {
+		if index < len(before.groups) && before.groups[index].Name == test.Groups[index].Name {
+			test.Groups[index].VUsers = before.groups[index].VUsers
+			test.Groups[index].script = before.groups[index].script
+			test.Groups[index].throughputCapInitialCost = before.groups[index].throughputCapInitialCost
+		}
+	}
+	for index := range test.groupSpecs {
+		if index < len(before.specs) && before.specs[index].Name == test.groupSpecs[index].Name {
+			test.groupSpecs[index].VUsers = before.specs[index].VUsers
+			test.groupSpecs[index].Script = before.specs[index].Script
+			test.groupSpecs[index].ThroughputCapInitialCost = before.specs[index].ThroughputCapInitialCost
+		}
+	}
+	test.TotalVUsers = before.totalVUsers
+}
+
+// preCalibrationInputsLocked is the run's groups, goal settings and VUser
+// total as the author set them: the remembered ones once calibration has
+// run, the current ones before. A revision of the run's inputs is taken on
+// these, since what calibration measures, raises and paces is the run's own
+// output. Nothing here is read from the receipts, which a client can supply.
+// Caller holds tr.mu.
+func preCalibrationInputsLocked(test *ManagedTest) ([]TestGroup, *GoalConfig, int) {
+	if test.preCalibration != nil {
+		return test.preCalibration.groups, test.preCalibration.goalConfig, test.preCalibration.totalVUsers
+	}
+	return test.Groups, test.GoalConfig, test.TotalVUsers
 }

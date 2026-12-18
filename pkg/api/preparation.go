@@ -73,7 +73,13 @@ func (tr *TestRunner) preparationRevision(id string) (string, error) {
 		Sources     []storage.MonitorSource
 		Connections []int64
 		Override    *storage.MonitorBindings
-	}{Goals: cloneGoalConfig(test.GoalConfig), Script: fingerprint.EvidenceSHA256, Duration: test.DurationStr, VUsers: test.TotalVUsers, Assignment: preparationAssignmentLocked(test), Override: override}
+	}{Script: fingerprint.EvidenceSHA256, Duration: test.DurationStr, Assignment: preparationAssignmentLocked(test), Override: override}
+	// Calibration measures while the run initializes: it writes receipts,
+	// may raise the starting VUsers and paces scripts. Those are the run's
+	// output, so the revision is taken on the inputs as they stood before
+	// it; hashing its output failed every prepared run that calibrated.
+	_, authoredGoals, authoredVUsers := preCalibrationInputsLocked(test)
+	snapshot.Goals, snapshot.VUsers = cloneGoalConfig(authoredGoals), authoredVUsers
 	tr.mu.RUnlock()
 	if store, ok := tr.testStore.(storage.RunMonitorStore); ok {
 		if override != nil {

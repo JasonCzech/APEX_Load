@@ -1090,15 +1090,19 @@ func (tr *TestRunner) broadcastTelemetryHealthTransition(test *ManagedTest, prev
 	if eventType == "" {
 		return
 	}
+	tr.mu.RLock()
 	scrubber := newManagedTestTelemetryTextScrubber(test)
 	scrubbedCurrent := scrubTelemetryRunHealth(current, scrubber)
+	testID := test.ID
+	projectID := normalizeProjectID(test.ProjectID)
 	testName := scrubTelemetryIdentity(scrubber.text(test.Name))
+	tr.mu.RUnlock()
 
 	message := map[string]any{
 		"type":       "telemetry_health_changed",
 		"event_type": eventType,
-		"test_id":    test.ID,
-		"project_id": normalizeProjectID(test.ProjectID),
+		"test_id":    testID,
+		"project_id": projectID,
 		"test_name":  testName,
 		"timestamp":  now,
 		"data":       scrubbedCurrent,
@@ -1109,8 +1113,8 @@ func (tr *TestRunner) broadcastTelemetryHealthTransition(test *ManagedTest, prev
 	if tr.notifier != nil {
 		tr.notifier.Dispatch(tr.currentNotificationSettings(), NotificationEvent{
 			Type:       eventType,
-			TestID:     test.ID,
-			ProjectID:  normalizeProjectID(test.ProjectID),
+			TestID:     testID,
+			ProjectID:  projectID,
 			TestName:   testName,
 			Status:     scrubbedCurrent.Status,
 			Severity:   scrubbedCurrent.Severity,

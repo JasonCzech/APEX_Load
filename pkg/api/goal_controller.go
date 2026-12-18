@@ -516,6 +516,9 @@ func currentGoalTargetStatuses(test *ManagedTest, now time.Time) map[string]Goal
 	targets := make(map[string]GoalTargetStatus, len(test.Groups))
 	for _, group := range test.Groups {
 		name := group.Name
+		if group.RuntimeState == "ended" {
+			continue
+		}
 		if managedByProfile != nil {
 			if _, managed := managedByProfile[normalizeEffectiveGroupName(name)]; !managed {
 				continue
@@ -554,6 +557,35 @@ func currentGoalTargetStatuses(test *ManagedTest, now time.Time) map[string]Goal
 	return targets
 }
 
+// effectiveGoalTargetStatuses overlays un-applied TPS traffic-profile groups
+// with their first profile point (matching goalThroughputCapsLocked and
+// applyTrafficProfileInitialTargets), so seed VUsers on a group whose schedule
+// has not yet applied point 0 are neither scaled down to zero by aggregate
+// fallback nor misclassified as zero-target donors, while explicitly suspended
+// groups (present in test.GoalTargets with TargetTPS == 0) remain at zero.
+func effectiveGoalTargetStatuses(test *ManagedTest, now time.Time) map[string]GoalTargetStatus {
+	statuses := currentGoalTargetStatuses(test, now)
+	if test == nil || len(statuses) == 0 {
+		return statuses
+	}
+	firstPoints := trafficProfileFirstPointTargets(test.TrafficProfile)
+	if len(firstPoints) == 0 {
+		return statuses
+	}
+	for name, status := range statuses {
+		if _, applied := test.GoalTargets[name]; !applied {
+			if first, profiled := firstPoints[normalizeEffectiveGroupName(name)]; profiled {
+				if first < 0 {
+					first = 0
+				}
+				status.TargetTPS = first
+				statuses[name] = status
+			}
+		}
+	}
+	return statuses
+}
+
 func stagedGoalTargetsByGroup(groups []TestGroup) map[string]float64 {
 	targets := make(map[string]float64, len(groups))
 	for _, group := range groups {
@@ -586,11 +618,17 @@ func defaultGoalTargetsByGroup(test *ManagedTest) map[string]float64 {
 	if shape := test.GoalConfig.WorkloadShapeConfig; shape != nil && shape.GoalDriven != nil && len(shape.GoalDriven.Groups) > 0 {
 		targets := make(map[string]float64, len(test.Groups))
 		for index, group := range test.Groups {
+			if group.RuntimeState == "ended" {
+				continue
+			}
 			definition, ok := shape.GoalDriven.Groups[fmt.Sprintf("group_%d", index)]
 			if !ok || definition.TargetTPS <= 0 || math.IsNaN(definition.TargetTPS) || math.IsInf(definition.TargetTPS, 0) {
 				return nil
 			}
 			targets[group.Name] = definition.TargetTPS
+		}
+		if len(targets) == 0 {
+			return nil
 		}
 		return targets
 	}
@@ -602,7 +640,7 @@ func defaultGoalTargetsByGroup(test *ManagedTest) map[string]float64 {
 	// so the goal is shared among the load groups alone.
 	loadGroups := make([]TestGroup, 0, len(test.Groups))
 	for _, group := range test.Groups {
-		if group.Role != GroupRoleObserver {
+		if group.Role != GroupRoleObserver && group.RuntimeState != "ended" {
 			loadGroups = append(loadGroups, group)
 		}
 	}
@@ -647,17 +685,26 @@ func evaluateGoalControllerForTest(test *ManagedTest, now time.Time, currentTota
 		managedLive.TPS = managedTPS
 		controllerLive = &managedLive
 	}
-	if live != nil && live.GoalGapPct != nil && test.GoalConfig != nil && test.GoalConfig.TargetAverageTPS != nil {
+	evalConfig := test.GoalConfig
+	if evalConfig != nil && test.TrafficProfile != nil && test.TrafficProfile.RuntimeTarget == "tps" {
+		effectiveTotal := sumGoalTargetTPS(effectiveGoalTargetStatuses(test, now))
+		if evalConfig.TargetAverageTPS == nil || math.Abs(*evalConfig.TargetAverageTPS-effectiveTotal) > 1e-9 {
+			cfgCopy := *evalConfig
+			cfgCopy.TargetAverageTPS = &effectiveTotal
+			evalConfig = &cfgCopy
+		}
+	}
+	if live != nil && live.GoalGapPct != nil && evalConfig != nil && evalConfig.TargetAverageTPS != nil {
 		// Scale on the goal window, as the run is judged: with each group capped
 		// at its target, a single noisy sample above it is not an overshoot to
 		// shed VUsers for, nor one below it a shortfall to add them for. The
 		// window's delivery against its own targets is carried onto the goal the
 		// controller compares with, so a target change is not mistaken for a gap.
 		windowLive := *controllerLive
-		windowLive.TPS = *test.GoalConfig.TargetAverageTPS * (1 - *live.GoalGapPct/100)
+		windowLive.TPS = *evalConfig.TargetAverageTPS * (1 - *live.GoalGapPct/100)
 		controllerLive = &windowLive
 	}
-	update := evaluateGoalController(now, currentTotalVUsers, controllerLive, test.GoalConfig, test.goalControl)
+	update := evaluateGoalController(now, currentTotalVUsers, controllerLive, evalConfig, test.goalControl)
 	if !update.ShouldStop && live != nil {
 		var minVUsers *int
 		if test.GoalConfig != nil {
@@ -665,13 +712,28 @@ func evaluateGoalControllerForTest(test *ManagedTest, now time.Time, currentTota
 		}
 		applyGoalGroupScalePlan(&update, planGoalGroupScaleUp(test, now, live), currentTotalVUsers, minVUsers)
 	}
+	if update.ShouldScale {
+		plannedBefore := make(map[string]int, len(test.Groups))
+		for _, group := range test.Groups {
+			plannedBefore[group.Name] = groupCurrentVUsers(group)
+		}
+		update.PlannedGroupBefore = plannedBefore
+		statuses := effectiveGoalTargetStatuses(test, now)
+		if len(statuses) > 0 {
+			plannedTargets := make(map[string]float64, len(statuses))
+			for name, status := range statuses {
+				plannedTargets[name] = status.TargetTPS
+			}
+			update.PlannedGroupTargets = plannedTargets
+		}
+	}
 	if test.TrafficProfile == nil || test.TrafficProfile.RuntimeTarget != "tps" {
 		return update
 	}
 	// A profile-owned aggregate target of zero is a deliberate suspension.
 	// The boundary scheduler has already moved every zero-target group to zero;
 	// do not let the ordinary minimum-VUser clamp immediately wake it again.
-	if sumGoalTargetTPS(currentGoalTargetStatuses(test, now)) == 0 {
+	if sumGoalTargetTPS(effectiveGoalTargetStatuses(test, now)) == 0 {
 		update.ShouldScale = false
 		update.TargetTotal = currentTotalVUsers
 		update.GroupTargets = nil
@@ -704,14 +766,20 @@ func trafficProfileManagedTPS(test *ManagedTest, live *LiveMetrics) (float64, bo
 
 func liveGroupVUsers(test *ManagedTest, live *LiveMetrics) map[string]int {
 	groupVUsers := make(map[string]int)
+	endedGroups := make(map[string]bool)
 	if test != nil {
 		for _, group := range test.Groups {
+			if group.RuntimeState == "ended" {
+				endedGroups[group.Name] = true
+				groupVUsers[group.Name] = 0
+				continue
+			}
 			groupVUsers[group.Name] = group.VUsers
 		}
 	}
 	if live != nil {
 		for groupName, metrics := range live.GroupMetrics {
-			if metrics != nil {
+			if metrics != nil && !endedGroups[groupName] {
 				groupVUsers[groupName] = metrics.VUsers
 			}
 		}
@@ -723,7 +791,7 @@ func applyRuntimeGoalTargetsToLiveMetrics(test *ManagedTest, live *LiveMetrics) 
 	if test == nil || live == nil || test.ScenarioMode != "goal_oriented" {
 		return
 	}
-	targets := currentGoalTargetStatuses(test, live.Timestamp)
+	targets := effectiveGoalTargetStatuses(test, live.Timestamp)
 	totalTargetTPS := sumGoalTargetTPS(targets)
 	profileOwned := test.TrafficProfile != nil && test.TrafficProfile.RuntimeTarget == "tps"
 	if totalTargetTPS <= 0 && !profileOwned {
@@ -833,7 +901,8 @@ type goalThroughputSample struct {
 	groupAttemptsUnknown map[string]bool
 	// groupWaiting is each goal group's VUsers waiting on its throughput cap,
 	// for the groups whose sources all report it.
-	groupWaiting map[string]float64
+	groupWaiting             map[string]float64
+	groupNotAllShardsWaiting map[string]bool
 }
 
 // goalThroughputSampleOf is one metrics sample's goal throughput. The run's
@@ -843,15 +912,16 @@ type goalThroughputSample struct {
 // still counts the run's throughput.
 func goalThroughputSampleOf(test *ManagedTest, live *LiveMetrics, targets map[string]GoalTargetStatus) goalThroughputSample {
 	sample := goalThroughputSample{
-		at:                   live.Timestamp,
-		run:                  live.TPS,
-		runTarget:            sumGoalTargetTPS(targets),
-		groups:               make(map[string]float64, len(targets)),
-		groupTargets:         make(map[string]float64, len(targets)),
-		groupAttempted:       make(map[string]float64, len(targets)),
-		groupVUsers:          make(map[string]float64, len(targets)),
-		groupAttemptsUnknown: make(map[string]bool),
-		groupWaiting:         make(map[string]float64),
+		at:                       live.Timestamp,
+		run:                      live.TPS,
+		runTarget:                sumGoalTargetTPS(targets),
+		groups:                   make(map[string]float64, len(targets)),
+		groupTargets:             make(map[string]float64, len(targets)),
+		groupAttempted:           make(map[string]float64, len(targets)),
+		groupVUsers:              make(map[string]float64, len(targets)),
+		groupAttemptsUnknown:     make(map[string]bool),
+		groupWaiting:             make(map[string]float64),
+		groupNotAllShardsWaiting: make(map[string]bool),
 	}
 	for name, metrics := range live.GroupMetrics {
 		if _, goal := targets[name]; !goal && metrics != nil {
@@ -866,6 +936,9 @@ func goalThroughputSampleOf(test *ManagedTest, live *LiveMetrics, targets map[st
 			tps, transactions, errors, vusers, reported = metrics.TPS, metrics.Transactions, metrics.Errors, int64(metrics.VUsers), true
 			if metrics.CapWaitingVUsers != nil && *metrics.CapWaitingVUsers >= 0 {
 				sample.groupWaiting[name] = *metrics.CapWaitingVUsers
+			}
+			if metrics.capAllShardsWaiting != nil && !*metrics.capAllShardsWaiting {
+				sample.groupNotAllShardsWaiting[name] = true
 			}
 		} else if metrics == nil && test != nil && len(test.Groups) == 1 {
 			tps, transactions, errors, vusers, reported = live.TPS, live.TotalTx, live.TotalErrors, live.ActiveVUsers, true
@@ -957,6 +1030,10 @@ func attemptedTPSOf(tps float64, transactions, errors int64, windowSeconds float
 // per timestamp, and drops samples that have aged out of it. Like the goal's
 // error windows it is called only for a sample the controller evaluates.
 func recordGoalThroughputSample(state *goalControllerState, sample goalThroughputSample) {
+	recordGoalThroughputSampleWithReadiness(state, sample, true)
+}
+
+func recordGoalThroughputSampleWithReadiness(state *goalControllerState, sample goalThroughputSample, loadReady bool) {
 	if state == nil || sample.at.IsZero() {
 		return
 	}
@@ -971,16 +1048,20 @@ func recordGoalThroughputSample(state *goalControllerState, sample goalThroughpu
 		}
 	}
 	state.throughputWindow = kept
-	recordGoalGroupRates(state, sample)
+	recordGoalGroupRatesWithReadiness(state, sample, loadReady)
 }
 
 // recordPublishedGoalThroughput records an evaluated sample in the goal window.
 func recordPublishedGoalThroughput(test *ManagedTest, live *LiveMetrics) {
+	recordPublishedGoalThroughputWithReadiness(test, live, true)
+}
+
+func recordPublishedGoalThroughputWithReadiness(test *ManagedTest, live *LiveMetrics, loadReady bool) {
 	if test == nil || live == nil {
 		return
 	}
-	targets := currentGoalTargetStatuses(test, live.Timestamp)
-	recordGoalThroughputSample(test.goalControl, goalThroughputSampleOf(test, live, targets))
+	targets := effectiveGoalTargetStatuses(test, live.Timestamp)
+	recordGoalThroughputSampleWithReadiness(test.goalControl, goalThroughputSampleOf(test, live, targets), loadReady)
 }
 
 // signedGoalGapPct is how far actual falls short of target, as a percentage
@@ -1240,11 +1321,12 @@ func distributeTargetVUsers(groups []TestGroup, current map[string]int, desiredT
 }
 
 func distributeTargetVUsersForGoal(groups []TestGroup, current map[string]int, desiredTotal int, goalTargets map[string]GoalTargetStatus) map[string]int {
-	loadGroups, observerTargets := splitObserverGroups(groups, current)
-	loadTotal := desiredTotal
-	for _, vusers := range observerTargets {
-		loadTotal -= vusers
-	}
+	return distributeTargetVUsersForGoalWithPin(groups, current, desiredTotal, goalTargets, false)
+}
+
+func distributeTargetVUsersForGoalWithPin(groups []TestGroup, current map[string]int, desiredTotal int, goalTargets map[string]GoalTargetStatus, pinConfiguredOnly bool) map[string]int {
+	loadGroups, observerTargets, observerLiveTotal := splitObserverGroupsWithPin(groups, current, pinConfiguredOnly)
+	loadTotal := desiredTotal - observerLiveTotal
 	if loadTotal < 0 {
 		loadTotal = 0
 	}
@@ -1266,8 +1348,12 @@ func distributeTargetVUsersForGoal(groups []TestGroup, current map[string]int, d
 }
 
 func distributeTrafficProfileTargetVUsers(groups []TestGroup, current map[string]int, desiredTotal int, goalTargets map[string]GoalTargetStatus, profile *TrafficProfile) map[string]int {
+	return distributeTrafficProfileTargetVUsersWithPin(groups, current, desiredTotal, goalTargets, profile, false)
+}
+
+func distributeTrafficProfileTargetVUsersWithPin(groups []TestGroup, current map[string]int, desiredTotal int, goalTargets map[string]GoalTargetStatus, profile *TrafficProfile, pinConfiguredOnly bool) map[string]int {
 	if profile == nil || profile.RuntimeTarget != "tps" {
-		return distributeTargetVUsersForGoal(groups, current, desiredTotal, goalTargets)
+		return distributeTargetVUsersForGoalWithPin(groups, current, desiredTotal, goalTargets, pinConfiguredOnly)
 	}
 	managedNames := make(map[string]struct{}, len(profile.Mappings))
 	for _, mapping := range profile.Mappings {
@@ -1277,13 +1363,38 @@ func distributeTrafficProfileTargetVUsers(groups []TestGroup, current map[string
 	targets := make(map[string]int, len(groups))
 	staticTotal := 0
 	for _, group := range groups {
+		if group.RuntimeState == "ended" {
+			continue
+		}
+		if group.Role == GroupRoleObserver {
+			liveStatic, hasCurrent := current[group.Name]
+			if !hasCurrent {
+				liveStatic = groupCurrentVUsers(group)
+			}
+			liveStatic = max(0, liveStatic)
+			pinned := groupCurrentVUsers(group)
+			if !pinConfiguredOnly && pinned <= 0 && !group.stageDriven {
+				pinned = liveStatic
+			}
+			targets[group.Name] = max(0, pinned)
+			staticTotal = saturatingAddNonNegative(staticTotal, liveStatic)
+			continue
+		}
 		if _, ok := managedNames[normalizeEffectiveGroupName(group.Name)]; ok {
 			managed = append(managed, group)
 			continue
 		}
-		pinned := max(0, current[group.Name])
-		targets[group.Name] = pinned
-		staticTotal = saturatingAddNonNegative(staticTotal, pinned)
+		liveStatic, hasCurrent := current[group.Name]
+		if !hasCurrent {
+			liveStatic = groupCurrentVUsers(group)
+		}
+		liveStatic = max(0, liveStatic)
+		pinned := groupCurrentVUsers(group)
+		if !pinConfiguredOnly && pinned <= 0 && !group.stageDriven {
+			pinned = liveStatic
+		}
+		targets[group.Name] = max(0, pinned)
+		staticTotal = saturatingAddNonNegative(staticTotal, liveStatic)
 	}
 	managedTotal := max(0, desiredTotal-staticTotal)
 	managedTargets := distributeTargetVUsersByWeights(managed, managedTotal, goalTargets)
@@ -1300,20 +1411,35 @@ func distributeTrafficProfileTargetVUsers(groups []TestGroup, current map[string
 // are pinned at their current allocation: scaling the load up or down must not
 // multiply diagnostic browser sessions or starve experience monitoring.
 func splitObserverGroups(groups []TestGroup, current map[string]int) ([]TestGroup, map[string]int) {
+	loadGroups, observerTargets, _ := splitObserverGroupsWithPin(groups, current, false)
+	return loadGroups, observerTargets
+}
+
+func splitObserverGroupsWithPin(groups []TestGroup, current map[string]int, pinConfiguredOnly bool) ([]TestGroup, map[string]int, int) {
 	loadGroups := make([]TestGroup, 0, len(groups))
 	observerTargets := make(map[string]int)
+	observerLiveTotal := 0
 	for _, group := range groups {
+		if group.RuntimeState == "ended" {
+			continue
+		}
 		if group.Role == GroupRoleObserver {
-			pinned := current[group.Name]
-			if pinned <= 0 {
-				pinned = group.VUsers
+			liveObs, hasCurrent := current[group.Name]
+			if !hasCurrent {
+				liveObs = groupCurrentVUsers(group)
 			}
-			observerTargets[group.Name] = pinned
+			liveObs = max(0, liveObs)
+			pinned := groupCurrentVUsers(group)
+			if !pinConfiguredOnly && pinned <= 0 && !group.stageDriven {
+				pinned = liveObs
+			}
+			observerTargets[group.Name] = max(0, pinned)
+			observerLiveTotal = saturatingAddNonNegative(observerLiveTotal, liveObs)
 			continue
 		}
 		loadGroups = append(loadGroups, group)
 	}
-	return loadGroups, observerTargets
+	return loadGroups, observerTargets, observerLiveTotal
 }
 
 func distributeTargetVUsersByWeights(groups []TestGroup, desiredTotal int, goalTargets map[string]GoalTargetStatus) map[string]int {

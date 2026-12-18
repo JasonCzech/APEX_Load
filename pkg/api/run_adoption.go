@@ -1707,6 +1707,7 @@ func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecu
 	failover.LastObservedAt = &observed
 	failover.GapSeconds = adoptedAt.Sub(observed).Seconds()
 	tr.mu.Lock()
+	retiredAtAdoption := false
 	err := tr.installRunAdoptionHandlesLocked(b, test, all, candidate.checkpoint.Shards, candidate.newToken)
 	if err == nil {
 		test.remoteArchiveClientsByTarget = archives
@@ -1716,6 +1717,10 @@ func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecu
 		test.telemetryStages.adopted(adoptedAt)
 		for target := range completed {
 			test.remoteTargetStates[target] = "complete"
+			deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
+			if retireCompletedRemoteTargetShardsLocked(test, target) {
+				retiredAtAdoption = true
+			}
 		}
 		// An archive target is a generator an evacuation fenced and replaced.
 		// One that could not be redialed has no transport above, but it is
@@ -1724,6 +1729,9 @@ func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecu
 		// A target that holds an assignment again is a live participant.
 		for _, target := range unreachableRetiredArchiveTargets(candidate.checkpoint, all, archives) {
 			test.remoteTargetStates[target] = remoteTargetStateArchiveUnreachable
+			if retireCompletedRemoteTargetShardsLocked(test, target) {
+				retiredAtAdoption = true
+			}
 		}
 		// This controller requires each generator from the adoption; one
 		// that completed during the gap is never required here.
@@ -1751,6 +1759,9 @@ func (tr *TestRunner) installAdoptedRun(ctx context.Context, b *distributedExecu
 		}
 	}
 	tr.mu.Unlock()
+	if err == nil && retiredAtAdoption {
+		tr.scheduleReconcileRetiredShardAccounting(test.ID)
+	}
 	if err != nil {
 		for _, client := range archives {
 			_ = client.Close()
@@ -2537,13 +2548,16 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteActivationPending = false
 	test.stageScheduleResume = !stopping
 	test.remoteControlGeneration++
+	bumpRemoteScaleTopologyEpochLocked(test)
 	syncGen := test.executionGeneration
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
 
-	if len(resume.restarted) > 0 {
-		// A restarted share was assigned uncapped; send every goal share again,
-		// as an evacuation does.
+	if !stopping {
+		// Re-push every goal throughput cap share on non-stopping adoption even
+		// when no generator restarted: pre-crash target edits or transient cap
+		// RPC failures leave a surviving generator on stale caps while
+		// remoteShardDeliveryCapacity is empty on the adopting controller.
 		tr.resyncGoalThroughputCaps(test.ID)
 	}
 	tr.retainRunRendezvousUntil(lifecycleCtx, test.ID, rendezvousTerm)

@@ -426,7 +426,7 @@ func sameEvidence(latest, current rcaEvidence) bool {
 // autoEnrichRCAEvidence captures an enriched evidence revision when a
 // gated project's run archive is finalized.
 func (tr *TestRunner) autoEnrichRCAEvidence(test *ManagedTest, record *storage.RunArchiveRecord, manifest *RunArchiveManifest) {
-	if test == nil || tr.testStore == nil {
+	if tr == nil || test == nil || tr.testStore == nil {
 		return
 	}
 	project := normalizeProjectID(test.ProjectID)
@@ -435,7 +435,10 @@ func (tr *TestRunner) autoEnrichRCAEvidence(test *ManagedTest, record *storage.R
 	}
 	// A refresh of the same archive reuses its enrichment.
 	reuse := func(latest, current rcaEvidence) bool { return latest.Enriched && sameEvidence(latest, current) }
-	if _, err := captureRCAEvidence(tr.testStore, project, test.ID, record, manifest, true, time.Now(), reuse); err != nil {
+	if err := tr.trackDurableWrite(func() error {
+		_, err := captureRCAEvidence(tr.testStore, project, test.ID, record, manifest, true, time.Now(), reuse)
+		return err
+	}); err != nil {
 		slog.Warn("failed to enrich root-cause evidence", "test_id", test.ID, "error", err)
 	}
 }

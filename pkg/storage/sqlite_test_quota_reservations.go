@@ -742,7 +742,7 @@ func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		return true, nil, err
 	}
 
-	testQuery := `SELECT COALESCE(status, ''), COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0), capacity_window_end_at, COALESCE(total_vusers, 0), COALESCE(groups_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(assignment_json, '') FROM tests WHERE id = ?`
+	testQuery := `SELECT COALESCE(status, ''), COALESCE(placement_state, 'unbound'), COALESCE(execution_slot, 0), COALESCE(execution_generation, 0), COALESCE(timeslot_id, ''), capacity_window_end_at, COALESCE(total_vusers, 0), COALESCE(groups_json, ''), COALESCE(goal_config_json, ''), COALESCE(traffic_profile_json, ''), COALESCE(assignment_json, '') FROM tests WHERE id = ?`
 	resQuery := testQuotaReservationSelect + ` WHERE test_id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		testQuery += ` FOR UPDATE`
@@ -753,11 +753,12 @@ func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 		placementState                                       string
 		currentSlot                                          int
 		currentGeneration                                    int64
+		timeslotID                                           string
 		testCapacityWindowEnd                                sql.NullTime
 		totalVUsers                                          int
 		groupsJSON, goalJSON, trafficJSON, assignmentJSONRaw string
 	)
-	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&testStatus, &placementState, &currentSlot, &currentGeneration, &testCapacityWindowEnd, &totalVUsers, &groupsJSON, &goalJSON, &trafficJSON, &assignmentJSONRaw); err != nil {
+	if err := tx.QueryRowContext(ctx, testQuery, testID).Scan(&testStatus, &placementState, &currentSlot, &currentGeneration, &timeslotID, &testCapacityWindowEnd, &totalVUsers, &groupsJSON, &goalJSON, &trafficJSON, &assignmentJSONRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil, fmt.Errorf("%w: test %q", ErrTestQuotaReservationNotFound, testID)
 		}
@@ -800,8 +801,10 @@ func (s *SQLiteStore) releaseTestQuotaReservationFloorIfLeaseHeld(ctx context.Co
 			targetWindowEnd = nil
 		}
 		// Never let an out-of-order window rollback move window_end_at behind
-		// the test's already-committed capacity_window_end_at.
-		if testCapacityWindowEnd.Valid && !testCapacityWindowEnd.Time.IsZero() {
+		// the test's already-committed capacity_window_end_at. On timeslot-bound
+		// runs, capacity_window_end_at stores the bound timeslot's window end
+		// rather than the run's execution window, so do not clamp to it.
+		if strings.TrimSpace(timeslotID) == "" && testCapacityWindowEnd.Valid && !testCapacityWindowEnd.Time.IsZero() {
 			persistedEnd := testCapacityWindowEnd.Time.UTC()
 			if targetWindowEnd == nil || persistedEnd.After(*targetWindowEnd) {
 				targetWindowEnd = &persistedEnd
@@ -1183,24 +1186,122 @@ func computeRuntimeQuotaCeilingAndPool(totalVUsers int, groupsJSON, goalJSON, tr
 	return peak + max(0, assign.RecoverySpareVUsers), strings.TrimSpace(assign.PoolID)
 }
 
+func maxStoredGroupsRampDown(groups any) time.Duration {
+	if groups == nil {
+		return 0
+	}
+	var raw []byte
+	switch v := groups.(type) {
+	case string:
+		raw = []byte(strings.TrimSpace(v))
+	case []byte:
+		raw = v
+	case json.RawMessage:
+		raw = v
+	default:
+		var err error
+		raw, err = json.Marshal(groups)
+		if err != nil {
+			return 0
+		}
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0
+	}
+	var parsed []struct {
+		RampDown string          `json:"ramp_down"`
+		Stages   json.RawMessage `json:"stages"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return 0
+	}
+	var maxRamp time.Duration
+	for _, g := range parsed {
+		st := strings.TrimSpace(string(g.Stages))
+		if st != "" && st != "null" && st != "[]" {
+			continue
+		}
+		if d, err := time.ParseDuration(strings.TrimSpace(g.RampDown)); err == nil && d > maxRamp {
+			maxRamp = d
+		}
+	}
+	return maxRamp
+}
+
+func computeFiniteTestQuotaWindowEnd(
+	ws, now time.Time,
+	stopAt *time.Time,
+	terminationMode string,
+	durationNs int64,
+	startDelayRaw string,
+	resourceBaseline bool,
+	cumulativePauseNs int64,
+	pausedAt *time.Time,
+	groups any,
+) *time.Time {
+	ws = ws.UTC()
+	now = now.UTC()
+	if stopAt != nil && !stopAt.IsZero() {
+		end := stopAt.UTC().Truncate(time.Microsecond)
+		if !end.After(ws) {
+			end = ws.Add(time.Second)
+		}
+		return &end
+	}
+	if strings.EqualFold(strings.TrimSpace(terminationMode), "iterations") {
+		return nil
+	}
+	dur := time.Minute
+	if durationNs > 0 {
+		dur = time.Duration(durationNs)
+	}
+	var startDelay time.Duration
+	if d, err := time.ParseDuration(strings.TrimSpace(startDelayRaw)); err == nil && d > 0 {
+		startDelay = d
+	}
+	var preBaseline, postBaseline time.Duration
+	if resourceBaseline {
+		preBaseline, postBaseline = 5*time.Minute, 5*time.Minute
+	}
+	pauseExt := max(time.Duration(0), time.Duration(cumulativePauseNs))
+	if pausedAt != nil && !pausedAt.IsZero() && now.After(pausedAt.UTC()) {
+		pauseExt += now.Sub(pausedAt.UTC())
+	}
+	end := ws.Add(startDelay + preBaseline + dur + pauseExt + maxStoredGroupsRampDown(groups) + postBaseline).UTC()
+	if !end.After(ws) {
+		end = ws.Add(time.Minute)
+	}
+	return &end
+}
+
 func upsertLocalActiveTestQuotaReservationTx(ctx context.Context, tx *storeTx, test *TestRecord, slot int, now time.Time) error {
 	if test == nil {
 		return nil
 	}
+	nowUTC := now.UTC()
 	reserved, poolID := computeTestQuotaCeilingAndPool(test)
 	test.ReservedVUsers = reserved
-	ws := now.UTC()
-	if test.CapacityWindowStartAt != nil && !test.CapacityWindowStartAt.IsZero() {
+	hasTimeslot := test.TimeslotID != nil && strings.TrimSpace(*test.TimeslotID) != ""
+	hasStarted := test.StartedAt != nil && !test.StartedAt.IsZero()
+	usableStoredWindow := !hasTimeslot && test.CapacityWindowStartAt != nil && !test.CapacityWindowStartAt.IsZero() &&
+		(hasStarted || !test.CapacityWindowStartAt.UTC().Before(nowUTC))
+	ws := nowUTC
+	if usableStoredWindow {
 		ws = test.CapacityWindowStartAt.UTC()
-	} else if test.StartedAt != nil && !test.StartedAt.IsZero() {
+	} else if hasStarted {
 		ws = test.StartedAt.UTC()
-	} else if !test.StartTime.IsZero() {
-		ws = test.StartTime.UTC()
 	}
 	var we *time.Time
-	if test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() {
+	if !hasTimeslot && test.CapacityWindowEndAt != nil && !test.CapacityWindowEndAt.IsZero() &&
+		(hasStarted || (usableStoredWindow && test.CapacityWindowEndAt.UTC().After(ws))) {
 		t := test.CapacityWindowEndAt.UTC()
 		we = &t
+	} else {
+		we = computeFiniteTestQuotaWindowEnd(
+			ws, nowUTC, test.StopAt, test.TerminationMode,
+			test.Duration, test.StartDelay, test.ResourceBaseline,
+			test.CumulativePause, test.PausedAt, test.Groups,
+		)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE tests SET reserved_vusers = ? WHERE id = ?`, reserved, test.ID); err != nil {
 		return fmt.Errorf("update tests.reserved_vusers: %w", err)

@@ -400,9 +400,16 @@ type GroupMetric struct {
 	// waited on its throughput cap over the window; nil for a group without
 	// a cap and from a generator that predates it.
 	ThroughputCapWaiting *float64
+	// ThroughputCapAllShardsWaiting is set by controller-side batch merge to
+	// report whether every active shard of this group is individually
+	// cap-limited; it is not sent over the wire.
+	ThroughputCapAllShardsWaiting *bool
 	// TransactionMetrics are the group's business transactions in the window,
 	// by name; none from a generator that predates them.
 	TransactionMetrics []MetricAggregate
+	// Completed is true when this group finished execution on this generator
+	// while other groups on the same generator remain active.
+	Completed bool
 }
 
 type MetricAggregate struct {
@@ -1640,6 +1647,22 @@ func (c *Client) StopTestAtGenerationWithToken(ctx context.Context, testID strin
 		Acknowledged:  ack.GetAcknowledged(),
 		PendingVUsers: ack.GetPendingVusers(),
 	}, nil
+}
+
+func (c *Client) AbortStagedGroup(ctx context.Context, testID string, executionGeneration uint64, groupName string, runSupervisionToken []byte) error {
+	ack, err := c.rpc.AbortStagedGroup(ctx, &pb.StagedGroupAbortRequest{
+		TestId:              testID,
+		GroupName:           groupName,
+		ExecutionGeneration: executionGeneration,
+		RunSupervisionToken: append([]byte(nil), runSupervisionToken...),
+	})
+	if err != nil {
+		return err
+	}
+	if !ack.GetAcknowledged() {
+		return fmt.Errorf("generator did not acknowledge aborting staged group %q on %s", groupName, testID)
+	}
+	return nil
 }
 
 func (c *Client) GetArchiveArtifact(ctx context.Context, request ArchiveArtifactRequest) ([]byte, error) {
@@ -3106,6 +3129,7 @@ func groupMetricsFromProto(in []*pb.GroupMetric) []GroupMetric {
 			Requests:           requests,
 			RequestErrors:      min(max(group.GetRequestErrors(), 0), requests),
 			TransactionMetrics: metricAggregatesFromProto(group.GetTransactionMetrics()),
+			Completed:          group.GetCompleted(),
 		})
 		if group.CompletedIterations != nil {
 			iterations := max(group.GetCompletedIterations(), 0)

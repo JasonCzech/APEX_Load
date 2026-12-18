@@ -22730,6 +22730,10 @@ paths:
                       items:
                         type: object
                         properties:
+                          active_runtime_seconds:
+                            type: number
+                            format: double
+                            nullable: true
                           active_vusers:
                             type: integer
                             format: int64
@@ -22877,6 +22881,9 @@ paths:
                             format: double
                           percentile_quality:
                             type: string
+                          sample_window_seconds:
+                            type: number
+                            format: double
                           sla_eligible:
                             type: integer
                             format: int64
@@ -578632,6 +578639,10 @@ paths:
                     items:
                       type: object
                       properties:
+                        active_runtime_seconds:
+                          type: number
+                          format: double
+                          nullable: true
                         active_vusers:
                           type: integer
                           format: int64
@@ -578818,6 +578829,9 @@ paths:
                           format: double
                         percentile_quality:
                           type: string
+                        sample_window_seconds:
+                          type: number
+                          format: double
                         sla_eligible:
                           type: integer
                           format: int64

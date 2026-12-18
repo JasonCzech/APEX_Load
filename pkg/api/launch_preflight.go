@@ -1348,17 +1348,135 @@ func launchTestStatusOccupiesCurrentCapacity(status string) bool {
 	return status == "RUNNING" || status == "INITIALIZING" || status == "PAUSED"
 }
 
+func isObserverTestGroup(g TestGroup) bool {
+	switch strings.ToLower(strings.TrimSpace(g.Role)) {
+	case GroupRoleObserver, "canary":
+		return true
+	default:
+		return false
+	}
+}
+
+// projectReservedCapacityGroups materializes active group VUser demand for a
+// reserved VUser ceiling: ended groups are zeroed, active stage-driven groups
+// reflect at least currentVUsers, RecoverySpareVUsers are excluded from
+// protocol load sizing, and any remaining positive workload delta is
+// distributed across active non-observer load groups (falling back to active
+// non-ended groups or a synthetic HTTP group) so a browser canary at Groups[0]
+// never absorbs load-group VUsers.
+func projectReservedCapacityGroups(test *ManagedTest, targetReservedVUsers int) ([]TestGroup, int) {
+	if test == nil {
+		return nil, 0
+	}
+	workloadTarget := max(0, targetReservedVUsers-recoverySpareVUsers(test))
+	projGroups := append([]TestGroup(nil), test.Groups...)
+	activeGroupSum := 0
+	for i := range projGroups {
+		if projGroups[i].RuntimeState == "ended" {
+			projGroups[i].VUsers = 0
+			projGroups[i].currentVUsers = 0
+			projGroups[i].Stages = nil
+			projGroups[i].stageDriven = false
+			continue
+		}
+		if projGroups[i].currentVUsers > projGroups[i].VUsers {
+			projGroups[i].VUsers = projGroups[i].currentVUsers
+		}
+		activeGroupSum = saturatingAddNonNegative(activeGroupSum, max(0, projGroups[i].VUsers))
+	}
+	if workloadTarget > activeGroupSum {
+		workloadDelta := workloadTarget - activeGroupSum
+		var candidates []int
+		for i := range projGroups {
+			if projGroups[i].RuntimeState != "ended" && !isObserverTestGroup(projGroups[i]) {
+				candidates = append(candidates, i)
+			}
+		}
+		if len(candidates) == 0 {
+			for i := range projGroups {
+				if projGroups[i].RuntimeState != "ended" {
+					candidates = append(candidates, i)
+				}
+			}
+		}
+		if len(candidates) == 0 {
+			projGroups = append(projGroups, TestGroup{Name: "__quota_projection__", Protocol: "http", RuntimeState: "running"})
+			candidates = []int{len(projGroups) - 1}
+		}
+		candidateWeightSum := 0
+		for _, idx := range candidates {
+			candidateWeightSum = saturatingAddNonNegative(candidateWeightSum, max(0, projGroups[idx].VUsers))
+		}
+		remaining := workloadDelta
+		for pos, idx := range candidates {
+			share := 0
+			if pos == len(candidates)-1 {
+				share = remaining
+			} else if candidateWeightSum > 0 {
+				share = int(int64(workloadDelta) * int64(max(0, projGroups[idx].VUsers)) / int64(candidateWeightSum))
+			} else {
+				share = workloadDelta / len(candidates)
+			}
+			if share > remaining {
+				share = remaining
+			}
+			projGroups[idx].VUsers = saturatingAddNonNegative(projGroups[idx].VUsers, share)
+			if projGroups[idx].stageDriven && projGroups[idx].currentVUsers > 0 {
+				projGroups[idx].currentVUsers = projGroups[idx].VUsers
+			}
+			remaining -= share
+		}
+	} else if activeGroupSum > workloadTarget {
+		workloadTarget = activeGroupSum
+	}
+	return projGroups, workloadTarget
+}
+
+func (tr *TestRunner) projectReservedCapacityAdvisoryLocked(test *ManagedTest, targetReservedVUsers int) *CapacityAdvisory {
+	if tr == nil || test == nil || targetReservedVUsers <= 0 {
+		if test != nil {
+			return test.CapacityAdvisory
+		}
+		return nil
+	}
+	workloadTarget := max(0, targetReservedVUsers-recoverySpareVUsers(test))
+	if test.CapacityAdvisory != nil && test.CapacityAdvisory.TotalVUsers >= workloadTarget {
+		return test.CapacityAdvisory
+	}
+	projGroups, projWorkload := projectReservedCapacityGroups(test, targetReservedVUsers)
+	if projWorkload <= 0 {
+		return test.CapacityAdvisory
+	}
+	return tr.estimateCapacityAdvisoryForAssignment(
+		test.ProjectID,
+		tr.hydrateCapacityGroupsLocked(projGroups),
+		projWorkload,
+		test.Duration,
+		test.ResourceBaseline,
+		test.RuntimeSettings,
+		test.Assignment,
+	)
+}
+
 func (tr *TestRunner) launchCapacityEventForTestLocked(test *ManagedTest, now time.Time) (launchCapacityEvent, bool) {
 	if test == nil {
 		return launchCapacityEvent{}, false
 	}
 	start := calendarTestStart(test)
-	if test.Status == "SCHEDULED" || test.Status == "RESERVED" {
+	occupiesCurrent := launchTestStatusOccupiesCurrentCapacity(test.Status)
+	if tr != nil && tr.scaleOutEnabled {
+		occupiesCurrent = testReservesRuntimeCapacity(test)
+	}
+	if occupiesCurrent {
+		if tr != nil && tr.scaleOutEnabled && (test.StartedAt == nil || test.StartedAt.IsZero()) && (start.IsZero() || start.Before(now)) {
+			start = now
+		}
+	} else if test.Status == "SCHEDULED" || test.Status == "RESERVED" {
 		if test.ScheduledStartAt == nil {
 			return launchCapacityEvent{}, false
 		}
 		start = test.ScheduledStartAt.UTC()
-	} else if test.Status != "RUNNING" && test.Status != "INITIALIZING" && test.Status != "PAUSED" {
+	} else {
 		return launchCapacityEvent{}, false
 	}
 	// A distributed run is RUNNING while StartedAt is still its coordinated
@@ -1367,18 +1485,62 @@ func (tr *TestRunner) launchCapacityEventForTestLocked(test *ManagedTest, now ti
 	// beginning later in a concurrent start's window, and that start would
 	// get a launch-window conflict instead of the current-capacity
 	// start-or-queue decision.
-	if launchTestStatusOccupiesCurrentCapacity(test.Status) && start.After(now) && start.Sub(now) <= coordinatedStartLeadBound {
+	if occupiesCurrent && start.After(now) && start.Sub(now) <= coordinatedStartLeadBound {
 		start = now
 	}
-	end := launchWindowForTestAt(test, start, now).EndAt
-	if launchTestStatusOccupiesCurrentCapacity(test.Status) && end.Before(now.Add(time.Minute)) {
+	lw := launchWindowForTestAt(test, start, now)
+	end := lw.EndAt
+	if tr != nil && tr.scaleOutEnabled && !lw.OpenEnded {
+		if reservedWin := effectiveReservedQuotaWindowEndLocked(test); reservedWin != nil && !reservedWin.IsZero() && reservedWin.UTC().After(end) {
+			end = reservedWin.UTC()
+		}
+	}
+	if occupiesCurrent && end.Before(now.Add(time.Minute)) {
 		end = now.Add(time.Minute)
 	}
+	groups := launchGroupCapacities(test, start, now)
+	vusers := launchEventPeakVUsers(groups, test.TotalVUsers)
 	generators := recommendedGeneratorCountForTest(test)
-	if generators < 1 && test.TotalVUsers > 0 {
+	if tr != nil && tr.scaleOutEnabled {
+		if occupiesCurrent {
+			reservedCeiling := reservedRuntimeCapacityVUsers(test)
+			windowExtendedByLease := !lw.OpenEnded && end.After(lw.EndAt)
+			if reservedCeiling > vusers {
+				vusers = reservedCeiling
+			}
+			if windowExtendedByLease || reservedCeiling > launchEventPeakVUsers(groups, 0) {
+				if len(groups) == 0 && vusers > 0 {
+					groups = []launchGroupCapacity{{
+						StartAt: start.UTC(),
+						EndAt:   end.UTC(),
+						VUsers:  vusers,
+					}}
+				} else if len(groups) > 0 {
+					sumVUsers := 0
+					for i := range groups {
+						if groups[i].StartAt.IsZero() || groups[i].StartAt.After(start) {
+							groups[i].StartAt = start.UTC()
+						}
+						if groups[i].EndAt.Before(end) {
+							groups[i].EndAt = end.UTC()
+						}
+						sumVUsers = saturatingAddNonNegative(sumVUsers, groups[i].VUsers)
+					}
+					if vusers > sumVUsers {
+						groups[0].VUsers = saturatingAddNonNegative(groups[0].VUsers, vusers-sumVUsers)
+					}
+				}
+			}
+		}
+		if (test.CapacityAdvisory == nil && vusers > 0) || vusers > test.TotalVUsers {
+			if adv := tr.projectReservedCapacityAdvisoryLocked(test, vusers); adv != nil && adv.RecommendedGenerators > generators {
+				generators = adv.RecommendedGenerators
+			}
+		}
+	}
+	if generators < 1 && vusers > 0 {
 		generators = 1
 	}
-	groups := launchGroupCapacities(test, start, now)
 	return launchCapacityEvent{
 		ID:                test.ID,
 		Source:            "test",
@@ -1387,7 +1549,7 @@ func (tr *TestRunner) launchCapacityEventForTestLocked(test *ManagedTest, now ti
 		StartAt:           start.UTC(),
 		EndAt:             end.UTC(),
 		Generators:        generators,
-		VUsers:            launchEventPeakVUsers(groups, test.TotalVUsers),
+		VUsers:            vusers,
 		GroupProfileKnown: true,
 		Groups:            groups,
 	}, true

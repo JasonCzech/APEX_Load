@@ -563,7 +563,7 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 		groupName = scrubReplayGroupName(groupName, redactionConfig)
 	}
 
-	proto, err := protocol.Get(script.Protocol)
+	proto, err := getProtocolSafely(script.Protocol, redactionConfig)
 	if err != nil {
 		return nil, fmt.Errorf("protocol init: %s", replayStartupErrorText(opts, err, redactionConfig))
 	}

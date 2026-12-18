@@ -123,10 +123,9 @@ func fitGoalCalibrationWithHeadroom(group string, peakTPS float64, step1, step2 
 	projected = math.Min(projected, w1*goalCalibrationGrowthCeiling)
 	receipt.ProjectedPeakIterMs = projected
 
-	cycle := math.Max(math.Max(math.Ceil((1+headroomPct/100)*projected), math.Ceil(goalCalibrationCycleBaseline*w1)), float64(goalCalibrationMinCycle.Milliseconds()))
+	cycle := goalCalibrationFreeCycleMs(projected, w1, headroomPct)
 	if maxVUsers > 0 {
-		// N = peak × cycle / K × (1 + reserve) must fit under maxVUsers.
-		limit := float64(maxVUsers) * k * 1000 / (peakTPS * (1 + goalWarmReserve))
+		limit := goalCalibrationShareCycleLimitMs(maxVUsers, k, peakTPS)
 		if cycle > limit {
 			cycle = math.Max(math.Floor(limit), float64(goalCalibrationFloorCycle.Milliseconds()))
 			receipt.CapacityLimited = cycle < projected
@@ -137,6 +136,19 @@ func fitGoalCalibrationWithHeadroom(group string, peakTPS float64, step1, step2 
 	receipt.RecommendedPeakVUsers = goalVUsersForTPS(peakTPS, k*1000/cycle)
 	setGoalCalibrationVUserGuardrails(&receipt, peakTPS)
 	return receipt
+}
+
+// goalCalibrationFreeCycleMs is the cycle fitted with no VUser limit: the
+// projected iteration time with headroom, never under the baseline cushion
+// over the unloaded iteration or the minimum cycle.
+func goalCalibrationFreeCycleMs(projectedMs, step1IterMs, headroomPct float64) float64 {
+	return math.Max(math.Max(math.Ceil((1+headroomPct/100)*projectedMs), math.Ceil(goalCalibrationCycleBaseline*step1IterMs)), float64(goalCalibrationMinCycle.Milliseconds()))
+}
+
+// goalCalibrationShareCycleLimitMs is the longest cycle a share of max_vusers
+// carries at the peak: N = peak × cycle / K × (1 + reserve) must fit under it.
+func goalCalibrationShareCycleLimitMs(maxVUsers int, transactionsPerIter, peakTPS float64) float64 {
+	return float64(maxVUsers) * transactionsPerIter * 1000 / (peakTPS * (1 + goalWarmReserve))
 }
 
 // setGoalCalibrationVUserGuardrails sets a receipt's recommended VUsers for

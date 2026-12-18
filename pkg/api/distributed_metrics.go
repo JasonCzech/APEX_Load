@@ -53,6 +53,11 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 	groupIterationsUnknown := make(map[string]bool)
 	groupWaitingByName := make(map[string]float64)
 	groupWaitingUnknown := make(map[string]bool)
+	type distributedShardWaitSample struct {
+		waiting      float64
+		activeVUsers int32
+	}
+	groupShardWaitSamples := make(map[string][]distributedShardWaitSample)
 	// A fleet's request counts are only whole when every generator counts
 	// them; otherwise the sample carries none rather than part of the fleet's.
 	requestCountsVersion := uint32(generatorrpc.CurrentRequestCountsVersion)
@@ -250,13 +255,20 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 				resolvedRawGroups[name] = append(resolvedRawGroups[name], aggregate)
 			}
 		}
+		terminalBatch := isTerminalRemoteLifecycle(batch.LifecycleState)
 		accountedGroups := make(map[string]struct{}, len(batch.Groups))
 		for _, group := range batch.Groups {
 			name := strings.TrimSpace(group.Name)
 			if name == "" {
 				continue
 			}
-			groupsByName[name] += group.ActiveVUsers
+			groupDone := terminalBatch || group.Completed
+			if _, exists := groupsByName[name]; !exists {
+				groupsByName[name] = 0
+			}
+			if !groupDone {
+				groupsByName[name] += group.ActiveVUsers
+			}
 			for _, aggregate := range group.TransactionMetrics {
 				transaction := strings.TrimSpace(aggregate.Name)
 				if transaction == "" || aggregate.Count <= 0 {
@@ -274,10 +286,20 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 			}
 			// A group's waiting VUsers add up across generators; one
 			// generator that does not report them leaves the sum unknown.
-			if group.ThroughputCapWaiting != nil {
-				groupWaitingByName[name] += max(*group.ThroughputCapWaiting, 0)
-			} else {
-				groupWaitingUnknown[name] = true
+			// Terminal batches, completed groups, and 0-VUser shards have ended
+			// or paused cap participation and must not suppress or inflate active
+			// shards' waiting state.
+			if !groupDone && group.ActiveVUsers > 0 {
+				if group.ThroughputCapWaiting != nil {
+					waiting := max(*group.ThroughputCapWaiting, 0)
+					groupWaitingByName[name] += waiting
+					groupShardWaitSamples[name] = append(groupShardWaitSamples[name], distributedShardWaitSample{
+						waiting:      waiting,
+						activeVUsers: group.ActiveVUsers,
+					})
+				} else {
+					groupWaitingUnknown[name] = true
+				}
 			}
 			if requests, requestErrors := distributedGroupRequestCounts(group); requests > 0 {
 				merged := groupRequestsByName[name]
@@ -394,19 +416,41 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 			iterations = &total
 		}
 		var waiting *float64
+		var allShardsWaiting *bool
 		if total, counted := groupWaitingByName[name]; counted && !groupWaitingUnknown[name] {
 			waiting = &total
+			if samples := groupShardWaitSamples[name]; len(samples) > 0 {
+				var totalActive int64
+				for _, sample := range samples {
+					if sample.activeVUsers > 0 {
+						totalActive += int64(sample.activeVUsers)
+					}
+				}
+				waitingShards := 0
+				for _, sample := range samples {
+					perShardMin := goalCapWaitingMin / float64(len(samples))
+					if totalActive > 0 {
+						perShardMin = goalCapWaitingMin * float64(sample.activeVUsers) / float64(totalActive)
+					}
+					if sample.waiting >= math.Max(perShardMin, goalCapWaitingShare*float64(sample.activeVUsers)) {
+						waitingShards++
+					}
+				}
+				allWaiting := waitingShards == len(samples)
+				allShardsWaiting = &allWaiting
+			}
 		}
 		combined.Groups = append(combined.Groups, generatorrpc.GroupMetric{
-			Name:                 name,
-			ActiveVUsers:         groupsByName[name],
-			Metrics:              mergeGeneratorMetricAggregates(groupMetricsByName[name]),
-			Requests:             requests.Requests,
-			RequestErrors:        requests.RequestErrors,
-			RequestRate:          requests.RequestRate,
-			CompletedIterations:  iterations,
-			ThroughputCapWaiting: waiting,
-			TransactionMetrics:   mergeGeneratorMetricAggregateSeries(groupTransactionsByName[name]),
+			Name:                          name,
+			ActiveVUsers:                  groupsByName[name],
+			Metrics:                       mergeGeneratorMetricAggregates(groupMetricsByName[name]),
+			Requests:                      requests.Requests,
+			RequestErrors:                 requests.RequestErrors,
+			RequestRate:                   requests.RequestRate,
+			CompletedIterations:           iterations,
+			ThroughputCapWaiting:          waiting,
+			ThroughputCapAllShardsWaiting: allShardsWaiting,
+			TransactionMetrics:            mergeGeneratorMetricAggregateSeries(groupTransactionsByName[name]),
 		})
 	}
 	combined.RequestCountsVersion = requestCountsVersion
@@ -524,19 +568,51 @@ func applyDistributedRequestMetrics(live *LiveMetrics, batch generatorrpc.Metric
 // iterations on a terminal batch that leaves them out (terminal evidence
 // rebuilt without its counters), so the run's last sample does not lose them.
 func carryGroupCompletedIterations(groups, prior []generatorrpc.GroupMetric) []generatorrpc.GroupMetric {
-	priorIterations := make(map[string]*int64, len(prior))
-	for _, group := range prior {
-		if group.CompletedIterations != nil {
-			priorIterations[strings.TrimSpace(group.Name)] = group.CompletedIterations
-		}
+	return carryTerminalGroupTelemetry(groups, prior, false)
+}
+
+func carryTerminalGroupTelemetry(groups, prior []generatorrpc.GroupMetric, windowless bool) []generatorrpc.GroupMetric {
+	if len(prior) == 0 || len(groups) == 0 {
+		return groups
 	}
-	if len(priorIterations) == 0 {
+	priorByName := make(map[string]generatorrpc.GroupMetric, len(prior))
+	hasRelevantPrior := false
+	for _, group := range prior {
+		name := strings.TrimSpace(group.Name)
+		if name == "" {
+			continue
+		}
+		if group.CompletedIterations != nil ||
+			(windowless && (group.Metrics != nil || group.Requests > 0 || group.RequestErrors > 0 || len(group.TransactionMetrics) > 0)) {
+			hasRelevantPrior = true
+		}
+		priorByName[name] = group
+	}
+	if !hasRelevantPrior {
 		return groups
 	}
 	carried := append([]generatorrpc.GroupMetric(nil), groups...)
 	for index := range carried {
-		if carried[index].CompletedIterations == nil {
-			carried[index].CompletedIterations = priorIterations[strings.TrimSpace(carried[index].Name)]
+		prev, ok := priorByName[strings.TrimSpace(carried[index].Name)]
+		if !ok {
+			continue
+		}
+		if carried[index].CompletedIterations == nil && prev.CompletedIterations != nil {
+			v := *prev.CompletedIterations
+			carried[index].CompletedIterations = &v
+		}
+		if windowless {
+			if carried[index].Metrics == nil && prev.Metrics != nil {
+				m := *prev.Metrics
+				carried[index].Metrics = &m
+			}
+			if carried[index].Requests == 0 && carried[index].RequestErrors == 0 && (prev.Requests > 0 || prev.RequestErrors > 0) {
+				carried[index].Requests = prev.Requests
+				carried[index].RequestErrors = prev.RequestErrors
+			}
+			if len(carried[index].TransactionMetrics) == 0 && len(prev.TransactionMetrics) > 0 {
+				carried[index].TransactionMetrics = append([]generatorrpc.MetricAggregate(nil), prev.TransactionMetrics...)
+			}
 		}
 	}
 	return carried
@@ -558,6 +634,10 @@ func applyDistributedGroupIterations(live *LiveMetrics, batch generatorrpc.Metri
 		if group.ThroughputCapWaiting != nil {
 			waiting := *group.ThroughputCapWaiting
 			groupLive.CapWaitingVUsers = &waiting
+		}
+		if group.ThroughputCapAllShardsWaiting != nil {
+			allWaiting := *group.ThroughputCapAllShardsWaiting
+			groupLive.capAllShardsWaiting = &allWaiting
 		}
 	}
 }

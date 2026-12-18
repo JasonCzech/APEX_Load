@@ -291,5 +291,5 @@ func (e *Engine) vuserProtocol(id int) (protocol.Protocol, error) {
 	if e.sharedExecution.active() {
 		return e.sharedExecution.adapter(id)
 	}
-	return protocol.Get(e.script.Protocol)
+	return getProtocolSafely(e.script.Protocol, e.redaction)
 }

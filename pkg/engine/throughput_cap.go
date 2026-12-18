@@ -89,6 +89,10 @@ type GroupThroughputCap struct {
 	spanTx        float64
 	spanSeconds   float64
 	spanTxSeconds float64
+	// lastCostAttempts tracks readAttempts() at the previous ended iteration so
+	// IterationDone callers without an explicit count still feed costRing.
+	lastCostAttempts int64
+	costRing         throughputCapCostRing
 	// landedInFlight is the transactions the iterations still in flight have
 	// recorded so far (noted by noteTransaction, released as each iteration
 	// reports its total): a script recording its transactions through the
@@ -281,9 +285,19 @@ func (c *GroupThroughputCap) Admit(ctx context.Context) bool {
 	if c == nil {
 		return true
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
 	for {
 		c.mu.Lock()
 		if !c.enabled {
+			if ctx.Err() != nil {
+				c.mu.Unlock()
+				return false
+			}
 			c.inFlight++
 			c.mu.Unlock()
 			return true
@@ -298,6 +312,10 @@ func (c *GroupThroughputCap) Admit(ctx context.Context) bool {
 			case <-changed:
 				continue
 			}
+		}
+		if ctx.Err() != nil {
+			c.mu.Unlock()
+			return false
 		}
 		now := c.now()
 		slot, ok := c.reserveLocked(now)
@@ -532,6 +550,9 @@ func (c *GroupThroughputCap) resetAccountingLocked(now time.Time) {
 	c.segmentStart = now
 	c.anchor = now
 	c.anchorAttempts = c.readAttempts()
+	if c.ended == 0 && c.inFlight == 0 {
+		c.lastCostAttempts = c.anchorAttempts
+	}
 	c.expectedBase = c.pendingLocked()
 }
 
@@ -614,7 +635,7 @@ func (c *GroupThroughputCap) correctLocked(now time.Time) {
 	if now.Sub(c.segmentStart) > time.Minute {
 		lead := c.expectedLocked(now) - float64(c.readAttempts()-c.anchorAttempts)
 		c.resetAccountingLocked(now)
-		c.expectedBase = math.Max(c.expectedBase, lead)
+		c.expectedBase = math.Max(c.expectedBase+math.Min(0, math.Max(lead, -c.slackLocked())), lead)
 	}
 }
 
@@ -708,7 +729,11 @@ func (c *GroupThroughputCap) costLocked() float64 {
 	if iterations < 1 || attempts <= 0 {
 		return math.Max(seed, 1)
 	}
-	cost := math.Min(math.Max(float64(attempts)/float64(iterations), 0.05), 10000)
+	observed := float64(attempts) / float64(iterations)
+	if recentCost, ok := c.costRing.cost(); ok {
+		observed = recentCost
+	}
+	cost := math.Min(math.Max(observed, 0.05), 10000)
 	if seed > 0 && iterations < throughputCapSeedIterations {
 		weight := float64(iterations) / throughputCapSeedIterations
 		cost = weight*cost + (1-weight)*seed
@@ -730,11 +755,194 @@ func (c *GroupThroughputCap) IterationDone() {
 	c.iterationEnded(-1, 0)
 }
 
+// iterationSkipped releases an admitted in-flight slot that did not run any
+// script actions (such as a bounded live-table wait skip) without distorting
+// transaction-cost or iteration-duration estimators.
+func (c *GroupThroughputCap) iterationSkipped() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.inFlight > 0 {
+		c.inFlight--
+	}
+	c.mu.Unlock()
+}
+
 // throughputCapSpanDecay is how much of the earlier iterations' weight each
 // reported iteration keeps in the cap's in-flight cost, so it follows a
 // script whose iterations slow down or change shape within a few thousand
 // iterations.
 const throughputCapSpanDecay = 0.999
+
+const (
+	throughputCapCostFineBuckets   = 32
+	throughputCapCostFineSize      = 32
+	throughputCapCostCoarseBuckets = 64
+	throughputCapCostCoarseSize    = 1024
+	throughputCapCostMinSamples    = 96
+	throughputCapCostShiftSamples  = 512
+	throughputCapCostRelSETarget   = 0.01
+	throughputCapCostShiftRelSE    = 0.025
+	throughputCapCostMaxDiff       = 1_000_000
+)
+
+type throughputCapCostBucket struct {
+	attempts int64
+	iters    int64
+	diffSq2  int64
+}
+
+// throughputCapCostRing keeps up to ~66k unweighted iteration attempt counts in
+// two fixed tiers (32×32 fine, 64×1024 coarse) with successive-difference
+// variance so cost adapts quickly on step changes without adding sampling
+// noise on high-variance branchy scripts.
+type throughputCapCostRing struct {
+	fine         [throughputCapCostFineBuckets]throughputCapCostBucket
+	fineHead     int
+	coarse       [throughputCapCostCoarseBuckets]throughputCapCostBucket
+	coarseHead   int
+	prevSample   int64
+	hasPrev      bool
+	totalAtt     int64
+	totalIters   int64
+	totalDiffSq2 int64
+}
+
+func (r *throughputCapCostRing) record(sample int64) {
+	if sample < 0 {
+		sample = 0
+	}
+	var sq int64
+	if r.hasPrev {
+		diff := sample - r.prevSample
+		if diff > throughputCapCostMaxDiff {
+			diff = throughputCapCostMaxDiff
+		} else if diff < -throughputCapCostMaxDiff {
+			diff = -throughputCapCostMaxDiff
+		}
+		sq = diff * diff
+	}
+	r.prevSample = sample
+	r.hasPrev = true
+
+	fb := &r.fine[r.fineHead]
+	if fb.iters >= throughputCapCostFineSize {
+		r.fineHead = (r.fineHead + 1) % throughputCapCostFineBuckets
+		evicted := r.fine[r.fineHead]
+		if evicted.iters > 0 {
+			cb := &r.coarse[r.coarseHead]
+			if cb.iters >= throughputCapCostCoarseSize {
+				r.coarseHead = (r.coarseHead + 1) % throughputCapCostCoarseBuckets
+				old := r.coarse[r.coarseHead]
+				r.totalAtt -= old.attempts
+				r.totalIters -= old.iters
+				r.totalDiffSq2 -= old.diffSq2
+				r.coarse[r.coarseHead] = throughputCapCostBucket{}
+				cb = &r.coarse[r.coarseHead]
+			}
+			cb.attempts += evicted.attempts
+			cb.iters += evicted.iters
+			cb.diffSq2 += evicted.diffSq2
+			r.fine[r.fineHead] = throughputCapCostBucket{}
+		}
+		fb = &r.fine[r.fineHead]
+	}
+	fb.attempts += sample
+	fb.iters++
+	fb.diffSq2 += sq
+	r.totalAtt += sample
+	r.totalIters++
+	r.totalDiffSq2 += sq
+}
+
+func (r *throughputCapCostRing) cost() (float64, bool) {
+	if r.totalIters <= 0 {
+		return 0, false
+	}
+	if r.totalAtt <= 0 {
+		if r.totalIters >= throughputCapCostMinSamples {
+			return 0, true
+		}
+		return 0, false
+	}
+	allMean := float64(r.totalAtt) / float64(r.totalIters)
+	allVar := 0.0
+	if r.totalIters > 1 {
+		allVar = 0.5 * float64(r.totalDiffSq2) / float64(r.totalIters-1)
+	}
+	tol := throughputCapCostRelSETarget * math.Max(allMean, 0.05)
+	needed := int64(throughputCapCostMinSamples)
+	if denom := tol * tol; denom > 0 && allVar > 0 {
+		if v := int64(math.Ceil(allVar / denom)); v > needed {
+			needed = v
+		}
+	}
+
+	visit := func(fn func(throughputCapCostBucket) bool) {
+		for k := range throughputCapCostFineBuckets {
+			b := r.fine[(r.fineHead-k+throughputCapCostFineBuckets)%throughputCapCostFineBuckets]
+			if b.iters > 0 && !fn(b) {
+				return
+			}
+		}
+		for k := range throughputCapCostCoarseBuckets {
+			b := r.coarse[(r.coarseHead-k+throughputCapCostCoarseBuckets)%throughputCapCostCoarseBuckets]
+			if b.iters > 0 && !fn(b) {
+				return
+			}
+		}
+	}
+
+	if r.totalIters > throughputCapCostShiftSamples && r.totalIters > 1 && allVar > 0 {
+		var rAtt, rIt, rDiffSq2 int64
+		var shiftedCost float64
+		shifted := false
+		visit(func(b throughputCapCostBucket) bool {
+			rAtt += b.attempts
+			rIt += b.iters
+			rDiffSq2 += b.diffSq2
+			if rIt >= throughputCapCostShiftSamples && rIt < r.totalIters && rIt > 1 {
+				rMean := float64(rAtt) / float64(rIt)
+				rVar := 0.5 * float64(rDiffSq2) / float64(rIt-1)
+				rTol := throughputCapCostShiftRelSE * math.Max(rMean, 0.05)
+				if rVar <= rTol*rTol*float64(rIt) {
+					se := math.Sqrt(math.Max(rVar, allVar)/float64(rIt) + allVar/float64(r.totalIters))
+					if math.Abs(rMean-allMean) > 6.0*se {
+						shiftedCost = rMean
+						shifted = true
+						return false
+					}
+				}
+			}
+			return true
+		})
+		if shifted {
+			return shiftedCost, true
+		}
+	}
+	if needed >= r.totalIters {
+		return allMean, true
+	}
+
+	var att, it float64
+	need := float64(needed)
+	visit(func(b throughputCapCostBucket) bool {
+		if it+float64(b.iters) >= need {
+			rem := need - it
+			att += float64(b.attempts) * (rem / float64(b.iters))
+			it += rem
+			return false
+		}
+		att += float64(b.attempts)
+		it += float64(b.iters)
+		return true
+	})
+	if it > 0 {
+		return att / it, true
+	}
+	return allMean, true
+}
 
 // iterationEnded is IterationDone for an iteration that reports the
 // transactions it recorded (negative when unknown) and how long it ran.
@@ -747,6 +955,17 @@ func (c *GroupThroughputCap) iterationEnded(transactions int64, d time.Duration)
 		c.inFlight--
 	}
 	c.ended++
+	totalAttempts := c.readAttempts()
+	deltaAttempts := totalAttempts - c.lastCostAttempts
+	if deltaAttempts < 0 {
+		deltaAttempts = 0
+	}
+	c.lastCostAttempts = totalAttempts
+	sample := transactions
+	if sample < 0 {
+		sample = deltaAttempts
+	}
+	c.costRing.record(sample)
 	if transactions > 0 {
 		c.landedInFlight.Add(-transactions)
 	}

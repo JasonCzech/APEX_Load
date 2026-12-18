@@ -9,6 +9,8 @@ interface Props {
   context?: GoalCalibrationTableContext
   /** Only these groups' receipts (the editor's current groups); all when unset. */
   groupNames?: readonly string[]
+  /** Groups whose receipt no longer matches the goal being edited, with the reason to show. */
+  outOfDate?: ReadonlyMap<string, string>
 }
 
 function introduction(context: GoalCalibrationTableContext, enabled: boolean): string {
@@ -19,7 +21,7 @@ function introduction(context: GoalCalibrationTableContext, enabled: boolean): s
   }
   return enabled
     ? 'Each group’s script ran briefly at a small, capped fraction of its peak target, before load started or earlier in the scenario editor. The cycle is the iteration interval pacing holds each VUser to; VUser figures include the controller’s warm reserve.'
-    : 'Calibration was off for this run. These receipts were stored with the scenario but not used: no calibrated pacing or VUsers were applied.'
+    : 'Calibration was off for this run. These receipts were stored with the scenario: no calibrated pacing or starting VUsers were applied.'
 }
 
 /**
@@ -27,9 +29,9 @@ function introduction(context: GoalCalibrationTableContext, enabled: boolean): s
  * cycle and VUsers it derived, one column per group. Nothing renders when
  * there are no receipts.
  */
-export default function GoalCalibrationReceipt({ goalConfig, context = 'run', groupNames }: Props) {
+export default function GoalCalibrationReceipt({ goalConfig, context = 'run', groupNames, outOfDate }: Props) {
   const titleId = useId()
-  const table = goalCalibrationTable(goalConfig, context, groupNames)
+  const table = goalCalibrationTable(goalConfig, context, groupNames, outOfDate)
   if (table.columns.length === 0) return null
   const enabled = goalCalibrationEnabled(goalConfig)
   const title = context === 'worksheet' ? 'Calibration results' : 'Goal calibration'
@@ -44,9 +46,11 @@ export default function GoalCalibrationReceipt({ goalConfig, context = 'run', gr
             <tr>
               <th scope="col">Measure</th>
               {table.columns.map(column => (
-                <th key={column.group} scope="col">
+                <th key={column.group} scope="col" data-out-of-date={column.outOfDate ? 'true' : undefined}>
                   {column.group}
                   {column.status === 'deferred' && <span className="run-report-muted"> · not calibrated</span>}
+                  {column.outOfDate && <span className="goal-calibration-receipt-stale"> · out of date</span>}
+                  {column.outOfDate && <small className="goal-calibration-receipt-note">{column.outOfDate}</small>}
                   {column.measuredBy && <small className="goal-calibration-receipt-note">{column.measuredBy}</small>}
                   {column.notes.map(note => <small key={note} className="goal-calibration-receipt-note">{note}</small>)}
                 </th>

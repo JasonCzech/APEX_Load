@@ -145,7 +145,7 @@ func (tr *TestRunner) persistRunMonitorArchive(project, run string, record *stor
 	if err := tr.ensureRunMonitorFinalization(project, run); err != nil {
 		return err
 	}
-	if err := ensureAnalysisBackend(tr.testStore); err != nil {
+	if err := tr.trackDurableWrite(func() error { return ensureAnalysisBackend(tr.testStore) }); err != nil {
 		return err
 	}
 	// Terminal provider jobs reject further batches. Freeze remaining generic jobs

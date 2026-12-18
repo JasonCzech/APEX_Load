@@ -19,6 +19,10 @@ import (
 // groups uncapped.
 const FeatureThroughputCapV1 = "throughput_cap_v1"
 
+// GroupExecutionCompletedMessage is returned by SetThroughputCap and AdjustVUsers
+// when a single group on an otherwise active multi-group generator has ended.
+const GroupExecutionCompletedMessage = "group execution has already completed"
+
 // ThroughputCap moves a running group's throughput cap on one generator. TPS
 // is this generator's share of the group's target.
 type ThroughputCap struct {
@@ -82,6 +86,14 @@ func (service *Service) SetThroughputCap(ctx context.Context, request *pb.Throug
 		err = service.validateMutationGenerationLocked(request.GetExecutionGeneration())
 	}
 	execution := service.executions[request.GetTestId()][groupName]
+	assignment, hasAssignment := service.assignments[request.GetTestId()]
+	assignmentGeneration := uint64(0)
+	if hasAssignment {
+		assignmentGeneration = assignment.executionGeneration
+	}
+	isStopping := service.lifecycleCoordinator.isStoppingLocked(request.GetTestId()) ||
+		(hasAssignment && assignment.terminalError != "")
+	completedCleanly := service.groupOrAssignmentCompletedCleanlyLocked(request.GetTestId(), request.GetExecutionGeneration(), groupName)
 	var groupEngine *engine.MultiGroupEngine
 	generation := uint64(0)
 	if execution != nil {
@@ -91,11 +103,26 @@ func (service *Service) SetThroughputCap(ctx context.Context, request *pb.Throug
 	if err != nil {
 		return nil, err
 	}
+	if hasAssignment && assignmentGeneration != request.GetExecutionGeneration() {
+		return nil, status.Errorf(codes.FailedPrecondition, "test belongs to execution generation %d", assignmentGeneration)
+	}
 	if execution == nil {
+		if completedCleanly {
+			return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
+		}
+		if isStopping {
+			return nil, status.Error(codes.FailedPrecondition, "test assignment is stopping")
+		}
 		return nil, status.Error(codes.NotFound, "group is not staged on this generator")
+	}
+	if isStopping {
+		return nil, status.Error(codes.FailedPrecondition, "test assignment is stopping")
 	}
 	if generation != request.GetExecutionGeneration() {
 		return nil, status.Error(codes.FailedPrecondition, "execution generation does not match the staged group")
+	}
+	if completedCleanly {
+		return nil, status.Error(codes.FailedPrecondition, GroupExecutionCompletedMessage)
 	}
 	if groupEngine == nil {
 		return nil, status.Error(codes.FailedPrecondition, "group has no engine to cap")

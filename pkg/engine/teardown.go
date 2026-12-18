@@ -97,6 +97,11 @@ func callProtocolTeardownWithMode(ctx context.Context, p interface {
 	Teardown(context.Context) error
 }, config *RedactionConfig, slots chan struct{}, strict bool) (resultErr error) {
 	defer func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("protocol teardown panicked: %s", recoveredPanicLogTextWithConfig(recovered, config)))
+			}
+		}()
 		if provider, ok := p.(protocol.BrowserSourceLeaseProvider); ok {
 			if lease := provider.BrowserDocumentSourceLease(); lease != nil {
 				resultErr = errors.Join(resultErr, lease.Finish(resultErr == nil))

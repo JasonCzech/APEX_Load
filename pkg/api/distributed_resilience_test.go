@@ -24,7 +24,9 @@ import (
 	"github.com/jasonczech/apexload/pkg/livetable"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -214,6 +216,14 @@ func (c *stagedEvacuationFaultClient) CommitWorkAt(ctx context.Context, testID s
 		return generatorrpc.WorkCommitResult{}, errors.New("wrapped generator does not support coordinated commit")
 	}
 	return committer.CommitWorkAt(ctx, testID, executionGeneration, startAt)
+}
+
+func (c *stagedEvacuationFaultClient) AbortStagedGroup(ctx context.Context, testID string, executionGeneration uint64, groupName string, runSupervisionToken []byte) error {
+	aborter, ok := c.generatorClient.(stagedGroupAborter)
+	if !ok {
+		return status.Error(codes.Unimplemented, "abort staged group not implemented")
+	}
+	return aborter.AbortStagedGroup(ctx, testID, executionGeneration, groupName, runSupervisionToken)
 }
 
 func (c *stagedEvacuationFaultClient) stops() int {

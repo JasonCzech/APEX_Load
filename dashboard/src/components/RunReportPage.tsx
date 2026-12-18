@@ -1087,6 +1087,13 @@ export default function RunReportPage({
     () => resolveArchiveProvenanceConfig(scopedReport?.manifest, test?.groups),
     [scopedReport?.manifest, test?.groups],
   )
+  // The run's groups by name, so the calibration chip leaves out receipts of
+  // groups the run did not have. Receipts are keyed by name: without every
+  // group's name nothing is left out.
+  const goalCalibrationGroupNames = useMemo(
+    () => provenanceGroups?.length && provenanceGroups.every(group => Boolean(group.name)) ? provenanceGroups.map(group => group.name) : undefined,
+    [provenanceGroups],
+  )
   // The goal chart judges what the archive judged: the raw interval
   // summaries, whose tps is passed business transactions (the timeline's
   // history is rebased to the selected population and joined with resource
@@ -2518,6 +2525,7 @@ export default function RunReportPage({
                           intervalLabel={goalIntervalLabel}
                           sampled={Boolean(archiveSummaryDownsampled)}
                           calibration={goalConfig ? goalConfig.calibration ?? null : undefined}
+                          calibrationGroupNames={goalCalibrationGroupNames}
                           onOpenDetails={openGoalAttainmentCard}
                           openDetailsLabel="Open in Performance"
                         />)}
@@ -2639,6 +2647,7 @@ export default function RunReportPage({
                           intervalLabel={goalIntervalLabel}
                           sampled={Boolean(archiveSummaryDownsampled)}
                           calibration={goalConfig ? goalConfig.calibration ?? null : undefined}
+                          calibrationGroupNames={goalCalibrationGroupNames}
                           onSelectWindow={scopeOriginMs !== undefined ? span => changeViewState({ from: span.from, to: span.to }) : undefined}
                         />
                         <GoalAttainmentGroupTable groups={report.overview.goal_attainment.by_group} tolerancePct={report.overview.goal_attainment.tolerance_pct || REPORT_GOAL_TOLERANCE_PCT} />

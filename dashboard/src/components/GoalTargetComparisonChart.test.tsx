@@ -77,11 +77,17 @@ describe('GoalTargetComparisonChart', () => {
     // The table carries each row's window standing, as the chart shades it.
     expect(Array.from(container.querySelectorAll('table thead th')).map(cell => cell.textContent)).toContain('Window')
     expect(container.querySelector('table tbody tr td:last-child')?.textContent).toBe('Under')
+    // The table scrolls inside a named region the keyboard can reach, so a narrow card does not clip it.
+    const region = container.querySelector('.goal-comparison-table-wrap')
+    expect(region?.getAttribute('role')).toBe('region')
+    expect(region?.getAttribute('tabindex')).toBe('0')
+    expect(region?.getAttribute('aria-label')).toBe('Target vs. achieved throughput table, All groups, Whole run')
+    expect(region?.querySelector('table')).not.toBeNull()
   })
 
   it('shades off-target windows, names the calibration and the span, and selects a dragged window', () => {
     const onSelectWindow = vi.fn()
-    const calibration = { groups: { checkout: { group: 'checkout', transactions_per_iter: 1, step1_tps: 1, step1_iter_ms: 1, step1_art_ms: 1, projected_peak_iter_ms: 1, calibrated_cycle_ms: 800, baseline_think_cushion_ms: 0, recommended_peak_vusers: 4 } } }
+    const calibration = { groups: { checkout: { group: 'checkout', transactions_per_iter: 1, step1_tps: 1, step1_iter_ms: 1, step1_art_ms: 1, projected_peak_iter_ms: 1, calibrated_cycle_ms: 800, baseline_think_cushion_ms: 0, recommended_peak_vusers: 4, pacing_applied: true } } }
     act(() => root.render(<GoalTargetComparisonChart history={history} tolerancePct={5} surface="run-report" originMs={1_700_000_000_000} intervalLabel="Window 0:00:00–0:00:19 from run start" calibration={calibration} sampled onSelectWindow={onSelectWindow} />))
     // 9 against 10 is 10% under: both windows shade as one band.
     expect(chart.references).toEqual([expect.objectContaining({ x1: 0, x2: 19, fill: 'var(--danger)' })])
@@ -100,6 +106,12 @@ describe('GoalTargetComparisonChart', () => {
     expect(container.querySelector('[data-testid="goal-calibration-chip"]')?.textContent).toContain('Uncalibrated')
     // The first window may be partial: only the second is judged.
     expect(container.textContent).toContain('0 of 1')
+  })
+
+  it('leaves receipts of groups the run no longer has out of the chip', () => {
+    const receipt = { group: 'removed', transactions_per_iter: 1, step1_tps: 1, step1_iter_ms: 1, step1_art_ms: 1, projected_peak_iter_ms: 1, calibrated_cycle_ms: 800, baseline_think_cushion_ms: 0, recommended_peak_vusers: 4, pacing_applied: true }
+    act(() => root.render(<GoalTargetComparisonChart history={history} tolerancePct={5} surface="command-center" calibration={{ groups: { removed: receipt } }} calibrationGroupNames={['checkout']} />))
+    expect(container.querySelector('[data-testid="goal-calibration-chip"]')?.textContent).toContain('Uncalibrated')
   })
 
   it('says so when nothing was measured against a target', () => {

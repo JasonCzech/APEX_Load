@@ -230,7 +230,7 @@ func (resources *engineRuntimeResources) reserve(ctx context.Context) error {
 		if demand.Processors == 0 {
 			continue
 		}
-		instance, err := protocol.Get(binding.plan.protocolName)
+		instance, err := getProtocolSafely(binding.plan.protocolName, nil)
 		if err != nil {
 			return fail(err)
 		}
@@ -375,7 +375,7 @@ func (resources *engineRuntimeResources) resize(ctx context.Context, group strin
 		return nil
 	}
 	if binding.reservation == nil {
-		instance, err := protocol.Get(binding.plan.protocolName)
+		instance, err := getProtocolSafely(binding.plan.protocolName, nil)
 		if err != nil {
 			return err
 		}

@@ -26,3 +26,9 @@
   font-weight: 400;
   color: var(--text-muted);
 }
+
+/* Said in words beside the group name; the colour only adds emphasis. */
+.goal-calibration-receipt-stale {
+  font-weight: 600;
+  color: var(--warning-text, var(--text-primary));
+}

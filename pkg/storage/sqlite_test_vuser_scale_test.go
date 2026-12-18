@@ -111,3 +111,49 @@ func TestUpdateTestVUserScaleIfLeaseHeldRejectsLostEpoch(t *testing.T) {
 		t.Fatalf("total_vusers = %d, want the unfenced write to be rejected (5)", stored.TotalVUsers)
 	}
 }
+
+func TestUpdateTestVUserScaleRejectsTerminalRow(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "terminal-vuser-scale.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	endAt := now.Add(30 * time.Second)
+	for _, terminalStatus := range []string{"COMPLETE", "FAILED", "ABORTED"} {
+		id := "terminal-" + terminalStatus
+		if err := store.SaveTest(&TestRecord{
+			ID:          id,
+			Name:        "Terminal " + terminalStatus,
+			Status:      terminalStatus,
+			ProjectID:   DefaultProjectID,
+			StartTime:   now,
+			EndTime:     &endAt,
+			TotalVUsers: 10,
+			Groups:      []any{map[string]any{"name": "g1", "vusers": float64(10)}},
+		}); err != nil {
+			t.Fatalf("SaveTest(%s): %v", terminalStatus, err)
+		}
+
+		updated, err := store.UpdateTestVUserScale(TestVUserScaleUpdate{
+			ID:          id,
+			TotalVUsers: 99,
+			Groups:      []any{map[string]any{"name": "g1", "vusers": float64(99)}},
+		})
+		if err != nil {
+			t.Fatalf("UpdateTestVUserScale(%s): %v", terminalStatus, err)
+		}
+		if updated {
+			t.Fatalf("UpdateTestVUserScale(%s) updated an already-terminal row", terminalStatus)
+		}
+
+		stored, err := store.GetTest(id)
+		if err != nil || stored == nil {
+			t.Fatalf("GetTest(%s): record=%v err=%v", id, stored, err)
+		}
+		if stored.Status != terminalStatus || stored.TotalVUsers != 10 || stored.EndTime == nil {
+			t.Fatalf("stored row after stale scale write = %+v, want Status=%s TotalVUsers=10 EndTime!=nil", stored, terminalStatus)
+		}
+	}
+}

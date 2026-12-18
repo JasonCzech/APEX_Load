@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"math"
 	"math/rand"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -453,5 +454,48 @@ func TestGroupThroughputCapSimCatchUpThroughDeepQueueIsBounded(t *testing.T) {
 	}
 	if got := s.rate(5*time.Second, 180*time.Second); got < 9.5 || got > 10.5 {
 		t.Fatalf("%.2f TPS over the run at a 10 TPS target, want about 10", got)
+	}
+}
+
+// Switching iteration cost (5 -> 1 or 1 -> 5) after a long steady period must
+// recover to the target promptly rather than dragging the lifetime average.
+func TestGroupThroughputCapSimCostChangeAfterLongSteadyPeriodRecovers(t *testing.T) {
+	// 5 -> 1 after 60 minutes at 50 TPS.
+	var highCost atomic.Bool
+	highCost.Store(true)
+	sDown := newCapSim(t, 1, func(*rand.Rand) (time.Duration, int) {
+		if highCost.Load() {
+			return 100 * time.Millisecond, 5
+		}
+		return 100 * time.Millisecond, 1
+	})
+	sDown.c.Set(50, true)
+	sDown.addVUsers(50, 0)
+	sDown.at(60*time.Minute, func(*GroupThroughputCap) { highCost.Store(false) })
+	sDown.run(64 * time.Minute)
+	if got := sDown.rate(61*time.Minute, 62*time.Minute); got < 25 {
+		t.Fatalf("5 -> 1 after 60m: 1-2m post-switch rate = %.2f TPS, want prompt recovery past 25 TPS", got)
+	}
+	if got := sDown.rate(63*time.Minute, 64*time.Minute); got < 47.5 || got > 52.5 {
+		t.Fatalf("5 -> 1 after 60m: 3-4m post-switch rate = %.2f TPS, want 47.5..52.5 TPS", got)
+	}
+
+	// 1 -> 5 after 60 minutes at 50 TPS.
+	highCost.Store(false)
+	sUp := newCapSim(t, 1, func(*rand.Rand) (time.Duration, int) {
+		if highCost.Load() {
+			return 100 * time.Millisecond, 5
+		}
+		return 100 * time.Millisecond, 1
+	})
+	sUp.c.Set(50, true)
+	sUp.addVUsers(50, 0)
+	sUp.at(60*time.Minute, func(*GroupThroughputCap) { highCost.Store(true) })
+	sUp.run(64 * time.Minute)
+	if peak := sUp.peakRate(60*time.Minute+5*time.Second, 64*time.Minute, 5*time.Second); peak > 62 {
+		t.Fatalf("1 -> 5 after 60m: 5s peak = %.2f TPS, want <= 62 TPS (no sustained overshoot)", peak)
+	}
+	if got := sUp.rate(61*time.Minute, 64*time.Minute); got < 47.5 || got > 52.5 {
+		t.Fatalf("1 -> 5 after 60m: 1-4m post-switch rate = %.2f TPS, want 47.5..52.5 TPS", got)
 	}
 }

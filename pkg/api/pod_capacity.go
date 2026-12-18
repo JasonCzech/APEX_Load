@@ -205,6 +205,7 @@ func (tr *TestRunner) requeueBeforePodWork(test *ManagedTest, reason string, gen
 		test.grantGeneration = 0
 		test.grantID = ""
 		test.reservedVUsers = 0
+		test.reservedWindowEndAt = nil
 		if test.durableExecutionGeneration > 0 || test.executionSlot >= 1 {
 			test.placementState = "bound_idle"
 		} else {

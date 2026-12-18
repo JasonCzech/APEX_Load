@@ -30,6 +30,7 @@ const (
 	GeneratorControl_SetThroughputCap_FullMethodName      = "/apexload.v1.GeneratorControl/SetThroughputCap"
 	GeneratorControl_SetPaused_FullMethodName             = "/apexload.v1.GeneratorControl/SetPaused"
 	GeneratorControl_StopTest_FullMethodName              = "/apexload.v1.GeneratorControl/StopTest"
+	GeneratorControl_AbortStagedGroup_FullMethodName      = "/apexload.v1.GeneratorControl/AbortStagedGroup"
 	GeneratorControl_StreamMetrics_FullMethodName         = "/apexload.v1.GeneratorControl/StreamMetrics"
 	GeneratorControl_LiveTableChannel_FullMethodName      = "/apexload.v1.GeneratorControl/LiveTableChannel"
 	GeneratorControl_RendezvousChannel_FullMethodName     = "/apexload.v1.GeneratorControl/RendezvousChannel"
@@ -77,6 +78,9 @@ type GeneratorControlClient interface {
 	SetPaused(ctx context.Context, in *PauseRequest, opts ...grpc.CallOption) (*PauseAck, error)
 	// StopTest requests graceful shutdown of a test on this generator.
 	StopTest(ctx context.Context, in *StopRequest, opts ...grpc.CallOption) (*StopAck, error)
+	// AbortStagedGroup tears down one uncommitted staged group without
+	// disturbing committed sibling groups on the same test assignment.
+	AbortStagedGroup(ctx context.Context, in *StagedGroupAbortRequest, opts ...grpc.CallOption) (*StopAck, error)
 	// StreamMetrics is a bidirectional stream: controller sends control signals
 	// and the generator streams metrics batches back.
 	StreamMetrics(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ControlSignal, MetricsBatch], error)
@@ -222,6 +226,16 @@ func (c *generatorControlClient) StopTest(ctx context.Context, in *StopRequest, 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StopAck)
 	err := c.cc.Invoke(ctx, GeneratorControl_StopTest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *generatorControlClient) AbortStagedGroup(ctx context.Context, in *StagedGroupAbortRequest, opts ...grpc.CallOption) (*StopAck, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopAck)
+	err := c.cc.Invoke(ctx, GeneratorControl_AbortStagedGroup_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -375,6 +389,9 @@ type GeneratorControlServer interface {
 	SetPaused(context.Context, *PauseRequest) (*PauseAck, error)
 	// StopTest requests graceful shutdown of a test on this generator.
 	StopTest(context.Context, *StopRequest) (*StopAck, error)
+	// AbortStagedGroup tears down one uncommitted staged group without
+	// disturbing committed sibling groups on the same test assignment.
+	AbortStagedGroup(context.Context, *StagedGroupAbortRequest) (*StopAck, error)
 	// StreamMetrics is a bidirectional stream: controller sends control signals
 	// and the generator streams metrics batches back.
 	StreamMetrics(grpc.BidiStreamingServer[ControlSignal, MetricsBatch]) error
@@ -448,6 +465,9 @@ func (UnimplementedGeneratorControlServer) SetPaused(context.Context, *PauseRequ
 }
 func (UnimplementedGeneratorControlServer) StopTest(context.Context, *StopRequest) (*StopAck, error) {
 	return nil, status.Error(codes.Unimplemented, "method StopTest not implemented")
+}
+func (UnimplementedGeneratorControlServer) AbortStagedGroup(context.Context, *StagedGroupAbortRequest) (*StopAck, error) {
+	return nil, status.Error(codes.Unimplemented, "method AbortStagedGroup not implemented")
 }
 func (UnimplementedGeneratorControlServer) StreamMetrics(grpc.BidiStreamingServer[ControlSignal, MetricsBatch]) error {
 	return status.Error(codes.Unimplemented, "method StreamMetrics not implemented")
@@ -695,6 +715,24 @@ func _GeneratorControl_StopTest_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GeneratorControl_AbortStagedGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StagedGroupAbortRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GeneratorControlServer).AbortStagedGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GeneratorControl_AbortStagedGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GeneratorControlServer).AbortStagedGroup(ctx, req.(*StagedGroupAbortRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GeneratorControl_StreamMetrics_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(GeneratorControlServer).StreamMetrics(&grpc.GenericServerStream[ControlSignal, MetricsBatch]{ServerStream: stream})
 }
@@ -856,6 +894,10 @@ var GeneratorControl_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StopTest",
 			Handler:    _GeneratorControl_StopTest_Handler,
+		},
+		{
+			MethodName: "AbortStagedGroup",
+			Handler:    _GeneratorControl_AbortStagedGroup_Handler,
 		},
 		{
 			MethodName: "DistributeScript",

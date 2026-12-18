@@ -237,6 +237,9 @@ type TestRunner struct {
 	// evidenceAcknowledgements tracks background acknowledgements of
 	// published run evidence to generators.
 	evidenceAcknowledgements sync.WaitGroup
+	// retiredShardAccountingWG tracks in-flight post-retirement VUser ramp and
+	// durable quota reconciliation goroutines so shutdown waits cleanly.
+	retiredShardAccountingWG sync.WaitGroup
 	// acknowledgedEvidence remembers which published evidence generators
 	// confirmed, so later commits of a run do not acknowledge it again.
 	acknowledgedEvidence acknowledgedEvidenceSet
@@ -812,6 +815,10 @@ type ManagedTest struct {
 	// not wait for it). Both protected by tr.mu.
 	preparedWaiting   bool
 	preparedWaitAbort string
+	// preCalibration is the run's inputs as they stood before its pre-run
+	// calibration changed any (starting VUsers, paced scripts, receipts), so a
+	// revision of what the author set is still taken on them.
+	preCalibration *goalPreCalibrationInputs
 	// Immutable controller-resolved placement, protected by tr.mu. Preparations
 	// retain the authored assignment in their revision while provisioned targets
 	// are used for execution.
@@ -958,6 +965,7 @@ type ManagedTest struct {
 	uncommittedGrantIDs            []string
 	grantStateSeq                  uint64
 	reservedVUsers                 int
+	reservedWindowEndAt            *time.Time
 	inFlightGrantToken             string
 	inFlightGrantReservationVUsers int
 	pendingGrantAcceptance         *storage.TestStartGrantAcceptance
@@ -1056,6 +1064,9 @@ type ManagedTest struct {
 	expectedStartAdmissionRevision int64
 	historyBytes                   int64
 	historyWeights                 []int64
+	// archiveTargetLog holds the targets of every row History has held, for
+	// the distributed archive (remoteArchiveTargetLog).
+	archiveTargetLog *remoteArchiveTargetLog
 	// storedTerminalSummary is the row's undecoded terminal summary
 	// (tests.terminal_summary_json, WP5.3), carried from managedTestFromRecord
 	// to the hydration that applies it (loadStoredTerminalTestSummary), so a
@@ -1077,6 +1088,7 @@ type ManagedTest struct {
 	// cannot reintroduce the unbounded residency compaction exists to prevent.
 	comparisonBreakdown   *runComparisonBreakdown
 	goalControl           *goalControllerState
+	resumePersistPending  bool
 	executionBackend      testExecutionBackend
 	lastNetworkLatency    *NetworkLatency
 	latencyProbeInFlight  bool
@@ -1178,15 +1190,23 @@ type ManagedTest struct {
 }
 
 type distributedTestRuntime struct {
-	remoteTarget          string
-	remoteClient          generatorClient
-	remoteMetricsStream   *generatorrpc.MetricsStream
-	remoteGroupTargets    map[string]string
-	remoteGroupShards     map[string][]GeneratorShardSummary
-	remoteClientsByTarget map[string]generatorClient
+	remoteTarget              string
+	remoteClient              generatorClient
+	remoteMetricsStream       *generatorrpc.MetricsStream
+	remoteGroupTargets        map[string]string
+	remoteGroupShards         map[string][]GeneratorShardSummary
+	remoteRetiredGroups       map[string]bool
+	remoteRetiredGroupTargets map[string]bool
+	remoteClientsByTarget     map[string]generatorClient
 	// remoteThroughputCaps is each generator's last accepted throughput-cap
 	// share by "target\x00group", so unchanged shares are not re-sent.
-	remoteThroughputCaps map[string]float64
+	remoteThroughputCaps        map[string]float64
+	remoteGroupCapTargets       map[string]float64
+	remoteShardDeliveryCapacity map[string]float64
+	remoteCapSyncPending        bool
+	remoteCapEpoch              uint64
+	remoteScaleTopologyEpoch    uint64
+	remoteGroupScaleEpochs      map[string]uint64
 	// remoteArchiveRoot, set only on a collection retry's own snapshot of a
 	// terminal run, is the archive root that retry collects in
 	// (archiveCollectionRoot). Empty means this controller's slot root.
@@ -1962,6 +1982,9 @@ type goalControllerState struct {
 	// groupScaleUps is each goal group's last per-group scale-up, so one that
 	// added VUsers without adding attempts is not repeated.
 	groupScaleUps map[string]goalGroupScaleUp
+	// groupIdleCeilings bounds how far each goal group is grown while its
+	// VUsers wait on the cap (see boundGoalIdleScaleUp).
+	groupIdleCeilings map[string]goalIdleCeiling
 	// groupShortSince is when each goal group's current shortfall began
 	// (see trackGoalGroupShortfall).
 	groupShortSince map[string]goalShortfallSpell
@@ -1995,6 +2018,11 @@ type goalControllerUpdate struct {
 	// GroupAttempted is each of GroupTargets' attempted TPS when it was
 	// sized, to judge whether the scale-up helped (goalScaleUpWasIneffective).
 	GroupAttempted map[string]float64
+	// PlannedGroupBefore and PlannedGroupTargets snapshot each group's configured
+	// VUsers and target TPS under the planner lock so applyGoalControllerUpdate
+	// classifies op.up, weights, and staleness consistently across unlock gaps.
+	PlannedGroupBefore  map[string]int
+	PlannedGroupTargets map[string]float64
 }
 
 type TxMetrics struct {
@@ -2168,6 +2196,7 @@ type GroupLiveMetrics struct {
 	// it. VUsers waiting on the cap are spare: goal sizing does not count
 	// them as delivering.
 	CapWaitingVUsers    *float64 `json:"cap_waiting_vusers,omitempty"`
+	capAllShardsWaiting *bool    `json:"-"`
 	GoalWindowTPS       float64  `json:"goal_window_tps,omitempty"`        // goal run: TPS over goalThroughputWindow
 	GoalWindowTargetTPS float64  `json:"goal_window_target_tps,omitempty"` // the targets in force over that window, averaged
 	GoalGapPct          *float64 `json:"goal_gap_pct,omitempty"`           // signed: + under target, - over
@@ -3232,6 +3261,9 @@ func activeAndRampFloorVUsersLocked(test *ManagedTest) int {
 		for i := range proposal.Groups {
 			if proposal.Groups[i].Name != groupName {
 				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(proposal.Groups[i].RuntimeState), "ended") {
+				break
 			}
 			if proposal.Groups[i].stageDriven {
 				if ramp.TargetVUsers > proposal.Groups[i].currentVUsers {

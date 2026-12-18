@@ -138,6 +138,37 @@ describe('GoalCalibrationSettings', () => {
     expect(container.textContent).toContain('Min VUsers set to 12 and max VUsers to 90 (were 5 and 50).')
   })
 
+  it('keeps the results when the recommended bounds still fit them, and says nothing about measuring again', async () => {
+    const { calibrate } = heldCalibrate()
+    const current = { ...receipt, capacity_limited: false, peak_tps: 100, max_vusers: 50, headroom_pct: 25 }
+    act(() => root.render(<Harness calibrate={calibrate} initial={{ min_vusers: 5, max_vusers: 50, calibration: { pre_run_mode: 'auto', groups: { Checkout: current } } }} />))
+    expect(button('Use recommended VUser bounds').parentElement!.textContent).not.toContain('measure again')
+    await click('Use recommended VUser bounds (12–90)')
+    expect(latest).toMatchObject({ min_vusers: 12, max_vusers: 90 })
+    // 90 still carries the 60 recommended peak VUsers: the receipt is reused.
+    expect(container.querySelector('.goal-calibration-settings > [role="status"]')!.textContent).toBe('Min VUsers set to 12 and max VUsers to 90 (were 5 and 50).')
+    expect(container.querySelector('[data-out-of-date]')).toBeNull()
+  })
+
+  it('says the next run measures again when the recommended bounds no longer fit a result, and marks it out of date', async () => {
+    const { calibrate } = heldCalibrate()
+    // Its share of max VUsers shortened the cycle (892 ms fits 50 VUsers, the
+    // free fit is 1125 ms), so it fits no other share.
+    const current = { ...receipt, calibrated_cycle_ms: 892, peak_tps: 100, max_vusers: 50, headroom_pct: 25 }
+    act(() => root.render(<Harness calibrate={calibrate} initial={{ min_vusers: 5, max_vusers: 50, calibration: { pre_run_mode: 'auto', groups: { Checkout: current } } }} />))
+    const consequence = 'With these bounds the results for Checkout no longer fit: the next run will measure again before load starts unless you calibrate again here.'
+    // Current before the click, with the consequence already stated beside the button.
+    expect(container.querySelector('[data-out-of-date]')).toBeNull()
+    expect(container.querySelector('.goal-calibration-receipt')!.textContent).not.toMatch(/out of date/i)
+    expect(button('Use recommended VUser bounds').parentElement!.textContent).toContain(consequence)
+    await click('Use recommended VUser bounds (12–90)')
+    expect(latest).toMatchObject({ min_vusers: 12, max_vusers: 90 })
+    expect(container.querySelector('.goal-calibration-settings > [role="status"]')!.textContent).toBe(`Min VUsers set to 12 and max VUsers to 90 (were 5 and 50). ${consequence}`)
+    const column = container.querySelector('th[data-out-of-date="true"]')!
+    expect(column.textContent).toContain('Checkout · out of date')
+    expect(column.textContent).toContain('Out of date: the max VUsers changed since this was measured. The next run measures again before load starts.')
+  })
+
   it('disables headroom and pacing while calibration is off', () => {
     const { calibrate } = heldCalibrate()
     act(() => root.render(<Harness calibrate={calibrate} />))

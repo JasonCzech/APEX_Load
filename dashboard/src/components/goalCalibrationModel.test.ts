@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GoalGroupCalibration } from '../types/goals'
-import { goalCalibrationAppliesPacing, goalCalibrationEnabled, goalCalibrationHeadroom, goalCalibrationProbeErrorMessage, goalCalibrationProbeShares, goalCalibrationProgressFromMessage, goalCalibrationProgressLabel, goalCalibrationRecommendedBounds, goalCalibrationTable, withGoalCalibration, withGoalCalibrationReceipt, withGoalCalibrationSettings, goalCalibrationGroupName } from './goalCalibrationModel'
+import { goalCalibrationAppliesPacing, goalCalibrationEnabled, goalCalibrationHeadroom, goalCalibrationProbeErrorMessage, goalCalibrationProbeShares, goalCalibrationProgressFromMessage, goalCalibrationProgressLabel, goalCalibrationRecommendedBounds, goalCalibrationTable, withGoalCalibration, withGoalCalibrationReceipt, withGoalCalibrationSettings, goalCalibrationGroupName, goalCalibrationGroupsRemeasuredAt, goalCalibrationOutOfDateNotes, goalCalibrationReceiptChanges, latestGoalCalibrationProgress } from './goalCalibrationModel'
 
 describe('goal calibration model', () => {
   it('turns calibration on and off, keeping receipts when off', () => {
@@ -83,6 +83,9 @@ describe('goal calibration progress', () => {
   it('reads only well-formed progress messages', () => {
     const data = { group: 'Shop', index: 1, groups: 2, state: 'probing', step: 2, step_tps: 18, step_vusers: 6, step_seconds: 30 }
     expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data })).toEqual(data)
+    // The warm-up iteration before step 1 (live warm-up status never appeared).
+    const warming = { group: 'Shop', index: 1, groups: 2, state: 'warming', step: 0, step_vusers: 1 }
+    expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data: warming })).toEqual(warming)
     expect(goalCalibrationProgressFromMessage({ type: 'metrics_update', data })).toBeUndefined()
     expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data: { ...data, state: 'exploded' } })).toBeUndefined()
     expect(goalCalibrationProgressFromMessage({ type: 'goal_calibration_progress', data: { state: 'probing' } })).toBeUndefined()
@@ -97,6 +100,26 @@ describe('goal calibration progress', () => {
       .toBe('Calibration skipped Shop (group 2 of 2): open-workload groups set their own arrival rate. It runs uncalibrated.')
     expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 1, state: 'reused' })).toBe("Calibration: reusing Shop's earlier receipt.")
     expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 1, state: 'calibrated' })).toBe('Calibrated Shop.')
+    expect(goalCalibrationProgressLabel({ group: 'Shop', index: 1, groups: 1, state: 'warming', step: 0 }))
+      .toBe('Calibrating Shop: one warm-up iteration before step 1. Load starts when calibration finishes.')
+  })
+
+  it('keeps whichever of the streamed and polled progress is further along', () => {
+    const at = (index: number, state: 'warming' | 'probing' | 'reused' | 'calibrated' | 'deferred', step?: number) => ({ group: `G${index}`, index, groups: 3, state, ...(step === undefined ? {} : { step }) })
+    expect(latestGoalCalibrationProgress(undefined, undefined)).toBeUndefined()
+    expect(latestGoalCalibrationProgress(at(1, 'probing', 1), undefined)).toEqual(at(1, 'probing', 1))
+    expect(latestGoalCalibrationProgress(undefined, at(1, 'warming', 0))).toEqual(at(1, 'warming', 0))
+    // A missed message: the poll has moved on to a later step, state or group.
+    expect(latestGoalCalibrationProgress(at(1, 'warming', 0), at(1, 'probing', 1))).toEqual(at(1, 'probing', 1))
+    expect(latestGoalCalibrationProgress(at(1, 'probing', 1), at(1, 'probing', 2))).toEqual(at(1, 'probing', 2))
+    expect(latestGoalCalibrationProgress(at(1, 'probing', 2), at(1, 'calibrated'))).toEqual(at(1, 'calibrated'))
+    expect(latestGoalCalibrationProgress(at(1, 'probing', 2), at(1, 'deferred'))).toEqual(at(1, 'deferred'))
+    expect(latestGoalCalibrationProgress(at(1, 'calibrated'), at(2, 'warming', 0))).toEqual(at(2, 'warming', 0))
+    // A stale poll: the stream is ahead, or level.
+    expect(latestGoalCalibrationProgress(at(2, 'reused'), at(1, 'calibrated'))).toEqual(at(2, 'reused'))
+    expect(latestGoalCalibrationProgress(at(1, 'probing', 2), at(1, 'probing', 1))).toEqual(at(1, 'probing', 2))
+    const streamed = at(1, 'probing', 1)
+    expect(latestGoalCalibrationProgress(streamed, { ...streamed })).toBe(streamed)
   })
 })
 
@@ -139,5 +162,63 @@ describe('goalCalibrationGroupName', () => {
     expect(goalCalibrationGroupName(' Checkout ', 'Shop', 0, 2)).toBe('Checkout')
     expect(goalCalibrationGroupName('', 'Shop', 0, 1)).toBe('Shop')
     expect(goalCalibrationGroupName('', 'Shop', 1, 3)).toBe('Shop (#2)')
+  })
+})
+
+describe('out-of-date worksheet receipts', () => {
+  const receipt: GoalGroupCalibration = {
+    group: 'Checkout', transactions_per_iter: 2.5, step1_tps: 5, step1_iter_ms: 400, step1_art_ms: 100, projected_peak_iter_ms: 900, calibrated_cycle_ms: 1200,
+    baseline_think_cushion_ms: 0, recommended_peak_vusers: 60, peak_tps: 100, max_vusers: 80, headroom_pct: 25,
+  }
+
+  it('names what changed since a receipt was measured, with the controller\'s 1% tolerance on the peak', () => {
+    const current = { name: 'Checkout', peakTps: 100, maxVUsers: 80 }
+    expect(goalCalibrationReceiptChanges(receipt, current, 25)).toEqual([])
+    expect(goalCalibrationReceiptChanges(receipt, { ...current, peakTps: 100.9 }, 25)).toEqual([])
+    expect(goalCalibrationReceiptChanges(receipt, { ...current, peakTps: 102 }, 25)).toEqual(['target'])
+    // The controller's share rule: the old share did not shorten the cycle
+    // (free fit 1125 ms), so another share fits while it carries that cycle
+    // (51 VUsers or more), as does no limit at all.
+    expect(goalCalibrationReceiptChanges(receipt, { ...current, maxVUsers: 90 }, 25)).toEqual([])
+    expect(goalCalibrationReceiptChanges(receipt, { ...current, maxVUsers: 60 }, 25)).toEqual([])
+    expect(goalCalibrationReceiptChanges(receipt, { ...current, maxVUsers: undefined }, 25)).toEqual([])
+    expect(goalCalibrationReceiptChanges(receipt, { ...current, maxVUsers: 50 }, 25)).toEqual(['max VUsers'])
+    // A receipt whose share shortened the cycle (capacity limited or not), or
+    // one without the measurements to tell, fits only the share it was measured with.
+    expect(goalCalibrationReceiptChanges({ ...receipt, calibrated_cycle_ms: 1000 }, { ...current, maxVUsers: 90 }, 25)).toEqual(['max VUsers'])
+    expect(goalCalibrationReceiptChanges({ ...receipt, calibrated_cycle_ms: 1000 }, current, 25)).toEqual([])
+    expect(goalCalibrationReceiptChanges({ ...receipt, projected_peak_iter_ms: 0 }, { ...current, maxVUsers: undefined }, 25)).toEqual(['max VUsers'])
+    expect(goalCalibrationReceiptChanges(receipt, current, 40)).toEqual(['headroom'])
+    expect(goalCalibrationReceiptChanges(receipt, { name: 'Checkout', peakTps: 50, maxVUsers: 10 }, 0)).toEqual(['target', 'max VUsers', 'headroom'])
+    // A receipt from before headroom was recorded used the default; no limit then and now matches.
+    expect(goalCalibrationReceiptChanges({ ...receipt, headroom_pct: undefined, max_vusers: undefined }, { name: 'Checkout', peakTps: 100 }, 25)).toEqual([])
+    // A receipt without a peak cannot be reused; a skipped group has nothing to go out of date.
+    expect(goalCalibrationReceiptChanges({ ...receipt, peak_tps: undefined }, current, 25)).toEqual(['target'])
+    expect(goalCalibrationReceiptChanges({ ...receipt, deferred: true, peak_tps: 1 }, current, 40)).toEqual([])
+  })
+
+  it('compares each group with its share of max VUsers and marks the table column', () => {
+    const groups = [{ name: 'Checkout', scriptId: 's1', peakTps: 100 }, { name: 'Browse', scriptId: 's2', peakTps: 100 }]
+    const browse = { ...receipt, group: 'Browse' }
+    const config = { max_vusers: 160, calibration: { groups: { Checkout: receipt, Browse: browse } } }
+    expect(goalCalibrationOutOfDateNotes(config, groups).size).toBe(0)
+    // Raising the limit keeps the receipts: the old shares did not shorten the cycle.
+    expect(goalCalibrationOutOfDateNotes({ ...config, max_vusers: 200 }, groups).size).toBe(0)
+    expect(goalCalibrationGroupsRemeasuredAt(config, groups, 200)).toEqual([])
+    // Lowering it below what the groups need does not.
+    const narrowed = goalCalibrationOutOfDateNotes({ ...config, max_vusers: 100 }, groups)
+    expect([...narrowed.keys()]).toEqual(['Checkout', 'Browse'])
+    expect(narrowed.get('Checkout')).toBe('Out of date: the max VUsers changed since this was measured. The next run measures again before load starts.')
+    expect(goalCalibrationGroupsRemeasuredAt(config, groups, 100)).toEqual(['Checkout', 'Browse'])
+    // A receipt whose share shortened the cycle does not survive any change of it.
+    const limited = { ...config, calibration: { groups: { Checkout: { ...receipt, calibrated_cycle_ms: 1000 }, Browse: browse } } }
+    expect(goalCalibrationGroupsRemeasuredAt(limited, groups, 200)).toEqual(['Checkout'])
+    const retargeted = goalCalibrationOutOfDateNotes({ ...config, max_vusers: 80, calibration: { ...config.calibration, headroom_pct: 50 } }, [{ ...groups[0], peakTps: 120 }, groups[1]])
+    expect(retargeted.get('Checkout')).toContain('the target, max VUsers and headroom changed')
+    expect(retargeted.get('Browse')).toContain('the max VUsers and headroom changed')
+    expect(goalCalibrationOutOfDateNotes(undefined, groups).size).toBe(0)
+
+    const table = goalCalibrationTable({ ...config, max_vusers: 200 }, 'worksheet', ['Checkout', 'Browse'], new Map([['Checkout', 'Out of date: test.']]))
+    expect(table.columns.map(column => [column.group, column.outOfDate])).toEqual([['Browse', undefined], ['Checkout', 'Out of date: test.']])
   })
 })

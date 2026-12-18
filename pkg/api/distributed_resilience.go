@@ -16,6 +16,8 @@ import (
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const uncertainEvacuationReasonPrefix = "generator evacuation state is uncertain: "
@@ -1067,9 +1069,12 @@ sourceFenced:
 	delete(test.remoteClientsByTarget, target)
 	delete(test.remoteMetricsStreamsByTarget, target)
 	delete(test.remoteMetricsBatchesByTarget, target)
+	deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
+	deleteRetiredGroupTargetsForEvacuatedTargetLocked(&test.distributedTestRuntime, target)
 	test.remoteGroupTargets = primaryTargetsFromShards(test.remoteGroupShards)
-	test.GeneratorShards = flattenGroupShards(test.remoteGroupShards)
+	test.GeneratorShards = mergeActiveGroupShardsWithCompletedLocked(test, target)
 	test.remoteControlGeneration++
+	bumpRemoteScaleTopologyEpochLocked(test)
 	// Use the normalized lifecycle snapshot captured at the start of the
 	// operation. Restored/legacy runs may not yet have remoteLifecycleCtx stored
 	// on the managed test, but their execution context must still own the newly
@@ -1441,6 +1446,10 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 					stoppedTargets[change.target] = struct{}{}
 					continue
 				}
+				if err := b.abortStagedEvacuationGroup(testID, executionGeneration, change.group, client, runSupervisionToken); err != nil {
+					rollbackErrs = append(rollbackErrs, fmt.Errorf("abort staged group %s on %s: %w", change.group, change.target, err))
+				}
+				continue
 			}
 			if err := b.restoreEvacuationVUsers(testID, executionGeneration, change.group, change.previous, client, runSupervisionToken); err != nil {
 				rollbackErrs = append(rollbackErrs, fmt.Errorf("rollback %s on %s: %w", change.group, change.target, err))
@@ -1484,10 +1493,21 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 		return openedStreams, newlyAssigned, touchedTargets, nil, err
 	}
 
+	tr.mu.RLock()
+	groupCaps := goalThroughputCapsLocked(managedTest, time.Now().UTC())
+	tr.mu.RUnlock()
+
 	for groupName, nextShards := range nextByGroup {
 		previous := previousByGroup[groupName]
 		if shardVUsersForTarget(previous, evacuatedTarget) <= 0 {
 			continue
+		}
+		groupTPS, hasCap := groupCaps[groupName]
+		var groupCapShares []float64
+		if hasCap {
+			tr.mu.RLock()
+			groupCapShares = distributedGroupShardCapsLocked(managedTest, groupName, groupTPS, nextShards)
+			tr.mu.RUnlock()
 		}
 		previousByTarget := make(map[string]int, len(previous))
 		previousTargets := make(map[string]struct{}, len(previous))
@@ -1498,7 +1518,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 			previousByTarget[shard.Target] = shard.VUsers
 			previousTargets[shard.Target] = struct{}{}
 		}
-		for _, shard := range nextShards {
+		for shardIdx, shard := range nextShards {
 			client := clients[shard.Target]
 			if client == nil {
 				return fail(fmt.Errorf("selected generator %q is not connected", shard.Target))
@@ -1541,11 +1561,13 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				jointProjection := runJointProjection(managedTest)
 				requireNativeHAR := dsl.BrowserHARCaptureRequested(group.script)
 				requireTransactionSLAV1 := group.script != nil && dsl.TransactionSLAConfigHasExtendedRules(group.script.Config.TransactionSLA)
-				if len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 {
+				shardAcceptsCap := false
+				if hasCap || len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 {
 					// One probe answers every feature the replacement must support.
 					ctx, cancel := context.WithTimeout(parent, b.timeout)
 					snapshot := b.probeGeneratorLoad(ctx, shard.Target, client)
 					cancel()
+					shardAcceptsCap = generatorAcceptsThroughputCap(snapshot.CompatibleFeatures)
 					if requireNativeHAR && !protocol.RuntimeFeaturesSatisfy(snapshot.CompatibleFeatures, generatorrpc.FeatureBrowserNativeHARV1) {
 						return fail(fmt.Errorf("generator %q lacks browser_native_har_v1 for evacuation", shard.Target))
 					}
@@ -1620,6 +1642,11 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				// conservatively stop/reset this candidate.
 				changes = append(changes, appliedChange{target: shard.Target, group: groupName, newlyAssigned: true})
 				touchedTargets[shard.Target] = struct{}{}
+				var shardCapTPS, shardCapInitialCost float64
+				if hasCap && shardAcceptsCap && shardIdx < len(groupCapShares) {
+					shardCapTPS = groupCapShares[shardIdx]
+					shardCapInitialCost = group.throughputCapInitialCost
+				}
 				assignment, assignErr := client.AssignWork(ctx, generatorrpc.Assignment{
 					RequireBrowserNativeHAR:   requireNativeHAR,
 					ArchiveSourceTarget:       archiveSourceTarget,
@@ -1631,6 +1658,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 					CorrelationCarriers:       correlation.Carriers,
 					CorrelationTestName:       correlation.TestName,
 					JointEvidenceProjection:   jointProjection,
+					ThroughputCapEnabled:      hasCap && shardAcceptsCap,
+					ThroughputCapTPS:          shardCapTPS,
+					ThroughputCapInitialCost:  shardCapInitialCost,
 					RequireTestExecutionLease: requireTestExecutionLease,
 					GroupName:                 groupName,
 					TargetDuration:            remainingDuration,
@@ -1761,6 +1791,35 @@ func (b *distributedExecutionBackend) openEvacuationMetricsStreams(parent contex
 	return opened, errors.Join(errs...)
 }
 
+type stagedGroupAborter interface {
+	AbortStagedGroup(ctx context.Context, testID string, executionGeneration uint64, groupName string, runSupervisionToken []byte) error
+}
+
+func (b *distributedExecutionBackend) abortStagedEvacuationGroup(testID string, executionGeneration uint64, group string, client generatorClient, runSupervisionToken []byte) error {
+	aborter, ok := client.(stagedGroupAborter)
+	if !ok {
+		return b.restoreEvacuationVUsers(testID, executionGeneration, group, 0, client, runSupervisionToken)
+	}
+	var lastErr error
+	for attempt := 0; attempt < durableTransitionAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
+		err := aborter.AbortStagedGroup(ctx, testID, executionGeneration, group, runSupervisionToken)
+		cancel()
+		switch {
+		case err == nil || isDistributedGroupCompletedError(err) || isDistributedAssignmentGoneError(err):
+			return nil
+		case status.Code(err) == codes.Unimplemented:
+			return b.restoreEvacuationVUsers(testID, executionGeneration, group, 0, client, runSupervisionToken)
+		default:
+			lastErr = err
+		}
+		if attempt+1 < durableTransitionAttempts {
+			time.Sleep(durableTransitionRetryDelay)
+		}
+	}
+	return lastErr
+}
+
 func (b *distributedExecutionBackend) restoreEvacuationVUsers(testID string, executionGeneration uint64, group string, previous int, client generatorClient, runSupervisionToken []byte) error {
 	var lastErr error
 	for attempt := 0; attempt < durableTransitionAttempts; attempt++ {
@@ -1774,6 +1833,10 @@ func (b *distributedExecutionBackend) restoreEvacuationVUsers(testID string, exe
 		})
 		cancel()
 		switch {
+		case err == nil && result.Accepted && result.CurrentVUsers == int32(previous):
+			return nil
+		case isDistributedGroupCompletedError(err) || isDistributedAssignmentGoneError(err):
+			return nil
 		case err != nil:
 			lastErr = err
 		case !result.Accepted:
@@ -1904,6 +1967,7 @@ func (b *distributedExecutionBackend) failClosedUncertainEvacuationWithTopologyR
 			test.remoteMetricsStreamsByTarget[target] = stream
 		}
 		test.remoteControlGeneration++
+		bumpRemoteScaleTopologyEpochLocked(test)
 		nextAt := time.Now().UTC().Add(executionPlanRetryInitialDelay)
 		test.evacuationQuarantineRetries = 0
 		test.evacuationQuarantineNextRetryAt = &nextAt
@@ -2069,6 +2133,7 @@ func (b *distributedExecutionBackend) detachEvacuationResources(tr *TestRunner, 
 		test.remoteGroupTargets = nil
 		test.remoteGroupShards = nil
 		test.remoteMetricsBatchesByTarget = nil
+		clearDistributedThroughputCapStateLocked(&test.distributedTestRuntime)
 		test.remoteTransactionResponseTimeSLA = nil
 		test.remoteTransactionResponseTimeSLALegacyByTarget = nil
 		test.remoteTargetStates = nil
@@ -2076,6 +2141,7 @@ func (b *distributedExecutionBackend) detachEvacuationResources(tr *TestRunner, 
 		test.remoteActivationPending = false
 		clearDistributedRunSecretSnapshotsLocked(test)
 		test.remoteControlGeneration++
+		bumpRemoteScaleTopologyEpochLocked(test)
 	}
 	tr.mu.Unlock()
 	// Fences are keyed by the ManagedTest pointer so stale-incarnation cleanup

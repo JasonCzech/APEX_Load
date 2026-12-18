@@ -13,6 +13,8 @@ import (
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func javaHostPlacementFixture(t *testing.T) (TestGroup, generatorLoadSnapshot) {
@@ -269,19 +271,19 @@ func TestJavaHostScaleDownDoesNotReplayOnUncertainty(t *testing.T) {
 	b := &distributedExecutionBackend{timeout: time.Second}
 	c := &javaHostScaleTestClient{err: errors.New("lost response")}
 	clients := map[string]generatorClient{"gen-a": c}
-	err := b.scaleJavaHostGroup(tr, run, g, shards, clients, context.Background(), 0, 0, nil, 1)
+	err := b.scaleJavaHostGroup(tr, run, g, shards, clients, context.Background(), 0, 0, run.remoteCapEpoch, nil, 1)
 	var uncertain *distributedVUserUncertainError
 	if !errors.As(err, &uncertain) || c.calls != 1 {
 		t.Fatalf("uncertain scale replayed or swallowed: calls=%d err=%v", c.calls, err)
 	}
 	c.err = nil
-	if err := b.scaleJavaHostGroup(tr, run, g, shards, clients, context.Background(), 0, 0, nil, 1); err != nil {
+	if err := b.scaleJavaHostGroup(tr, run, g, shards, clients, context.Background(), 0, 0, run.remoteCapEpoch, nil, 1); err != nil {
 		t.Fatal(err)
 	}
 	if run.remoteGroupShards[g.Name][0].VUsers != 1 || run.remoteGroupShards[g.Name][0].JavaHost == nil {
 		t.Fatal("placement lost after closure")
 	}
-	if err := b.scaleJavaHostGroup(tr, run, g, run.remoteGroupShards[g.Name], clients, context.Background(), 0, 0, nil, 2); err == nil {
+	if err := b.scaleJavaHostGroup(tr, run, g, run.remoteGroupShards[g.Name], clients, context.Background(), 0, 0, run.remoteCapEpoch, nil, 2); err == nil {
 		t.Fatal("closed sessions recreated")
 	}
 }
@@ -366,7 +368,7 @@ func TestJavaHostMultiShardScaleDownPreservesIdentityAndStopsOnPartialFailure(t 
 			case "transport":
 				b.err = errors.New("lost ack")
 			}
-			err := backend.scaleJavaHostGroup(tr, run, g, shards, map[string]generatorClient{"a": a, "b": b}, context.Background(), 0, 0, nil, 2)
+			err := backend.scaleJavaHostGroup(tr, run, g, shards, map[string]generatorClient{"a": a, "b": b}, context.Background(), 0, 0, run.remoteCapEpoch, nil, 2)
 			if a.calls != 1 || b.calls != 1 {
 				t.Fatalf("compensation or missing call: %d/%d", a.calls, b.calls)
 			}
@@ -410,11 +412,11 @@ func TestJavaHostStagesReserveFreshLifetimeAdmissions(t *testing.T) {
 	backend := &distributedExecutionBackend{timeout: time.Second}
 	clients := map[string]generatorClient{"a": &javaHostScaleTestClient{}, "b": &javaHostScaleTestClient{}}
 	for _, n := range []int{2, 0, 2, 0} {
-		if err := backend.scaleJavaHostGroup(tr, run, g, run.remoteGroupShards[g.Name], clients, t.Context(), 0, 0, nil, n); err != nil {
+		if err := backend.scaleJavaHostGroup(tr, run, g, run.remoteGroupShards[g.Name], clients, t.Context(), 0, 0, run.remoteCapEpoch, nil, n); err != nil {
 			t.Fatal(n, err)
 		}
 	}
-	if err := backend.scaleJavaHostGroup(tr, run, g, run.remoteGroupShards[g.Name], clients, t.Context(), 0, 0, nil, 1); err == nil {
+	if err := backend.scaleJavaHostGroup(tr, run, g, run.remoteGroupShards[g.Name], clients, t.Context(), 0, 0, run.remoteCapEpoch, nil, 1); err == nil {
 		t.Fatal("exhausted admissions were reused")
 	}
 }
@@ -434,4 +436,160 @@ func TestJavaHostPlacementFailureAlwaysExplainsAdmissionDemand(t *testing.T) {
 	if !strings.Contains(message, "2 lifetime admissions") || !strings.Contains(message, "java_host_aggregate_capacity_or_placement_unavailable") {
 		t.Fatal(message)
 	}
+}
+
+type javaHostPartialClient struct {
+	generatorClient
+	err    error
+	calls  int
+	target int32
+}
+
+func (c *javaHostPartialClient) AdjustVUsers(_ context.Context, adj generatorrpc.VUserAdjustment) (generatorrpc.AdjustmentResult, error) {
+	c.calls++
+	if c.err != nil {
+		return generatorrpc.AdjustmentResult{}, c.err
+	}
+	c.target = adj.TargetVUsers
+	return generatorrpc.AdjustmentResult{Accepted: true, CurrentVUsers: adj.TargetVUsers}, nil
+}
+
+func TestRound10JavaHostPartialCompletionRedistributionAndAssignmentGone(t *testing.T) {
+	// A. Shard a succeeds (applied=true), shard b returns GroupExecutionCompletedMessage,
+	// shard a has spare PreparedVUsers=4 -> redistributes full target=4 to a and returns nil.
+	g, load := javaHostPlacementFixture(t)
+	pA, _ := javaHostPlacementForGroup(g, load)
+	pB, _ := javaHostPlacementForGroup(g, load)
+	pA.PreparedVUsers, pA.AdmittedVUsers = 4, 1
+	pB.PreparedVUsers, pB.AdmittedVUsers = 4, 1
+	shardsA := []GeneratorShardSummary{
+		{Group: g.Name, Target: "a", VUsers: 1, ShardOrdinal: 0, ShardCount: 2, JavaHost: pA},
+		{Group: g.Name, Target: "b", VUsers: 1, ShardOrdinal: 1, ShardCount: 2, JavaHost: pB},
+	}
+	runA := &ManagedTest{ID: "jh-redistro", Status: "RUNNING", Groups: []TestGroup{g}, distributedTestRuntime: distributedTestRuntime{
+		remoteGroupShards: map[string][]GeneratorShardSummary{g.Name: shardsA},
+	}}
+	trA := &TestRunner{tests: map[string]*ManagedTest{runA.ID: runA}}
+	backend := &distributedExecutionBackend{timeout: time.Second}
+	clientA := &javaHostPartialClient{}
+	clientB := &javaHostPartialClient{err: status.Error(codes.FailedPrecondition, generatorrpc.GroupExecutionCompletedMessage)}
+	if err := backend.scaleJavaHostGroup(trA, runA, g, shardsA, map[string]generatorClient{"a": clientA, "b": clientB}, t.Context(), 0, 0, runA.remoteCapEpoch, nil, 4); err != nil {
+		t.Fatalf("expected redistribution onto surviving shard a, got err=%v", err)
+	}
+	trA.retiredShardAccountingWG.Wait()
+	if clientA.target != 4 || len(runA.remoteGroupShards[g.Name]) != 1 || runA.remoteGroupShards[g.Name][0].VUsers != 4 || runA.Groups[0].VUsers != 4 {
+		t.Fatalf("after redistribution: clientA=%d shards=%+v group=%+v, want 4", clientA.target, runA.remoteGroupShards[g.Name], runA.Groups[0])
+	}
+
+	// B. Shard a lacks spare PreparedVUsers (PreparedVUsers=2) when shard b completes:
+	// commits surviving shard a=2 and returns non-uncertain shortfall error (never nil).
+	pALim, _ := javaHostPlacementForGroup(g, load)
+	pBLim, _ := javaHostPlacementForGroup(g, load)
+	pALim.PreparedVUsers, pALim.AdmittedVUsers = 2, 1
+	pBLim.PreparedVUsers, pBLim.AdmittedVUsers = 2, 1
+	shardsB := []GeneratorShardSummary{
+		{Group: g.Name, Target: "a", VUsers: 1, ShardOrdinal: 0, ShardCount: 2, JavaHost: pALim},
+		{Group: g.Name, Target: "b", VUsers: 1, ShardOrdinal: 1, ShardCount: 2, JavaHost: pBLim},
+	}
+	runB := &ManagedTest{ID: "jh-shortfall", Status: "RUNNING", Groups: []TestGroup{g}, distributedTestRuntime: distributedTestRuntime{
+		remoteGroupShards: map[string][]GeneratorShardSummary{g.Name: shardsB},
+	}}
+	trB := &TestRunner{tests: map[string]*ManagedTest{runB.ID: runB}}
+	clientALim := &javaHostPartialClient{}
+	errShort := backend.scaleJavaHostGroup(trB, runB, g, shardsB, map[string]generatorClient{"a": clientALim, "b": clientB}, t.Context(), 0, 0, runB.remoteCapEpoch, nil, 4)
+	trB.retiredShardAccountingWG.Wait()
+	var uncertain *distributedVUserUncertainError
+	if errShort == nil || errors.As(errShort, &uncertain) {
+		t.Fatalf("expected non-uncertain shortfall error when surviving shard cannot fit target, got %v", errShort)
+	}
+	if len(runB.remoteGroupShards[g.Name]) != 1 || runB.remoteGroupShards[g.Name][0].VUsers != 2 || runB.Groups[0].VUsers != 2 {
+		t.Fatalf("shortfall commit = shards=%+v group=%+v, want a=2", runB.remoteGroupShards[g.Name], runB.Groups[0])
+	}
+
+	// C. Shard b returns NotFound ("test assignment not found") with remoteTargetStateDone:
+	// retires b cleanly without distributedVUserUncertainError and redistributes target=4 to a.
+	pAC, _ := javaHostPlacementForGroup(g, load)
+	pBC, _ := javaHostPlacementForGroup(g, load)
+	pAC.PreparedVUsers, pAC.AdmittedVUsers = 4, 1
+	pBC.PreparedVUsers, pBC.AdmittedVUsers = 4, 1
+	shardsC := []GeneratorShardSummary{
+		{Group: g.Name, Target: "a", VUsers: 1, ShardOrdinal: 0, ShardCount: 2, JavaHost: pAC},
+		{Group: g.Name, Target: "b", VUsers: 1, ShardOrdinal: 1, ShardCount: 2, JavaHost: pBC},
+	}
+	runC := &ManagedTest{ID: "jh-gone", Status: "RUNNING", Groups: []TestGroup{g}, distributedTestRuntime: distributedTestRuntime{
+		remoteTargetStates: map[string]string{"b": "COMPLETE"},
+		remoteGroupShards:  map[string][]GeneratorShardSummary{g.Name: shardsC},
+	}}
+	trC := &TestRunner{tests: map[string]*ManagedTest{runC.ID: runC}}
+	clientAC := &javaHostPartialClient{}
+	clientBGone := &javaHostPartialClient{err: status.Error(codes.NotFound, "test assignment not found")}
+	if err := backend.scaleJavaHostGroup(trC, runC, g, shardsC, map[string]generatorClient{"a": clientAC, "b": clientBGone}, t.Context(), 0, 0, runC.remoteCapEpoch, nil, 4); err != nil {
+		t.Fatalf("expected NotFound+done shard b to retire cleanly with redistribution, got %v", err)
+	}
+	trC.retiredShardAccountingWG.Wait()
+	if clientAC.target != 4 || len(runC.remoteGroupShards[g.Name]) != 1 || runC.remoteGroupShards[g.Name][0].Target != "a" {
+		t.Fatalf("after NotFound+done retirement: clientAC=%d shards=%+v, want a=4", clientAC.target, runC.remoteGroupShards[g.Name])
+	}
+
+	// D. Partial surviving headroom (< redistroDemand) uses remaining PreparedVUsers
+	// before reporting shortfall (PreparedVUsers=3, target=4 -> scales a up to 3).
+	pAD, _ := javaHostPlacementForGroup(g, load)
+	pBD, _ := javaHostPlacementForGroup(g, load)
+	pAD.PreparedVUsers, pAD.AdmittedVUsers = 3, 1
+	pBD.PreparedVUsers, pBD.AdmittedVUsers = 3, 1
+	shardsD := []GeneratorShardSummary{
+		{Group: g.Name, Target: "a", VUsers: 1, ShardOrdinal: 0, ShardCount: 2, JavaHost: pAD},
+		{Group: g.Name, Target: "b", VUsers: 1, ShardOrdinal: 1, ShardCount: 2, JavaHost: pBD},
+	}
+	runD := &ManagedTest{ID: "jh-partial-headroom", Status: "RUNNING", Groups: []TestGroup{g}, distributedTestRuntime: distributedTestRuntime{
+		remoteGroupShards: map[string][]GeneratorShardSummary{g.Name: shardsD},
+	}}
+	trD := &TestRunner{tests: map[string]*ManagedTest{runD.ID: runD}}
+	clientAD := &javaHostPartialClient{}
+	errPartialHeadroom := backend.scaleJavaHostGroup(trD, runD, g, shardsD, map[string]generatorClient{"a": clientAD, "b": clientB}, t.Context(), 0, 0, runD.remoteCapEpoch, nil, 4)
+	trD.retiredShardAccountingWG.Wait()
+	if errPartialHeadroom == nil || clientAD.target != 3 || runD.Groups[0].VUsers != 3 {
+		t.Fatalf("partial headroom fill = err:%v clientAD:%d groupVUs:%d, want shortfall with a=3", errPartialHeadroom, clientAD.target, runD.Groups[0].VUsers)
+	}
+
+	// E. Zero survivors at commit returns codes.FailedPrecondition (isDistributedGroupCompletedError=true).
+	pAE, _ := javaHostPlacementForGroup(g, load)
+	pBE, _ := javaHostPlacementForGroup(g, load)
+	pAE.PreparedVUsers, pAE.AdmittedVUsers = 4, 1
+	pBE.PreparedVUsers, pBE.AdmittedVUsers = 4, 1
+	shardsE := []GeneratorShardSummary{
+		{Group: g.Name, Target: "a", VUsers: 1, ShardOrdinal: 0, ShardCount: 2, JavaHost: pAE},
+		{Group: g.Name, Target: "b", VUsers: 1, ShardOrdinal: 1, ShardCount: 2, JavaHost: pBE},
+	}
+	runE := &ManagedTest{ID: "jh-zero-survivors", Status: "RUNNING", Groups: []TestGroup{g}, distributedTestRuntime: distributedTestRuntime{
+		remoteTargetStates: map[string]string{},
+		remoteGroupShards:  map[string][]GeneratorShardSummary{g.Name: shardsE},
+	}}
+	trE := &TestRunner{tests: map[string]*ManagedTest{runE.ID: runE}}
+	clientBE := &javaHostHookAndErrorClient{
+		err: status.Error(codes.FailedPrecondition, generatorrpc.GroupExecutionCompletedMessage),
+		onAdjust: func() {
+			trE.mu.Lock()
+			runE.remoteTargetStates["a"] = "COMPLETE"
+			trE.mu.Unlock()
+		},
+	}
+	errZero := backend.scaleJavaHostGroup(trE, runE, g, shardsE, map[string]generatorClient{"a": &javaHostPartialClient{}, "b": clientBE}, t.Context(), 0, 0, runE.remoteCapEpoch, nil, 4)
+	trE.retiredShardAccountingWG.Wait()
+	if !isDistributedGroupCompletedError(errZero) || runE.Groups[0].RuntimeState != "ended" {
+		t.Fatalf("zero survivors commit = err:%v state:%q, want isDistributedGroupCompletedError=true and ended", errZero, runE.Groups[0].RuntimeState)
+	}
+}
+
+type javaHostHookAndErrorClient struct {
+	generatorClient
+	err      error
+	onAdjust func()
+}
+
+func (c *javaHostHookAndErrorClient) AdjustVUsers(context.Context, generatorrpc.VUserAdjustment) (generatorrpc.AdjustmentResult, error) {
+	if c.onAdjust != nil {
+		c.onAdjust()
+	}
+	return generatorrpc.AdjustmentResult{}, c.err
 }

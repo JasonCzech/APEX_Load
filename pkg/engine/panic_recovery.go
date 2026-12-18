@@ -20,6 +20,7 @@ import (
 	"runtime/debug"
 
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 const (
@@ -69,4 +70,13 @@ func recoveredPanicLogTextWithConfig(value any, config *RedactionConfig) string 
 	}
 	scrubbed := scrubSensitiveTextWithConfig(fmt.Sprintf("%v", value), config)
 	return boundedtext.TruncateUTF8(scrubbed, maxRecoveredPanicLogBytes)
+}
+
+func getProtocolSafely(name string, config *RedactionConfig) (instance protocol.Protocol, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("protocol %q constructor panicked: %s", name, recoveredPanicLogTextWithConfig(r, config))
+		}
+	}()
+	return protocol.Get(name)
 }

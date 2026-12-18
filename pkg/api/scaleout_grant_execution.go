@@ -888,7 +888,7 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 		ceiling := tr.admissionQuotaVUsers(test)
 		poolID := testAssignedPoolID(test)
 		startAt := calendarTestStart(test)
-		if startAt.IsZero() {
+		if startAt.IsZero() || ((test.StartedAt == nil || test.StartedAt.IsZero()) && startAt.Before(now)) {
 			startAt = now
 		}
 		window := launchWindowForTestAt(test, startAt, now)
@@ -1073,12 +1073,18 @@ func (tr *TestRunner) issueGrantForRemoteSlot(
 		}
 		if quotaRes != nil {
 			cur.reservedVUsers = quotaRes.ReservedVUsers
-			cur.CapacityWindowStartAt = cloneTimePtr(&quotaRes.WindowStartAt)
-			cur.CapacityWindowEndAt = cloneTimePtr(quotaRes.WindowEndAt)
+			if !hasBoundCapacityTimeslot(cur) {
+				cur.CapacityWindowStartAt = cloneTimePtr(&quotaRes.WindowStartAt)
+				cur.CapacityWindowEndAt = cloneTimePtr(quotaRes.WindowEndAt)
+			}
+			cur.reservedWindowEndAt = cloneTimePtr(quotaRes.WindowEndAt)
 		} else {
 			cur.reservedVUsers = ceiling
-			cur.CapacityWindowStartAt = cloneTimePtr(&window.StartAt)
-			cur.CapacityWindowEndAt = cloneTimePtr(windowEndPtr)
+			if !hasBoundCapacityTimeslot(cur) {
+				cur.CapacityWindowStartAt = cloneTimePtr(&window.StartAt)
+				cur.CapacityWindowEndAt = cloneTimePtr(windowEndPtr)
+			}
+			cur.reservedWindowEndAt = cloneTimePtr(windowEndPtr)
 		}
 		grantedTest = cur
 		tr.mu.Unlock()
@@ -1917,6 +1923,7 @@ func (tr *TestRunner) clearNonRunningShakeoutGrantStateLocked(cur *ManagedTest, 
 	cur.grantGeneration = 0
 	cur.grantID = ""
 	cur.reservedVUsers = 0
+	cur.reservedWindowEndAt = nil
 	cur.grantStateSeq = tr.grantStateSeq.Add(1)
 	return managedTestEffectiveOwnerSlot(cur) != prevOwner
 }

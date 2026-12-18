@@ -2969,6 +2969,7 @@ func (tr *TestRunner) failScheduledTestBeforeLaunchIfStatusAndTermLocked(
 	failedSnapshot.grantGeneration = 0
 	failedSnapshot.grantID = ""
 	failedSnapshot.reservedVUsers = 0
+	failedSnapshot.reservedWindowEndAt = nil
 	slotID := ""
 	if current.TimeslotID != nil {
 		slotID = strings.TrimSpace(*current.TimeslotID)

@@ -165,7 +165,7 @@ func preflightBrowserSession(ctx context.Context, group GroupConfig, base map[st
 	if err != nil {
 		return scrubSensitiveTextWithConfig(err.Error(), group.RedactionConfig)
 	}
-	proto, err := protocol.Get(group.Script.Protocol)
+	proto, err := getProtocolSafely(group.Script.Protocol, group.RedactionConfig)
 	if err != nil {
 		return label + " has no browser protocol"
 	}

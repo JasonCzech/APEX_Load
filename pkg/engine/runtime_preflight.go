@@ -20,7 +20,7 @@ func PreflightScriptRuntime(ctx context.Context, script *dsl.Script, resolver Se
 	if err := nativeScriptExecutionHostError(script); err != nil {
 		return protocol.RuntimePreflightResult{}, err
 	}
-	instance, err := protocol.Get(strings.ToLower(strings.TrimSpace(script.Protocol)))
+	instance, err := getProtocolSafely(strings.ToLower(strings.TrimSpace(script.Protocol)), nil)
 	if err != nil {
 		return protocol.RuntimePreflightResult{}, err
 	}

@@ -96,6 +96,9 @@ func retryDurableTransition(operation func() error) error {
 	var lastErr error
 	for attempt := 0; attempt < durableTransitionAttempts; attempt++ {
 		if err := operation(); err != nil {
+			if errors.Is(err, errStoredTestTransitionFenced) {
+				return err
+			}
 			lastErr = err
 			if attempt+1 < durableTransitionAttempts {
 				time.Sleep(durableTransitionRetryDelay)
@@ -718,11 +721,13 @@ func (tr *TestRunner) loadStoredTests() {
 			}
 		}()
 	}
+	quotaByTestID := tr.loadActiveQuotaReservationsForRecords(tests)
 	for start := 0; start < len(tests); start += storedHydrationBatchSize {
 		batch := tests[start:min(start+storedHydrationBatchSize, len(tests))]
 		prefetch := tr.prefetchStoredRunHydration(batch)
 		for _, record := range batch {
 			managedTest := managedTestFromRecord(record)
+			applyQuotaReservationSnapshotToManagedTest(managedTest, quotaByTestID[record.ID])
 			if isTerminalTestStatus(managedTest.Status) {
 				trimTerminalManagedTestRuntime(managedTest)
 			} else if err := tr.restoreManagedTestRuntimeAndRepair(managedTest); err != nil {
@@ -1094,6 +1099,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		return !tr.durableExecutionFence || tr.currentExecutionFenceToken() == executionFenceAtStart
 	}
 	ownSlot := tr.runnerExecutionSlot()
+	quotaByTestID := tr.loadActiveQuotaReservationsForRecords(records)
 	var deferred []string
 	seen := make(map[string]struct{}, len(records))
 	var prefetch *storedRunPrefetch
@@ -1138,6 +1144,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			continue
 		}
 		managedTest := managedTestFromRecord(record)
+		applyQuotaReservationSnapshotToManagedTest(managedTest, quotaByTestID[record.ID])
 		if isTerminalTestStatus(managedTest.Status) {
 			trimTerminalManagedTestRuntime(managedTest)
 		} else if !reuseReplicaState || retryHydration {
@@ -1785,6 +1792,7 @@ func applyTerminalPlacementCleanupFromStatusLocked(test *ManagedTest, prevStatus
 	test.grantGeneration = 0
 	test.grantID = ""
 	test.reservedVUsers = 0
+	test.reservedWindowEndAt = nil
 	return managedTestEffectiveOwnerSlot(test) != prevOwnerSlot
 }
 
@@ -1936,10 +1944,106 @@ func syncStoredTestGroupSnapshots(current, stored []TestGroup) []TestGroup {
 	return next
 }
 
+func (tr *TestRunner) hydrateLoadedQuotaReservations() {
+	if tr == nil || !tr.scaleOutEnabled || tr.testStore == nil {
+		return
+	}
+	tr.mu.RLock()
+	records := make([]*storage.TestRecord, 0)
+	for _, test := range tr.tests {
+		if test == nil || isTerminalTestStatus(test.Status) {
+			continue
+		}
+		ps := managedTestEffectivePlacementState(test)
+		if ps == "in_window" || ps == "granted" {
+			records = append(records, &storage.TestRecord{
+				ID:             test.ID,
+				Status:         test.Status,
+				PlacementState: ps,
+				ExecutionSlot:  test.executionSlot,
+			})
+		}
+	}
+	tr.mu.RUnlock()
+	if len(records) == 0 {
+		return
+	}
+	quotaByTestID := tr.loadActiveQuotaReservationsForRecords(records)
+	if len(quotaByTestID) == 0 {
+		return
+	}
+	tr.mu.Lock()
+	for id, qRes := range quotaByTestID {
+		applyQuotaReservationSnapshotToManagedTest(tr.tests[id], qRes)
+	}
+	tr.mu.Unlock()
+}
+
+func (tr *TestRunner) loadActiveQuotaReservationsForRecords(records []*storage.TestRecord) map[string]*storage.TestQuotaReservation {
+	if tr == nil || !tr.scaleOutEnabled || tr.testStore == nil || len(records) == 0 {
+		return nil
+	}
+	needed := make([]string, 0)
+	for _, rec := range records {
+		if rec == nil || strings.TrimSpace(rec.ID) == "" || isTerminalTestStatus(rec.Status) {
+			continue
+		}
+		ps := recordEffectivePlacementState(rec)
+		if ps == "in_window" || ps == "granted" {
+			needed = append(needed, rec.ID)
+		}
+	}
+	if len(needed) == 0 {
+		return nil
+	}
+	if len(needed) > 1 {
+		if lister, ok := tr.testStore.(interface {
+			ListActiveTestQuotaReservations(ctx context.Context, projectID string) ([]*storage.TestQuotaReservation, error)
+		}); ok && lister != nil {
+			rows, err := lister.ListActiveTestQuotaReservations(context.Background(), "")
+			if err == nil {
+				out := make(map[string]*storage.TestQuotaReservation, len(rows))
+				for _, row := range rows {
+					if row != nil && strings.TrimSpace(row.TestID) != "" {
+						out[row.TestID] = row
+					}
+				}
+				return out
+			}
+		}
+	}
+	if reader, ok := tr.testStore.(interface {
+		GetTestQuotaReservation(ctx context.Context, testID string) (*storage.TestQuotaReservation, error)
+	}); ok && reader != nil {
+		out := make(map[string]*storage.TestQuotaReservation, len(needed))
+		for _, id := range needed {
+			if row, err := reader.GetTestQuotaReservation(context.Background(), id); err == nil && row != nil {
+				out[id] = row
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func applyQuotaReservationSnapshotToManagedTest(test *ManagedTest, qRes *storage.TestQuotaReservation) {
+	if test == nil || qRes == nil || isTerminalTestStatus(test.Status) {
+		return
+	}
+	ps := managedTestEffectivePlacementState(test)
+	if ps != "in_window" && ps != "granted" {
+		return
+	}
+	test.reservedVUsers = qRes.ReservedVUsers
+	test.reservedWindowEndAt = cloneTimePtr(qRes.WindowEndAt)
+}
+
 func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	if current == nil || stored == nil {
 		return
 	}
+	prevReservedWindowEndAt := cloneTimePtr(current.reservedWindowEndAt)
+	prevGrantID := current.grantID
 	current.RefKey = stored.RefKey
 	current.MaterializationKey = stored.MaterializationKey
 	current.Name = stored.Name
@@ -2008,6 +2112,21 @@ func applyStoredManagedTestSnapshot(current, stored *ManagedTest) {
 	}
 	recordPreWindowGrantIDLocked(current, stored.grantID)
 	current.reservedVUsers = stored.reservedVUsers
+	if isTerminalTestStatus(current.Status) {
+		current.reservedWindowEndAt = nil
+	} else if stored.reservedWindowEndAt != nil && !stored.reservedWindowEndAt.IsZero() {
+		current.reservedWindowEndAt = cloneTimePtr(stored.reservedWindowEndAt)
+	} else {
+		ps := managedTestEffectivePlacementState(current)
+		if ps == "in_window" || (ps == "granted" && strings.TrimSpace(current.grantID) != "" && strings.TrimSpace(current.grantID) == strings.TrimSpace(prevGrantID)) {
+			current.reservedWindowEndAt = prevReservedWindowEndAt
+			if !hasBoundCapacityTimeslot(current) && current.reservedWindowEndAt != nil && current.CapacityWindowEndAt != nil && current.CapacityWindowEndAt.After(*current.reservedWindowEndAt) {
+				current.reservedWindowEndAt = cloneTimePtr(current.CapacityWindowEndAt)
+			}
+		} else {
+			current.reservedWindowEndAt = nil
+		}
+	}
 	current.durableExecutionGeneration = stored.durableExecutionGeneration
 	current.initialArchiveProvenance = decodeStoredInitialProvenance(stored.initialArchiveProvenance)
 	if current.initialArchiveProvenance != nil && current.initialArchiveProvenance.ImportedFrom != nil {
@@ -2142,6 +2261,15 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 			recordPreWindowGrantIDLocked(next, recGrant)
 		}
 	}
+	if !isTerminalTestStatus(next.Status) && next.reservedWindowEndAt == nil && prev.reservedWindowEndAt != nil && !prev.reservedWindowEndAt.IsZero() {
+		ps := managedTestEffectivePlacementState(next)
+		if ps == "in_window" || (ps == "granted" && strings.TrimSpace(next.grantID) != "" && strings.TrimSpace(next.grantID) == strings.TrimSpace(prev.grantID)) {
+			next.reservedWindowEndAt = cloneTimePtr(prev.reservedWindowEndAt)
+			if !hasBoundCapacityTimeslot(next) && next.CapacityWindowEndAt != nil && next.CapacityWindowEndAt.After(*next.reservedWindowEndAt) {
+				next.reservedWindowEndAt = cloneTimePtr(next.CapacityWindowEndAt)
+			}
+		}
+	}
 }
 
 func (tr *TestRunner) reconcileStoredActiveTest(test *ManagedTest) error {
@@ -2260,6 +2388,7 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 	previousGrantGeneration := test.grantGeneration
 	previousGrantID := test.grantID
 	previousReservedVUsers := test.reservedVUsers
+	previousReservedWindowEndAt := cloneTimePtr(test.reservedWindowEndAt)
 	now := atMicrosecond(time.Now().UTC())
 	test.Status = "FAILED"
 	test.PendingSince = nil
@@ -2292,6 +2421,7 @@ func (tr *TestRunner) reconcileStoredActiveTestFrom(test *ManagedTest, prefetch 
 		test.grantGeneration = previousGrantGeneration
 		test.grantID = previousGrantID
 		test.reservedVUsers = previousReservedVUsers
+		test.reservedWindowEndAt = previousReservedWindowEndAt
 		// The run stays active and loads its own window later; the point
 		// read for the summary must not be counted twice.
 		test.LiveMetrics, test.History = previousLiveMetrics, previousHistory
@@ -2940,6 +3070,8 @@ func compactTerminalManagedTestLocked(test *ManagedTest) {
 	if len(test.History) > 1 {
 		test.History = []*LiveMetrics{test.History[len(test.History)-1]}
 	}
+	test.archiveTargetLog = nil
+	test.preCalibration = nil
 	// The single retained point stays resident for the lifetime of the process,
 	// so release the cardinality-unbounded breakdowns it carries. A run that is
 	// terminalized in-process otherwise pins one map entry per distinct
@@ -3568,6 +3700,7 @@ func (tr *TestRunner) trackDurableWrite(write func() error) error {
 }
 
 type managedTestRecordSaveSnapshot struct {
+	test              *ManagedTest
 	record            *storage.TestRecord
 	trimmed           bool
 	executionFence    string
@@ -3582,6 +3715,7 @@ func (tr *TestRunner) prepareManagedTestRecordSaveLocked(test *ManagedTest) *man
 	}
 	record := buildManagedTestRecord(test)
 	return &managedTestRecordSaveSnapshot{
+		test:              test,
 		record:            record,
 		trimmed:           test.terminalGroupRuntimeTrimmed,
 		executionFence:    test.executionFence,
@@ -3594,6 +3728,15 @@ func (tr *TestRunner) prepareManagedTestRecordSaveLocked(test *ManagedTest) *man
 func (tr *TestRunner) persistPreparedManagedTestRecordSave(snap *managedTestRecordSaveSnapshot) error {
 	if tr == nil || snap == nil || snap.record == nil || tr.testStore == nil {
 		return nil
+	}
+	if !isTerminalTestStatus(snap.record.Status) && snap.test != nil {
+		tr.mu.RLock()
+		cur := tr.tests[snap.record.ID]
+		stale := cur != snap.test || isTerminalTestStatus(cur.Status) || cur.remoteFinalizing
+		tr.mu.RUnlock()
+		if stale {
+			return fmt.Errorf("%w: test %s transitioned out of active execution before save", errStoredTestTransitionFenced, snap.record.ID)
+		}
 	}
 	return tr.trackDurableWrite(func() error {
 		record := snap.record
@@ -3741,7 +3884,20 @@ func (tr *TestRunner) persistManagedTestVUserScale(test *ManagedTest) error {
 		if err := tr.trackDurableWrite(func() error {
 			var err error
 			updated, err = store.UpdateTestVUserScaleIfLeaseHeld(update, tr.executionLeaseName(), fence)
-			return err
+			if err != nil || updated || isTerminalTestStatus(test.Status) {
+				return err
+			}
+			durable, getErr := tr.testStore.GetTest(test.ID)
+			if getErr != nil {
+				if !errors.Is(getErr, sql.ErrNoRows) {
+					return fmt.Errorf("verify test %s before scale fallback save: %w", test.ID, getErr)
+				}
+				return nil
+			}
+			if durable != nil && isTerminalTestStatus(durable.Status) {
+				return fmt.Errorf("%w: test %s is already terminal", errStoredTestTransitionFenced, test.ID)
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -3760,7 +3916,20 @@ func (tr *TestRunner) persistManagedTestVUserScale(test *ManagedTest) error {
 	if err := tr.trackDurableWrite(func() error {
 		var err error
 		updated, err = store.UpdateTestVUserScale(update)
-		return err
+		if err != nil || updated || isTerminalTestStatus(test.Status) {
+			return err
+		}
+		durable, getErr := tr.testStore.GetTest(test.ID)
+		if getErr != nil {
+			if !errors.Is(getErr, sql.ErrNoRows) {
+				return fmt.Errorf("verify test %s before scale fallback save: %w", test.ID, getErr)
+			}
+			return nil
+		}
+		if durable != nil && isTerminalTestStatus(durable.Status) {
+			return fmt.Errorf("%w: test %s is already terminal", errStoredTestTransitionFenced, test.ID)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}

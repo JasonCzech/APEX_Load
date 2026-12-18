@@ -358,7 +358,7 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 // computes; it ends the report cache key, so a controller never serves a
 // report cached before a change to the computed fields. Bump it with every
 // such change (EX5: server KPIs, breach windows and SLA status keys).
-const runArchiveReportComputationRevision = "report-compute.ex5"
+const runArchiveReportComputationRevision = "report-compute.ex6"
 
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {

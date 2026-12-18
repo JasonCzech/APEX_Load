@@ -468,23 +468,37 @@ export interface GoalCalibrationChip {
   detail: string
 }
 
-function cycleMs(receipt: GoalGroupCalibration): number | undefined {
-  const cycle = receipt.pacing_applied && finite(receipt.applied_cycle_ms) && receipt.applied_cycle_ms > 0 ? receipt.applied_cycle_ms : receipt.calibrated_cycle_ms
+/** The cycle pacing holds a group to, when the run applied one. */
+function appliedCycleMs(receipt: GoalGroupCalibration): number | undefined {
+  if (!receipt.pacing_applied) return undefined
+  const cycle = finite(receipt.applied_cycle_ms) && receipt.applied_cycle_ms > 0 ? receipt.applied_cycle_ms : receipt.calibrated_cycle_ms
   return finite(cycle) && cycle > 0 ? cycle : undefined
 }
 
 const msText = (value: number) => `${Math.round(value).toLocaleString('en-US')} ms`
 
 /**
- * "Calibrated · 1,250 ms cycle" from the receipts (the applied cycle when
- * pacing was applied), "Calibration skipped" when every group deferred, and
- * "Uncalibrated" when the run has none. `scope` narrows to one group.
+ * "Calibrated · 1,250 ms cycle" from the receipts whose cycle the run applied
+ * as pacing, "Calibrated · pacing not applied" when it applied none (the
+ * calibrated cycle is then not in force, so it is not shown), "Calibration
+ * skipped" when every group deferred, "Calibration off" when receipts are
+ * stored but calibration is disabled, and "Uncalibrated" when the run has
+ * none. `scope` narrows to one group; `groupNames` (the run's groups) leaves
+ * out receipts of groups the run no longer has.
  */
-export function goalCalibrationChip(calibration: GoalCalibrationConfig | null | undefined, scope: GoalComparisonScope = 'run'): GoalCalibrationChip {
-  const entries = Object.entries(calibration?.groups ?? {})
-  const receipts = (scope === 'run' ? entries : entries.filter(([name, receipt]) => name === scope || receipt.group === scope)).map(([, receipt]) => receipt)
+export function goalCalibrationChip(calibration: GoalCalibrationConfig | null | undefined, scope: GoalComparisonScope = 'run', groupNames?: readonly string[]): GoalCalibrationChip {
+  const named = (name: string, receipt: GoalGroupCalibration, wanted: string) => name === wanted || receipt.group === wanted
+  // No names means the caller does not know the run's groups: nothing is left out.
+  const current = groupNames && groupNames.length > 0 ? groupNames : undefined
+  const receipts = Object.entries(calibration?.groups ?? {})
+    .filter(([name, receipt]) => !current || current.some(group => named(name, receipt, group)))
+    .filter(([name, receipt]) => scope === 'run' || named(name, receipt, scope))
+    .map(([, receipt]) => receipt)
   if (receipts.length === 0) {
     return { label: 'Uncalibrated', tone: 'neutral', detail: 'The run started without a load calibration: VUsers were sized from the scenario.' }
+  }
+  if (calibration?.pre_run_mode === 'disabled') {
+    return { label: 'Calibration off', tone: 'neutral', detail: 'Calibration was off for this run: no calibrated pacing or starting VUsers were applied.' }
   }
   const calibrated = receipts.filter(receipt => !receipt.deferred)
   const deferred = receipts.length - calibrated.length
@@ -492,16 +506,59 @@ export function goalCalibrationChip(calibration: GoalCalibrationConfig | null | 
     const reason = receipts.find(receipt => receipt.deferred_reason)?.deferred_reason
     return { label: 'Calibration skipped', tone: 'warning', detail: `Calibration was skipped${reason ? `: ${reason}` : ''}. The run ran uncalibrated.` }
   }
-  const cycles = calibrated.map(cycleMs).filter((value): value is number => value !== undefined)
+  const cycles = calibrated.map(appliedCycleMs).filter((value): value is number => value !== undefined)
+  const unpaced = calibrated.filter(receipt => appliedCycleMs(receipt) === undefined)
   const low = cycles.length ? Math.min(...cycles) : undefined
   const high = cycles.length ? Math.max(...cycles) : undefined
   const cycleText = low === undefined || high === undefined ? '' : low === high ? `${msText(low)} cycle` : `${msText(low)}–${msText(high)} cycles`
+  const unpacedText = unpaced.length === 0 ? '' : cycles.length === 0 ? 'pacing not applied' : `pacing not applied for ${unpaced.length}`
   const groups = calibrated.map(receipt => receipt.group).filter(Boolean).join(', ')
+  const unpacedReason = unpaced.find(receipt => receipt.pacing_skipped_reason)?.pacing_skipped_reason
+  const unpacedGroups = unpaced.map(receipt => receipt.group).filter(Boolean).join(', ')
+  const detail = [
+    `Load was calibrated before the run${groups ? ` for ${groups}` : ''}${cycleText ? `, with a ${cycleText.replace(' cycles', ' cycle')} per iteration applied as pacing` : ''}.`,
+    unpaced.length > 0 ? `The calibrated cycle was not applied as pacing${cycles.length > 0 && unpacedGroups ? ` for ${unpacedGroups}` : ''}${unpacedReason ? `: ${unpacedReason}` : ''}.` : '',
+    deferred > 0 ? `${deferred} group${deferred === 1 ? '' : 's'} ran uncalibrated.` : '',
+  ].filter(Boolean).join(' ')
   return {
-    label: ['Calibrated', cycleText, deferred > 0 ? `${deferred} skipped` : ''].filter(Boolean).join(' · '),
-    tone: deferred > 0 ? 'warning' : 'good',
-    detail: `Load was calibrated before the run${groups ? ` for ${groups}` : ''}${cycleText ? `, with a ${cycleText.replace(' cycles', ' cycle')} per iteration` : ''}.${deferred > 0 ? ` ${deferred} group${deferred === 1 ? '' : 's'} ran uncalibrated.` : ''}`,
+    label: ['Calibrated', cycleText, unpacedText, deferred > 0 ? `${deferred} skipped` : ''].filter(Boolean).join(' · '),
+    tone: deferred > 0 ? 'warning' : unpaced.length > 0 ? 'neutral' : 'good',
+    detail,
   }
+}
+
+/**
+ * The most history points the controller keeps for a run
+ * (maxManagedTestHistory, pkg/api/runner.go). A page may ask for more and
+ * still receive only these.
+ */
+export const SERVER_RUN_HISTORY_LIMIT = 3600
+
+/** The least slack between the run start and its first point before the history counts as partial. */
+const HISTORY_START_TOLERANCE_MS = 5000
+
+/**
+ * Whether the history is only part of the run, so its span must not be
+ * labelled "Whole run": its first point starts later than the run did (by
+ * more than two sample intervals, and at least 5 s), or it has as many points
+ * as the page or the controller keeps. The start is checked because either
+ * side may drop old points before the count reaches a limit (the controller
+ * also limits history by size).
+ */
+export function goalHistoryIsPartial(history: readonly Pick<MetricsHistoryPoint, 'timestampMs'>[], originMs: number | undefined, pageLimit: number): boolean {
+  if (history.length === 0) return false
+  if (history.length >= Math.min(pageLimit, SERVER_RUN_HISTORY_LIMIT)) return true
+  if (!finite(originMs)) return false
+  const times = history.map(point => point.timestampMs).filter(finite)
+  if (times.length === 0) return false
+  const gaps: number[] = []
+  for (let index = 1; index < times.length; index++) {
+    const gap = times[index] - times[index - 1]
+    if (gap > 0) gaps.push(gap)
+  }
+  gaps.sort((left, right) => left - right)
+  const interval = gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 0
+  return times[0] - originMs > Math.max(HISTORY_START_TOLERANCE_MS, 2 * interval)
 }
 
 /** One stage of a run's planned throughput: its target over an elapsed span. */

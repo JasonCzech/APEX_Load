@@ -600,6 +600,25 @@ func (w *archiveRecorder) bindExecution(generation uint64, group, sourceIdentity
 	sort.Strings(w.manifest.ExecutionGroups)
 }
 
+func (w *archiveRecorder) unbindExecutionGroup(group string) {
+	if w == nil {
+		return
+	}
+	group = strings.TrimSpace(group)
+	if group == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	filtered := w.manifest.ExecutionGroups[:0]
+	for _, existing := range w.manifest.ExecutionGroups {
+		if existing != group {
+			filtered = append(filtered, existing)
+		}
+	}
+	w.manifest.ExecutionGroups = filtered
+}
+
 // setTerminalMetrics retains the compact aggregate/SLA evidence needed to
 // reconstruct a terminal stream tombstone after process restart. Raw
 // transaction samples are already durable in transactions.jsonl/parquet and

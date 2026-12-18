@@ -55,6 +55,11 @@ interface Props {
    * load was calibrated. null: the run has none. Unset: not shown.
    */
   calibration?: GoalCalibrationConfig | null
+  /**
+   * The run's group names: the chip leaves out receipts of groups the run no
+   * longer has. Unset: every receipt counts.
+   */
+  calibrationGroupNames?: readonly string[]
   /** Dragging across the chart selects that span (elapsed ms from originMs). */
   onSelectWindow?: (span: { from: number; to: number }) => void
   /** A link to the full card (the verdict card opens the Performance card). */
@@ -106,6 +111,7 @@ export default function GoalTargetComparisonChart({
   historyTrimmed = false,
   sampled = false,
   calibration,
+  calibrationGroupNames,
   onSelectWindow,
   onOpenDetails,
   openDetailsLabel = 'Open in Performance',
@@ -126,7 +132,7 @@ export default function GoalTargetComparisonChart({
     const judged = archived ? summaryFromArchivedAttainment(activeScope === 'run' ? archived : archived.by_group?.[activeScope], tolerancePct) : undefined
     return judged ?? summarizeGoalSeries(raw, tolerancePct)
   }, [archived, activeScope, raw, tolerancePct])
-  const chip = calibration === undefined ? undefined : goalCalibrationChip(calibration, activeScope)
+  const chip = calibration === undefined ? undefined : goalCalibrationChip(calibration, activeScope, calibrationGroupNames)
   const withVUsers = showVUsers && series.hasVUsers
   const title = 'Target vs. achieved throughput'
   const groupLabel = activeScope === 'run' ? 'All groups' : activeScope
@@ -242,7 +248,8 @@ export default function GoalTargetComparisonChart({
         note={notes.join(' ')}
       >
         {showTable ? (
-          <div className="goal-comparison-table-wrap">
+          // Focusable, so a keyboard user can scroll a table wider or longer than its card.
+          <div className="goal-comparison-table-wrap" role="region" tabIndex={0} aria-label={`${title} table, ${groupLabel}, ${spanLabel}`}>
             <table className="goal-comparison-table">
               <caption className="sr-only">{title}, {groupLabel}, {spanLabel}</caption>
               <thead>

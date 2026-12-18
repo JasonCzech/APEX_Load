@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/api/testexec"
@@ -35,7 +36,15 @@ func (tr *TestRunner) startTrafficProfileSchedules(ctx context.Context, test *Ma
 	}
 }
 
+func (tr *TestRunner) resolveTrafficProfileTestID(testID string) string {
+	tr.mu.RLock()
+	resolved := tr.resolveRefKeyLocked(testID)
+	tr.mu.RUnlock()
+	return resolved
+}
+
 func (tr *TestRunner) runTrafficProfileSchedule(ctx context.Context, testID, runtimeTarget string, mapping TrafficProfileMapping, activeOffset time.Duration, mge *engine.MultiGroupEngine) {
+	testID = tr.resolveTrafficProfileTestID(testID)
 	if !tr.waitTrafficProfileScalingReady(ctx, testID, mapping.GroupName, mge) {
 		return
 	}
@@ -71,18 +80,43 @@ func (tr *TestRunner) runTrafficProfileSchedule(ctx context.Context, testID, run
 		if !tr.waitTestActiveRuntime(ctx, testID, activeOffset+pointOffset) {
 			return
 		}
-		if !tr.waitTestRunning(ctx, testID) {
-			return
+		var previous float64
+		var hadPrevious bool
+		if runtimeTarget != "vusers" {
+			tr.mu.RLock()
+			test := tr.tests[testID]
+			resumed := test != nil && test.stageScheduleResume
+			if test != nil {
+				if status, ok := test.GoalTargets[mapping.GroupName]; ok {
+					previous, hadPrevious = status.TargetTPS, true
+				}
+			}
+			tr.mu.RUnlock()
+			if !hadPrevious && index > 0 && !(index == startIndex && resumed) {
+				previous, hadPrevious = mapping.Points[index-1].Target, true
+			}
 		}
-		var err error
-		if runtimeTarget == "vusers" {
-			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
-			err = tr.scaleVUsersNow(testID, mapping.GroupName, int(math.Round(point.Target)), true)
-			unlockRuntimeAdj()
-		} else {
-			err = tr.applyTrafficProfileTPSTarget(testID, mapping.GroupName, point.Target)
-		}
-		if err != nil {
+		for {
+			if !tr.waitTestRunning(ctx, testID) {
+				return
+			}
+			var err error
+			if runtimeTarget == "vusers" {
+				unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
+				err = tr.scaleVUsersNow(testID, mapping.GroupName, int(math.Round(point.Target)), true)
+				unlockRuntimeAdj()
+			} else {
+				err = tr.applyTrafficProfileTPSTargetWithPrevious(testID, mapping.GroupName, point.Target, previous, hadPrevious)
+			}
+			if err == nil {
+				break
+			}
+			if tr.isTransientTrafficProfileScaleError(testID, err) {
+				if !waitContextDuration(ctx, initialRampScaleRetryInterval) {
+					return
+				}
+				continue
+			}
 			slog.Warn("traffic profile schedule stopped", "test_id", testID, "group", mapping.GroupName, "point", index, "target", point.Target, "error", err)
 			return
 		}
@@ -94,6 +128,7 @@ func (tr *TestRunner) runTrafficProfileSchedule(ctx context.Context, testID, run
 
 func (tr *TestRunner) broadcastTrafficProfileVUserTarget(testID, groupName string, target int) {
 	tr.mu.RLock()
+	testID = tr.resolveRefKeyLocked(testID)
 	test := tr.tests[testID]
 	projectID, testName := "", ""
 	if test != nil {
@@ -129,7 +164,7 @@ func trafficProfileStartIndex(points []trafficprofile.RuntimePoint, elapsed time
 func (tr *TestRunner) trafficProfileElapsed(testID string, activeOffset time.Duration, now time.Time) time.Duration {
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
-	test := tr.tests[testID]
+	test := tr.tests[tr.resolveRefKeyLocked(testID)]
 	if test == nil || test.StartedAt == nil {
 		return -activeOffset
 	}
@@ -137,6 +172,7 @@ func (tr *TestRunner) trafficProfileElapsed(testID string, activeOffset time.Dur
 }
 
 func (tr *TestRunner) waitTrafficProfileScalingReady(ctx context.Context, testID, groupName string, mge *engine.MultiGroupEngine) bool {
+	testID = tr.resolveTrafficProfileTestID(testID)
 	if mge == nil {
 		tr.mu.RLock()
 		resumed := tr.tests[testID] != nil && tr.tests[testID].stageScheduleResume
@@ -150,34 +186,54 @@ func (tr *TestRunner) waitTrafficProfileScalingReady(ctx context.Context, testID
 		// scale primitive. Probe the configured target so a slow generator
 		// startup cannot make the profile scheduler abandon its first point.
 		tr.mu.RLock()
-		test := tr.tests[testID]
-		_, found := testGroupVUsers(test, groupName)
-		_, distributed := tr.resolveBackend(test).(initialRampReadinessProbeExecutionBackend)
-		tr.mu.RUnlock()
-		if test == nil || !found || !distributed {
-			return test != nil
+		owner := tr.tests[testID]
+		_, found := testGroupVUsers(owner, groupName)
+		var distributed bool
+		if owner != nil {
+			_, distributed = tr.resolveBackend(owner).(initialRampReadinessProbeExecutionBackend)
 		}
+		tr.mu.RUnlock()
+		if owner == nil || !found || !distributed {
+			return owner != nil
+		}
+		errConcurrentScale := errors.New("traffic profile readiness observed concurrent vuser change")
 		for {
 			unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 			tr.mu.RLock()
-			probeTarget, probeFound := testGroupVUsers(tr.tests[testID], groupName)
+			currentTest := tr.tests[testID]
+			probeTarget, probeFound := testGroupVUsers(currentTest, groupName)
 			tr.mu.RUnlock()
-			if !probeFound {
+			if currentTest != owner || !probeFound {
 				unlockRuntimeAdj()
 				return false
 			}
-			err := tr.scaleVUsersNow(testID, groupName, probeTarget, false)
+			err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, probeTarget, false, func(current *ManagedTest) error {
+				if current != owner {
+					return errNotExecutionLeader
+				}
+				nowVUsers, ok := testGroupVUsers(current, groupName)
+				if !ok {
+					return fmt.Errorf("group not found: %s", groupName)
+				}
+				if nowVUsers != probeTarget {
+					return errConcurrentScale
+				}
+				return nil
+			})
 			unlockRuntimeAdj()
-			if err == nil {
+			if err == nil || errors.Is(err, errConcurrentScale) {
 				return true
 			}
-			if errors.Is(err, engine.ErrInitialRampInProgress) {
+			if tr.isTransientTrafficProfileScaleError(testID, err) {
+				if tr.testExecutionStatus(testID) == "PAUSED" {
+					if !tr.waitTestRunning(ctx, testID) {
+						return false
+					}
+					continue
+				}
 				if !waitContextDuration(ctx, initialRampScaleRetryInterval) {
 					return false
 				}
-				continue
-			}
-			if tr.testExecutionStatus(testID) == "PAUSED" && tr.waitTestRunning(ctx, testID) {
 				continue
 			}
 			slog.Warn("traffic profile readiness probe failed", "test_id", testID, "group", groupName, "error", err)
@@ -206,18 +262,30 @@ func (tr *TestRunner) waitTrafficProfileScalingReady(ctx context.Context, testID
 // they idle on the throughput cap only briefly.
 const trafficProfilePrewarmLead = 3 * time.Second
 
+var (
+	errStaleTrafficProfileScale  = errors.New("traffic profile target or population moved before scale commit")
+	errTrafficProfileAlreadyZero = errors.New("traffic profile group already has zero VUsers")
+)
+
 func (tr *TestRunner) applyTrafficProfileTPSTarget(testID, groupName string, targetTPS float64) error {
+	return tr.applyTrafficProfileTPSTargetWithPrevious(testID, groupName, targetTPS, 0, false)
+}
+
+func (tr *TestRunner) applyTrafficProfileTPSTargetWithPrevious(testID, groupName string, targetTPS, previousHint float64, hasPreviousHint bool) error {
+	testID = tr.resolveTrafficProfileTestID(testID)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 	defer unlockRuntimeAdj()
 	tr.mu.RLock()
 	previous, hadPrevious := 0.0, false
-	if test := tr.tests[testID]; test != nil {
+	if hasPreviousHint {
+		previous, hadPrevious = previousHint, true
+	} else if test := tr.tests[testID]; test != nil {
 		if status, ok := test.GoalTargets[groupName]; ok {
 			previous, hadPrevious = status.TargetTPS, true
 		}
 	}
 	tr.mu.RUnlock()
-	if _, err := tr.updateGoalTargetTPS(testID, groupName, targetTPS, true); err != nil {
+	if _, err := tr.updateGoalTargetTPSWithGates(testID, groupName, targetTPS, true); err != nil {
 		return err
 	}
 	tr.mu.RLock()
@@ -232,44 +300,270 @@ func (tr *TestRunner) applyTrafficProfileTPSTarget(testID, groupName string, tar
 		return fmt.Errorf("group not found: %s", groupName)
 	}
 	if targetTPS == 0 {
-		if currentVUsers == 0 {
-			return nil
+		if currentVUsers > 0 {
+			err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, true, func(current *ManagedTest) error {
+				if current == nil || current != test {
+					return errStaleTrafficProfileScale
+				}
+				if status, ok := currentGoalTargetStatuses(current, time.Now().UTC())[groupName]; ok && status.TargetTPS > 0 {
+					return errStaleTrafficProfileScale
+				}
+				for _, curGroup := range current.Groups {
+					if curGroup.Name == groupName {
+						if curGroup.RuntimeState == "ended" {
+							return errTrafficProfileAlreadyZero
+						}
+						break
+					}
+				}
+				freshVUsers, freshFound := testGroupVUsers(current, groupName)
+				if !freshFound || freshVUsers <= 0 {
+					return errTrafficProfileAlreadyZero
+				}
+				return nil
+			})
+			if errors.Is(err, errStaleTrafficProfileScale) {
+				return nil
+			}
+			if err != nil && !errors.Is(err, errTrafficProfileAlreadyZero) {
+				return err
+			}
 		}
-		return tr.scaleVUsersNow(testID, groupName, 0, true)
+		tr.wakeStarvedTrafficProfileGroups(testID, groupName)
+		return nil
 	}
 	if currentVUsers == 0 {
-		// Wake at the VUsers the group's last measured rate needs for the
-		// target, else one; the goal controller sizes it from there.
-		return tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, max(1, desired), true, goalMaxVUsersGuard(groupName, max(1, desired)))
+		return tr.wakeTrafficProfileGroup(testID, groupName)
 	}
 	if hadPrevious && targetTPS < previous && desired > 0 && desired < currentVUsers {
 		// A step down: the cap already holds the group to the lower target;
 		// release the VUsers it no longer needs, keeping the warm reserve.
-		if err := tr.scaleVUsersNow(testID, groupName, desired, true); err != nil {
+		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, desired, true, func(current *ManagedTest) error {
+			if current == nil || current != test {
+				return errStaleTrafficProfileScale
+			}
+			for _, curGroup := range current.Groups {
+				if curGroup.Name == groupName {
+					if curGroup.RuntimeState == "ended" {
+						return errStaleTrafficProfileScale
+					}
+					break
+				}
+			}
+			freshVUsers, freshFound := testGroupVUsers(current, groupName)
+			if !freshFound || freshVUsers <= desired {
+				return errStaleTrafficProfileScale
+			}
+			freshTarget, hasFreshTarget := currentGoalTargetStatuses(current, time.Now().UTC())[groupName]
+			if !hasFreshTarget || math.Abs(freshTarget.TargetTPS-targetTPS) > 1e-9 {
+				return errStaleTrafficProfileScale
+			}
+			return goalMaxVUsersGuard(groupName, desired)(current)
+		})
+		if err != nil {
+			if errors.Is(err, errStaleTrafficProfileScale) {
+				return nil
+			}
+			if tr.isTransientTrafficProfileScaleError(testID, err) {
+				return err
+			}
 			slog.Warn("traffic profile step-down trim failed", "test_id", testID, "group", groupName, "target_vusers", desired, "error", err)
+		} else {
+			tr.wakeStarvedTrafficProfileGroups(testID, groupName)
 		}
 	}
 	return nil
+}
+
+// isTransientTrafficProfileScaleError reports whether err reflects a temporary
+// readiness, initial-ramp, or pause race rather than a fatal configuration or
+// leadership loss.
+func (tr *TestRunner) isTransientTrafficProfileScaleError(testID string, err error) bool {
+	if err == nil || !tr.isExecutionLeader() || errors.Is(err, errNotExecutionLeader) {
+		return false
+	}
+	status := tr.testExecutionStatus(testID)
+	if status == "" || isTerminalTestStatus(status) || status == "STOPPING" {
+		return false
+	}
+	return errors.Is(err, engine.ErrInitialRampInProgress) ||
+		errors.Is(err, errTestLoadNotReady) ||
+		errors.Is(err, errDistributedTestActivating) ||
+		errors.Is(err, errTestPausedWhileScaling) ||
+		errors.Is(err, errResumePersistPending) ||
+		status == "PAUSED" ||
+		strings.Contains(err.Error(), "test is PAUSED")
+}
+
+// remainingGoalMaxVUsersRoomLocked returns the spare load-group VUsers under
+// max_vusers excluding excludeGroup and observer groups. Caller holds tr.mu.
+func remainingGoalMaxVUsersRoomLocked(test *ManagedTest, excludeGroup string) (int, bool) {
+	if test == nil || test.GoalConfig == nil || test.GoalConfig.MaxVUsers == nil {
+		return 0, false
+	}
+	others := 0
+	for _, group := range test.Groups {
+		if group.Name == excludeGroup || group.Role == GroupRoleObserver || group.RuntimeState == "ended" {
+			continue
+		}
+		others += groupCurrentVUsers(group)
+	}
+	return *test.GoalConfig.MaxVUsers - others, true
+}
+
+// wakeTrafficProfileGroup wakes a zero-VUser group within remaining max_vusers
+// room; errGoalMaxVUsers is non-fatal so the schedule stays alive while
+// controller donor-reclaim or sibling step-downs make room.
+func (tr *TestRunner) wakeTrafficProfileGroup(testID, groupName string) error {
+	testID = tr.resolveTrafficProfileTestID(testID)
+	maxAttempts := 4
+	tr.mu.RLock()
+	if test := tr.tests[testID]; test != nil {
+		maxAttempts = max(maxAttempts, len(test.Groups)+1)
+	}
+	tr.mu.RUnlock()
+	for range maxAttempts {
+		tr.mu.RLock()
+		test := tr.tests[testID]
+		currentVUsers, found := testGroupVUsers(test, groupName)
+		ended := false
+		if test != nil {
+			for _, grp := range test.Groups {
+				if grp.Name == groupName {
+					ended = grp.RuntimeState == "ended"
+					break
+				}
+			}
+		}
+		targetStatus := currentGoalTargetStatuses(test, time.Now().UTC())[groupName]
+		desired := 0
+		if found && !ended && targetStatus.TargetTPS > 0 {
+			desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, 0, targetStatus.TargetTPS)
+		}
+		room, limited := remainingGoalMaxVUsersRoomLocked(test, groupName)
+		tr.mu.RUnlock()
+		if !found {
+			return fmt.Errorf("group not found: %s", groupName)
+		}
+		if ended || currentVUsers > 0 || targetStatus.TargetTPS <= 0 {
+			return nil
+		}
+		if limited && room <= 0 {
+			return nil
+		}
+		wake := max(1, desired)
+		if limited {
+			wake = min(wake, room)
+		}
+		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, wake, true, func(current *ManagedTest) error {
+			if current == nil || current != test {
+				return errStaleTrafficProfileScale
+			}
+			for _, curGroup := range current.Groups {
+				if curGroup.Name == groupName {
+					if curGroup.RuntimeState == "ended" {
+						return errStaleTrafficProfileScale
+					}
+					break
+				}
+			}
+			freshVUsers, freshFound := testGroupVUsers(current, groupName)
+			if !freshFound || freshVUsers > 0 {
+				return errStaleTrafficProfileScale
+			}
+			if currentGoalTargetStatuses(current, time.Now().UTC())[groupName].TargetTPS <= 0 {
+				return errStaleTrafficProfileScale
+			}
+			return goalMaxVUsersGuard(groupName, wake)(current)
+		})
+		if err == nil || errors.Is(err, errStaleTrafficProfileScale) {
+			return nil
+		}
+		if errors.Is(err, errGoalMaxVUsers) {
+			continue
+		}
+		return err
+	}
+	return nil
+}
+
+// wakeStarvedTrafficProfileGroups wakes sibling load groups currently held at
+// 0 VUsers despite a positive TPS target once room opens under max_vusers.
+func (tr *TestRunner) wakeStarvedTrafficProfileGroups(testID, excludeGroup string) {
+	tr.mu.RLock()
+	testID = tr.resolveRefKeyLocked(testID)
+	test := tr.tests[testID]
+	var starved []string
+	if test != nil {
+		targets := currentGoalTargetStatuses(test, time.Now().UTC())
+		for _, group := range test.Groups {
+			if group.Name == excludeGroup || group.Role == GroupRoleObserver || group.RuntimeState == "ended" || groupCurrentVUsers(group) > 0 {
+				continue
+			}
+			if targets[group.Name].TargetTPS > 0 {
+				starved = append(starved, group.Name)
+			}
+		}
+	}
+	tr.mu.RUnlock()
+	for _, groupName := range starved {
+		if err := tr.wakeTrafficProfileGroup(testID, groupName); err != nil {
+			slog.Warn("traffic profile sibling wake failed", "test_id", singleLogLine(testID), "group", singleLogLine(groupName), "error", singleLogLine(err.Error()))
+		}
+	}
 }
 
 // prewarmTrafficProfileGroup scales a group up to the VUsers its next, higher
 // target needs. A failure only costs the head start: the controller still
 // sizes the group once the step lands.
 func (tr *TestRunner) prewarmTrafficProfileGroup(testID, groupName string, currentTarget, nextTarget float64) {
+	testID = tr.resolveTrafficProfileTestID(testID)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 	defer unlockRuntimeAdj()
 	tr.mu.RLock()
 	test := tr.tests[testID]
 	currentVUsers, found := testGroupVUsers(test, groupName)
+	ended := false
+	if test != nil {
+		for _, grp := range test.Groups {
+			if grp.Name == groupName {
+				ended = grp.RuntimeState == "ended"
+				break
+			}
+		}
+	}
+	observedTarget, hasObservedTarget := currentGoalTargetStatuses(test, time.Now().UTC())[groupName]
 	desired := 0
-	if found {
+	if found && !ended && hasObservedTarget && math.Abs(observedTarget.TargetTPS-currentTarget) <= 1e-9 {
 		desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, currentTarget, nextTarget)
 	}
 	tr.mu.RUnlock()
-	if !found || desired <= currentVUsers {
+	if !found || ended || !hasObservedTarget || math.Abs(observedTarget.TargetTPS-currentTarget) > 1e-9 || desired <= currentVUsers {
 		return
 	}
-	if err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, desired, true, goalMaxVUsersGuard(groupName, desired)); err != nil {
+	err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, desired, true, func(current *ManagedTest) error {
+		if current == nil || current != test {
+			return errStaleTrafficProfileScale
+		}
+		for _, curGroup := range current.Groups {
+			if curGroup.Name == groupName {
+				if curGroup.RuntimeState == "ended" {
+					return errStaleTrafficProfileScale
+				}
+				break
+			}
+		}
+		freshVUsers, freshFound := testGroupVUsers(current, groupName)
+		if !freshFound || freshVUsers >= desired {
+			return errStaleTrafficProfileScale
+		}
+		freshTarget, hasFreshTarget := currentGoalTargetStatuses(current, time.Now().UTC())[groupName]
+		if !hasFreshTarget || math.Abs(freshTarget.TargetTPS-currentTarget) > 1e-9 {
+			return errStaleTrafficProfileScale
+		}
+		return goalMaxVUsersGuard(groupName, desired)(current)
+	})
+	if err != nil && !errors.Is(err, errStaleTrafficProfileScale) {
 		slog.Warn("traffic profile pre-warm failed", "test_id", testID, "group", groupName, "target_vusers", desired, "error", err)
 	}
 }
@@ -296,7 +590,7 @@ func goalMaxVUsersGuard(groupName string, target int) vuserScaleAdmissionGuard {
 				current = groupCurrentVUsers(group)
 				continue
 			}
-			if group.Role != GroupRoleObserver {
+			if group.Role != GroupRoleObserver && group.RuntimeState != "ended" {
 				others += groupCurrentVUsers(group)
 			}
 		}
@@ -337,7 +631,7 @@ func clampGroupVUsersToGoalBounds(test *ManagedTest, groupName string, desired i
 	}
 	others := 0
 	for _, group := range test.Groups {
-		if group.Name != groupName {
+		if group.Name != groupName && group.Role != GroupRoleObserver && group.RuntimeState != "ended" {
 			others += groupCurrentVUsers(group)
 		}
 	}
@@ -348,4 +642,11 @@ func clampGroupVUsersToGoalBounds(test *ManagedTest, groupName string, desired i
 		desired = max(desired, *test.GoalConfig.MinVUsers-others)
 	}
 	return max(desired, 0)
+}
+
+// singleLogLine removes line breaks from a value a caller supplied (a run id,
+// a group name, an error that quotes either) before it is logged, so it
+// cannot start a forged log line.
+func singleLogLine(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\n", ""), "\r", "")
 }

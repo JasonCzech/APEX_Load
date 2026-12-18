@@ -352,7 +352,7 @@ func validatedJavaVuserRuntimeCapacityForPlan(ctx context.Context, instance prot
 // check. Missing/unavailable capabilities remain authoritative preflight
 // errors, while an advertised capacity can reject impossible loads early.
 func availableJavaVuserPersistentCapacity() (int64, bool, error) {
-	instance, err := protocol.Get("java_vuser")
+	instance, err := getProtocolSafely("java_vuser", nil)
 	if err != nil {
 		return 0, false, nil //nolint:nilerr // an unregistered java_vuser protocol is left to preflight, which reports it
 	}

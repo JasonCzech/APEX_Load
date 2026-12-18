@@ -223,6 +223,10 @@ export default function RunExecutionDetails({
   const scriptValuesRecorded = runtimeGroups.length > 0 && runtimeGroups.every(group => Boolean(group.scriptConfig))
   const runtimeScenarioRow = facts.immutable ? manifest?.initial_configuration?.runtime_settings : test.runtime_settings
   const useGroupDisclosure = collapsibleGroups && facts.groups.length > 1
+  // Receipts of groups the run does not have (dropped from the scenario since
+  // they were measured) are left out. Receipts are keyed by group name, so
+  // without every group's name nothing can be left out safely.
+  const calibrationGroupNames = facts.groups.length > 0 && facts.groups.every(group => Boolean(group.name)) ? facts.groups.map(group => group.name) : undefined
   // The run made each pause up; the plan moves on by the pauses its events place.
   const pausedSeconds = Math.max(0, Number(test.cumulative_pause_ns) || 0) / 1e9
   const placedPauseSeconds = test.termination_mode === 'iterations' ? 0 : executionPauses(test, manifest).reduce((total, pause) => total + pause.seconds, 0)
@@ -315,7 +319,7 @@ export default function RunExecutionDetails({
             </td>
           </tr>)}</tbody>
         </table></div> : <EmptyState compact title="No group configuration was retained." />}
-        <GoalCalibrationReceipt goalConfig={test.goal_config?.calibration ? test.goal_config : manifest?.current_configuration?.goal_config} />
+        <GoalCalibrationReceipt goalConfig={test.goal_config?.calibration ? test.goal_config : manifest?.current_configuration?.goal_config} groupNames={calibrationGroupNames} />
       </section>, false)}
       <RunInputsSummary inputs={manifest?.inputs} loading={manifestLoading} currentHash={currentHash} />
       {manifest?.continue_on_error && (

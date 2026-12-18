@@ -212,7 +212,7 @@ func (tr *TestRunner) validateMonitorStorageAndSigning(record *storage.TestRecor
 	if len(b.Sources) == 0 {
 		return nil
 	}
-	if err := ensureAnalysisBackend(tr.testStore); err != nil {
+	if err := tr.trackDurableWrite(func() error { return ensureAnalysisBackend(tr.testStore) }); err != nil {
 		return err
 	}
 	store, ok := tr.testStore.(storage.RunMonitorStore)

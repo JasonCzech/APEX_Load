@@ -225,6 +225,10 @@ export interface GoalGroupCalibration {
   recommended_max_vusers?: number
   /** The starting VUsers the run applied, when calibration changed them. */
   applied_start_vusers?: number
+  /** The starting VUsers before the run raised them to applied_start_vusers. */
+  authored_start_vusers?: number
+  /** Identifies the hosts the probe sent traffic to; a run reaching other hosts measures again. */
+  target_hosts_fingerprint?: string
   /** The headroom the cycle was fitted with. */
   headroom_pct?: number
   /** Where the receipt was measured: the scenario editor's probe, or a run's pre-run calibration. */
