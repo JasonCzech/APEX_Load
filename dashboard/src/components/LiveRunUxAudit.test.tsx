@@ -111,7 +111,7 @@ describe('Live run UX audit panels and deep links', () => {
 
     const statusOptions = Array.from(container.querySelectorAll<HTMLOptionElement>('select option')).map(option => option.textContent)
     expect(statusOptions).toContain('Running')
-    expect(statusOptions).toContain('Shakeout Review')
+    expect(statusOptions).toContain('Shakeout review')
     const headers = Array.from(container.querySelectorAll('th')).map(th => th.textContent)
     expect(headers).toContain('P95 (ms)')
     expect(container.querySelector('[data-label="P95 (ms)"]')?.textContent).toBe('142.4')

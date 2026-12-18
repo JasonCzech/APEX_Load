@@ -492,6 +492,12 @@ test('messaging management retains exact counts, denied coverage and reload', as
   await expect.poll(() => page.getByLabel('Dashboard controls', { exact: true }).evaluate(element => element.getBoundingClientRect().height)).toBeLessThan(300)
   await tableRegion.focus(); await page.keyboard.press('ArrowRight')
   await expect.poll(() => tableRegion.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+  // Once the responsive layout and keyboard scroll settle, move the main
+  // scrollport far enough to expose the bottom edge below the sticky controls.
+  await tableRegion.evaluate(element => {
+    const owner = element.closest('.main-content')!
+    owner.scrollTop += element.getBoundingClientRect().bottom - owner.getBoundingClientRect().bottom + 24
+  })
   await expect.poll(() => tableRegion.evaluate(element => {
     const rect = element.getBoundingClientRect()
     return [rect.top + 8, rect.bottom - 8].every(y => {

@@ -114,6 +114,13 @@ func TestHARFinalizationExpiredJoinRetainsOwnershipUntilProof(t *testing.T) {
 				t.Fatal("timeout released owner admission charge")
 			}
 			unblock()
+			// The first wait above checks the caller deadline. Now verify
+			// eventual retirement independently of the bounded caller wait.
+			select {
+			case <-o.finishDone:
+			case <-time.After(10 * time.Second):
+				t.Fatal("HAR owner did not finish after the blocked join resumed")
+			}
 			artifact, err = o.waitFinish(context.Background())
 			if artifact != "" || !errors.Is(err, errHARFinalizationBudget) || !o.retiredSuccessfully() {
 				t.Fatalf("late join: %q %v retired=%v", artifact, err, o.retiredSuccessfully())

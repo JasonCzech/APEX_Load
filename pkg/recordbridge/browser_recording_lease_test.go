@@ -145,14 +145,8 @@ func TestBrowserRecordingManagerSessionLeaseLifecycle(t *testing.T) {
 	if _, ok := manager.Stop("rec-lease-1"); !ok {
 		t.Fatal("Stop returned ok=false")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		snap, ok := manager.Get("rec-lease-1")
-		if ok && snap.Status == BrowserRecordingStopped {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Terminal status is visible before lease cleanup. The broadcast follows it.
+	waitForHubBroadcastType(t, hub, "browser_recording_stopped")
 	lease1.mu.Lock()
 	retainCalls := lease1.retainCalls
 	lease1.mu.Unlock()
@@ -187,14 +181,7 @@ func TestBrowserRecordingManagerSessionLeaseLifecycle(t *testing.T) {
 	if _, ok := manager.Stop("rec-lease-2"); !ok {
 		t.Fatal("Stop rec-lease-2 returned ok=false")
 	}
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		snap, ok := manager.Get("rec-lease-2")
-		if ok && snap.Status == BrowserRecordingStopped {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForHubBroadcastType(t, hub, "browser_recording_stopped")
 	pruned := manager.PruneExpired(time.Now().Add(DefaultBrowserRecordingRetention + time.Minute))
 	if pruned != 1 {
 		t.Fatalf("PruneExpired = %d, want 1", pruned)
@@ -227,14 +214,7 @@ func TestBrowserRecordingManagerSessionLeaseLifecycle(t *testing.T) {
 	}
 	lease3.Fail(errors.New("worker lease lost"))
 
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		snap, ok := manager.Get("rec-lease-3")
-		if ok && snap.Status == BrowserRecordingFailed {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForHubBroadcastType(t, hub, "browser_recording_failed")
 	snap3, ok := manager.Get("rec-lease-3")
 	if !ok || snap3.Status != BrowserRecordingFailed {
 		t.Fatalf("rec-lease-3 after lease loss = (%v, %+v), want Failed", ok, snap3)

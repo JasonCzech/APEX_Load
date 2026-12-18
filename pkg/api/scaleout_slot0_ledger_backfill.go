@@ -49,7 +49,13 @@ func (tr *TestRunner) backfillSlotZeroQuotaLedger() error {
 	tr.mu.RUnlock()
 	ctx, cancel := tr.executionOperationContext(context.Background())
 	defer cancel()
-	held, inserted, err := store.BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx, ownerID, generation, figures)
+	var held bool
+	var inserted int
+	err := tr.trackDurableWrite(func() error {
+		var err error
+		held, inserted, err = store.BackfillSlotZeroQuotaReservationsIfLeaseHeld(ctx, ownerID, generation, figures)
+		return err
+	})
 	if err != nil {
 		return err
 	}

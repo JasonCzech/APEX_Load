@@ -143,7 +143,7 @@ describe('app topbar helpers', () => {
   })
 
   it('formats run chip labels and tones', () => {
-    expect(topbarRunStatusLabel('SHAKEOUT_REVIEW')).toBe('Shakeout Review')
+    expect(topbarRunStatusLabel('SHAKEOUT_REVIEW')).toBe('Shakeout review')
     expect(topbarRunStatusLabel('RUNNING')).toBe('Running')
     expect(topbarRunTone('RUNNING')).toBe('running')
     expect(topbarRunTone('PAUSED')).toBe('paused')

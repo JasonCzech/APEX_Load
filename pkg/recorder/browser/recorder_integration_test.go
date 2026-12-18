@@ -1115,6 +1115,25 @@ func TestAssertPickHoverOverlayAndCleanThumbnails(t *testing.T) {
 	waitForSteps(t, recorder, 2, 5*time.Second)
 	waitForPickOverlay(t, cdp, "", "none", "")
 
+	// The step arrives before its asynchronous screenshot. Stop intentionally
+	// discards late screenshots, so observe the actual assertion thumbnail first.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		ready := false
+		for _, step := range recorder.Snapshot().Steps {
+			if step.Kind == StepAssert && step.Thumbnail != "" {
+				ready = true
+				break
+			}
+		}
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the assertion thumbnail")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
 	session, err := recorder.Stop()
 	if err != nil {
 		t.Fatal(err)

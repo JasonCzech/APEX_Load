@@ -100,12 +100,25 @@ for (const [engine, profile] of [['chromium', ''], ['chromium', 'pixel_8'], ['we
         await nativeDetails.scrollIntoViewIfNeeded()
         const visible = await nativeDetails.evaluate(node => { const box = node.getBoundingClientRect(), owner = node.closest('.browser-resource-table-scroll')!.getBoundingClientRect(); return box.left >= owner.left && box.right <= owner.right + 1 })
         expect(visible).toBe(true)
-        // Keep the same narrow width but fit the inspection in the capture so
-        // the sticky toolbar cannot cover it during an element screenshot.
-        await page.setViewportSize({ width: 760, height: 2400 })
-        await nativeDetails.evaluate(node => { const owner = node.closest('.main-content') as HTMLElement; const header = document.querySelector('.main-topbar')!.getBoundingClientRect(); owner.scrollTop += node.getBoundingClientRect().top - header.bottom - 16 })
-        await expect.poll(async () => nativeDetails.evaluate(node => { const box = node.getBoundingClientRect(), header = document.querySelector('.main-topbar')!.getBoundingClientRect(); return box.top >= header.bottom && box.bottom <= window.innerHeight })).toBe(true)
-        await nativeDetails.screenshot({ path: testInfo.outputPath('native-waterfall-unavailable.png'), animations: 'disabled' })
+        // Details are taller than the table's own scrollport. Exercise both
+        // ends at the original narrow size, including sticky header occlusion.
+        const scrollport = inspector.locator('.browser-resource-table-scroll').filter({ has: page.locator('.browser-native-request-evidence') })
+        await scrollport.evaluate(node => node.scrollIntoView({ block: 'center' }))
+        for (const edge of ['start', 'end'] as const) {
+          await nativeDetails.evaluate((node, edge) => {
+            const owner = node.closest('.browser-resource-table-scroll')!
+            const rect = node.getBoundingClientRect()
+            const top = owner.querySelector('thead th')!.getBoundingClientRect().bottom
+            owner.scrollTop += edge === 'start' ? rect.top - top - 4 : rect.bottom - owner.getBoundingClientRect().bottom + 4
+          }, edge)
+          await expect.poll(() => nativeDetails.evaluate((node, edge) => {
+            const box = node.getBoundingClientRect()
+            const y = edge === 'start' ? box.top + 2 : box.bottom - 2
+            return node.contains(document.elementFromPoint(box.left + box.width / 2, y))
+          }, edge)).toBe(true)
+          const file = edge === 'start' ? 'native-waterfall-unavailable.png' : 'native-waterfall-unavailable-end.png'
+          await scrollport.screenshot({ path: testInfo.outputPath(file), animations: 'disabled' })
+        }
         await writeFile(testInfo.outputPath('independent-waterfall-evidence.json'), JSON.stringify({ engine, profile, attempts, entries, retained, waterfall: 'unavailable' }, null, 2))
         await testInfo.attach('independent-waterfall-evidence', { path: testInfo.outputPath('independent-waterfall-evidence.json'), contentType: 'application/json' })
         expect(attempts).toHaveLength(2 + cssNetworkRequests)

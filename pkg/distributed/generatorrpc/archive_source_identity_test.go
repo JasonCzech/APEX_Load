@@ -133,13 +133,13 @@ func TestArchiveSourceIdentityGuardsUnaryAndStreamingReads(t *testing.T) {
 			if status.Code(err) != want || want == codes.OK && !bytes.Equal(streamed.Bytes(), payload) || want != codes.OK && (n != 0 || streamed.Len() != 0) {
 				t.Fatalf("stream=%v bytes=%d", err, n)
 			}
-			service.archiveManager.mu.RLock()
-			leases := len(service.archiveManager.leases)
-			transfers := service.archiveManager.activeTransfers
-			service.archiveManager.mu.RUnlock()
-			if leases != 0 || transfers != 0 {
-				t.Fatal("identity failure leaked archive admission")
-			}
+			// The client returns on the EOF chunk. The handler still has
+			// to return from Send and run both deferred releases.
+			waitFor(t, "archive leases and transfers to drain", 3*time.Second, func() bool {
+				service.archiveManager.mu.RLock()
+				defer service.archiveManager.mu.RUnlock()
+				return len(service.archiveManager.leases) == 0 && service.archiveManager.activeTransfers == 0
+			})
 		})
 	}
 }

@@ -427,7 +427,7 @@
 }
 
 .rb-preview-chip-remove:hover:not(:disabled) {
-  color: var(--danger, #dc2626);
+  color: var(--danger-text);
 }
 
 .rb-header-preview {

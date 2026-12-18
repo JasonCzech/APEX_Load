@@ -398,11 +398,8 @@ func TestPostgresScenarioSourceWriterWaitsThroughCommit(t *testing.T) {
 				}
 				outsideDone <- privateSourceOutcome{err: err}
 			}()
-			pattern := "UPDATE projects SET updated_at%"
-			if operation == "archive" {
-				pattern = "UPDATE scripts SET updated_at%"
-			}
-			waitPrivateSourceQuery(t, ctx, first, outsideName, pattern, outsideDone, &outsideJoined)
+			// Both mutations now lock the owning project before the script.
+			waitPrivateSourceQuery(t, ctx, first, outsideName, "UPDATE projects SET updated_at%", outsideDone, &outsideJoined)
 			if err := hold.Commit(); err != nil {
 				t.Fatal(err)
 			}

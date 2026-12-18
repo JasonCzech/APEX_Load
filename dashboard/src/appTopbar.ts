@@ -136,7 +136,7 @@ export function topbarRunStatusLabel(status?: string): string {
   const normalized = normalizeTestStatus(status)
   if (normalized === 'INITIALIZING') return 'Initializing'
   if (normalized === 'SHAKEOUT') return 'Shakeout'
-  if (normalized === 'SHAKEOUT_REVIEW') return 'Shakeout Review'
+  if (normalized === 'SHAKEOUT_REVIEW') return 'Shakeout review'
   if (!normalized) return 'Active'
   return normalized.charAt(0) + normalized.slice(1).toLowerCase()
 }
