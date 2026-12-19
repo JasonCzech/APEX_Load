@@ -143,7 +143,8 @@ export function chunkNameForModule(id) {
   if (id.includes('/three/')) {
     return 'vendor-three'
   }
-  if (id.includes('/recharts/')) {
+  // Only Recharts uses decimal.js-light, for tick and scale calculations.
+  if (id.includes('/recharts/') || id.includes('/node_modules/decimal.js-light/')) {
     return 'vendor-recharts'
   }
   if (id.includes('/@codemirror/lang-')) {
