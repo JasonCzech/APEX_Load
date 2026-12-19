@@ -1574,6 +1574,7 @@ func (tr *TestRunner) launchCapacityEventForScenarioLocked(schedule *storage.Sce
 			ScriptID:                     script.ScriptID,
 			ScriptName:                   firstNonEmpty(script.ScriptName, script.Name),
 			Protocol:                     script.Protocol,
+			Role:                         script.Role,
 			VUsers:                       script.VUsers,
 			RampUp:                       script.RampUp,
 			RampDown:                     script.RampDown,

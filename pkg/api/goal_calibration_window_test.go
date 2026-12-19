@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/runcontract"
+	"github.com/jasonczech/apexload/pkg/storage"
 )
 
 func calibrationWithReceipt(group string, cycleMs int, paced bool) *runcontract.GoalCalibrationConfig {
@@ -193,6 +195,30 @@ func TestStopAtLoadLeavesRoomForGoalCalibration(t *testing.T) {
 	if _, err := recomputeManagedTestDurationForStopAtLocked(profiled, start); err != nil || profiled.Duration != planned {
 		t.Fatalf("before calibration: duration %s, err %v; want %s", profiled.Duration, err, planned)
 	}
+	// Its load cannot outrun the profile, so the profile's length is what
+	// the duration quota is held against: nine minutes fit a nine minute
+	// quota, where a run with no profile could grow back to ten.
+	profiledQuota := projectQuotaEvidence{projectID: normalizeProjectID(profiled.ProjectID), quota: projectQuotaSnapshot{maxTestDuration: int(planned / time.Minute)}, loaded: true}
+	if planned%time.Minute != 0 {
+		t.Fatalf("the planned load of %s is not whole minutes: this check needs a quota of exactly its length", planned)
+	}
+	if err := stopAtProjectMaxDurationError(profiled, start, profiledQuota); err != nil {
+		t.Errorf("a run bound to its profile's length was refused under a quota of that length: %v", err)
+	}
+	// Too little time for calibration and the load: the refusal says what
+	// the time is kept for.
+	tight := calibratingGoalTest(map[string]float64{"A": 10})
+	tight.TerminationMode = dsl.TerminationDuration
+	soon := start.Add(goalCalibrationWindow(tight) / 2)
+	tight.StopAt = &soon
+	if _, _, err := resolveManagedTestStopAtActiveDuration(tight, start); err == nil || !strings.Contains(err.Error(), "kept for goal calibration") || !errors.Is(err, errStopAtWindowExpired) {
+		t.Errorf("stop time inside the calibration window: err = %v, want a window error naming calibration", err)
+	}
+	tight.GoalConfig.Calibration = nil
+	tight.StartDelay = "10m"
+	if _, _, err := resolveManagedTestStopAtActiveDuration(tight, start); err == nil || strings.Contains(err.Error(), "calibration") {
+		t.Errorf("stop time inside the start delay, no calibration: err = %v, want no mention of calibration", err)
+	}
 	profiled.goalCalibrationSpent = true
 	if _, err := recomputeManagedTestDurationForStopAtLocked(profiled, loadStart); err != nil {
 		t.Fatalf("after calibration: %v", err)
@@ -326,5 +352,39 @@ func TestCreateTestRequestReadsGoalCalibration(t *testing.T) {
 		if (preflight.GoalCalibration == nil) != (want == nil) {
 			t.Errorf("%s: the preflight request read goal_calibration = %v, want %v", body, preflight.GoalCalibration, want)
 		}
+	}
+}
+
+func TestScheduledSlotCountsNoCalibrationTimeForObserverGroups(t *testing.T) {
+	runner := NewTestRunner(5, NewHub(), nil)
+	tps := 10.0
+	scenarioWith := func(scripts ...ScenarioScriptRef) *StoredScenario {
+		return &StoredScenario{
+			Name:         "Nightly goal",
+			Duration:     "10m",
+			ScenarioMode: "goal_oriented",
+			GoalConfig:   &GoalConfig{TargetAverageTPS: &tps, Calibration: &runcontract.GoalCalibrationConfig{PreRunMode: runcontract.GoalCalibrationAuto}},
+			Scripts:      scripts,
+		}
+	}
+	load := ScenarioScriptRef{Name: "shoppers", ScriptID: "s1", Protocol: "http", VUsers: 10}
+	observer := ScenarioScriptRef{Name: "watcher", ScriptID: "s2", Protocol: "http", VUsers: 1, Role: GroupRoleObserver}
+	schedule := &storage.ScenarioSchedule{ID: "sched-goal", Name: "Nightly"}
+	planned := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	runner.mu.Lock()
+	alone := runner.launchCapacityEventForScenarioLocked(schedule, scenarioWith(load), planned)
+	observed := runner.launchCapacityEventForScenarioLocked(schedule, scenarioWith(load, observer), planned)
+	twoLoad := runner.launchCapacityEventForScenarioLocked(schedule, scenarioWith(load, ScenarioScriptRef{Name: "buyers", ScriptID: "s2", Protocol: "http", VUsers: 1}), planned)
+	runner.mu.Unlock()
+
+	if alone.EndAt.Sub(alone.StartAt) <= 10*time.Minute {
+		t.Fatalf("the slot is %s long, want the 10 minute load and calibration time", alone.EndAt.Sub(alone.StartAt))
+	}
+	if !observed.EndAt.Equal(alone.EndAt) {
+		t.Errorf("an observer group moves the slot's end from %s to %s", alone.EndAt, observed.EndAt)
+	}
+	if !twoLoad.EndAt.After(alone.EndAt) {
+		t.Errorf("a second load group leaves the slot's end at %s, want it later than %s", twoLoad.EndAt, alone.EndAt)
 	}
 }

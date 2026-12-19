@@ -34,9 +34,15 @@ export function goalVUsersForTps(targetTps: number, perVUserTps: number): number
   return Math.max(1, Math.ceil(targetTps / perVUserTps * (1 + WARM_RESERVE) - 1e-9))
 }
 
-/** How long a profile group keeps its VUsers after its target falls, in seconds. */
-export function goalVUserHoldSeconds(receipt: GoalGroupCalibration | undefined): number {
-  const cycle = receipt?.pacing_applied ? Number(receipt.applied_cycle_ms) : 0
+/**
+ * How long a profile group keeps its VUsers after its target falls, in
+ * seconds: longer for a group paced at a long cycle. A receipt a run has not
+ * applied yet counts at its calibrated cycle when the run will pace to it.
+ */
+export function goalVUserHoldSeconds(receipt: GoalGroupCalibration | undefined, willPace = false): number {
+  let cycle = 0
+  if (receipt?.pacing_applied) cycle = Number(receipt.applied_cycle_ms)
+  else if (willPace && receipt && !receipt.deferred && !receipt.pacing_skipped_reason) cycle = Number(receipt.calibrated_cycle_ms)
   return cycle > 0 ? Math.max(VUSER_HOLD_SECONDS, VUSER_HOLD_CYCLES * cycle / 1000) : VUSER_HOLD_SECONDS
 }
 
@@ -47,11 +53,19 @@ export function goalVUserHoldSeconds(receipt: GoalGroupCalibration | undefined):
 export function trafficProfileHeldTargetAt(mapping: TrafficProfileMapping | undefined, elapsedSeconds: number, holdSeconds: number): number {
   const from = elapsedSeconds - holdSeconds
   const to = elapsedSeconds + PREWARM_LEAD_SECONDS
+  const points = mapping?.points || []
   let held = Math.max(trafficProfileTargetAt(mapping, Math.max(0, from)), trafficProfileTargetAt(mapping, elapsedSeconds))
-  for (const point of mapping?.points || []) {
-    const offset = point.offset_ms / 1000
-    if (offset > to) break
-    if (offset > from) held = Math.max(held, Math.max(0, Number(point.target) || 0))
+  // The first point after the window's start; only the window is scanned.
+  let low = 0
+  let high = points.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (points[middle].offset_ms / 1000 > from) high = middle
+    else low = middle + 1
+  }
+  for (let index = low; index < points.length; index++) {
+    if (points[index].offset_ms / 1000 > to) break
+    held = Math.max(held, Math.max(0, Number(points[index].target) || 0))
   }
   return held
 }
@@ -104,10 +118,9 @@ export function plannedGoalVUsers(input: PlannedGoalVUsersInput): PlannedGoalVUs
     const receipt = receipts[name]
     const rate = goalPerVUserTps(receipt, willPace)
     if (group.role === 'observer') return undefined
-    const paced = Boolean(receipt?.pacing_applied) && calibrating
     return {
       index, name, mapping, fixed, rate,
-      hold: goalVUserHoldSeconds(paced ? receipt : undefined),
+      hold: goalVUserHoldSeconds(calibrating ? receipt : undefined, willPace),
       starting: Math.max(0, Math.round(Number(group.vusers) || 0)),
       startOffset: mapping ? 0 : parseDurationToSeconds(group.start_offset),
       current: 0,

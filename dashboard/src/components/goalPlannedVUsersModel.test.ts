@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GoalConfig, TrafficProfile } from '../types'
-import { goalPerVUserTps, goalVUsersForTps, plannedGoalVUsers, trafficProfileHeldTargetAt } from './goalPlannedVUsersModel'
+import { goalPerVUserTps, goalVUserHoldSeconds, goalVUsersForTps, plannedGoalVUsers, trafficProfileHeldTargetAt } from './goalPlannedVUsersModel'
 
 const receipt = (overrides: Record<string, unknown> = {}) => ({
   group: 'A', transactions_per_iter: 5, step1_tps: 1, step1_iter_ms: 1000, step1_art_ms: 200,
@@ -31,6 +31,22 @@ describe('goal planned VUsers', () => {
     expect(goalVUsersForTps(10, 2)).toBe(6)
     expect(goalVUsersForTps(25, 1.12)).toBe(25)
     expect(goalVUsersForTps(10, 0)).toBe(0)
+  })
+
+  it('holds longer for a group paced at a long cycle, applied or about to be', () => {
+    expect(goalVUserHoldSeconds(receipt({ applied_cycle_ms: 20000 }) as never)).toBe(80)
+    expect(goalVUserHoldSeconds(receipt({ pacing_applied: false, calibrated_cycle_ms: 20000 }) as never, true)).toBe(80)
+    expect(goalVUserHoldSeconds(receipt({ pacing_applied: false, calibrated_cycle_ms: 20000 }) as never, false)).toBe(60)
+    expect(goalVUserHoldSeconds(undefined, true)).toBe(60)
+  })
+
+  it('reads the held target of a long profile from its window alone', () => {
+    // A day of 15 s steps alternating 5 and 10 TPS.
+    const points = Array.from({ length: 5760 }, (_, index) => ({ offset_ms: index * 15000, target: index % 2 ? 10 : 5 }))
+    const mapping = { ...profile.mappings[0], points }
+    expect(trafficProfileHeldTargetAt(mapping as never, 43200, 60)).toBe(10)
+    expect(trafficProfileHeldTargetAt({ ...mapping, points: points.map(point => ({ ...point, target: point.offset_ms === 43215000 ? 40 : 5 })) } as never, 43213, 60)).toBe(40)
+    expect(trafficProfileHeldTargetAt({ ...mapping, points: points.map(point => ({ ...point, target: point.offset_ms === 43215000 ? 40 : 5 })) } as never, 43290, 60)).toBe(5)
   })
 
   it('holds the higher target through a dip shorter than the hold and before a rise', () => {

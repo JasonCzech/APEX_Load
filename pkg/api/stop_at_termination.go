@@ -217,8 +217,12 @@ func resolveManagedTestStopAtActiveDuration(test *ManagedTest, anchorStart time.
 	maxOffset, maxGroup := maxTestGroupStartOffset(test.Groups)
 	activeDur, loadCutoff, err := resolveStopAtActiveDuration(*test.StopAt, effectiveAnchor, test.TerminationMode, test.StartDelay, test.ResourceBaseline, preOverhead, postOverhead, maxOffset, maxGroup)
 	if err != nil {
-		if calibration > 0 && strings.Contains(err.Error(), "positive active run time") {
-			return 0, time.Time{}, fmt.Errorf("%w; %s of that time is for goal calibration before the load starts", err, calibration.Round(time.Second))
+		if calibration > 0 {
+			// Say so when the time kept for calibration is what the run
+			// lacks: without it the same stop time would do.
+			if _, _, plain := resolveStopAtActiveDuration(*test.StopAt, effectiveAnchor, test.TerminationMode, test.StartDelay, test.ResourceBaseline, preOverhead-calibration, postOverhead, maxOffset, maxGroup); plain == nil {
+				return 0, time.Time{}, fmt.Errorf("%w; up to %s before the load starts is kept for goal calibration", err, calibration.Round(time.Second))
+			}
 		}
 		return 0, time.Time{}, err
 	}
@@ -264,6 +268,10 @@ func stopAtProjectMaxDurationError(test *ManagedTest, now time.Time, projectQuot
 		// Time calibration is given and does not use goes back to the
 		// load: the quota is held against the longest the load can become.
 		quotaDur = activeDur + goalCalibrationWindow(test)
+		// A load planned for a traffic profile never outruns the profile.
+		if profileDur, ok := stopAtTrafficProfileDuration(test.TerminationMode, test.TrafficProfile); ok && activeDur <= profileDur && quotaDur > profileDur {
+			quotaDur = profileDur
+		}
 	}
 	return enforceTestQuotaWithProjectQuota(projectQuotaSnapshot{maxTestDuration: quota.maxTestDuration}, 0, quotaDur, "QUEUED")
 }

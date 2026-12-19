@@ -356,7 +356,7 @@ export default function RunSetupScenarioTab({
             {goalOriented && (
               <p className="run-setup-muted" id="run-setup-planned-vusers-note">
                 {plannedLoadSized
-                  ? 'VUsers are an estimate: what each target needs at the calibrated rate, with a 12% reserve, and never fewer than the group starts with until a target falls. They are added a few seconds before a target rises and kept for about a minute after it falls, so short dips do not stop and restart them. The controller adds more if the run falls short.'
+                  ? 'VUsers are an estimate: what each target needs at the calibrated rate, with a 12% reserve, and never fewer than the group starts with until a target falls. They are added a few seconds before a target rises and kept for about a minute after it falls (longer for a group paced at a long cycle), so short dips do not stop and restart them. The controller adds more if the run falls short.'
                   : 'VUsers shown are the starting VUsers. No group of this run has a usable calibration result, so the controller sizes each group from what it measures once load starts. A calibrated run shows its planned VUsers here.'}
                 {plannedLoadSized && plannedLoad && plannedLoad.unsizedGroups.length > 0
                   ? ` Not calibrated, shown at starting VUsers: ${plannedLoad.unsizedGroups.join(', ')}.`

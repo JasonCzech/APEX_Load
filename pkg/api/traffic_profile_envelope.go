@@ -140,21 +140,41 @@ func (tr *TestRunner) releaseTrafficProfileVUsers(testID, groupName string, held
 	currentVUsers, found := testGroupVUsers(test, groupName)
 	desired := 0
 	if found {
+		// A release that did not happen left the group sized for more
+		// than the schedule alone says.
+		heldBeforeTPS = math.Max(heldBeforeTPS, test.trafficProfileSizedFor[groupName])
 		if !(heldBeforeTPS > heldTPS) {
 			heldBeforeTPS = 0
 		}
 		desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, heldBeforeTPS, heldTPS)
 	}
 	tr.mu.RUnlock()
-	if !found || desired <= 0 || desired >= currentVUsers {
+	if !found || desired <= 0 {
+		return nil
+	}
+	if desired >= currentVUsers {
+		tr.noteTrafficProfileSizedFor(testID, groupName, heldTPS, true)
 		return nil
 	}
 	err := tr.trimTrafficProfileGroup(testID, groupName, test, desired, heldTPS)
 	if err == nil {
+		tr.noteTrafficProfileSizedFor(testID, groupName, heldTPS, true)
 		tr.wakeStarvedTrafficProfileGroups(testID, groupName)
 		return nil
 	}
-	if errors.Is(err, errStaleTrafficProfileScale) || tr.isTransientTrafficProfileScaleError(testID, err) {
+	if errors.Is(err, errStaleTrafficProfileScale) {
+		// Something else moved the group first. If that left it with no
+		// more than this release would have, it is sized for heldTPS all
+		// the same.
+		tr.mu.RLock()
+		nowVUsers, stillFound := testGroupVUsers(tr.tests[testID], groupName)
+		tr.mu.RUnlock()
+		if stillFound && nowVUsers <= desired {
+			tr.noteTrafficProfileSizedFor(testID, groupName, heldTPS, true)
+		}
+		return nil
+	}
+	if tr.isTransientTrafficProfileScaleError(testID, err) {
 		// Transient: the next release, or the run's end, lets them go.
 		return nil
 	}
@@ -298,4 +318,28 @@ func (tr *TestRunner) noteTrafficProfileRise(testID, groupName string, target fl
 		test.trafficProfileRises = make(map[string]trafficProfileRise)
 	}
 	test.trafficProfileRises[groupName] = trafficProfileRise{target: target, until: time.Now().UTC().Add(2 * trafficProfilePrewarmLead)}
+}
+
+// noteTrafficProfileSizedFor records the target groupName's VUsers are sized
+// for. A step that lands raises it (exact false): the group keeps the VUsers
+// of a higher target it already had. A release or a wake from zero sets it
+// (exact true); a target of zero, which suspends the group, clears it.
+func (tr *TestRunner) noteTrafficProfileSizedFor(testID, groupName string, target float64, exact bool) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	test := tr.tests[tr.resolveRefKeyLocked(testID)]
+	if test == nil {
+		return
+	}
+	if !(target > 0) {
+		delete(test.trafficProfileSizedFor, groupName)
+		return
+	}
+	if !exact && test.trafficProfileSizedFor[groupName] >= target {
+		return
+	}
+	if test.trafficProfileSizedFor == nil {
+		test.trafficProfileSizedFor = make(map[string]float64)
+	}
+	test.trafficProfileSizedFor[groupName] = target
 }

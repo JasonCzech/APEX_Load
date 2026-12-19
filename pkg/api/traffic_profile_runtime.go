@@ -298,6 +298,9 @@ func (tr *TestRunner) applyTrafficProfileTPSTargetWithPrevious(testID, groupName
 	if !found {
 		return fmt.Errorf("group not found: %s", groupName)
 	}
+	// A group woken from zero is sized for this target alone; a running one
+	// may hold the VUsers of a higher target it stepped down from.
+	tr.noteTrafficProfileSizedFor(testID, groupName, targetTPS, currentVUsers == 0)
 	if targetTPS == 0 {
 		if currentVUsers > 0 {
 			err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, true, func(current *ManagedTest) error {
@@ -520,8 +523,10 @@ func (tr *TestRunner) wakeStarvedTrafficProfileGroups(testID, excludeGroup strin
 // target needs. A failure only costs the head start: the controller still
 // sizes the group once the step lands.
 //
-// heldForTarget is the target the group's VUsers are sized for now, which a
-// profile that keeps them through a dip leaves above currentTarget. A group
+// heldForTarget is the target the schedule says the group's VUsers are kept
+// for now, which a profile that keeps them through a dip leaves above
+// currentTarget; the target recorded when they were last sized
+// (trafficProfileSizedFor) is used when higher. A group
 // with no known rate is sized in proportion to it: in proportion to
 // currentTarget, VUsers kept from 10 TPS through a dip to 5 would double at
 // every return to 10.
@@ -544,7 +549,9 @@ func (tr *TestRunner) prewarmTrafficProfileGroup(testID, groupName string, curre
 	observedTarget, hasObservedTarget := currentGoalTargetStatuses(test, time.Now().UTC())[groupName]
 	desired, wanted := 0, 0
 	if found && !ended && hasObservedTarget && math.Abs(observedTarget.TargetTPS-currentTarget) <= 1e-9 {
-		sizedFor := math.Max(currentTarget, heldForTarget)
+		// What the group was last sized for outranks the schedule: a
+		// release that was due and did not happen left its VUsers in place.
+		sizedFor := math.Max(math.Max(currentTarget, heldForTarget), test.trafficProfileSizedFor[groupName])
 		desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, sizedFor, nextTarget)
 		wanted = trafficProfileGroupVUsersUnbounded(test, groupName, currentVUsers, sizedFor, nextTarget)
 	}

@@ -287,6 +287,28 @@ func TestPrewarmDoesNotGrowAnUnratedGroupKeptThroughADip(t *testing.T) {
 	if got := profileGroupVUsers(runner, test); got != 40 {
 		t.Fatalf("the group has %d VUsers after a pre-warm from 10 to 20 TPS, want 40", got)
 	}
+	// A dip that ends as the hold does, or a release that did not happen:
+	// the schedule alone says the group is held for 5, and what it was last
+	// sized for says 10.
+	runner, test = unrated()
+	runner.noteTrafficProfileSizedFor(test.ID, "A", 10, false)
+	runner.noteTrafficProfileSizedFor(test.ID, "A", 5, false)
+	runner.prewarmTrafficProfileGroup(test.ID, "A", 5, 10, 5)
+	if got := profileGroupVUsers(runner, test); got != 20 {
+		t.Fatalf("the group has %d VUsers after a pre-warm back to the target it was last sized for, want its 20", got)
+	}
+	// A release trims it in proportion and records what it is now sized
+	// for: the next rise doubles it again.
+	if err := runner.releaseTrafficProfileVUsers(test.ID, "A", 5, 5); err != nil {
+		t.Fatal(err)
+	}
+	if got := profileGroupVUsers(runner, test); got != 10 {
+		t.Fatalf("the group has %d VUsers after a release from 10 to 5 TPS, want 10", got)
+	}
+	runner.prewarmTrafficProfileGroup(test.ID, "A", 5, 10, 5)
+	if got := profileGroupVUsers(runner, test); got != 20 {
+		t.Fatalf("the group has %d VUsers after a pre-warm from 5 to 10 TPS, want 20", got)
+	}
 	// Not held above its target: the rise from 5 to 10 doubles it.
 	runner, test = unrated()
 	runner.prewarmTrafficProfileGroup(test.ID, "A", 5, 10, 0)

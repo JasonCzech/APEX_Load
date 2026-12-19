@@ -1054,9 +1054,13 @@ type ManagedTest struct {
 	// for and not yet stepped to, by group: until then the group's VUsers
 	// beyond its current target are not spare (yieldHeldTrafficProfileVUsers).
 	// Guarded by the runner's mu.
-	trafficProfileRises   map[string]trafficProfileRise
-	pinnedSecrets         *runPinnedSecretState
-	runtimeHydrationError string
+	trafficProfileRises map[string]trafficProfileRise
+	// trafficProfileSizedFor is the target each TPS-profile group's VUsers
+	// were last sized for: raised when a step lands, lowered when a release
+	// trims the group. Guarded by tr.mu.
+	trafficProfileSizedFor map[string]float64
+	pinnedSecrets          *runPinnedSecretState
+	runtimeHydrationError  string
 	// storedRuntimeSettingsError and unreadableRuntimeSettings record a root
 	// runtime settings row that could not be decoded on load: the run cannot
 	// be restored for execution, and a rewrite keeps the row as stored.
