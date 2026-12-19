@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GoalGroupCalibration } from '../types/goals'
-import { goalCalibrationAppliesPacing, goalCalibrationEnabled, goalCalibrationHeadroom, goalCalibrationProbeErrorMessage, goalCalibrationProbeShares, goalCalibrationProgressFromMessage, goalCalibrationProgressLabel, goalCalibrationRecommendedBounds, goalCalibrationTable, withGoalCalibration, withGoalCalibrationReceipt, withGoalCalibrationSettings, goalCalibrationGroupName, goalCalibrationGroupsRemeasuredAt, goalCalibrationOutOfDateNotes, goalCalibrationReceiptChanges, latestGoalCalibrationProgress } from './goalCalibrationModel'
+import { goalCalibrationRunOverride, trafficProfileGoalConfig, goalCalibrationAppliesPacing, goalCalibrationEnabled, goalCalibrationHeadroom, goalCalibrationProbeErrorMessage, goalCalibrationProbeShares, goalCalibrationProgressFromMessage, goalCalibrationProgressLabel, goalCalibrationRecommendedBounds, goalCalibrationTable, withGoalCalibration, withGoalCalibrationReceipt, withGoalCalibrationSettings, goalCalibrationGroupName, goalCalibrationGroupsRemeasuredAt, goalCalibrationOutOfDateNotes, goalCalibrationReceiptChanges, latestGoalCalibrationProgress } from './goalCalibrationModel'
 
 describe('goal calibration model', () => {
   it('turns calibration on and off, keeping receipts when off', () => {
@@ -220,5 +220,28 @@ describe('out-of-date worksheet receipts', () => {
 
     const table = goalCalibrationTable({ ...config, max_vusers: 200 }, 'worksheet', ['Checkout', 'Browse'], new Map([['Checkout', 'Out of date: test.']]))
     expect(table.columns.map(column => [column.group, column.outOfDate])).toEqual([['Browse', undefined], ['Checkout', 'Out of date: test.']])
+  })
+})
+
+describe('calibration defaults and per-run choice', () => {
+  it('turns calibration on for the first TPS traffic profile a scenario is given', () => {
+    const derived = { target_average_tps: 40 }
+    expect(goalCalibrationEnabled(trafficProfileGoalConfig(derived, 'tps', false))).toBe(true)
+    expect(derived).toEqual({ target_average_tps: 40 })
+    // A VUser profile, a scenario that already had a TPS profile, and a config that already says are left alone.
+    expect(trafficProfileGoalConfig(derived, 'vusers', false)).toBe(derived)
+    expect(trafficProfileGoalConfig(derived, 'tps', true)).toBe(derived)
+    const off = { target_average_tps: 40, calibration: { pre_run_mode: 'disabled' as const } }
+    expect(trafficProfileGoalConfig(off, 'tps', false)).toBe(off)
+  })
+
+  it('reports a run choice only when it differs from the scenario', () => {
+    const on = { target_average_tps: 40, calibration: { pre_run_mode: 'auto' as const } }
+    expect(goalCalibrationRunOverride(on, undefined)).toBeUndefined()
+    expect(goalCalibrationRunOverride(on, true)).toBeUndefined()
+    expect(goalCalibrationRunOverride(on, false)).toBe(false)
+    expect(goalCalibrationRunOverride({ target_average_tps: 40 }, true)).toBe(true)
+    expect(goalCalibrationRunOverride({ target_average_tps: 40 }, false)).toBeUndefined()
+    expect(goalCalibrationRunOverride(undefined, true)).toBe(true)
   })
 })

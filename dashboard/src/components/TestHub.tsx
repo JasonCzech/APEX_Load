@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { goalCalibrationGroupName } from './goalCalibrationModel'
+import { goalCalibrationGroupName, trafficProfileGoalConfig } from './goalCalibrationModel'
 import GoalCalibrationSettings, { type GoalConfigUpdate } from './GoalCalibrationSettings'
 import { useScriptApi } from '../hooks/api/useScriptApi'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
@@ -6574,7 +6574,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         duration: result.traffic_profile.target_duration,
                         scenario_mode: result.traffic_profile.runtime_target === 'vusers' ? 'vuser_driven' : 'goal_oriented',
                         traffic_profile: result.traffic_profile,
-                        goal_config: goal ? structuredClone(goal) : undefined,
+                        goal_config: goal ? trafficProfileGoalConfig(structuredClone(goal), result.traffic_profile.runtime_target, previous.traffic_profile?.runtime_target === 'tps') : undefined,
                         groups: previous.groups.map((group, index) => {
                           const name = group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`
                           const mapping = managed.get(name)
@@ -6611,7 +6611,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         duration: result.traffic_profile.target_duration,
                         scenario_mode: result.traffic_profile.runtime_target === 'vusers' ? 'vuser_driven' : 'goal_oriented',
                         traffic_profile: result.traffic_profile,
-                        goal_config: goal ? structuredClone(goal) : undefined,
+                        goal_config: goal ? trafficProfileGoalConfig(structuredClone(goal), result.traffic_profile.runtime_target, previous.traffic_profile?.runtime_target === 'tps') : undefined,
                         groups: previous.groups.map((group, index) => {
                           const name = group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`
                           const mapping = managed.get(name)

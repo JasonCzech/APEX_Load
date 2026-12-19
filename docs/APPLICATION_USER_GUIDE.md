@@ -1563,7 +1563,20 @@ is never offered more than the requested rate; the controller holds its VUsers r
 than adding more, and the run still judges attainment on passed transactions, so a run
 with errors reads as under target while its attempted TPS (reported by the API as
 `attempted_tps` when there are failures) is on it. A traffic profile starts at its first point, so the seed VUsers wait rather
-than run flat out. The run is judged over the last 10 s: it warns when it is 5% or
+than run flat out. A TPS traffic profile's rate follows every point of the profile at
+once, because the engine's rate limit moves with the target. Its VUsers do not follow
+every point: each group is sized for the highest target from a minute ago to a few
+seconds ahead. VUsers are added shortly before a rise and released only when the
+target has stayed lower for a minute (or four of the group's calibrated cycles, if
+longer), so a profile that swings every few seconds keeps the VUsers of its high
+steps through the low ones instead of stopping and starting them, and logging them
+in again, at every swing. Meanwhile the VUsers a low step does not need wait for
+their turn. A profile group gives up early the VUsers it holds beyond its
+current target (or beyond a rise it is seconds from) when **Max VUsers** would
+otherwise keep another group from its own rise. On the run's **Scenario setup**
+tab, the planned load chart draws these planned VUsers for calibrated groups
+beside the target TPS; a group with no calibration result is drawn at its
+starting VUsers, since it is sized from what the run measures. The run is judged over the last 10 s: it warns when it is 5% or
 more over or under its target, Command Center shows each group's target, its gap
 ("4.0% under", "12.0% over") and, for a traffic profile, its point in the profile
 and the next change, and states the VUser guardrail once for the whole run. The
@@ -1606,7 +1619,17 @@ A group that cannot be probed runs as it would without calibration: open workloa
 scripts with rendezvous points or live tables, scripts that fail (the receipt keeps
 the error, with secrets removed), scripts that record no business transaction, and
 Java and browser groups of distributed runs. Calibration is off unless you turn it
-on. The probes always run on the controller, also for distributed runs, whose
+on; the scenario editor turns it on for you the first time you give a scenario a
+TPS traffic profile, and you can turn it off there. **New Run → Run timing** has
+the same checkbox for one run: it starts at the scenario's setting, and changing
+it there leaves the scenario as it was. The time calibration is given (about a
+minute for every load group, whether or not its probe ends up being skipped or
+a stored result reused; the page shows the controller's figure) is part of the
+run's window: the window check, a scheduled or reserved run and a timeslot all
+count it, and a run with a stop time plans a load that much shorter, so it still
+ends by the stop time. Time calibration does not use goes back to the load,
+up to the length of the run's traffic profile. Schedules use the scenario's
+setting, and their slots leave room for it. The probes always run on the controller, also for distributed runs, whose
 generators then receive each group's calibrated pacing and transactions per
 iteration; when the controller's network path to the system under test differs
 from the generators', the measured iteration times may too. A later run of the same

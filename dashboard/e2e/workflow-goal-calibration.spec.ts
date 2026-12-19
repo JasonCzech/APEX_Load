@@ -62,3 +62,55 @@ test('worksheet calibration plans, confirms the hosts and shows the measured rec
   await page.getByRole('button', { name: 'Use recommended VUser bounds (8–107)' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Min VUsers set to 8 and max VUsers to 107' })).toBeVisible()
 })
+
+// A run's own choice of calibration, in the New Run page's Run timing card.
+// The controller's window check answers with the time calibration is given,
+// and that time is part of the window it clears.
+test('a run turns calibration on in Run timing and its time is counted in the window', async ({ page }) => {
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const script = await seedScript(request, workspace, 'Calibration_Run_HTTP')
+  const scenarioId = idOf(await json(await request.post('/api/v1/scenarios', { data: {
+    project_id: workspace.projectId, application_id: workspace.applicationId, name: 'Calibration per run', duration: '5m', scenario_mode: 'goal_oriented',
+    goal_config: { target_average_tps: 40, min_vusers: 2, max_vusers: 60 }, groups: [{ name: 'orders', script_id: script, vusers: 2 }],
+  } })))
+  const isPreflight = (response: { url(): string, request(): { method(): string, postDataJSON(): unknown } }, calibrates: boolean) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tests/preflight'
+    && ((response.request().postDataJSON() as { intent?: string, goal_calibration?: boolean }).intent === 'immediate')
+    && ((response.request().postDataJSON() as { goal_calibration?: boolean }).goal_calibration === true) === calibrates
+
+  const without = page.waitForResponse(response => isPreflight(response, false) && response.ok())
+  await page.goto(`/#/new-test?scenarioId=${scenarioId}&${scopeQuery(workspace)}`)
+  await page.getByRole('combobox', { name: 'Release', exact: true }).selectOption(workspace.releaseId)
+  const timing = page.getByRole('region', { name: 'Run timing' })
+  const toggle = timing.getByRole('checkbox', { name: 'Calibrate scripts before load starts' })
+  await expect(toggle).not.toBeChecked()
+  await expect(timing.locator('#new-test-calibration-hint')).toContainText('Off.')
+  const baseline = await (await without).json() as { candidate_window: { duration_seconds: number }, calibration_seconds?: number }
+  expect(baseline.calibration_seconds || 0).toBe(0)
+
+  const withCalibration = page.waitForResponse(response => isPreflight(response, true) && response.ok())
+  await toggle.check()
+  const preflight = await (await withCalibration).json() as { candidate_window: { duration_seconds: number }, calibration_seconds?: number }
+  // One group: a warm-up, step 1 and step 2, about a minute.
+  expect(preflight.calibration_seconds).toBeGreaterThanOrEqual(30)
+  expect(preflight.candidate_window.duration_seconds).toBe(baseline.candidate_window.duration_seconds + (preflight.calibration_seconds || 0))
+  await expect(timing.locator('#new-test-calibration-hint')).toContainText(/Adds up to \d.* before load starts/)
+  await expect(timing.locator('#new-test-calibration-hint')).toContainText('This run only')
+  await expect(timing).toContainText(/5m \+ up to .* calibration/)
+
+  // The run is created with the choice, and calibrates though its scenario does not.
+  const startNow = timing.getByRole('button', { name: 'Start now' })
+  await expect(startNow).toBeEnabled({ timeout: 30_000 })
+  const created = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/tests')
+  await startNow.click()
+  const createdResponse = await created
+  expect(createdResponse.request().postDataJSON()).toMatchObject({ goal_calibration: true })
+  const run = await json(createdResponse) as { id: string }
+  const stored = await json(await request.get(`/api/v1/tests/${run.id}`)) as { goal_config?: { calibration?: { pre_run_mode?: string } } }
+  expect(stored.goal_config?.calibration?.pre_run_mode).toBe('auto')
+  await request.post(`/api/v1/tests/${run.id}/stop`)
+  const scenario = await json(await request.get(`/api/v1/scenarios/${scenarioId}`)) as { goal_config?: { calibration?: unknown } }
+  expect(scenario.goal_config?.calibration).toBeUndefined()
+})

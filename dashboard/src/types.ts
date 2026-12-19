@@ -4281,6 +4281,8 @@ export interface LaunchPreflightResponse {
   blocking_conflicts?: LaunchConflict[]
   warnings?: LaunchConflict[]
   recommended_assignment?: AssignmentRecommendation
+  /** Time pre-run goal calibration is given before load starts; part of candidate_window. */
+  calibration_seconds?: number
 }
 
 export interface LoadModelTemplateGroup {

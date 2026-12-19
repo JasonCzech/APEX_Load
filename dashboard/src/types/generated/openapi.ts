@@ -47549,6 +47549,7 @@ export interface operations {
             "connection_name"?: string;
           }) | null;
           "folder_id"?: (string) | null;
+          "goal_calibration"?: (boolean) | null;
           "goal_config"?: ({
             "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
@@ -48148,6 +48149,7 @@ export interface operations {
               "connection_name"?: string;
             }) | null;
             "folder_id"?: (string) | null;
+            "goal_calibration"?: (boolean) | null;
             "goal_config"?: ({
               "calibration"?: (Record<string, unknown>) | null;
               "early_stop"?: ({
@@ -57910,6 +57912,7 @@ export interface operations {
             "connection_name"?: string;
           }) | null;
           "folder_id"?: (string) | null;
+          "goal_calibration"?: (boolean) | null;
           "goal_config"?: ({
             "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
@@ -74639,6 +74642,7 @@ export interface operations {
             "connection_name"?: string;
           }) | null;
           "folder_id"?: (string) | null;
+          "goal_calibration"?: (boolean) | null;
           "goal_config"?: ({
             "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
@@ -161019,6 +161023,7 @@ export interface operations {
             "connection_name"?: string;
           }) | null;
           "folder_id"?: (string) | null;
+          "goal_calibration"?: (boolean) | null;
           "goal_config"?: ({
             "calibration"?: (Record<string, unknown>) | null;
             "early_stop"?: ({
@@ -161615,6 +161620,7 @@ export interface operations {
               "source"?: string;
               "starts_at"?: (string) | null;
             }>;
+            "calibration_seconds"?: number;
             "candidate_window": {
               "duration_seconds": number;
               "end_at"?: string;

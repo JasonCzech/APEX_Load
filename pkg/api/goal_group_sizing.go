@@ -119,6 +119,13 @@ type goalGroupWindowStats struct {
 	// span is the time the window covers, from its oldest sample to its
 	// newest plus one sample interval; zero with a single sample.
 	span time.Duration
+	// The newer half of the window, for recentPerVUserTPS: its samples
+	// (zero when any of them has no attempted rate) and their means.
+	recentSamples   int
+	recentSeconds   float64
+	recentAttempted float64
+	recentVUsers    float64
+	recentWaiting   float64
 }
 
 // goalSettledVUsersTolerance is how far a sample's active VUsers may differ
@@ -134,21 +141,59 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 	settledTarget, settledVUsers, started := 0.0, 0.0, false
 	known, waitingReported := 0, 0
 	var newest, oldest time.Time
+	// The settled samples, newest first, and whether the window begins where
+	// the group's target or VUsers changed (or where its samples begin).
+	settled, cut := ordered[:0:0], false
 	for _, sample := range ordered {
 		target, ok := sample.groupTargets[name]
 		if !ok {
+			cut = true
 			break
 		}
 		vusers, reported := sample.groupVUsers[name]
 		if !reported {
+			cut = true
 			break
 		}
 		if !started {
 			settledTarget, settledVUsers, started = target, vusers, true
 		} else if math.Abs(target-settledTarget) > 1e-9 ||
 			math.Abs(vusers-settledVUsers) > math.Max(1, math.Floor(settledVUsers*goalSettledVUsersTolerance)) {
+			cut = true
 			break
 		}
+		settled = append(settled, sample)
+	}
+	if len(settled) > 1 && settled[0].at.Sub(settled[len(settled)-1].at) < goalThroughputWindow/2 {
+		// Fewer samples than half a window holds: the group's samples begin
+		// here (the run's start, or the end of a gap in reporting).
+		cut = true
+	}
+	if cut {
+		// The window begins with the group's VUsers newly at this count. The
+		// samples before any of them attempted a transaction are their
+		// start-up (a login), not what they deliver: counted in, a group of
+		// 8 VUsers that logged in for 4 s read as a fifth as fast as it
+		// was, and was grown to 58.
+		// A window with no attempts at all is kept whole: that is a group
+		// that delivers nothing, which the caller must see.
+		// A group whose target is so low that a sample without an attempt
+		// is ordinary is kept whole too: those samples are its idle time.
+		delivering := len(settled)
+		for delivering > 0 && settledTarget >= goalStartUpTrimMinTPS {
+			sample := settled[delivering-1]
+			if sample.groupAttemptsUnknown[name] || sample.groupAttempted[name] > 0 {
+				break
+			}
+			delivering--
+		}
+		if delivering > 0 {
+			settled = settled[:delivering]
+		}
+	}
+	recent, recentKnown := (len(settled)+1)/2, 0
+	for index, sample := range settled {
+		target, vusers := sample.groupTargets[name], sample.groupVUsers[name]
 		stats.samples++
 		stats.target += target
 		stats.passed += sample.groups[name]
@@ -157,9 +202,14 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 			newest = sample.at
 		}
 		oldest = sample.at
-		if waiting, ok := sample.groupWaiting[name]; ok {
+		waiting, waitingOK := sample.groupWaiting[name]
+		if waitingOK {
 			waitingReported++
 			stats.waiting += waiting
+		}
+		if index < recent {
+			stats.recentVUsers += vusers
+			stats.recentWaiting += waiting
 		}
 		if sample.groupNotAllShardsWaiting[name] {
 			stats.notAllShardsWaiting = true
@@ -169,6 +219,16 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 		}
 		known++
 		stats.attempted += sample.groupAttempted[name]
+		if index < recent {
+			recentKnown++
+			stats.recentAttempted += sample.groupAttempted[name]
+		}
+	}
+	if recent > 0 && recentKnown == recent {
+		stats.recentSamples = recent
+		stats.recentAttempted /= float64(recent)
+		stats.recentVUsers /= float64(recent)
+		stats.recentWaiting /= float64(recent)
 	}
 	if stats.samples > 0 {
 		n := float64(stats.samples)
@@ -186,6 +246,7 @@ func goalGroupWindow(samples []goalThroughputSample, name string) goalGroupWindo
 		if stats.samples > 1 && newest.After(oldest) {
 			covered := newest.Sub(oldest)
 			stats.span = covered + covered/time.Duration(stats.samples-1)
+			stats.recentSeconds = stats.span.Seconds() * float64(stats.recentSamples) / float64(stats.samples)
 		}
 	}
 	return stats
@@ -242,6 +303,43 @@ func (stats goalGroupWindowStats) perVUserTPS() float64 {
 	return rate
 }
 
+// goalStartUpTrimMinTPS is the target from which a sample with no attempt
+// at the start of a window is read as VUsers starting up: at 5 TPS fewer
+// than one sample in a hundred is empty by chance.
+const goalStartUpTrimMinTPS = 5.0
+
+// goalRecentRateMinAttempts is how many attempts the newer half of a
+// window must hold for its rate to be read apart from the whole window's,
+// and goalRecentRateMinDrop how far below it must be: half a window of a
+// slow group is a handful of transactions, and the lower of two noisy
+// rates sizes a group too large.
+const (
+	goalRecentRateMinAttempts = 30.0
+	goalRecentRateMinDrop     = 0.10
+)
+
+// recentPerVUserTPS is perVUserTPS over the newer half of the window, zero
+// when that half is too short to show it. A window that straddles the
+// moment a group slowed (its target system's latency rose) still holds
+// samples from before: sized on the whole of it, a group whose rate had
+// halved was read a fifth faster than it was, grown to nine tenths of what
+// it needed, and left 6 % short until the shortfall had lasted.
+func (stats goalGroupWindowStats) recentPerVUserTPS() float64 {
+	if stats.recentSamples < goalMinSizingSamples || stats.recentVUsers <= 0 || stats.recentAttempted <= 0 ||
+		stats.recentAttempted*stats.recentSeconds < goalRecentRateMinAttempts {
+		return 0
+	}
+	busy := stats.recentVUsers
+	if stats.waitingKnown {
+		busy = math.Max(1, stats.recentVUsers-stats.recentWaiting)
+	}
+	rate := stats.recentAttempted / busy
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return 0
+	}
+	return rate
+}
+
 // recordGoalGroupRates keeps each group's per-VUser rate as of the window
 // that ends at sample. A window measured over busy VUsers (the engine
 // reports those waiting on the cap) shows what a VUser delivers, and
@@ -287,29 +385,57 @@ func recordGoalGroupRatesWithReadiness(state *goalControllerState, sample goalTh
 // trackGoalGroupShortfall remembers since when a group has been short of its
 // target without its VUsers waiting on the cap; any sample that is not
 // short ends the spell, and so does a target change.
+//
+// A group whose target a TPS traffic profile moves (shortAcrossTargets) is
+// the exception: its target may change every few seconds, so a spell that
+// ended at each change never lasted, and a group short of every target it
+// was given was never answered. Its spell carries over a target change,
+// marked as crossed, for as long as every sample is short of the target then
+// in force.
 func trackGoalGroupShortfall(state *goalControllerState, name string, stats goalGroupWindowStats, at time.Time) {
 	short := stats.samples > 0 && stats.target > 0 && !stats.unknown &&
 		stats.attempted < stats.target*(1-goalShortfallTolerance)
 	spell, tracked := state.groupShortSince[name]
+	moved := tracked && math.Abs(spell.target-stats.target) > 1e-9
 	switch {
 	case !short:
 		delete(state.groupShortSince, name)
-	case !tracked || math.Abs(spell.target-stats.target) > 1e-9 || at.Sub(spell.seen) > goalShortfallSampleGap:
+	case !tracked || (moved && !state.shortAcrossTargets) || at.Sub(spell.seen) > goalShortfallSampleGap:
 		if state.groupShortSince == nil {
 			state.groupShortSince = make(map[string]goalShortfallSpell)
 		}
 		state.groupShortSince[name] = goalShortfallSpell{since: at, seen: at, target: stats.target}
 	default:
 		spell.seen = at
+		if moved {
+			spell.target, spell.crossed, spell.movedAt = stats.target, true, at
+		}
 		state.groupShortSince[name] = spell
 	}
 }
 
 // goalShortfallSpell is when a group's current shortfall began, when it was
-// last seen short, and the target it was short of.
+// last seen short, and the target it was short of. crossed is set once the
+// spell has carried over a target change.
 type goalShortfallSpell struct {
 	since, seen time.Time
 	target      float64
+	// crossed is set when the spell carried over a target change, at
+	// movedAt.
+	crossed bool
+	movedAt time.Time
+}
+
+// goalShortfallCrossedTargets reports whether a group's shortfall spell has
+// carried over a target change.
+// A spell that has since lasted goalPersistentShortfall at one target is a
+// shortfall at that target like any other.
+func goalShortfallCrossedTargets(state *goalControllerState, name string, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	spell := state.groupShortSince[name]
+	return spell.crossed && now.Sub(spell.movedAt) < goalPersistentShortfall
 }
 
 // goalShortfallPersisted reports whether a group has been short of its
@@ -349,7 +475,9 @@ type goalGroupScalePlan struct {
 	targets  map[string]int
 	increase int
 	// sized is set when at least one group's window showed its per-VUser rate
-	// (or it was woken from zero): the plan then speaks for the run, and the
+	// (or it was woken from zero, or it is on target in a window too young
+	// to show a rate, or has the VUsers its last known rate asks for): the
+	// plan then speaks for the run, and the
 	// aggregate controller's coarser scale-up is not applied beside it —
 	// unless unsized is set: a group is short but its window has not
 	// settled long enough to size it, and only the aggregate can help it.
@@ -376,7 +504,8 @@ type goalGroupScalePlan struct {
 // planGoalGroupScaleUp sizes each goal-managed load group that is short of
 // its target. It never scales a group down: an over-delivering group is held
 // to its target by its throughput cap, and surplus VUsers are left to the
-// aggregate controller's slower path.
+// aggregate controller's slower path (on a TPS traffic-profile run, to the
+// profile's release a hold after a step down).
 func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) goalGroupScalePlan {
 	var plan goalGroupScalePlan
 	if test == nil || live == nil || test.GoalConfig == nil || test.GoalConfig.TargetAverageTPS == nil {
@@ -410,14 +539,31 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 		}
 		floor := stats.target * (1 - goalShortfallTolerance)
 		persistedShortfall := goalShortfallPersisted(state, group.Name, stats.target, now)
+		if persistedShortfall && goalShortfallCrossedTargets(state, group.Name, now) && (stats.vusersIdle() || stats.samples < goalMinSizingSamples) {
+			// A spell that lasted only by carrying over target changes does
+			// not overrule the cap: with VUsers waiting on it, the group
+			// is short of each new target for the cap's own first moments
+			// at it, not for want of VUsers. Nor does it act on a window too
+			// young to size: the settle wait and the ineffective hold are
+			// kept per target and know nothing of this one yet, so the
+			// spell is answered only by a sizing on the measured rate.
+			persistedShortfall = false
+		}
 		noteGoalIneffectiveScaleStreak(state, group.Name, current > 0 && stats.attempted >= floor && stats.samples >= goalMinSizingSamples, now)
 		if current > 0 && (stats.attempted >= floor || (stats.capLimited() && !persistedShortfall) ||
 			(stats.samples >= goalMinSizingSamples && !stats.shortfallBeyondNoise(floor) && !persistedShortfall)) {
 			// On target, held back by the cap rather than short of VUsers, or
 			// short by no more than chance.
-			if stats.samples >= goalMinSizingSamples {
-				plan.sized = true
-			}
+			// A window too young to size on (the target or the VUsers
+			// just changed) in which the group is on target, or short
+			// with VUsers waiting on the cap: it has the VUsers it
+			// needs now. Left unmarked, the aggregate controller judged
+			// it on the run's whole window, which still held the step
+			// before or the VUsers' start-up, and added 5 to 25 % more
+			// VUsers at every rise of a profile. It speaks for the run as
+			// a sized group does, and no more: a group missing from the
+			// sample still gets the aggregate's help.
+			plan.sized = true
 			if stats.passed < floor && stats.attempted >= floor {
 				plan.holding = true
 			}
@@ -439,6 +585,11 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 		}
 		desired := 0
 		if rate := stats.perVUserTPS(); rate > 0 {
+			if recent := stats.recentPerVUserTPS(); recent > 0 && recent < rate*(1-goalRecentRateMinDrop) {
+				// The group has slowed within the window: size it on what
+				// its VUsers deliver now.
+				rate = recent
+			}
 			if (persistedShortfall || stats.notAllShardsWaiting) && stats.waitingKnown && stats.waiting > 0 && stats.vusers > 0 && stats.attempted > 0 {
 				if fleetRate := stats.attempted / stats.vusers; fleetRate < rate {
 					rate = fleetRate
@@ -447,6 +598,19 @@ func planGoalGroupScaleUp(test *ManagedTest, now time.Time, live *LiveMetrics) g
 			plan.sized = true
 			desired = goalVUsersForTPS(target.TargetTPS, rate)
 		} else if current > 0 {
+			if need := goalVUsersForTPS(target.TargetTPS, goalRememberedRate(test, state, group.Name)); need > 0 && current >= need && !persistedShortfall {
+				// The window has no rate yet (the target just moved, VUsers
+				// were just added or are still starting) and the group
+				// already has the VUsers its last known rate, measured or
+				// calibrated, says this target needs. A profile's rise is
+				// short for its first second or two whatever its VUsers;
+				// leaving that to the aggregate controller added 5 to 25 %
+				// more VUsers at every rise, and they were never released.
+				// A shortfall that lasts is still answered. The group speaks
+				// for the run as a sized one does.
+				plan.sized = true
+				continue
+			}
 			// No rate to size on: the window has not settled, or no
 			// transaction completed in it. The latter cannot tell a hung
 			// target system from iterations slower than the window, so it is

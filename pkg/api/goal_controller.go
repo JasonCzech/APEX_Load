@@ -705,6 +705,19 @@ func evaluateGoalControllerForTest(test *ManagedTest, now time.Time, currentTota
 		controllerLive = &windowLive
 	}
 	update := evaluateGoalController(now, currentTotalVUsers, controllerLive, evalConfig, test.goalControl)
+	if update.ShouldScale && update.ScaleDirection == "down" && test.TrafficProfile != nil && test.TrafficProfile.RuntimeTarget == "tps" {
+		// A TPS profile's VUsers are released by its schedule, a hold after
+		// its target falls (runTrafficProfileVUserRelease). The cap holds
+		// the rate meanwhile; a window that reads over target is the
+		// iterations a higher step started still completing, and shedding
+		// VUsers for it left the next rise short.
+		update.ShouldScale = false
+		update.TargetTotal = currentTotalVUsers
+		update.ScaleDirection, update.ScaleReason = "", ""
+		if update.Status != nil {
+			update.Status.SuggestedTotalVUsers = currentTotalVUsers
+		}
+	}
 	if !update.ShouldStop && live != nil {
 		var minVUsers *int
 		if test.GoalConfig != nil {
@@ -1061,6 +1074,9 @@ func recordPublishedGoalThroughputWithReadiness(test *ManagedTest, live *LiveMet
 		return
 	}
 	targets := effectiveGoalTargetStatuses(test, live.Timestamp)
+	if test.goalControl != nil {
+		test.goalControl.shortAcrossTargets = test.TrafficProfile != nil && test.TrafficProfile.RuntimeTarget == "tps"
+	}
 	recordGoalThroughputSampleWithReadiness(test.goalControl, goalThroughputSampleOf(test, live, targets), loadReady)
 }
 

@@ -33,6 +33,7 @@ import { getErrorMessage } from '../utils/errorUtils'
 import { formatUpTo } from '../utils/numberFormat'
 import { formatDateTime } from '../utils/dateTime'
 import { formatTimeCompact, formatTimeLong, isValidDurationInput, isValidNonNegativeDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
+import { goalCalibrationEnabled, goalCalibrationRunOverride } from './goalCalibrationModel'
 import { listAllCapacityTimeslots } from './schedulingCatalogModel'
 import { SortIndicator } from './SortIndicator'
 import {
@@ -1049,6 +1050,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const [scheduledStartLocal, setScheduledStartLocal] = useState(initialPrefillStartLocal || '')
   const scheduledStartBaselineRef = useRef(initialPrefillStartLocal || '')
   const [stopAtEnabled, setStopAtEnabled] = useState(false)
+  // This run's own choice of pre-run calibration; it holds for the scenario
+  // it was made on, and another scenario starts from its own setting.
+  const [calibrationChoice, setCalibrationChoice] = useState<{ scenarioId: string; enabled: boolean } | null>(null)
   const [stopAtLocal, setStopAtLocal] = useState('')
   const [stopAtTouched, setStopAtTouched] = useState(false)
   const stopAtEnabledRef = useRef(stopAtEnabled)
@@ -2146,6 +2150,11 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const scheduledStopAtValid = !stopAtEnabled || Boolean(scheduledStopAtTiming?.valid)
   const canLaunchImmediate = canLaunchBase && immediateStopAtValid
   const canLaunchScheduled = canLaunchBase && scheduledStopAtValid
+  const goalOrientedScenario = scenario?.scenario_mode === 'goal_oriented'
+  const calibrationOverride = goalOrientedScenario
+    ? goalCalibrationRunOverride(scenario?.goal_config, calibrationChoice?.scenarioId === scenario?.id ? calibrationChoice?.enabled : undefined)
+    : undefined
+  const runCalibrates = goalOrientedScenario && (calibrationOverride ?? goalCalibrationEnabled(scenario?.goal_config))
   const buildCurrentRunCreatePayload = useCallback((
     currentRunDefaults: RunDefaultOverrides,
     currentGroupOverrides: Record<string, GroupRunOverride>,
@@ -2171,6 +2180,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       ...(runBindingsPayload ? { data_pools: runBindingsPayload } : {}),
       ...(hasOwnKey(currentRunDefaults, 'script_shakeout') ? { script_shakeout: Boolean(currentRunDefaults.script_shakeout) } : {}),
       ...(hasOwnKey(currentRunDefaults, 'resource_baseline') ? { resource_baseline: Boolean(currentRunDefaults.resource_baseline) } : {}),
+      // Sent only when this run differs from its scenario's setting.
+      ...(calibrationOverride !== undefined ? { goal_calibration: calibrationOverride } : {}),
       ...(elkConnectionId ? { elk_capture: { connection_id: elkConnectionId } } : {}),
 	  ...(dynatraceConnectionId ? { dynatrace_capture: { connection_id: dynatraceConnectionId } } : {}),
       ...(monitorBindings !== undefined ? { monitor_bindings: monitorBindings } : {}),
@@ -2179,7 +2190,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       // A whole-layer replacement: a field left undefined is absent from the request, which clears it for this run.
       ...(metricSlaDraft !== undefined ? { goal_config: { ...scenario.goal_config, metric_slas: normalizeMetricSlaConfig(metricSlaDraft.metric_slas), monitor_rules: metricSlaDraft.monitor_rules?.length ? metricSlaDraft.monitor_rules : undefined } } : {}),
     }
-  }, [activeApplication, activeProject?.id, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, parsedStopAtISO, releaseId, runName, scenario, stopAtEnabled, traceContext, analysisPolicySelections])
+  }, [activeApplication, activeProject?.id, calibrationOverride, dynatraceConnectionId, elkConnectionId, monitorBindings, metricSlaDraft, parsedStopAtISO, releaseId, runName, scenario, stopAtEnabled, traceContext, analysisPolicySelections])
   const runCreatePayload = useMemo(
     () => buildCurrentRunCreatePayload(runDefaultOverrides, groupRunOverrides, runDataPools),
     [buildCurrentRunCreatePayload, groupRunOverrides, runDataPools, runDefaultOverrides],
@@ -3661,9 +3672,22 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
       : formatDatetimeLocalValue(new Date(scheduleClock.getTime() + 60_000))),
     [scheduleClock, stopAtNeedsSeconds],
   )
+  // The controller's own figure for the time calibration is given, from
+  // whichever window check answered for the run as it is set up now.
+  const calibrationSeconds = runCalibrates ? ((scheduledStartISO ? scheduledPreflight?.calibration_seconds : immediatePreflight?.calibration_seconds) || immediatePreflight?.calibration_seconds || scheduledPreflight?.calibration_seconds || 0) : 0
+  const calibrationHint = [
+    runCalibrates
+      ? (calibrationSeconds > 0
+        ? `Adds up to ${formatTimeLong(calibrationSeconds)} before load starts. That time is part of the run's window${stopAtEnabled ? ', so the load is planned that much shorter and still ends by the stop time; time calibration does not use goes back to the load' : ' and of any timeslot it reserves'}.`
+        : "Measures each group against the target system before load starts. The time it takes is part of the run's window.")
+      : (scenario?.traffic_profile?.runtime_target === 'tps'
+        ? "Off. Recommended for a TPS traffic profile: VUsers are then sized from each script's measured cycle ahead of every target change."
+        : 'Off. VUsers are sized from what the run measures as it goes.'),
+    calibrationOverride !== undefined ? "This run only; the scenario's setting is unchanged." : '',
+  ].filter(Boolean).join(' ')
   const displayedRunDurationSummary = stopAtEnabled
     ? (stopAtFormatted ? `Until ${stopAtFormatted}` : 'Stop time pending')
-    : effectiveRunDuration
+    : `${effectiveRunDuration}${calibrationSeconds > 0 ? ` + up to ${formatTimeLong(calibrationSeconds)} calibration` : ''}`
   const stopAtPhaseBreakdown = useMemo(() => {
     if (!stopAtEnabled || !displayStopAtTiming.valid) return ''
     const stopLabel = formatLaunchTimestamp(displayStopAtTiming.stopAtISO)
@@ -4737,6 +4761,22 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                   </div>
                 )}
               </div>
+              {goalOrientedScenario && scenario && (
+                <div className="new-test-stop-at-override">
+                  <label className="new-test-stop-at-toggle" htmlFor="new-test-calibration-toggle">
+                    <input
+                      id="new-test-calibration-toggle"
+                      type="checkbox"
+                      checked={runCalibrates}
+                      disabled={!canManageTests || creating}
+                      onChange={event => setCalibrationChoice({ scenarioId: scenario.id, enabled: event.target.checked })}
+                      aria-describedby="new-test-calibration-hint"
+                    />
+                    <span>Calibrate scripts before load starts</span>
+                  </label>
+                  <p id="new-test-calibration-hint" className="new-test-stop-at-hint">{calibrationHint}</p>
+                </div>
+              )}
 
               {immediatePreflightLoading && !immediatePreflight && (
                 <button className="btn btn-secondary" disabled>Checking Window</button>
