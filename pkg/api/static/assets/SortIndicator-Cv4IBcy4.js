@@ -1,0 +1,1 @@
+import{ut as e}from"./vendor-DCFb6_jh.js";var t=e();function n({active:e,direction:n}){return t.jsx(`span`,{className:e?`sort-icon active`:`sort-icon`,"aria-hidden":`true`,children:e?n===`asc`?`↑`:`↓`:`↕`})}export{n as t};

@@ -15,8 +15,9 @@ const (
 	// to protect itself (browser memory or evidence budgets), not a target
 	// failure.
 	ErrorClassResourceLimit = "resource_limit"
-	// ErrorClassSessionLost is a browser observer sent to sign in, or whose
-	// Aura session was rejected, during an iteration.
+	// ErrorClassSessionLost is an observer that lost its session during an
+	// iteration: a browser observer sent to sign in or whose Aura session was
+	// rejected, or a device observer whose Appium session ended.
 	ErrorClassSessionLost = "session_lost"
 	ErrorClassOther       = "other"
 )

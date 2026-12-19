@@ -97,7 +97,7 @@ func scriptForBrowserIdentity(script *dsl.Script, binding *browserIdentityBindin
 
 // sessionLostPrefix starts the error of an iteration whose observer lost its
 // session (ErrorClassSessionLost).
-const sessionLostPrefix = "session_lost:"
+const sessionLostPrefix = protocol.SessionLostPrefix
 
 // browserSessionStart is when an observer may start: its logical ordinal's
 // share of the session's start gap after the run started.

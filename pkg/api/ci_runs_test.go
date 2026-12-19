@@ -2252,3 +2252,40 @@ func TestCollectCITargetHostsIncludesKafkaOAuth(t *testing.T) {
 		t.Fatal("token destination omitted from outbound policy", hosts)
 	}
 }
+
+// A device observer's Appium hub is an outbound target: its host is admitted
+// like any other, whether its credentials are written into the URL or are
+// {{secret.*}} references, which do not parse as a URL.
+func TestCITargetHostsIncludeAppiumHub(t *testing.T) {
+	for _, serverURL := range []string{
+		"https://hub.devices.example.test/wd/hub",
+		"https://{{secret.DEVICE_USER}}:{{secret.DEVICE_KEY}}@hub.devices.example.test/wd/hub",
+		"https://user:plain-key@hub.devices.example.test:443/wd/hub?x=1",
+	} {
+		script := &dsl.Script{Protocol: "appium", Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{ServerURL: serverURL}}}
+		hosts, deferred, err := collectCITargetHosts(script, "")
+		if err != nil || deferred || len(hosts) != 1 || hosts[0] != "hub.devices.example.test" {
+			t.Fatalf("%s: hosts=%v deferred=%v err=%v", serverURL, hosts, deferred, err)
+		}
+	}
+	dynamic := &dsl.Script{Protocol: "appium", Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{ServerURL: "https://{{secret.DEVICE_USER}}@{{hub_host}}/wd/hub"}}}
+	if _, _, err := collectCITargetHosts(dynamic, ""); err == nil || !strings.Contains(err.Error(), "config.appium.server_url") {
+		t.Fatalf("a templated hub host: err=%v", err)
+	}
+}
+
+func TestURLWithoutUserinfo(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://u:p@host/wd/hub":                       "https://host/wd/hub",
+		"https://{{secret.A}}:{{secret.B}}@host:4723/x": "https://host:4723/x",
+		"http://host/path@with-at":                      "http://host/path@with-at",
+		"http://127.0.0.1:4723":                         "http://127.0.0.1:4723",
+		"{{secret.HUB_URL}}":                            "{{secret.HUB_URL}}",
+		"  https://a@b@host?q=@  ":                      "https://host?q=@",
+		"":                                              "",
+	} {
+		if got := urlWithoutUserinfo(raw); got != want {
+			t.Errorf("urlWithoutUserinfo(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

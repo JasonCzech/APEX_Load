@@ -27,6 +27,10 @@ func TestClassifyError(t *testing.T) {
 		{name: "browser resource limit", statusCode: 0, message: "browser resource limit (browser_memory): the browser context was closed to protect the generator", want: ErrorClassResourceLimit},
 		{name: "refused browser context", statusCode: 0, message: "browser resource limit: measured browser and generator memory 900 MiB plus a new context would exceed 1000 MiB", want: ErrorClassResourceLimit},
 		{name: "lost observer session", statusCode: 0, message: "session_lost: observer 2 (perf2@acme.test) was sent to sign in", want: ErrorClassSessionLost},
+		{name: "appium element wait ran out", statusCode: 0, message: `timeout: no element matched accessibility id "Checkout" within 15s`, want: ErrorClassTimeout},
+		{name: "appium text wait ran out", statusCode: 0, message: `timeout: element "Search" shows "Loading", not "results" within 15s`, want: ErrorClassTimeout},
+		{name: "appium device session ended", statusCode: 0, message: "session_lost: the appium session ended: appium invalid session id: A session is either terminated or not started", want: ErrorClassSessionLost},
+		{name: "appium other webdriver error", statusCode: 0, message: "appium unknown error: An unknown server-side error occurred", want: ErrorClassOther},
 		{name: "lost session on a 401 sign-in page", statusCode: 401, message: "session_lost: observer 1 (perf1@acme.test) had its Aura session rejected (invalid_session)", want: ErrorClassSessionLost},
 	}
 

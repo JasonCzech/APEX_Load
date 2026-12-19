@@ -33,6 +33,11 @@ describe('scenarioDraftUtils', () => {
 	  })
 	})
 
+	it('starts a default group on an Appium script as a one-device observer', () => {
+	  const group = buildDefaultScenarioGroup([{ id: 'script-ipad', name: 'iPad search', protocol: 'appium' }] as never[])
+	  expect(group).toMatchObject({ scriptId: 'script-ipad', role: 'observer', vusers: 1 })
+	})
+
 	it('initializes a default draft when no scenario or groups are provided', () => {
 	  const draft = buildInitialScenarioDraft(undefined, [
 	    { id: 'script-1', name: 'Checkout', protocol: 'http' },

@@ -2085,6 +2085,28 @@ func (vu *VUser) recordDataRowError(err error) {
 	}
 }
 
+// recordSessionRenewalError records a lost session that could not be opened
+// again, so the gap in a device observer's results shows as session_lost
+// errors rather than as silence.
+func (vu *VUser) recordSessionRenewalError(err error) {
+	message := scrubSensitiveTextWithConfig(err.Error(), vu.RedactionConfig)
+	if !strings.HasPrefix(message, protocol.SessionLostPrefix) {
+		message = protocol.SessionLostPrefix + " " + message
+	}
+	vu.makeLogger(vu.Script.Config.Log).Error("session renewal failed", "error", message)
+	if vu.Metrics != nil {
+		prevAuthored := vu.currentAuthoredAction
+		prevActionIndex := vu.debugActionIndex
+		vu.currentAuthoredAction = nil
+		vu.debugActionIndex = 0
+		defer func() {
+			vu.currentAuthoredAction = prevAuthored
+			vu.debugActionIndex = prevActionIndex
+		}()
+		vu.recordResult(&protocol.Result{ActionName: "session renewal", StartTime: time.Now(), ErrorMessage: message, Success: false}, vu.Script.Config.ErrorHandling, vu.Script.Config.Log)
+	}
+}
+
 // currentDataBindings captures only data-source bindings for lifecycle cleanup.
 func (vu *VUser) currentDataBindings() map[string]string {
 	if vu.DataProvider == nil {
