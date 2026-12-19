@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveNetworkSimulationMode, withImpliedNetworkSimulationMode } from './networkProfileModel'
+import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
+import { effectiveNetworkSimulationMode, knownNetworkPreset, NETWORK_PRESET_OPTIONS, withImpliedNetworkSimulationMode } from './networkProfileModel'
 
 describe('networkProfileModel', () => {
   it('derives the network simulation mode the engine runs', () => {
@@ -8,6 +9,8 @@ describe('networkProfileModel', () => {
     expect(effectiveNetworkSimulationMode({ mode: 'max', latency_ms: 10 })).toBe('max')
     expect(effectiveNetworkSimulationMode({ preset: 't1' })).toBe('preset')
     expect(effectiveNetworkSimulationMode({ latency_ms: 200 })).toBe('custom')
+    expect(effectiveNetworkSimulationMode({ upload_kbps: 768 })).toBe('custom')
+    expect(effectiveNetworkSimulationMode({ download_kbps: 1600 })).toBe('custom')
     expect(effectiveNetworkSimulationMode({ jitter_ms: 5 })).toBe('custom')
     expect(effectiveNetworkSimulationMode({ packet_loss_pct: 1.5 })).toBe('custom')
   })
@@ -28,5 +31,13 @@ describe('networkProfileModel', () => {
     expect(withImpliedNetworkSimulationMode({ mode: 'max' }, { mode: 'max', latency_ms: 300 })).toEqual({ mode: 'max' })
     // A mode picked explicitly stays, even where later values would have implied it.
     expect(withImpliedNetworkSimulationMode({ mode: 'custom' }, { mode: 'custom', latency_ms: 300 }, true)).toEqual({ mode: 'custom' })
+  })
+
+  it('lists the runtime presets in catalog order', () => {
+    // The generated catalog carries httpcontract.NetworkPresetNames().
+    expect(NETWORK_PRESET_OPTIONS.map(option => option.value)).toEqual(runtimeConfigField('web_runtime.network_simulation.preset')?.options?.filter(Boolean))
+    expect(NETWORK_PRESET_OPTIONS.map(option => option.value)).toEqual(['56k', 'dsl', 't1', '10mbps', '3g', '4g', 'lte', '5g_sub6', '5g_mmwave', 'fiber'])
+    expect(knownNetworkPreset(' LTE ')).toBe(true)
+    expect(knownNetworkPreset('5g')).toBe(false)
   })
 })

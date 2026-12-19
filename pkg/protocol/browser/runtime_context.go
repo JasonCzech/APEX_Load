@@ -1105,7 +1105,7 @@ func (b *Browser) supportsCDP() bool {
 }
 
 func (b *Browser) browserNetworkSimulationActive() bool {
-	return b.networkLatencyMS > 0 || b.networkBandwidthKB > 0
+	return b.networkLatencyMS > 0 || b.networkDownloadKbps() > 0 || b.networkUploadKbps() > 0
 }
 
 func (b *Browser) applyCDPNetworkConditions(cdp playwright.CDPSession) bool {
@@ -1118,28 +1118,36 @@ func (b *Browser) applyCDPNetworkConditions(cdp playwright.CDPSession) bool {
 	if _, err := cdp.Send("Network.enable", map[string]any{}); err != nil {
 		return false
 	}
-	throughput := -1.0
-	if b.networkBandwidthKB > 0 {
-		throughput = float64(b.networkBandwidthKB*1024) / 8.0
-	}
 	_, err := cdp.Send("Network.emulateNetworkConditions", map[string]any{
 		"offline":            false,
 		"latency":            b.networkLatencyMS,
-		"downloadThroughput": throughput,
-		"uploadThroughput":   throughput,
+		"downloadThroughput": cdpThroughput(b.networkDownloadKbps()),
+		"uploadThroughput":   cdpThroughput(b.networkUploadKbps()),
 		"connectionType":     browserNetworkConnectionType(b.networkPreset),
 	})
 	return err == nil
 }
 
+// cdpThroughput is a rate in CDP's bytes per second; -1 leaves it unthrottled.
+func cdpThroughput(kbps int) float64 {
+	if kbps <= 0 {
+		return -1
+	}
+	return float64(kbps*1024) / 8.0
+}
+
+// browserNetworkConnectionType is the navigator.connection type CDP reports.
+// CDP has no 5G type, so the 5G presets report cellular4g.
 func browserNetworkConnectionType(preset string) string {
 	switch strings.ToLower(strings.TrimSpace(preset)) {
 	case "56k", "2g":
 		return "cellular2g"
 	case "dsl", "3g":
 		return "cellular3g"
-	case "4g", "10mbps", "t1":
+	case "4g", "lte", "5g_sub6", "5g_mmwave", "10mbps", "t1":
 		return "cellular4g"
+	case "fiber":
+		return "ethernet"
 	default:
 		return "other"
 	}

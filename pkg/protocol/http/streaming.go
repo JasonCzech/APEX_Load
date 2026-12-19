@@ -30,12 +30,11 @@ func parseStreamingProfile(config map[string]any) *streamingProfile {
 	bandwidthEstimation, _ := config["web_streaming_bandwidth_estimation"].(string)
 	bufferSizeSeconds := protocol.ConfigInt(config, "web_streaming_buffer_size_seconds")
 	fixedBitrateKbps := protocol.ConfigInt(config, "web_streaming_fixed_bitrate_kbps")
-	_, networkBandwidthKbps := resolveNetworkProfile(
+	// Media segments are downloads, so adaptive bitrate follows the download rate.
+	networkBandwidthKbps := resolveNetworkLink(config,
 		stringConfig(config, "web_network_simulation_mode"),
 		stringConfig(config, "web_network_simulation_preset"),
-		protocol.ConfigInt(config, "web_network_simulation_latency_ms"),
-		protocol.ConfigInt(config, "web_network_simulation_bandwidth_kbps"),
-	)
+	).DownloadKbps
 
 	profile := streamingProfile{
 		enabled:               strings.TrimSpace(mode) != "" || bufferSizeSeconds > 0 || fixedBitrateKbps > 0 || strings.TrimSpace(bandwidthEstimation) != "",

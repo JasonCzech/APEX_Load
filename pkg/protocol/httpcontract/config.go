@@ -47,23 +47,80 @@ func ExactConfigInteger(value any) (int64, error) {
 	}
 }
 
-func ResolveNetworkProfile(mode, preset string, latencyMS, bandwidthKbps int) (int, int) {
+// NetworkLink is a resolved network-simulation profile: one-way latency (the
+// shaper adds it once on the request and once on the response) and a rate for
+// each direction. Zero means unlimited or no delay.
+type NetworkLink struct {
+	LatencyMS    int
+	DownloadKbps int
+	UploadKbps   int
+}
+
+// networkPresets is the one table of named link presets. HTTP shaping, browser
+// emulation, script validation and the configuration catalog all read it.
+var networkPresets = []struct {
+	name string
+	link NetworkLink
+}{
+	{"56k", NetworkLink{LatencyMS: 120, DownloadKbps: 56, UploadKbps: 56}},
+	{"dsl", NetworkLink{LatencyMS: 50, DownloadKbps: 1536, UploadKbps: 1536}},
+	{"t1", NetworkLink{LatencyMS: 20, DownloadKbps: 1544, UploadKbps: 1544}},
+	{"10mbps", NetworkLink{LatencyMS: 5, DownloadKbps: 10240, UploadKbps: 10240}},
+	{"3g", NetworkLink{LatencyMS: 150, DownloadKbps: 1600, UploadKbps: 768}},
+	{"4g", NetworkLink{LatencyMS: 85, DownloadKbps: 9000, UploadKbps: 9000}},
+	{"lte", NetworkLink{LatencyMS: 35, DownloadKbps: 12000, UploadKbps: 12000}},
+	{"5g_sub6", NetworkLink{LatencyMS: 20, DownloadKbps: 100000, UploadKbps: 20000}},
+	{"5g_mmwave", NetworkLink{LatencyMS: 10, DownloadKbps: 1000000, UploadKbps: 50000}},
+	{"fiber", NetworkLink{LatencyMS: 2, DownloadKbps: 1000000, UploadKbps: 1000000}},
+}
+
+// NetworkPresetNames lists the preset names in table order.
+func NetworkPresetNames() []string {
+	names := make([]string, len(networkPresets))
+	for index, preset := range networkPresets {
+		names[index] = preset.name
+	}
+	return names
+}
+
+// NetworkPreset returns a named preset's link. Names match without regard to
+// case or surrounding space.
+func NetworkPreset(name string) (NetworkLink, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, preset := range networkPresets {
+		if preset.name == name {
+			return preset.link, true
+		}
+	}
+	return NetworkLink{}, false
+}
+
+// DirectionKbps is the rate one direction runs at: its own value when set,
+// otherwise the shared bandwidth_kbps.
+func DirectionKbps(directionKbps, bandwidthKbps int) int {
+	if directionKbps > 0 {
+		return directionKbps
+	}
+	return bandwidthKbps
+}
+
+// ResolveNetworkLink resolves network-simulation settings as HTTP shaping
+// applies them. Preset mode uses the preset's numbers and ignores explicit
+// values; custom mode uses the explicit values, where a direction's own rate
+// wins over bandwidth_kbps for that direction. Any other mode is unshaped.
+func ResolveNetworkLink(mode, preset string, latencyMS, bandwidthKbps, downloadKbps, uploadKbps int) NetworkLink {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "preset":
-		switch strings.ToLower(strings.TrimSpace(preset)) {
-		case "56k":
-			return 120, 56
-		case "dsl":
-			return 50, 1536
-		case "t1":
-			return 20, 1544
-		case "10mbps":
-			return 5, 10240
-		}
+		link, _ := NetworkPreset(preset)
+		return link
 	case "custom":
-		return latencyMS, bandwidthKbps
+		return NetworkLink{
+			LatencyMS:    latencyMS,
+			DownloadKbps: DirectionKbps(downloadKbps, bandwidthKbps),
+			UploadKbps:   DirectionKbps(uploadKbps, bandwidthKbps),
+		}
 	}
-	return 0, 0
+	return NetworkLink{}
 }
 
 func DefaultHeaders(config map[string]any) map[string]string {

@@ -24,12 +24,17 @@ function RuntimeCohort({ cohort }: { cohort: BrowserRuntimeCohort | null | undef
     <dt>Actual viewport</dt><dd>{cohort.viewport_width} × {cohort.viewport_height}</dd>
     <dt>Headless / mobile / touch</dt><dd>{observedBoolean(cohort.headless)} / {observedBoolean(cohort.mobile)} / {observedBoolean(cohort.touch)}</dd>
     <dt>Device scale / CPU throttle</dt><dd>{cohort.device_scale_factor} / {cohort.cpu_throttle_rate}</dd>
-    <dt>Network latency / bandwidth</dt><dd>{cohort.network_latency_ms} ms / {cohort.network_bandwidth_kbps} Kbps</dd>
+    <dt>Network latency / bandwidth</dt><dd>{cohort.network_latency_ms} ms / {cohort.network_upload_kbps ? `${kbpsText(cohort.network_bandwidth_kbps)} down, ${kbpsText(cohort.network_upload_kbps)} up` : kbpsText(cohort.network_bandwidth_kbps)}</dd>
     <dt>Shaping applied</dt><dd>{observedBoolean(cohort.shaping_applied)}</dd>
     <dt>Cache enabled / cache content URLs / check newer versions</dt><dd>{observedBoolean(cohort.cache_enabled)} / {observedBoolean(cohort.cache_content_urls)} / {observedBoolean(cohort.check_newer_versions)}</dd>
     <dt>New-user policy / applied</dt><dd>{label(cohort.new_user_policy)} / {observedBoolean(cohort.new_user_policy_applied)}</dd>
     {cohort.unavailable_reason && <><dt>Cohort availability</dt><dd>{cohort.unavailable_reason}</dd></>}
   </dl>
+}
+
+/** A direction's rate; 0 or -1 means it is not limited. */
+function kbpsText(kbps: number): string {
+  return kbps > 0 ? `${kbps} Kbps` : 'unlimited'
 }
 
 export default function BrowserDocumentEvidencePanel({ summary, observations, summaryMode, observationsTruncated, softNavigation, authoredPages }: Props) {

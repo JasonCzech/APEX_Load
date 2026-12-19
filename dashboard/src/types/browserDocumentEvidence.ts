@@ -16,7 +16,10 @@ export interface BrowserRuntimeCohort {
   device_scale_factor: number
   cpu_throttle_rate: number
   network_latency_ms: number
+  /** The download rate. */
   network_bandwidth_kbps: number
+  /** The upload rate, present only when it differs from the download rate; -1 = unlimited. */
+  network_upload_kbps?: number
   shaping_applied: boolean
   cache_enabled?: boolean
   cache_content_urls?: boolean

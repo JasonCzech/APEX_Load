@@ -55,7 +55,9 @@ type Browser struct {
 	allowedTargetHosts         []string
 	networkMode                string
 	networkPreset              string
-	networkBandwidthKB         int
+	networkBandwidthKB         int // both directions; a direction's own rate wins
+	networkDownloadKB          int
+	networkUploadKB            int
 	networkLatencyMS           int
 	downloadResources          string
 	slowMo                     time.Duration

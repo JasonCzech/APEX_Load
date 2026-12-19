@@ -302,7 +302,11 @@ func assignNetworkProfile(profiles []dsl.NetworkProfileWeight, vuserID int) (dsl
 // config using the same keys buildProtoConfig emits for NetworkSimulation. A
 // profile saved without a mode runs with the mode its values imply
 // (dsl.EffectiveNetworkProfileMode), which replaces the script-level mode; a
-// profile with no preset, bandwidth or latency keeps the script-level mode.
+// profile with no preset, rate or latency keeps the script-level mode.
+//
+// Values layer one by one, as runtime overrides do: a direction rate the
+// script sets still wins over a profile's bandwidth_kbps, so a profile that
+// changes a direction the script sets must set that direction itself.
 func injectNetworkSimulation(cfg map[string]any, profile dsl.NetworkProfileWeight) {
 	sim := profile.NetworkSimulationConfig
 	if mode := dsl.EffectiveNetworkProfileMode(sim); mode != "" {
@@ -313,6 +317,12 @@ func injectNetworkSimulation(cfg map[string]any, profile dsl.NetworkProfileWeigh
 	}
 	if sim.BandwidthKbps > 0 {
 		cfg["web_network_simulation_bandwidth_kbps"] = float64(sim.BandwidthKbps)
+	}
+	if sim.DownloadKbps > 0 {
+		cfg["web_network_simulation_download_kbps"] = float64(sim.DownloadKbps)
+	}
+	if sim.UploadKbps > 0 {
+		cfg["web_network_simulation_upload_kbps"] = float64(sim.UploadKbps)
 	}
 	if sim.LatencyMs > 0 {
 		cfg["web_network_simulation_latency_ms"] = float64(sim.LatencyMs)

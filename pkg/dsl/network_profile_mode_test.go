@@ -1,6 +1,7 @@
 package dsl
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,8 @@ func TestEffectiveNetworkProfileModeInfersFromValues(t *testing.T) {
 		{"preset only", NetworkSimulationConfig{Preset: "dsl"}, "preset"},
 		{"bandwidth and latency", NetworkSimulationConfig{BandwidthKbps: 750, LatencyMs: 200}, "custom"},
 		{"latency only", NetworkSimulationConfig{LatencyMs: 200}, "custom"},
+		{"upload only", NetworkSimulationConfig{UploadKbps: 768}, "custom"},
+		{"download only", NetworkSimulationConfig{DownloadKbps: 1600}, "custom"},
 		{"jitter only keeps inheriting", NetworkSimulationConfig{JitterMs: 5}, ""},
 		{"empty keeps inheriting", NetworkSimulationConfig{}, ""},
 	} {
@@ -49,7 +52,7 @@ func TestValidateScriptIssues_NetworkProfileRejectsUnknownModeAndPreset(t *testi
 		NetworkProfileWeight{Name: "b", Weight: 1, NetworkSimulationConfig: NetworkSimulationConfig{Preset: "5g"}},
 	))
 	joined := strings.Join(issues, "\n")
-	if !strings.Contains(joined, "network_profiles[0].mode must be max, preset, or custom") || !strings.Contains(joined, "network_profiles[1].preset must be 56k, dsl, t1, or 10mbps") {
+	if !strings.Contains(joined, "network_profiles[0].mode must be max, preset, or custom") || !strings.Contains(joined, "network_profiles[1].preset must be 56k, dsl, t1, 10mbps, 3g, 4g, lte, 5g_sub6, 5g_mmwave, or fiber") {
 		t.Fatalf("issues = %v, want the unknown mode and preset", issues)
 	}
 }
@@ -96,7 +99,7 @@ func TestValidateScriptIssues_ModelessNetworkSimulationValidatesItsImpliedMode(t
 	script := networkProfileScript()
 	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{Preset: "5g"}
 	issues := ValidateScriptIssues(script)
-	if len(issues) != 1 || !strings.Contains(issues[0], "network_simulation.preset must be 56k, dsl, t1, or 10mbps") {
+	if len(issues) != 1 || !strings.Contains(issues[0], "network_simulation.preset must be 56k, dsl, t1, 10mbps, 3g, 4g, lte, 5g_sub6, 5g_mmwave, or fiber") {
 		t.Fatalf("issues = %v, want the unknown preset", issues)
 	}
 	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{LatencyMs: 200}
@@ -110,5 +113,45 @@ func TestHTTP3GuardTreatsModelessShapedNetworkSimulationAsShaped(t *testing.T) {
 	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{LatencyMs: 200}
 	if issues := http3Issues(script); len(issues) != 1 || !strings.Contains(issues[0], "network_simulation cannot be combined") {
 		t.Fatalf("issues = %v, want the HTTP/3 shaping refusal", issues)
+	}
+}
+
+func TestScriptDigestStableWithoutDirectionalFields(t *testing.T) {
+	// Scripts saved before download_kbps and upload_kbps existed must keep
+	// their bytes, and so their content digests: zero directions are omitted.
+	stored := `{"mode":"custom","bandwidth_kbps":750,"latency_ms":200}`
+	var sim NetworkSimulationConfig
+	if err := json.Unmarshal([]byte(stored), &sim); err != nil {
+		t.Fatal(err)
+	}
+	again, err := json.Marshal(sim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != stored {
+		t.Fatalf("round trip = %s, want %s", again, stored)
+	}
+}
+
+func TestValidateScriptIssues_NetworkDirections(t *testing.T) {
+	script := networkProfileScript(NetworkProfileWeight{Name: "up", Weight: 1, NetworkSimulationConfig: NetworkSimulationConfig{DownloadKbps: -1, UploadKbps: 200_000_000}})
+	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{Mode: "custom", UploadKbps: 768}
+	issues := strings.Join(ValidateScriptIssues(script), "\n")
+	if strings.Contains(issues, "custom mode requires") {
+		t.Fatalf("an upload rate alone must satisfy custom mode: %s", issues)
+	}
+	for _, want := range []string{"network_profiles[0].download_kbps must be between 0 and 100000000", "network_profiles[0].upload_kbps must be between 0 and 100000000"} {
+		if !strings.Contains(issues, want) {
+			t.Fatalf("issues missing %q:\n%s", want, issues)
+		}
+	}
+	script = networkProfileScript()
+	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{Mode: "custom", DownloadKbps: -5}
+	if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, "network_simulation.download_kbps must be zero or greater") {
+		t.Fatalf("negative download not reported:\n%s", issues)
+	}
+	script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{Mode: "preset", Preset: "5g_mmwave"}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("5g_mmwave preset rejected: %v", issues)
 	}
 }

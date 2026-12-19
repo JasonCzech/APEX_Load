@@ -200,5 +200,5 @@ func isEmptyErrorHandlingConfig(cfg dsl.ErrorHandlingConfig) bool {
 }
 
 func isEmptyWebRuntimeConfig(cfg dsl.WebRuntimeConfig) bool {
-	return len(cfg.AdditionalAttributes) == 0 && cfg.DownloadFilters.Mode == "" && len(cfg.DownloadFilters.Hosts) == 0 && len(cfg.ContentChecks) == 0 && cfg.NetworkSimulation.Mode == "" && cfg.NetworkSimulation.Preset == "" && cfg.NetworkSimulation.BandwidthKbps == 0 && cfg.NetworkSimulation.LatencyMs == 0 && cfg.NetworkSimulation.JitterMs == 0 && cfg.NetworkSimulation.PacketLossPct == 0 && cfg.Streaming.Mode == "" && cfg.Streaming.BufferSizeSeconds == 0 && cfg.Streaming.FixedBitrateKbps == 0 && cfg.Streaming.BandwidthEstimation == "" && !cfg.DataFormatting.AutoDetect && len(cfg.DataFormatting.Chain) == 0 && len(cfg.SourceIPs) == 0 && len(cfg.NetworkProfiles) == 0
+	return len(cfg.AdditionalAttributes) == 0 && cfg.DownloadFilters.Mode == "" && len(cfg.DownloadFilters.Hosts) == 0 && len(cfg.ContentChecks) == 0 && cfg.NetworkSimulation == (dsl.NetworkSimulationConfig{}) && cfg.Streaming.Mode == "" && cfg.Streaming.BufferSizeSeconds == 0 && cfg.Streaming.FixedBitrateKbps == 0 && cfg.Streaming.BandwidthEstimation == "" && !cfg.DataFormatting.AutoDetect && len(cfg.DataFormatting.Chain) == 0 && len(cfg.SourceIPs) == 0 && len(cfg.NetworkProfiles) == 0
 }

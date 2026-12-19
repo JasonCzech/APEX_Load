@@ -1,5 +1,5 @@
 import type { HTTPConfig, HTTPQUICConfig, NetworkSimulationConfig, WebRuntimeConfig } from '../types/scripts'
-import { effectiveNetworkProfileMode, effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
+import { effectiveNetworkProfileMode, effectiveNetworkSimulationMode, knownNetworkPreset } from './runtimeTabs/networkProfileModel'
 
 /** The script settings an HTTP/3 request policy must agree with. */
 export type HTTP3ScriptContext = { base_url?: string; http?: HTTPConfig | null; web_runtime?: WebRuntimeConfig | null }
@@ -92,11 +92,12 @@ function shapingActive(config?: NetworkSimulationConfig | null): boolean {
   let latency = 0, bandwidth = 0
   switch (config.mode!.trim().toLowerCase()) {
     case 'preset':
-      ;[latency, bandwidth] = ({ '56k': [120, 56], dsl: [50, 1536], t1: [20, 1544], '10mbps': [5, 10240] } as Record<string, [number, number]>)[(config.preset ?? '').trim().toLowerCase()] ?? [0, 0]
+      // Every preset adds latency, so a known preset shapes.
+      if (knownNetworkPreset(config.preset)) latency = 1
       break
     case 'custom':
       latency = config.latency_ms ?? 0
-      bandwidth = config.bandwidth_kbps ?? 0
+      bandwidth = Math.max(config.bandwidth_kbps ?? 0, config.download_kbps ?? 0, config.upload_kbps ?? 0)
       break
   }
   return latency > 0 || bandwidth > 0 || (config.jitter_ms ?? 0) > 0 || (config.packet_loss_pct ?? 0) > 0

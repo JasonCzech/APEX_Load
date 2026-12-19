@@ -2,15 +2,8 @@ import { type NetworkProfileWeight, type NetworkSimulationConfig } from '../../t
 import { inheritLabel } from '../runtimeFieldParsers'
 import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue'
 import { useInheritedScriptValueAt } from '../runtime-settings/inheritedScriptValueState'
-import { NEW_NETWORK_PROFILE, effectiveNetworkProfileMode } from './networkProfileModel'
+import { NETWORK_PRESET_OPTIONS, NEW_NETWORK_PROFILE, effectiveNetworkProfileMode } from './networkProfileModel'
 import { formatMillisecondsAsSecondsValue } from '../runtimeTiming'
-
-const PRESET_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: '56k', label: '56k modem' },
-  { value: 'dsl', label: 'DSL' },
-  { value: 't1', label: 'T1' },
-  { value: '10mbps', label: '10 Mbps' },
-]
 
 const MODE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'custom', label: 'Custom' },
@@ -26,14 +19,14 @@ function optionalNumber(value: string): number | undefined {
 function modePatch(mode: string): Partial<NetworkProfileWeight> {
   switch (mode) {
     case 'preset':
-      return { mode, bandwidth_kbps: undefined, latency_ms: undefined }
+      return { mode, bandwidth_kbps: undefined, download_kbps: undefined, upload_kbps: undefined, latency_ms: undefined }
     case 'custom':
       return { mode, preset: undefined }
     case 'max':
-      return { mode, preset: undefined, bandwidth_kbps: undefined, latency_ms: undefined }
+      return { mode, preset: undefined, bandwidth_kbps: undefined, download_kbps: undefined, upload_kbps: undefined, latency_ms: undefined }
     default:
       // Inherit: values that imply a mode would keep shaping on their own.
-      return { mode: undefined, preset: undefined, bandwidth_kbps: undefined, latency_ms: undefined }
+      return { mode: undefined, preset: undefined, bandwidth_kbps: undefined, download_kbps: undefined, upload_kbps: undefined, latency_ms: undefined }
   }
 }
 
@@ -117,17 +110,19 @@ export default function NetworkProfileRows({
                   value={profile.preset || ''}
                   onChange={event => {
                     const preset = event.target.value || undefined
-                    patchProfile(index, preset ? { mode: 'preset', preset, bandwidth_kbps: undefined, latency_ms: undefined } : { preset })
+                    patchProfile(index, preset ? { mode: 'preset', preset, bandwidth_kbps: undefined, download_kbps: undefined, upload_kbps: undefined, latency_ms: undefined } : { preset })
                   }}
                 >
-                  <option value="">{mode === 'preset' ? 'Choose a preset' : inheritLabel(inherited?.preset, PRESET_OPTIONS)}</option>
-                  {PRESET_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  <option value="">{mode === 'preset' ? 'Choose a preset' : inheritLabel(inherited?.preset, NETWORK_PRESET_OPTIONS)}</option>
+                  {NETWORK_PRESET_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
             )}
             {(mode === '' || mode === 'custom') && (
               <>
                 <label data-inherit-path="web_runtime.network_simulation.bandwidth_kbps"><span>Bandwidth (kbps)</span><input aria-label="Profile bandwidth" className="settings-input" type="number" min={0} value={profile.bandwidth_kbps ?? ''} onChange={event => patchProfile(index, { bandwidth_kbps: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.bandwidth_kbps)} /></label>
+                <label data-inherit-path="web_runtime.network_simulation.download_kbps"><span>Download (kbps)</span><input aria-label="Profile download" className="settings-input" type="number" min={0} value={profile.download_kbps ?? ''} onChange={event => patchProfile(index, { download_kbps: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.download_kbps)} /></label>
+                <label data-inherit-path="web_runtime.network_simulation.upload_kbps"><span>Upload (kbps)</span><input aria-label="Profile upload" className="settings-input" type="number" min={0} value={profile.upload_kbps ?? ''} onChange={event => patchProfile(index, { upload_kbps: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.upload_kbps)} /></label>
                 <label data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input aria-label="Profile latency" className="settings-input" type="number" min={0} value={profile.latency_ms ?? ''} onChange={event => patchProfile(index, { latency_ms: optionalNumber(event.target.value) })} placeholder={inheritLabel(inherited?.latency_ms)} />{millisecondsHint(profile.latency_ms)}</label>
               </>
             )}

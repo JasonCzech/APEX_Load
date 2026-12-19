@@ -2854,6 +2854,7 @@ export interface operations {
                 "mobile"?: (boolean) | null;
                 "network_bandwidth_kbps"?: number;
                 "network_latency_ms"?: number;
+                "network_upload_kbps"?: number;
                 "new_user_policy"?: string;
                 "new_user_policy_applied"?: boolean;
                 "platform"?: string;
@@ -2907,6 +2908,7 @@ export interface operations {
                   "mobile"?: (boolean) | null;
                   "network_bandwidth_kbps"?: number;
                   "network_latency_ms"?: number;
+                  "network_upload_kbps"?: number;
                   "new_user_policy"?: string;
                   "new_user_policy_applied"?: boolean;
                   "platform"?: string;
@@ -8295,6 +8297,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps"?: number;
                     "network_latency_ms"?: number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy"?: string;
                     "new_user_policy_applied"?: boolean;
                     "platform"?: string;
@@ -9139,11 +9142,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -29540,11 +29545,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -31117,11 +31124,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -39834,11 +39843,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -49492,6 +49503,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -50214,6 +50226,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -53526,11 +53539,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -54561,11 +54576,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -56110,11 +56127,13 @@ export interface operations {
                 "network_profiles"?: Array<Record<string, unknown>>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -58952,11 +58971,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -60855,6 +60876,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -62088,6 +62110,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -66121,11 +66144,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -75682,11 +75707,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -84347,6 +84374,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -84632,6 +84660,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -88125,6 +88154,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -89338,6 +89368,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -96180,6 +96211,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -96902,6 +96934,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -104193,6 +104226,7 @@ export interface operations {
                 "mobile"?: (boolean) | null;
                 "network_bandwidth_kbps": number;
                 "network_latency_ms": number;
+                "network_upload_kbps"?: number;
                 "new_user_policy": string;
                 "new_user_policy_applied": boolean;
                 "platform": string;
@@ -104246,6 +104280,7 @@ export interface operations {
                   "mobile"?: (boolean) | null;
                   "network_bandwidth_kbps": number;
                   "network_latency_ms": number;
+                  "network_upload_kbps"?: number;
                   "new_user_policy": string;
                   "new_user_policy_applied": boolean;
                   "platform": string;
@@ -111620,6 +111655,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -113548,11 +113584,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -117233,6 +117271,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -117518,6 +117557,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -118243,6 +118283,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -118528,6 +118569,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -121451,6 +121493,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -122684,6 +122727,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -126717,11 +126761,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -127662,11 +127708,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -128192,11 +128240,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -128707,11 +128757,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -129222,11 +129274,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -134803,6 +134857,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -135525,6 +135580,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -150409,6 +150465,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -150694,6 +150751,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -151466,6 +151524,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -151751,6 +151810,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -152472,6 +152532,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -152757,6 +152818,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -155007,6 +155069,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -156240,6 +156303,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -160273,11 +160337,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -177589,6 +177655,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -178311,6 +178378,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -180593,6 +180661,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -181315,6 +181384,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -183597,6 +183667,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -184319,6 +184390,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -186601,6 +186673,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -187323,6 +187396,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -189605,6 +189679,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -190327,6 +190402,7 @@ export interface operations {
                       "mobile"?: (boolean) | null;
                       "network_bandwidth_kbps": number;
                       "network_latency_ms": number;
+                      "network_upload_kbps"?: number;
                       "new_user_policy": string;
                       "new_user_policy_applied": boolean;
                       "platform": string;
@@ -192551,11 +192627,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -193958,11 +194036,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -196807,6 +196887,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -198040,6 +198121,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -202073,11 +202155,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -202591,6 +202675,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -202876,6 +202961,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -203711,6 +203797,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -203996,6 +204083,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -204717,6 +204805,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -205002,6 +205091,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -212341,11 +212431,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -213878,11 +213970,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -216892,11 +216986,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -217772,6 +217868,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -218057,6 +218154,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -219072,11 +219170,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -219952,6 +220052,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -220237,6 +220338,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -221388,11 +221490,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -222507,6 +222611,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -222792,6 +222897,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -223884,11 +223990,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -225003,6 +225111,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -225288,6 +225397,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -226376,11 +226486,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -227495,6 +227607,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -227780,6 +227893,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -228872,11 +228986,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -229991,6 +230107,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -230276,6 +230393,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -231117,6 +231235,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -231402,6 +231521,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -232132,6 +232252,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -232417,6 +232538,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -232958,6 +233080,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -233243,6 +233366,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -234059,6 +234183,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -234344,6 +234469,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -235060,6 +235186,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -235345,6 +235472,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -238654,6 +238782,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -239887,6 +240016,7 @@ export interface operations {
                     "mobile"?: (boolean) | null;
                     "network_bandwidth_kbps": number;
                     "network_latency_ms": number;
+                    "network_upload_kbps"?: number;
                     "new_user_policy": string;
                     "new_user_policy_applied": boolean;
                     "platform": string;
@@ -243920,11 +244050,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -250890,11 +251022,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -251923,11 +252057,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -253517,11 +253653,13 @@ export interface operations {
                 "network_profiles"?: Array<Record<string, unknown>>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -255324,6 +255462,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -255609,6 +255748,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -256344,6 +256484,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -256629,6 +256770,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -257364,6 +257506,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -257649,6 +257792,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -258384,6 +258528,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -258669,6 +258814,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -260475,11 +260621,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -261001,11 +261149,13 @@ export interface operations {
                 }>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -262034,11 +262184,13 @@ export interface operations {
                 "network_profiles"?: Array<Record<string, unknown>>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -263828,11 +263980,13 @@ export interface operations {
               }>;
               "network_simulation"?: {
                 "bandwidth_kbps"?: number;
+                "download_kbps"?: number;
                 "jitter_ms"?: number;
                 "latency_ms"?: number;
                 "mode"?: string;
                 "packet_loss_pct"?: number;
                 "preset"?: string;
+                "upload_kbps"?: number;
               };
               "source_ips"?: Array<string>;
               "streaming"?: {
@@ -264869,11 +265023,13 @@ export interface operations {
                 "network_profiles"?: Array<Record<string, unknown>>;
                 "network_simulation"?: {
                   "bandwidth_kbps"?: number;
+                  "download_kbps"?: number;
                   "jitter_ms"?: number;
                   "latency_ms"?: number;
                   "mode"?: string;
                   "packet_loss_pct"?: number;
                   "preset"?: string;
+                  "upload_kbps"?: number;
                 };
                 "source_ips"?: Array<string>;
                 "streaming"?: {
@@ -265394,6 +265550,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;
@@ -265679,6 +265836,7 @@ export interface operations {
                         "mobile"?: (boolean) | null;
                         "network_bandwidth_kbps": number;
                         "network_latency_ms": number;
+                        "network_upload_kbps"?: number;
                         "new_user_policy": string;
                         "new_user_policy_applied": boolean;
                         "platform": string;

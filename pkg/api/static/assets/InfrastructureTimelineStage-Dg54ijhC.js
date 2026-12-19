@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimelineStageBody-Jl6KURrs.js";import{ut as t}from"./vendor-DCFb6_jh.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`infrastructure`})}export{r as default};

@@ -2798,21 +2798,26 @@ func validateWebRuntimeIssues(script *Script) []string {
 	if network.Mode != "" && !isAllowedValue(network.Mode, "max", "preset", "custom") {
 		issues = append(issues, "config.web_runtime.network_simulation.mode must be max, preset, or custom")
 	}
-	if network.Mode == "preset" && !isAllowedValue(network.Preset, "56k", "dsl", "t1", "10mbps") {
-		issues = append(issues, "config.web_runtime.network_simulation.preset must be 56k, dsl, t1, or 10mbps when mode is preset")
+	if network.Mode == "preset" && !validNetworkPreset(network.Preset) {
+		issues = append(issues, "config.web_runtime.network_simulation.preset must be "+networkPresetList()+" when mode is preset")
 	}
-	if network.Mode == "custom" && network.BandwidthKbps <= 0 && network.LatencyMs <= 0 && network.JitterMs <= 0 && network.PacketLossPct <= 0 {
-		issues = append(issues, "config.web_runtime.network_simulation custom mode requires bandwidth_kbps, latency_ms, jitter_ms, or packet_loss_pct")
+	if network.Mode == "custom" && network.BandwidthKbps <= 0 && network.DownloadKbps <= 0 && network.UploadKbps <= 0 && network.LatencyMs <= 0 && network.JitterMs <= 0 && network.PacketLossPct <= 0 {
+		issues = append(issues, "config.web_runtime.network_simulation custom mode requires bandwidth_kbps, download_kbps, upload_kbps, latency_ms, jitter_ms, or packet_loss_pct")
 	}
 	if network.LatencyMs < 0 {
 		issues = append(issues, "config.web_runtime.network_simulation.latency_ms must be zero or greater")
 	} else if network.LatencyMs > int(browserprotocol.MaxConfiguredBrowserDelay/time.Millisecond) {
 		issues = append(issues, fmt.Sprintf("config.web_runtime.network_simulation.latency_ms must not exceed %d", browserprotocol.MaxConfiguredBrowserDelay/time.Millisecond))
 	}
-	if network.BandwidthKbps < 0 {
-		issues = append(issues, "config.web_runtime.network_simulation.bandwidth_kbps must be zero or greater")
-	} else if network.BandwidthKbps > browserprotocol.MaxConfiguredNetworkKbps {
-		issues = append(issues, fmt.Sprintf("config.web_runtime.network_simulation.bandwidth_kbps must not exceed %d", browserprotocol.MaxConfiguredNetworkKbps))
+	for _, rate := range []struct {
+		name string
+		kbps int
+	}{{"bandwidth_kbps", network.BandwidthKbps}, {"download_kbps", network.DownloadKbps}, {"upload_kbps", network.UploadKbps}} {
+		if rate.kbps < 0 {
+			issues = append(issues, "config.web_runtime.network_simulation."+rate.name+" must be zero or greater")
+		} else if rate.kbps > browserprotocol.MaxConfiguredNetworkKbps {
+			issues = append(issues, fmt.Sprintf("config.web_runtime.network_simulation.%s must not exceed %d", rate.name, browserprotocol.MaxConfiguredNetworkKbps))
+		}
 	}
 	if network.JitterMs < 0 {
 		issues = append(issues, "config.web_runtime.network_simulation.jitter_ms must be zero or greater")
@@ -2827,10 +2832,18 @@ func validateWebRuntimeIssues(script *Script) []string {
 		if profile.Mode != "" && !isAllowedValue(profile.Mode, "max", "preset", "custom") {
 			issues = append(issues, prefix+".mode must be max, preset, or custom")
 		}
-		if profile.Preset != "" && !isAllowedValue(profile.Preset, "56k", "dsl", "t1", "10mbps") {
-			issues = append(issues, prefix+".preset must be 56k, dsl, t1, or 10mbps")
+		if profile.Preset != "" && !validNetworkPreset(profile.Preset) {
+			issues = append(issues, prefix+".preset must be "+networkPresetList())
 		} else if EffectiveNetworkProfileMode(profile.NetworkSimulationConfig) == "preset" && profile.Preset == "" {
 			issues = append(issues, prefix+".preset is required when mode is preset")
+		}
+		for _, rate := range []struct {
+			name string
+			kbps int
+		}{{"bandwidth_kbps", profile.BandwidthKbps}, {"download_kbps", profile.DownloadKbps}, {"upload_kbps", profile.UploadKbps}} {
+			if rate.kbps < 0 || rate.kbps > browserprotocol.MaxConfiguredNetworkKbps {
+				issues = append(issues, fmt.Sprintf("%s.%s must be between 0 and %d", prefix, rate.name, browserprotocol.MaxConfiguredNetworkKbps))
+			}
 		}
 	}
 

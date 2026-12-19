@@ -61,7 +61,7 @@ const resolvedGroupId = (path: string) => IMPORT_RUNTIME_GROUP_ID_BY_LABEL[resol
 // for selects the import editor offers. The Go catalog declares the web runtime
 // ones as selects too, guarded by TestConfigCatalogOptionsMatchValidators.
 const DSL_ENUMS_FOR_CATALOG_STRINGS: Record<string, string[]> = {
- 'config.web_runtime.network_simulation.preset': ['56k', 'dsl', 't1', '10mbps'],
+ 'config.web_runtime.network_simulation.preset': ['56k', 'dsl', 't1', '10mbps', '3g', '4g', 'lte', '5g_sub6', '5g_mmwave', 'fiber'],
  'config.web_runtime.streaming.mode': ['adaptive', 'fixed'],
  'config.web_runtime.streaming.bandwidth_estimation': ['rolling', 'instant'],
  // Browser identity selects come from the emulation catalog.

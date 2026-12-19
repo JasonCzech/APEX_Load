@@ -299,7 +299,7 @@ describe('WebHttpTab enum vocabulary', () => {
     expect(modeSelects).toHaveLength(2)
     expect(Array.from(modeSelects[0].options).map(option => option.value).filter(Boolean)).toEqual(['max', 'preset', 'custom'])
     expect(Array.from(modeSelects[1].options).map(option => option.value).filter(Boolean)).toEqual(['adaptive', 'fixed'])
-    expect(optionValues('Preset')).toEqual(['56k', 'dsl', 't1', '10mbps'])
+    expect(optionValues('Preset')).toEqual(['56k', 'dsl', 't1', '10mbps', '3g', '4g', 'lte', '5g_sub6', '5g_mmwave', 'fiber'])
     expect(optionValues('Bandwidth estimation')).toEqual(['rolling', 'instant'])
     expect(optionValues('Scope')).toEqual(['any_response', 'main_document', 'resource'])
   })

@@ -132,6 +132,12 @@ func appendHTTPConfig(cfg map[string]any, script *dsl.Script) {
 		if networkCfg.BandwidthKbps > 0 {
 			cfg["web_network_simulation_bandwidth_kbps"] = float64(networkCfg.BandwidthKbps)
 		}
+		if networkCfg.DownloadKbps > 0 {
+			cfg["web_network_simulation_download_kbps"] = float64(networkCfg.DownloadKbps)
+		}
+		if networkCfg.UploadKbps > 0 {
+			cfg["web_network_simulation_upload_kbps"] = float64(networkCfg.UploadKbps)
+		}
 		if networkCfg.LatencyMs > 0 {
 			cfg["web_network_simulation_latency_ms"] = float64(networkCfg.LatencyMs)
 		}

@@ -888,9 +888,13 @@ type ContentCheckConfig struct {
 }
 
 type NetworkSimulationConfig struct {
-	Mode          string  `json:"mode,omitempty"`
-	Preset        string  `json:"preset,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	Preset string `json:"preset,omitempty"`
+	// BandwidthKbps limits both directions; DownloadKbps and UploadKbps each
+	// win over it for their own direction. All three apply per connection.
 	BandwidthKbps int     `json:"bandwidth_kbps,omitempty" jsonschema:"minimum=0,maximum=100000000"`
+	DownloadKbps  int     `json:"download_kbps,omitempty" jsonschema:"minimum=0,maximum=100000000"`
+	UploadKbps    int     `json:"upload_kbps,omitempty" jsonschema:"minimum=0,maximum=100000000"`
 	LatencyMs     int     `json:"latency_ms,omitempty" jsonschema:"minimum=0,maximum=3600000"`
 	JitterMs      int     `json:"jitter_ms,omitempty" jsonschema:"minimum=0,maximum=3600000"`
 	PacketLossPct float64 `json:"packet_loss_pct,omitempty" jsonschema:"minimum=0,maximum=100"`
@@ -899,7 +903,7 @@ type NetworkSimulationConfig struct {
 type NetworkProfileWeight struct {
 	Name                    string `json:"name"`
 	Weight                  int    `json:"weight"`
-	NetworkSimulationConfig        // embedded: mode/preset/bandwidth/latency/jitter/loss
+	NetworkSimulationConfig        // embedded: mode/preset/bandwidth/download/upload/latency/jitter/loss
 }
 
 type StreamingConfig struct {

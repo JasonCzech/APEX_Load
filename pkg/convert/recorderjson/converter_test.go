@@ -734,3 +734,19 @@ await page.locator('#password').fill('secret-{{run.id}}-{{run.name}}-{{file.unde
 		t.Fatalf("Playwright ValidateScriptIssues = %#v, want empty", issues)
 	}
 }
+
+func TestConvertChromeNetworkConditionsKeepBothDirectionsInKbps(t *testing.T) {
+	recording := `{"title": "Slow", "steps": [
+    {"type": "emulateNetworkConditions", "latency": 150, "downloadThroughput": 204800, "uploadThroughput": 98304},
+    {"type": "navigate", "url": "https://shop.example/"}
+  ]}`
+	result, err := Convert([]byte(recording), ConvertOptions{})
+	if err != nil {
+		t.Fatalf("Convert: %v", err)
+	}
+	sim := result.Script.Config.WebRuntime.NetworkSimulation
+	// 204800 B/s and 98304 B/s are the 3g preset's 1600 and 768 kbps.
+	if sim.Mode != "custom" || sim.LatencyMs != 150 || sim.DownloadKbps != 1600 || sim.UploadKbps != 768 || sim.BandwidthKbps != 0 {
+		t.Fatalf("network simulation = %+v, want custom 150 ms, 1600 kbps down, 768 kbps up", sim)
+	}
+}

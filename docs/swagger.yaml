@@ -8122,6 +8122,9 @@ paths:
                               network_latency_ms:
                                 type: integer
                                 format: int64
+                              network_upload_kbps:
+                                type: integer
+                                format: int64
                               new_user_policy:
                                 type: string
                               new_user_policy_applied:
@@ -8250,6 +8253,9 @@ paths:
                                     type: integer
                                     format: int64
                                   network_latency_ms:
+                                    type: integer
+                                    format: int64
+                                  network_upload_kbps:
                                     type: integer
                                     format: int64
                                   new_user_policy:
@@ -22792,6 +22798,9 @@ paths:
                                         network_latency_ms:
                                           type: integer
                                           format: int64
+                                        network_upload_kbps:
+                                          type: integer
+                                          format: int64
                                         new_user_policy:
                                           type: string
                                         new_user_policy_applied:
@@ -24969,6 +24978,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -24982,6 +24994,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -52840,6 +52855,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -53673,6 +53691,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -55050,6 +55071,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -55883,6 +55907,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -57307,6 +57334,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -58140,6 +58170,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -59432,6 +59465,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -60265,6 +60301,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -61557,6 +61596,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -62390,6 +62432,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -74704,6 +74749,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -74717,6 +74765,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -118304,6 +118355,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -120693,6 +120747,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -127739,6 +127796,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -130128,6 +130188,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -137169,6 +137232,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -139558,6 +139624,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -146611,6 +146680,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -149000,6 +149072,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -156053,6 +156128,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -158442,6 +158520,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -165495,6 +165576,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -167884,6 +167968,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -174937,6 +175024,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -177326,6 +177416,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:
@@ -183036,6 +183129,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -183869,6 +183965,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -186083,6 +186182,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -186916,6 +187018,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -189244,6 +189349,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -190077,6 +190185,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -192283,6 +192394,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -193116,6 +193230,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -195310,6 +195427,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -196143,6 +196263,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -198342,6 +198465,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -199175,6 +199301,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -201375,6 +201504,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -202208,6 +202340,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -208967,6 +209102,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -208980,6 +209118,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -211830,6 +211971,9 @@ paths:
                                   bandwidth_kbps:
                                     type: integer
                                     format: int64
+                                  download_kbps:
+                                    type: integer
+                                    format: int64
                                   jitter_ms:
                                     type: integer
                                     format: int64
@@ -211843,6 +211987,9 @@ paths:
                                     format: double
                                   preset:
                                     type: string
+                                  upload_kbps:
+                                    type: integer
+                                    format: int64
                               source_ips:
                                 type: array
                                 items:
@@ -216389,6 +216536,9 @@ paths:
                                   bandwidth_kbps:
                                     type: integer
                                     format: int64
+                                  download_kbps:
+                                    type: integer
+                                    format: int64
                                   jitter_ms:
                                     type: integer
                                     format: int64
@@ -216402,6 +216552,9 @@ paths:
                                     format: double
                                   preset:
                                     type: string
+                                  upload_kbps:
+                                    type: integer
+                                    format: int64
                               source_ips:
                                 type: array
                                 items:
@@ -222903,6 +223056,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -222916,6 +223072,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -225765,6 +225924,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -225778,6 +225940,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -230199,6 +230364,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -230212,6 +230380,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -235504,6 +235675,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -235517,6 +235691,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -257752,6 +257929,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -257765,6 +257945,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -259552,6 +259735,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -260385,6 +260571,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -262600,6 +262789,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -263433,6 +263625,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -265764,6 +265959,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -266597,6 +266795,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -268804,6 +269005,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -269637,6 +269841,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -271832,6 +272039,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -272665,6 +272875,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -275130,6 +275343,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -275963,6 +276179,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -278164,6 +278383,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -278997,6 +279219,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -285075,6 +285300,9 @@ paths:
                                 bandwidth_kbps:
                                   type: integer
                                   format: int64
+                                download_kbps:
+                                  type: integer
+                                  format: int64
                                 jitter_ms:
                                   type: integer
                                   format: int64
@@ -285088,6 +285316,9 @@ paths:
                                   format: double
                                 preset:
                                   type: string
+                                upload_kbps:
+                                  type: integer
+                                  format: int64
                             source_ips:
                               type: array
                               items:
@@ -296182,6 +296413,9 @@ paths:
                                 bandwidth_kbps:
                                   type: integer
                                   format: int64
+                                download_kbps:
+                                  type: integer
+                                  format: int64
                                 jitter_ms:
                                   type: integer
                                   format: int64
@@ -296195,6 +296429,9 @@ paths:
                                   format: double
                                 preset:
                                   type: string
+                                upload_kbps:
+                                  type: integer
+                                  format: int64
                             source_ips:
                               type: array
                               items:
@@ -305037,6 +305274,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -305050,6 +305290,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -307373,6 +307616,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -308206,6 +308452,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -311234,6 +311483,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -311247,6 +311499,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -315666,6 +315921,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -315679,6 +315937,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -318764,6 +319025,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -319597,6 +319861,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -335173,6 +335440,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -335186,6 +335456,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -338865,6 +339138,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -338878,6 +339154,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -341963,6 +342242,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -342796,6 +343078,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -366007,6 +366292,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -366020,6 +366308,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -368345,6 +368636,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -369178,6 +369472,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -378812,6 +379109,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -378825,6 +379125,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -382735,6 +383038,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -382748,6 +383054,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -385833,6 +386142,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -386666,6 +386978,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -447051,6 +447366,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -447064,6 +447382,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -450738,6 +451059,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -450751,6 +451075,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -453836,6 +454163,9 @@ paths:
                                             network_latency_ms:
                                               type: integer
                                               format: int64
+                                            network_upload_kbps:
+                                              type: integer
+                                              format: int64
                                             new_user_policy:
                                               type: string
                                             new_user_policy_applied:
@@ -454669,6 +454999,9 @@ paths:
                                                 type: integer
                                                 format: int64
                                               network_latency_ms:
+                                                type: integer
+                                                format: int64
+                                              network_upload_kbps:
                                                 type: integer
                                                 format: int64
                                               new_user_policy:
@@ -465992,6 +466325,9 @@ paths:
                                 bandwidth_kbps:
                                   type: integer
                                   format: int64
+                                download_kbps:
+                                  type: integer
+                                  format: int64
                                 jitter_ms:
                                   type: integer
                                   format: int64
@@ -466005,6 +466341,9 @@ paths:
                                   format: double
                                 preset:
                                   type: string
+                                upload_kbps:
+                                  type: integer
+                                  format: int64
                             source_ips:
                               type: array
                               items:
@@ -468797,6 +469136,9 @@ paths:
                                 bandwidth_kbps:
                                   type: integer
                                   format: int64
+                                download_kbps:
+                                  type: integer
+                                  format: int64
                                 jitter_ms:
                                   type: integer
                                   format: int64
@@ -468810,6 +469152,9 @@ paths:
                                   format: double
                                 preset:
                                   type: string
+                                upload_kbps:
+                                  type: integer
+                                  format: int64
                             source_ips:
                               type: array
                               items:
@@ -485869,6 +486214,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -485882,6 +486230,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -491799,6 +492150,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -495880,6 +496234,9 @@ paths:
                                       type: integer
                                       format: int64
                                     network_latency_ms:
+                                      type: integer
+                                      format: int64
+                                    network_upload_kbps:
                                       type: integer
                                       format: int64
                                     new_user_policy:
@@ -509269,6 +509626,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -509282,6 +509642,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -516021,6 +516384,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -520102,6 +520468,9 @@ paths:
                                       type: integer
                                       format: int64
                                     network_latency_ms:
+                                      type: integer
+                                      format: int64
+                                    network_upload_kbps:
                                       type: integer
                                       format: int64
                                     new_user_policy:
@@ -533491,6 +533860,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -533504,6 +533876,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -554116,6 +554491,9 @@ paths:
                             network_latency_ms:
                               type: integer
                               format: int64
+                            network_upload_kbps:
+                              type: integer
+                              format: int64
                             new_user_policy:
                               type: string
                             new_user_policy_applied:
@@ -554281,6 +554659,9 @@ paths:
                                   type: integer
                                   format: int64
                                 network_latency_ms:
+                                  type: integer
+                                  format: int64
+                                network_upload_kbps:
                                   type: integer
                                   format: int64
                                 new_user_policy:
@@ -578710,6 +579091,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -601787,6 +602171,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -605868,6 +606255,9 @@ paths:
                                       type: integer
                                       format: int64
                                     network_latency_ms:
+                                      type: integer
+                                      format: int64
+                                    network_upload_kbps:
                                       type: integer
                                       format: int64
                                     new_user_policy:
@@ -619257,6 +619647,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -619270,6 +619663,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -625848,6 +626244,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -629929,6 +630328,9 @@ paths:
                                       type: integer
                                       format: int64
                                     network_latency_ms:
+                                      type: integer
+                                      format: int64
+                                    network_upload_kbps:
                                       type: integer
                                       format: int64
                                     new_user_policy:
@@ -643318,6 +643720,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -643331,6 +643736,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -646677,6 +647085,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -646690,6 +647101,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -648037,6 +648451,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -648050,6 +648467,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -649351,6 +649771,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -649364,6 +649787,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -650665,6 +651091,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -650678,6 +651107,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -652029,6 +652461,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -652042,6 +652477,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -653365,6 +653803,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -653378,6 +653819,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -659289,6 +659733,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -663370,6 +663817,9 @@ paths:
                                       type: integer
                                       format: int64
                                     network_latency_ms:
+                                      type: integer
+                                      format: int64
+                                    network_upload_kbps:
                                       type: integer
                                       format: int64
                                     new_user_policy:
@@ -676759,6 +677209,9 @@ paths:
                               bandwidth_kbps:
                                 type: integer
                                 format: int64
+                              download_kbps:
+                                type: integer
+                                format: int64
                               jitter_ms:
                                 type: integer
                                 format: int64
@@ -676772,6 +677225,9 @@ paths:
                                 format: double
                               preset:
                                 type: string
+                              upload_kbps:
+                                type: integer
+                                format: int64
                           source_ips:
                             type: array
                             items:
@@ -686081,6 +686537,9 @@ paths:
                                       network_latency_ms:
                                         type: integer
                                         format: int64
+                                      network_upload_kbps:
+                                        type: integer
+                                        format: int64
                                       new_user_policy:
                                         type: string
                                       new_user_policy_applied:
@@ -690110,6 +690569,9 @@ paths:
                                       type: integer
                                       format: int64
                                     network_latency_ms:
+                                      type: integer
+                                      format: int64
+                                    network_upload_kbps:
                                       type: integer
                                       format: int64
                                     new_user_policy:
@@ -714878,6 +715340,9 @@ paths:
                             bandwidth_kbps:
                               type: integer
                               format: int64
+                            download_kbps:
+                              type: integer
+                              format: int64
                             jitter_ms:
                               type: integer
                               format: int64
@@ -714891,6 +715356,9 @@ paths:
                               format: double
                             preset:
                               type: string
+                            upload_kbps:
+                              type: integer
+                              format: int64
                         source_ips:
                           type: array
                           items:
@@ -719285,6 +719753,9 @@ paths:
                                           network_latency_ms:
                                             type: integer
                                             format: int64
+                                          network_upload_kbps:
+                                            type: integer
+                                            format: int64
                                           new_user_policy:
                                             type: string
                                           new_user_policy_applied:
@@ -721674,6 +722145,9 @@ paths:
                                           type: integer
                                           format: int64
                                         network_latency_ms:
+                                          type: integer
+                                          format: int64
+                                        network_upload_kbps:
                                           type: integer
                                           format: int64
                                         new_user_policy:

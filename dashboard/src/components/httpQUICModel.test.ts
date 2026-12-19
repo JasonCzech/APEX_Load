@@ -44,6 +44,10 @@ describe('httpQUICModel', () => {
     expect(networkShapingActive({ network_profiles: [{ name: 'slow', weight: 1, latency_ms: 200 }] })).toBe(true)
     expect(networkShapingActive({ network_profiles: [{ name: 'dsl', weight: 1, preset: 'dsl' }] })).toBe(true)
     expect(networkShapingActive({ network_profiles: [{ name: 'plain', weight: 1 }] })).toBe(false)
+    // Mobile presets and a single direction's rate shape too.
+    expect(networkShapingActive({ network_simulation: { mode: 'preset', preset: '5g_mmwave' } })).toBe(true)
+    expect(networkShapingActive({ network_simulation: { mode: 'custom', upload_kbps: 768 } })).toBe(true)
+    expect(networkShapingActive({ network_profiles: [{ name: 'up', weight: 1, download_kbps: 1600 }] })).toBe(true)
   })
 
   it('reports HTTP/3 policy conflicts at the field', () => {

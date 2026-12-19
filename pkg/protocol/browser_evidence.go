@@ -164,14 +164,33 @@ type BrowserRuntimeCohort struct {
 	DeviceScaleFactor    float64 `json:"device_scale_factor"`
 	CPUThrottleRate      float64 `json:"cpu_throttle_rate"`
 	NetworkLatencyMS     int     `json:"network_latency_ms"`
-	NetworkBandwidthKbps int     `json:"network_bandwidth_kbps"`
-	ShapingApplied       bool    `json:"shaping_applied"`
-	CacheEnabled         *bool   `json:"cache_enabled,omitempty"`
-	CacheContentURLs     *bool   `json:"cache_content_urls,omitempty"`
-	CheckNewerVersions   *bool   `json:"check_newer_versions,omitempty"`
-	NewUserPolicy        string  `json:"new_user_policy"`
-	NewUserPolicyApplied bool    `json:"new_user_policy_applied"`
-	UnavailableReason    string  `json:"unavailable_reason,omitempty"`
+	NetworkBandwidthKbps int     `json:"network_bandwidth_kbps"` // the download rate
+	// NetworkUploadKbps is the upload rate, recorded only when it differs from
+	// the download rate, so a symmetric cohort keeps its bytes and digest:
+	// -1 when the upload is unlimited while the download is limited.
+	NetworkUploadKbps    int    `json:"network_upload_kbps,omitempty"`
+	ShapingApplied       bool   `json:"shaping_applied"`
+	CacheEnabled         *bool  `json:"cache_enabled,omitempty"`
+	CacheContentURLs     *bool  `json:"cache_content_urls,omitempty"`
+	CheckNewerVersions   *bool  `json:"check_newer_versions,omitempty"`
+	NewUserPolicy        string `json:"new_user_policy"`
+	NewUserPolicyApplied bool   `json:"new_user_policy_applied"`
+	UnavailableReason    string `json:"unavailable_reason,omitempty"`
+}
+
+// networkUploadCanonical reports whether the upload rate is recorded the one
+// way a producer writes it, so one link has one digest: absent for a
+// symmetric link, never equal to the download rate, and -1 (unlimited) only
+// beside a limited download.
+func (c *BrowserRuntimeCohort) networkUploadCanonical() bool {
+	switch {
+	case c.NetworkUploadKbps == 0:
+		return true
+	case c.NetworkUploadKbps == -1:
+		return c.NetworkBandwidthKbps > 0
+	default:
+		return c.NetworkUploadKbps != c.NetworkBandwidthKbps
+	}
 }
 
 func browserEvidenceText(s string, limit int) bool {
@@ -181,7 +200,7 @@ func (c *BrowserRuntimeCohort) Valid() bool {
 	if c == nil {
 		return false
 	}
-	if c.Version != 1 || !browserEvidenceText(c.BrowserVersion, 128) || !browserEvidenceReason(c.UnavailableReason) || c.ViewportWidth < 0 || c.ViewportHeight < 0 || c.ViewportWidth > 8192 || c.ViewportHeight > 8192 || int64(c.ViewportWidth)*int64(c.ViewportHeight) > 16<<20 || !browserFinite(c.DeviceScaleFactor, 4) || !browserFinite(c.CPUThrottleRate, 100) || c.NetworkLatencyMS < 0 || c.NetworkLatencyMS > 3600000 || c.NetworkBandwidthKbps < 0 || c.NetworkBandwidthKbps > 100000000 {
+	if c.Version != 1 || !browserEvidenceText(c.BrowserVersion, 128) || !browserEvidenceReason(c.UnavailableReason) || c.ViewportWidth < 0 || c.ViewportHeight < 0 || c.ViewportWidth > 8192 || c.ViewportHeight > 8192 || int64(c.ViewportWidth)*int64(c.ViewportHeight) > 16<<20 || !browserFinite(c.DeviceScaleFactor, 4) || !browserFinite(c.CPUThrottleRate, 100) || c.NetworkLatencyMS < 0 || c.NetworkLatencyMS > 3600000 || c.NetworkBandwidthKbps < 0 || c.NetworkBandwidthKbps > 100000000 || c.NetworkUploadKbps < -1 || c.NetworkUploadKbps > 100000000 || !c.networkUploadCanonical() {
 		return false
 	}
 	switch c.Platform {

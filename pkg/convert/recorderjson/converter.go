@@ -7,6 +7,7 @@ package recorderjson
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strings"
@@ -168,8 +169,13 @@ func convertChrome(recording chromeRecording, opts ConvertOptions) (*ConvertResu
 			if step.Latency > 0 {
 				script.Config.WebRuntime.NetworkSimulation.LatencyMs = step.Latency
 			}
+			// CDP throughputs are bytes per second; the runtime reads kbps
+			// (kilobits, ×1024 ÷ 8 to bytes), one rate per direction.
 			if step.DownloadThroughput > 0 {
-				script.Config.WebRuntime.NetworkSimulation.BandwidthKbps = step.DownloadThroughput / 1024
+				script.Config.WebRuntime.NetworkSimulation.DownloadKbps = cdpBytesPerSecondToKbps(step.DownloadThroughput)
+			}
+			if step.UploadThroughput > 0 {
+				script.Config.WebRuntime.NetworkSimulation.UploadKbps = cdpBytesPerSecondToKbps(step.UploadThroughput)
 			}
 			ensureChromeImportMetadata(script)["network_conditions"] = chromeStepMetadata(step)
 			appendConfigStepMapping(result, sourceIndex, location, step.Type, "mapped", "Applied Chrome network conditions to script runtime settings.")
@@ -858,4 +864,10 @@ func relativeTo(baseURL string, raw string) string {
 		return "/"
 	}
 	return raw
+}
+
+// cdpBytesPerSecondToKbps converts a CDP throughput (bytes per second) to the
+// kilobits per second network simulation uses, never rounding a rate to zero.
+func cdpBytesPerSecondToKbps(bytesPerSecond int) int {
+	return max(1, int(math.Round(float64(bytesPerSecond)*8/1024)))
 }

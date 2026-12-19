@@ -1,0 +1,1 @@
+import{o as e}from"./RunReportPage-dz6JQSzc.js";import{t}from"./run-report-chart-models-BjXZrkq2.js";import{ut as n}from"./vendor-DCFb6_jh.js";var r=n();function i({ctx:n,view:i}){return r.jsx(e,{scalability:t(n.report),mode:i.mode??`chart`})}export{i as default};

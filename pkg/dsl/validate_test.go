@@ -708,7 +708,7 @@ func TestValidateScriptIssues_WebRuntimeValidation(t *testing.T) {
 	assertIssue(t, issues, "config.web_runtime.download_filters.hosts is required when download filter mode is allow_list or block_list")
 	assertIssue(t, issues, "config.web_runtime.content_checks[0].text is required")
 	assertIssue(t, issues, "config.web_runtime.content_checks[0].scope must be any_response, main_document, or resource")
-	assertIssue(t, issues, "config.web_runtime.network_simulation.preset must be 56k, dsl, t1, or 10mbps when mode is preset")
+	assertIssue(t, issues, "config.web_runtime.network_simulation.preset must be 56k, dsl, t1, 10mbps, 3g, 4g, lte, 5g_sub6, 5g_mmwave, or fiber when mode is preset")
 	assertIssue(t, issues, "config.web_runtime.network_simulation.latency_ms must be zero or greater")
 	assertIssue(t, issues, "config.web_runtime.network_simulation.jitter_ms must be zero or greater")
 	assertIssue(t, issues, "config.web_runtime.network_simulation.packet_loss_pct must be between 0 and 100")
