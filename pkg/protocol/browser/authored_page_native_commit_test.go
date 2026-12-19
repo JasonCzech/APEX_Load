@@ -76,3 +76,24 @@ func TestBrowserNativeAuthoredIdentityRejectsMissingAndMalformedTokens(t *testin
 		t.Fatal(err)
 	}
 }
+
+func TestBrowserNativeIdentityReleasesSlotBeforeReply(t *testing.T) {
+	b := &Browser{}
+	token := strings.Repeat("a", 32)
+	for i := range 100 {
+		malformed := i%2 == 0
+		frame := &authoredIdentityFrameFixture{evaluate: func() (any, error) {
+			if malformed {
+				return nil, nil
+			}
+			return []any{token, token}, nil
+		}}
+		id, err := b.readNativeAuthoredIdentity(t.Context(), frame, "fixture")
+		b.mu.Lock()
+		pending := b.authoredIdentityReadPending
+		b.mu.Unlock()
+		if pending || (err != nil) != malformed || (!malformed && id.document != token) {
+			t.Fatalf("read %d: pending=%v identity=%v err=%v", i, pending, id, err)
+		}
+	}
+}
