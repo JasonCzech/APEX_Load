@@ -74,7 +74,7 @@ The current controller can run in either local or distributed mode without chang
 ## Requirements
 
 - Go `1.26.12+`
-- Node.js `22.23.5` (pinned by `.nvmrc`, CI, the production builder, and dashboard `engines`)
+- Node.js `24.24.0` (pinned by `.nvmrc`, CI, the production builder, and dashboard `engines`)
 - Windows local utility: Windows PowerShell `5.1+` or PowerShell `7+`
 
 ## Quick Start
