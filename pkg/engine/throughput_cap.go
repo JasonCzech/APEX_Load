@@ -113,7 +113,22 @@ type GroupThroughputCap struct {
 	waitArea  float64
 	waitStart time.Time
 	waitMark  time.Time
+	// abandonPending is set while a release of the queue is due because a
+	// VUser stopped while it waited for a slot (see abandonSlotWait).
+	abandonPending bool
+	// abandonQuietUntil is until when the queue is not released again
+	// (releaseAbandonedSlots).
+	abandonQuietUntil time.Time
 }
+
+// throughputCapAbandonDelay is how long after a VUser stops waiting the
+// queue is released: a scale-down stops many VUsers at once, and they are
+// answered with one release, not one each.
+const throughputCapAbandonDelay = 25 * time.Millisecond
+
+// throughputCapAbandonQuietMax bounds how long after a release of the
+// queue it is not released again.
+const throughputCapAbandonQuietMax = 5 * time.Minute
 
 // throughputCapSeedIterations is how many completed iterations the observed
 // cost per iteration is blended with the initial cost over. The first ratios
@@ -341,7 +356,7 @@ func (c *GroupThroughputCap) Admit(ctx context.Context) bool {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			c.endSlotWait()
+			c.abandonSlotWait()
 			return false
 		case <-changed:
 			// The target or pause state changed while waiting. Slots handed out
@@ -1009,6 +1024,60 @@ func (c *GroupThroughputCap) endSlotWait() {
 	c.mu.Lock()
 	c.endSlotWaitLocked(c.now())
 	c.mu.Unlock()
+}
+
+// abandonSlotWait records a VUser that stopped (a scale-down, the run's end)
+// while it waited for a slot. Its slot is never used, and the VUsers still
+// waiting hold slots spread through a queue that was as deep as the VUsers
+// that left it: a group trimmed from 116 VUsers to 10 delivered a tenth of
+// its target until that queue ran out. The queue is released instead, as a
+// target change releases it, and the VUsers that remain take the next slots.
+func (c *GroupThroughputCap) abandonSlotWait() {
+	c.mu.Lock()
+	c.endSlotWaitLocked(c.now())
+	if c.waiting > 0 && !c.abandonPending {
+		c.abandonPending = true
+		time.AfterFunc(throughputCapAbandonDelay, c.releaseAbandonedSlots)
+	}
+	c.mu.Unlock()
+}
+
+func (c *GroupThroughputCap) releaseAbandonedSlots() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.abandonPending = false
+	if !c.enabled || c.tps <= 0 || !c.pausedAt.IsZero() || c.waiting == 0 {
+		return
+	}
+	now := c.now()
+	if now.Before(c.abandonQuietUntil) {
+		// The queue was released for an earlier stop and the VUsers that
+		// remained are still working through the slots they took then.
+		// Releasing it again sends the VUser at its head back a slot, so
+		// VUsers stopping one after another (a ramp-down) would keep it
+		// from ever being admitted. The slots these stops leave are taken
+		// up by one release when that time has passed: a scale-down that
+		// lands in it must not leave its queue standing.
+		c.abandonPending = true
+		time.AfterFunc(c.abandonQuietUntil.Sub(now), c.releaseAbandonedSlots)
+		return
+	}
+	cost := c.costLocked()
+	spacing := throughputCapSpacing(cost, c.tps)
+	limit := now.Add(spacing)
+	if !c.nextSlot.After(limit) {
+		// The queue is no deeper than one slot: nothing to release.
+		return
+	}
+	c.nextSlot = limit
+	c.slotCost = cost
+	quiet := throughputCapAbandonQuietMax
+	if spacing > 0 && spacing < quiet/time.Duration(c.waiting+1) {
+		quiet = time.Duration(c.waiting+1) * spacing
+	}
+	c.abandonQuietUntil = now.Add(quiet)
+	c.clearCommittedLocked()
+	c.signalLocked()
 }
 
 func (c *GroupThroughputCap) endSlotWaitLocked(now time.Time) {

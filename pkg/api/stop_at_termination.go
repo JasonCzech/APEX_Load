@@ -126,6 +126,16 @@ func validateStopAtTrafficProfileDuration(activeDuration time.Duration, terminat
 	return nil
 }
 
+// stopAtTrafficProfileDuration is the length a stop-at run's profile bounds
+// its load to, when it has one.
+func stopAtTrafficProfileDuration(terminationMode string, profile *TrafficProfile) (time.Duration, bool) {
+	if profile == nil || strings.TrimSpace(profile.TargetDuration) == "" || dsl.CanonicalTerminationMode(terminationMode) == dsl.TerminationIterations {
+		return 0, false
+	}
+	profileDur, err := time.ParseDuration(strings.TrimSpace(profile.TargetDuration))
+	return profileDur, err == nil && profileDur > 0
+}
+
 func resolveCreateStopAtActiveDuration(
 	stopAt, anchorStart time.Time,
 	terminationMode, startDelay string,
@@ -175,6 +185,7 @@ func grantStopAtMinAnchorLocked(test *ManagedTest, issuedAt time.Time) time.Time
 		dsl.CanonicalTerminationMode(test.TerminationMode) != dsl.TerminationIterations {
 		if profileDur, err := time.ParseDuration(strings.TrimSpace(test.TrafficProfile.TargetDuration)); err == nil && profileDur > 0 {
 			preOverhead, postOverhead := stopAtOverheadWindows(test.StartDelay, test.ResourceBaseline, test.Groups)
+			preOverhead += goalCalibrationWindow(test)
 			profileFloor := atMicrosecond(test.StopAt.UTC()).Add(-postOverhead - preOverhead - profileDur)
 			if minAnchor.IsZero() || minAnchor.Before(profileFloor) {
 				minAnchor = profileFloor
@@ -198,10 +209,31 @@ func resolveManagedTestStopAtActiveDuration(test *ManagedTest, anchorStart time.
 	}
 	effectiveAnchor := stopAtEffectiveAnchor(test, anchorStart)
 	preOverhead, postOverhead := stopAtOverheadWindows(test.StartDelay, test.ResourceBaseline, test.Groups)
+	// Pre-run calibration runs before the load: until it has finished, the
+	// load must leave room for it too. The duration is resolved again when
+	// the load starts, which gives back what calibration did not use.
+	calibration := goalCalibrationWindow(test)
+	preOverhead += calibration
 	maxOffset, maxGroup := maxTestGroupStartOffset(test.Groups)
 	activeDur, loadCutoff, err := resolveStopAtActiveDuration(*test.StopAt, effectiveAnchor, test.TerminationMode, test.StartDelay, test.ResourceBaseline, preOverhead, postOverhead, maxOffset, maxGroup)
 	if err != nil {
+		if calibration > 0 {
+			// Say so when the time kept for calibration is what the run
+			// lacks: without it the same stop time would do.
+			if _, _, plain := resolveStopAtActiveDuration(*test.StopAt, effectiveAnchor, test.TerminationMode, test.StartDelay, test.ResourceBaseline, preOverhead-calibration, postOverhead, maxOffset, maxGroup); plain == nil {
+				return 0, time.Time{}, fmt.Errorf("%w; up to %s before the load starts is kept for goal calibration", err, calibration.Round(time.Second))
+			}
+		}
 		return 0, time.Time{}, err
+	}
+	if test.goalCalibrationSpent {
+		// Calibration used less than it was given, and the rest is back
+		// with the load. A run planned to its profile's full length would
+		// now outrun the profile by that much: it keeps the profile's
+		// length and ends that much before the stop time instead.
+		if profileDur, ok := stopAtTrafficProfileDuration(test.TerminationMode, test.TrafficProfile); ok && activeDur > profileDur && activeDur-profileDur <= goalCalibrationBudget(test) {
+			activeDur = profileDur
+		}
 	}
 	if err := validateStopAtTrafficProfileDuration(activeDur, test.TerminationMode, test.TrafficProfile); err != nil {
 		return 0, time.Time{}, err
@@ -233,7 +265,13 @@ func stopAtProjectMaxDurationError(test *ManagedTest, now time.Time, projectQuot
 		if err != nil {
 			return err
 		}
-		quotaDur = activeDur
+		// Time calibration is given and does not use goes back to the
+		// load: the quota is held against the longest the load can become.
+		quotaDur = activeDur + goalCalibrationWindow(test)
+		// A load planned for a traffic profile never outruns the profile.
+		if profileDur, ok := stopAtTrafficProfileDuration(test.TerminationMode, test.TrafficProfile); ok && activeDur <= profileDur && quotaDur > profileDur {
+			quotaDur = profileDur
+		}
 	}
 	return enforceTestQuotaWithProjectQuota(projectQuotaSnapshot{maxTestDuration: quota.maxTestDuration}, 0, quotaDur, "QUEUED")
 }

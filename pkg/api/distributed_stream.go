@@ -214,6 +214,8 @@ func (r distributedPreparationRollback) restore(test *ManagedTest) {
 	test.GeneratorShards = nil
 	test.distributedTestRuntime.restorePreparation(r)
 	test.goalControl = r.goalControl
+	// Preparation is undone: so is the record that calibration finished.
+	test.goalCalibrationSpent = false
 	test.StartedAt = nil
 	test.EndedAt = nil
 	test.Status = "INITIALIZING"
