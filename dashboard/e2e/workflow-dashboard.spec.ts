@@ -134,9 +134,10 @@ test('recent completed runs fit their rows and use the available viewport while 
   const one = await table.evaluate(element => ({ height: element.clientHeight, content: element.scrollHeight }))
   expect(one.height).toBe(one.content)
 
-  rows = 20
+  // Keep enough content to overflow even at the taller viewport.
+  rows = 40
   await page.reload()
-  await expect(table.locator('tbody tr')).toHaveCount(20)
+  await expect(table.locator('tbody tr')).toHaveCount(rows)
   await table.scrollIntoViewIfNeeded()
   await page.locator('.main-content').evaluate(element => { element.scrollTop += 250 })
   const geometry = () => table.evaluate(element => ({ top: element.getBoundingClientRect().top, bottom: element.getBoundingClientRect().bottom, height: element.clientHeight, content: element.scrollHeight, viewport: window.innerHeight }))
@@ -148,9 +149,11 @@ test('recent completed runs fit their rows and use the available viewport while 
   expect(many.content).toBeGreaterThan(many.height)
   expect(many.viewport - many.bottom).toBeLessThan(55)
   await page.setViewportSize({ width: 1440, height: 1200 })
-  await expect.poll(async () => (await geometry()).height).toBeGreaterThan(many.height)
-  const taller = await geometry()
-  expect(taller.viewport - taller.bottom).toBeLessThan(55)
+  await expect.poll(async () => {
+    const taller = await geometry()
+    return taller.viewport === 1200 && taller.height > many.height && taller.content > taller.height
+      && taller.bottom <= taller.viewport && taller.viewport - taller.bottom < 55
+  }).toBe(true)
 
   const completeBadge = table.locator('.status-badge.status-complete').first()
   await expect(completeBadge).toBeVisible()
