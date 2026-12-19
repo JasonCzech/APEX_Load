@@ -15173,10 +15173,13 @@ func TestPhase5Round38ReviewRegressions(t *testing.T) {
 			t.Fatalf("CreateTest: %v", err)
 		}
 		grantID := "g-r38-f1-shake"
+		// A grant without an end falls back to creation time plus duration,
+		// which omits the time spent admitting the worker before it starts.
+		windowEnd := now.Add(time.Minute)
 		if held, _, gErr := store.IssueTestStartGrantIfLeaseHeld(context.Background(), pTerm.ownerID, pTerm.generation, storage.TestStartGrantInput{
 			TestID: created.ID, RefKey: created.RefKey, ProjectID: storage.DefaultProjectID, StartTime: created.CreatedAt,
 			TargetSlot: 1, GrantOwnerID: wTerm.ownerID, GrantGeneration: wTerm.generation,
-			GrantID: grantID, ReservedVUsers: 5, WindowStartAt: now,
+			GrantID: grantID, ReservedVUsers: 5, WindowStartAt: now, WindowEndAt: &windowEnd,
 		}); gErr != nil || !held {
 			t.Fatalf("IssueTestStartGrantIfLeaseHeld: held=%v err=%v", held, gErr)
 		}
@@ -15205,12 +15208,20 @@ func TestPhase5Round38ReviewRegressions(t *testing.T) {
 		worker.srv.runner.mu.RLock()
 		mt := worker.srv.runner.tests[created.ID]
 		reserved := 0
-		withinQuota := false
+		withinQuota, extensionAllowed := false, false
 		if mt != nil {
 			reserved = mt.reservedVUsers
-			withinQuota = workerWithinReservedQuotaWindowLocked(mt, &ManagedTest{TotalVUsers: 4, Duration: mt.Duration, Assignment: mt.Assignment}, time.Now().UTC())
+			// Shrink the running test without restarting its reservation clock.
+			proposal := &ManagedTest{TotalVUsers: 4, Duration: mt.Duration, Assignment: mt.Assignment, StartedAt: mt.StartedAt, CreatedAt: mt.CreatedAt}
+			checkedAt := time.Now().UTC()
+			withinQuota = workerWithinReservedQuotaWindowLocked(mt, proposal, checkedAt)
+			proposal.Duration += time.Minute
+			extensionAllowed = workerWithinReservedQuotaWindowLocked(mt, proposal, checkedAt)
 		}
 		worker.srv.runner.mu.RUnlock()
+		if extensionAllowed {
+			t.Fatal("shrink must not authorize a duration beyond the grant")
+		}
 		if reserved != 5 || !withinQuota {
 			t.Fatalf("expected worker reservedVUsers=5 and withinQuota=true during RUNNING, got reserved=%d withinQuota=%v", reserved, withinQuota)
 		}

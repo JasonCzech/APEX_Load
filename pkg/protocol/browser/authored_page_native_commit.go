@@ -35,28 +35,35 @@ func (b *Browser) readNativeAuthoredIdentity(ctx context.Context, frame playwrig
 	}
 	done := make(chan reply, 1)
 	go func() {
-		defer func() { b.mu.Lock(); b.authoredIdentityReadPending = false; b.mu.Unlock() }()
+		var result reply
+		defer func() {
+			// A caller may start another navigation as soon as it receives the reply.
+			b.mu.Lock()
+			b.authoredIdentityReadPending = false
+			b.mu.Unlock()
+			done <- result
+		}()
 		if err := ctx.Err(); err != nil {
-			done <- reply{err: err}
+			result = reply{err: err}
 			return
 		}
 		value, err := frame.Evaluate(fmt.Sprintf(`() => { const value=globalThis[%q]?.identity?.(); if(typeof value?.document_token!=='string'||typeof value?.lifecycle_token!=='string'||value.document_token.length>64||value.lifecycle_token.length>64)return null; return [value.document_token,value.lifecycle_token]; }`, finalizer))
 		if err != nil {
-			done <- reply{err: err}
+			result = reply{err: err}
 			return
 		}
 		values, ok := value.([]any)
 		if !ok || len(values) != 2 {
-			done <- reply{err: errors.New("document identity unavailable")}
+			result = reply{err: errors.New("document identity unavailable")}
 			return
 		}
 		document, _ := values[0].(string)
 		lifecycle, _ := values[1].(string)
 		if !browserDocumentToken(document) || !browserDocumentToken(lifecycle) {
-			done <- reply{err: errors.New("invalid document identity")}
+			result = reply{err: errors.New("invalid document identity")}
 			return
 		}
-		done <- reply{identity: nativeAuthoredDocumentIdentity{document: document, lifecycle: lifecycle}}
+		result = reply{identity: nativeAuthoredDocumentIdentity{document: document, lifecycle: lifecycle}}
 	}()
 	select {
 	case response := <-done:
