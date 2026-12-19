@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs'
+import source from '../node_modules/three/build/three.core.js?raw'
 import { describe, expect, it } from 'vitest'
 import { secureThreeUUIDs } from '../scripts/three-uuid.mjs'
 
 const id = '/node_modules/three/build/three.core.js'
-const source = readFileSync(new URL('..' + id, import.meta.url), 'utf8')
 
 describe('Three.js production UUIDs', () => {
   it('changes only the UUID random words in the installed Three.js core', () => {
