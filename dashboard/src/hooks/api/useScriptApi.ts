@@ -1447,6 +1447,11 @@ export function useScriptApi() {
       base_url?: string
       project_id?: string
       include_static_assets?: boolean
+      /**
+       * More captures to merge with file into one script (sent as repeated
+       * file parts; the server orders all entries by start time).
+       */
+      additional_files?: File[]
       secondary_file?: File
       artifact_mode?: string
       retention_days?: number
@@ -1474,6 +1479,7 @@ export function useScriptApi() {
       const formData = new FormData()
       if (options?.project_id) formData.append('project_id', options.project_id)
       formData.append('file', file)
+      for (const extra of options?.additional_files ?? []) formData.append('file', extra)
       if (options?.name) formData.append('name', options.name)
       if (options?.base_url) formData.append('base_url', options.base_url)
       if (options?.include_static_assets) formData.append('include_static_assets', 'true')
@@ -1496,7 +1502,7 @@ export function useScriptApi() {
       const suffix = query.toString()
       // A caller abort surfaces as the fetch AbortError; only this request's
       // own deadline becomes the actionable timeout message.
-      const timeoutMs = options?.timeoutMs ?? harImportTimeoutMs(file.size + (options?.secondary_file?.size ?? 0))
+      const timeoutMs = options?.timeoutMs ?? harImportTimeoutMs(file.size + (options?.additional_files ?? []).reduce((total, extra) => total + extra.size, 0) + (options?.secondary_file?.size ?? 0))
       const deadline = startHARImportDeadline(timeoutMs, options?.signal)
       try {
         const res = await deadline.within(apiFetch(canonicalImportURL(`/scripts/import/har${suffix ? `?${suffix}` : ''}`), {

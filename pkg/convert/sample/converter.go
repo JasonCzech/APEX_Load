@@ -864,6 +864,7 @@ func Convert(req ImportRequest) (*ConvertResult, error) {
 			result.Warnings = append(result.Warnings, note)
 		}
 	}
+	cappedPauses := capRecordedPauses(result.Script)
 	finalized, err := requestimport.FinalizeScript(result.Script, finalizationReports, requestimport.FinalizeOptions{})
 	if err != nil {
 		return nil, err
@@ -1007,6 +1008,12 @@ func Convert(req ImportRequest) (*ConvertResult, error) {
 	}
 	result.EffectiveSettings = effectiveSettings
 	convertutil.SanitizeScriptDSLTemplates(result.Script, nil)
+	// Shaping can fold a capped pause into another step and push that one
+	// over again, so the two passes can count one pause twice: report the
+	// larger count.
+	if warning := cappedPausesWarning(max(cappedPauses, capRecordedPauses(result.Script))); warning != "" {
+		result.Warnings = append(result.Warnings, warning)
+	}
 	return result, nil
 }
 
@@ -1223,6 +1230,51 @@ func mergeFileAssets(script *dsl.Script, assets []dsl.DataSource) {
 
 func thinkTimeAfter(exchanges []exchange, index int) (float64, bool) {
 	return thinkTimeAfterThreshold(exchanges, index, 500*time.Millisecond)
+}
+
+// maxRecordedPauseMs is the longest think time a script may hold. A longer
+// recorded pause is capped to it rather than failing the import.
+const maxRecordedPauseMs = float64(dsl.MaxConfiguredProtocolTimeoutMS)
+
+// capRecordedPauses caps every think time the import derived from recorded
+// timing at maxRecordedPauseMs, wherever shaping put it (steps, folded
+// background requests, socket steps, transaction markers, init, teardown and
+// nested steps), and returns how many it capped. It runs before the script
+// is finalized and again once its shape is final, so no later step can grow
+// a pause past the cap.
+func capRecordedPauses(script *dsl.Script) int {
+	if script == nil {
+		return 0
+	}
+	capped := 0
+	var walk func(actions []dsl.Action)
+	walk = func(actions []dsl.Action) {
+		for i := range actions {
+			if actions[i].ThinkTime.MeanMs > maxRecordedPauseMs {
+				actions[i].ThinkTime.MeanMs = maxRecordedPauseMs
+				capped++
+			}
+			for _, branch := range actions[i].Control.ActionBranches() {
+				walk(branch.Actions)
+			}
+		}
+	}
+	walk(script.Init)
+	walk(script.Actions)
+	walk(script.Teardown)
+	return capped
+}
+
+// cappedPausesWarning reports the recorded pauses capRecordedPauses capped.
+func cappedPausesWarning(capped int) string {
+	if capped == 0 {
+		return ""
+	}
+	noun := "pauses"
+	if capped == 1 {
+		noun = "pause"
+	}
+	return fmt.Sprintf("%d recorded %s longer than an hour (a capture left idle, or captures recorded at different times) became one-hour think times, the longest a script allows; shorten them if the journey does not pause that long.", capped, noun)
 }
 
 func thinkThreshold(profile *recordingprofile.Profile) time.Duration {

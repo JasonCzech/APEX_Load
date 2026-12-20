@@ -413,6 +413,19 @@ describe('useScriptApi import wrappers', () => {
     expect((options.body as FormData).get('secondary_file')).toBe(second)
   })
 
+  it('sends captures to merge as repeated file parts after the first', async () => {
+    const file = new File(['{}'], 'first.har')
+    const extraA = new File(['{}'], 'device-a.har')
+    const extraB = new File(['{}'], 'device-b.har')
+    const comparison = new File(['{}'], 'comparison.har')
+    await api.importHAR(file, { project_id: 'project-1', additional_files: [extraA, extraB], secondary_file: comparison })
+    const [, options] = (apiFetch as Mock).mock.calls[0]
+    const body = options.body as FormData
+    expect(Array.from(body.keys())).toEqual(['project_id', 'file', 'file', 'file', 'secondary_file'])
+    expect(body.getAll('file')).toEqual([file, extraA, extraB])
+    expect(body.get('secondary_file')).toBe(comparison)
+  })
+
   it('serializes explicit false HAR toggles and validate_only stateless inspection', async () => {
     const file = new File(['{}'], 'first.har')
     await api.importHAR(file, {

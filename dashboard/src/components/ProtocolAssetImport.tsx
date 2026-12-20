@@ -195,6 +195,23 @@ function fileMatchesAccept(file: File, accept: string): boolean {
   })
 }
 
+/** The most captures one HAR import merges (har.MaxMergeFiles). */
+const HAR_MERGE_MAX_FILES = 20
+
+/** Checks the captures merged with the primary HAR: type, count and shared size budget. */
+function validateHARMergeFiles(primary: File | null, extras: File[]): string | null {
+  for (const extra of extras) {
+    const problem = validateImportFile('har', extra)
+    if (problem) return problem
+  }
+  const all = primary ? [primary, ...extras] : extras
+  if (all.length > HAR_MERGE_MAX_FILES || extras.length >= HAR_MERGE_MAX_FILES) {
+    return `At most ${HAR_MERGE_MAX_FILES} HAR files can be merged into one script.`
+  }
+  const total = validateImportFilesTotalSize('har', all, 'The HAR files to merge')
+  return total.ok ? null : total.message
+}
+
 function validateImportFile(kind: ImportKind, file: File, companionFile?: File | null): string | null {
   const sizeCheck = validateImportFileSize(kind, file)
   if (!sizeCheck.ok) {
@@ -1022,6 +1039,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
   }, [])
   const [, setConversionScope] = useState(0)
   const [secondaryHARFile, setSecondaryHARFile] = useState<File | null>(null)
+  // More captures converted together with file into one script (HAR only).
+  const [mergeHARFiles, setMergeHARFiles] = useState<File[]>([])
   const [duplicateHARWarning, setDuplicateHARWarning] = useState('')
   const [showAllOpenAPICorrelations, setShowAllOpenAPICorrelations] = useState(false)
   const [showAllRAMLResources, setShowAllRAMLResources] = useState(false)
@@ -1435,6 +1454,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
           validate_only: mode === 'validation',
           salvage_truncated: salvageTruncatedHAR,
           http_version_mode: harHTTPVersionMode,
+          additional_files: mergeHARFiles.length > 0 ? mergeHARFiles : undefined,
           secondary_file: secondaryHARFile || undefined,
           artifact_mode: secondaryHARFile ? 'design_har_pair' : 'design_har',
           retention_days: retentionDays,
@@ -3109,7 +3129,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
       <ImportSaveConfirmation
         recentName={confirmationResult?.scripts.length ? importScenarioName(file?.name, confirmationResult.scripts) : undefined}
         result={confirmationResult}
-        onImportMore={() => { importScenario.reset(); invalidateConversionSource(); setFile(null) }}
+        onImportMore={() => { importScenario.reset(); invalidateConversionSource(); setFile(null); setMergeHARFiles([]) }}
         onOpen={openSaved}
         disabled={sourceMutationLocked}
         onCreateScenario={importScenario.available && confirmationResult?.scripts.length
@@ -3151,7 +3171,7 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
               file={file}
               onFile={next => replaceConversionSource(() => setFile(next))}
               onPairFiles={kind === 'har' ? (primary, secondary) => {
-                const pairErr = validateImportFile('har', primary, secondary) || validateImportFile('har', secondary, primary)
+                const pairErr = validateImportFile('har', primary, secondary) || validateImportFile('har', secondary, primary) || (mergeHARFiles.length > 0 ? validateHARMergeFiles(primary, mergeHARFiles) : null)
                 if (pairErr) {
                   setMessageError(pairErr)
                   return
@@ -3162,7 +3182,8 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 })
               } : undefined}
               dropHint={labels.drop}
-              validate={candidate => validateImportFile(kind, candidate, kind === 'postman' ? postmanEnvironmentFile : kind === 'har' ? secondaryHARFile : null)}
+              validate={candidate => validateImportFile(kind, candidate, kind === 'postman' ? postmanEnvironmentFile : kind === 'har' ? secondaryHARFile : null)
+                || (kind === 'har' && mergeHARFiles.length > 0 ? validateHARMergeFiles(candidate, mergeHARFiles) : null)}
               onError={setMessageError}
               disabled={sourceMutationLocked}
               workingLabel={sourceWorkingLabel(file)}
@@ -3279,6 +3300,45 @@ export default function ProtocolAssetImport({ kind, initialFile, initialComparis
                 <small>Optional second recording for correlation diff — drop both HARs onto the primary dropzone at once, or open the <strong style={{ fontWeight: 600 }}>HAR capture guide</strong> above for DevTools settings that keep captures small and complete.</small>
                 {/* Said before the upload, so the duplicate is not sent twice. */}
                 {duplicateHARWarning && !result && <p className="sample-import-warning" role="status">{duplicateHARWarning}</p>}
+              </div>
+              <div className="sample-import-field sample-import-span-2" data-help-topic="import.har_merge_files">
+                <span>More captures to merge (optional)</span>
+                <input
+                  type="file"
+                  multiple
+                  accept={labels.accept}
+                  aria-label="More HAR captures to merge"
+                  disabled={sourceMutationLocked}
+                  onChange={event => {
+                    const picked = Array.from(event.target.files ?? [])
+                    event.target.value = ''
+                    if (picked.length === 0) return
+                    const next = [...mergeHARFiles, ...picked]
+                    const problem = validateHARMergeFiles(file, next)
+                    if (problem) {
+                      setMessageError(problem)
+                      return
+                    }
+                    replaceConversionSource(() => setMergeHARFiles(next))
+                  }}
+                />
+                {mergeHARFiles.length > 0 && (
+                  <ul className="import-merge-files" aria-label="Captures to merge">
+                    {mergeHARFiles.map((extra, index) => (
+                      <li key={`${extra.name}-${index}`}>
+                        {extra.name}
+                        <button
+                          type="button"
+                          className="btn btn-link"
+                          disabled={sourceMutationLocked}
+                          aria-label={`Remove ${extra.name}`}
+                          onClick={() => replaceConversionSource(() => setMergeHARFiles(mergeHARFiles.filter((_, other) => other !== index)))}
+                        >Remove</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <small>Converted with the file above into one script, ordered by request start time, so correlations can span the captures. Up to {HAR_MERGE_MAX_FILES} files, 300 MiB in all.</small>
               </div>
               <label className="sample-import-field" data-help-topic="import.har_retention_days">
                 <span>Retention days</span>

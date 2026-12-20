@@ -40,6 +40,9 @@ func (s *Server) handleImportHAR(w http.ResponseWriter, r *http.Request) {
 // sent, and writes the import response. It runs under
 // runHARImportWithinWindow.
 func (s *Server) importHAR(w http.ResponseWriter, r *http.Request, importReq *harImportRequest) {
+	if len(importReq.extraFiles) > 0 && (!mergeHARImportFiles(w, importReq) || !harImportStageOK(w, r)) {
+		return
+	}
 	profile, err := s.projectRecordingProfile(normalizeProjectID(importReq.ProjectID), importReq.RecordingProfileID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -53,7 +56,7 @@ func (s *Server) importHAR(w http.ResponseWriter, r *http.Request, importReq *ha
 	// truncated copy of the baseline is caught by the comparison job once it
 	// has unwrapped and salvaged the comparison the way the baseline was
 	// (prepareHARComparison), before it converts anything.
-	identicalComparison := len(importReq.SecondaryData) > 0 && identicalHARComparisonPayload(importReq.Data, importReq.SecondaryData)
+	identicalComparison := len(importReq.SecondaryData) > 0 && (importReq.comparisonDuplicatesFile || identicalHARComparisonPayload(importReq.Data, importReq.SecondaryData))
 	// The comparison HAR converts while the baseline does; it reads its own
 	// bytes, the baseline bytes (only to compare them) and a copy of the
 	// options, whose shared pointers (Profile and the option flags) conversion
@@ -648,10 +651,14 @@ type harImportUploadPolicy struct {
 	// converts one capture drains a comparison file without keeping it and
 	// only notes that one was sent.
 	keepComparison bool
+	// mergeFiles accepts repeated "file" parts (up to har.MaxMergeFiles,
+	// sharing one file budget) and merges them into one capture before
+	// conversion. A route without it keeps the first "file" part only.
+	mergeFiles bool
 }
 
 var (
-	harPairImportUpload    = harImportUploadPolicy{body: harImportMaxBodyBytes, keepComparison: true}
+	harPairImportUpload    = harImportUploadPolicy{body: harImportMaxBodyBytes, keepComparison: true, mergeFiles: true}
 	salesforceImportUpload = harImportUploadPolicy{body: salesforceImportMaxBodyBytes}
 )
 
@@ -672,6 +679,12 @@ func readHARImportUpload(w http.ResponseWriter, r *http.Request, policy harImpor
 	req, comparisonSent, ok := decodeHARImportRequest(w, r, policy)
 	if !ok {
 		return nil, false, false
+	}
+	if len(req.extraFiles) > 0 {
+		// Several captures: importHAR unzips, salvages and merges them inside
+		// its processing window (mergeHARImportFiles).
+		req.Opts.ArtifactMode = normalizeHARArtifactMode(req.Opts.ArtifactMode, len(req.SecondaryData) > 0)
+		return req, comparisonSent, true
 	}
 	// A capture may arrive zipped; everything after this sees the HAR itself.
 	// The comparison HAR is unwrapped and checked with its conversion
@@ -709,6 +722,9 @@ func decodeHARImportRequest(w http.ResponseWriter, r *http.Request, policy harIm
 		limits.Files = harComparisonFileFields
 	} else {
 		limits.Discard = harComparisonFileFields
+	}
+	if policy.mergeFiles {
+		limits.MaxFileParts = har.MaxMergeFiles
 	}
 	upload, files, ok := decodeImportUploadWithLimits(w, r, limits)
 	if !ok {
@@ -885,6 +901,7 @@ func decodeHARImportRequest(w http.ResponseWriter, r *http.Request, policy harIm
 		Opts:               opts,
 		SecretBindings:     secretBindings,
 		ValidateOnly:       parseBoolDefault(upload.Value("validate_only"), false),
+		extraFiles:         upload.ExtraFiles,
 	}, comparisonSent, true
 }
 

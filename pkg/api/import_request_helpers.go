@@ -68,12 +68,23 @@ func readImportBody(w http.ResponseWriter, r *http.Request) (data []byte, ok boo
 // artifact — the raw body, and every multipart file part kept. Files names
 // the multipart file fields kept besides "file", in priority order. Discard
 // names file fields the route reads but does not use: they are drained
-// without being kept and reported present with a nil value.
+// without being kept and reported present with a nil value. MaxFileParts,
+// when above one, lets a multipart upload repeat the "file" field up to that
+// many times; File then bounds all of those parts together.
 type importUploadLimits struct {
-	Body    int64
-	File    int64
-	Files   []string
-	Discard []string
+	Body         int64
+	File         int64
+	Files        []string
+	Discard      []string
+	MaxFileParts int
+}
+
+// importUploadFile is one artifact of an upload that sent several.
+type importUploadFile struct {
+	// Filename is the client-supplied logical filename, reduced to its base
+	// name; empty when none was sent.
+	Filename string
+	Data     []byte
 }
 
 // importUploadTooLarge writes 413 for an upload over a body or artifact limit.
@@ -137,7 +148,7 @@ func decodeImportUploadWithLimits(w http.ResponseWriter, r *http.Request, limits
 	case strings.HasPrefix(contentType, "multipart/form-data"):
 		upload.Transport = importTransportMultipart
 		var values url.Values
-		upload.Data, filename, files, values, ok = readImportMultipartStream(w, r, limits)
+		upload.Data, filename, upload.ExtraFiles, files, values, ok = readImportMultipartStream(w, r, limits)
 		if !ok {
 			return nil, nil, false
 		}
@@ -172,13 +183,16 @@ func decodeImportUploadWithLimits(w http.ResponseWriter, r *http.Request, limits
 // the first "file" part is the artifact, the first part of each field in
 // limits.Files is kept, and scalar fields become option values (bounded like
 // ParseMultipartForm bounds them). As with r.FormFile, only parts that carry
-// a filename are files.
-func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits importUploadLimits) (data []byte, filename string, files map[string][]byte, values url.Values, ok bool) {
+// a filename are files. When limits.MaxFileParts is above one, later "file"
+// parts are returned in extra, in upload order, and every "file" part shares
+// the limits.File budget.
+func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits importUploadLimits) (data []byte, filename string, extra []importUploadFile, files map[string][]byte, values url.Values, ok bool) {
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart form: "+err.Error())
-		return nil, "", nil, nil, false
+		return nil, "", nil, nil, nil, false
 	}
+	var fileBytes int64
 	kept := map[string]bool{"file": true}
 	for _, field := range limits.Files {
 		kept[field] = true
@@ -198,12 +212,12 @@ func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits im
 		}
 		if err != nil {
 			writeImportReadError(w, "invalid multipart form", err)
-			return nil, "", nil, nil, false
+			return nil, "", nil, nil, nil, false
 		}
 		if parts >= importMultipartMaxParts {
 			_ = part.Close()
 			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body too large: the multipart form has more than %d parts", importMultipartMaxParts))
-			return nil, "", nil, nil, false
+			return nil, "", nil, nil, nil, false
 		}
 		name := part.FormName()
 		if name == "" {
@@ -214,7 +228,7 @@ func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits im
 		if valueBytes > importMultipartValueBytes {
 			_ = part.Close()
 			writeError(w, http.StatusRequestEntityTooLarge, "request body too large: multipart form fields exceed their limit")
-			return nil, "", nil, nil, false
+			return nil, "", nil, nil, nil, false
 		}
 		if part.FileName() == "" {
 			value, tooLarge, err := readImportArtifact(part, importMultipartValueBytes-valueBytes)
@@ -222,21 +236,27 @@ func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits im
 			switch {
 			case err != nil:
 				writeImportReadError(w, "invalid multipart form", err)
-				return nil, "", nil, nil, false
+				return nil, "", nil, nil, nil, false
 			case tooLarge:
 				writeError(w, http.StatusRequestEntityTooLarge, "request body too large: multipart form fields exceed their limit")
-				return nil, "", nil, nil, false
+				return nil, "", nil, nil, nil, false
 			}
 			valueBytes += int64(len(value))
 			values.Add(name, string(value))
 			continue
 		}
 		_, seen := files[name]
-		if !kept[name] || seen || (name == "file" && haveFile) {
+		extraFile := name == "file" && haveFile && limits.MaxFileParts > 1
+		if extraFile && 1+len(extra) >= limits.MaxFileParts {
+			_ = part.Close()
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("too many files: at most %d files can be imported together", limits.MaxFileParts))
+			return nil, "", nil, nil, nil, false
+		}
+		if !extraFile && (!kept[name] || seen || (name == "file" && haveFile)) {
 			// Unused file parts are drained, not kept; the envelope still bounds them.
 			if _, err := io.Copy(io.Discard, part); err != nil {
 				writeImportReadError(w, "invalid multipart form", err)
-				return nil, "", nil, nil, false
+				return nil, "", nil, nil, nil, false
 			}
 			_ = part.Close()
 			if discarded[name] {
@@ -244,17 +264,33 @@ func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits im
 			}
 			continue
 		}
-		content, tooLarge, err := readImportArtifact(part, limits.File)
+		limit := limits.File
+		if name == "file" && limits.MaxFileParts > 1 {
+			limit -= fileBytes
+		}
+		content, tooLarge, err := readImportArtifact(part, limit)
 		_ = part.Close()
 		switch {
 		case err != nil:
 			writeImportReadError(w, "failed to read uploaded file", err)
-			return nil, "", nil, nil, false
+			return nil, "", nil, nil, nil, false
+		case tooLarge && extraFile:
+			importUploadTooLarge(w, "the uploaded files together", limits.File)
+			return nil, "", nil, nil, nil, false
 		case tooLarge:
 			importUploadTooLarge(w, fmt.Sprintf("the %q file", name), limits.File)
-			return nil, "", nil, nil, false
+			return nil, "", nil, nil, nil, false
 		}
 		if name == "file" {
+			fileBytes += int64(len(content))
+			if extraFile {
+				extraName := ""
+				if strings.TrimSpace(part.FileName()) != "" {
+					extraName = archiveingest.LogicalBase(part.FileName())
+				}
+				extra = append(extra, importUploadFile{Filename: extraName, Data: content})
+				continue
+			}
 			data, filename, haveFile = content, part.FileName(), true
 			continue
 		}
@@ -262,9 +298,9 @@ func readImportMultipartStream(w http.ResponseWriter, r *http.Request, limits im
 	}
 	if !haveFile {
 		writeError(w, http.StatusBadRequest, "file field is required")
-		return nil, "", nil, nil, false
+		return nil, "", nil, nil, nil, false
 	}
-	return data, filename, files, values, true
+	return data, filename, extra, files, values, true
 }
 
 // importUploadTransport names the wire shape an import arrived on.
@@ -298,6 +334,9 @@ type importUpload struct {
 	// Name is Filename with its logical extension trimmed — the default script
 	// name for formats that do not carry one internally.
 	Name string
+	// ExtraFiles are the "file" parts after the first, in upload order, on a
+	// multipart upload whose limits allow more than one.
+	ExtraFiles []importUploadFile
 	// ProjectID is the resolved project scope. It is trimmed on every transport;
 	// JSON callers layer their body's own project_id on top via jsonProjectID.
 	ProjectID string
