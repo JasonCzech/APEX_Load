@@ -1291,9 +1291,9 @@ A scenario brings together:
   80% browse and 20% checkout. A new group starts at 5 VUsers, the Fixed VUsers
   default, and a browser group at 2, since each browser VUser runs its own browser. A
   group's `role` distinguishes a normal **load** group from an **observer** group
-  (shown as **Observer canary**, and offered only for browser scripts) — a browser
-  experience canary that measures what a real user sees while the load groups
-  generate the pressure.
+  (shown as **Observer canary**, and offered only for browser and Appium scripts) —
+  an experience canary, a real browser or device, that measures what a real user sees
+  while the load groups generate the pressure.
 - **Load model** — total VUsers, ramp pattern, and duration. Multi-stage groups let you
   express step loads (ramp to 100, hold, ramp to 300, hold) rather than a single slope.
   The load chart draws the plan as the engine runs it, one VUser at a time: a ramp-up
@@ -1424,6 +1424,50 @@ transaction** and **End transaction** steps, as in any script. Each virtual user
 opens its Appium session at init (a device cloud may take minutes to allocate the
 device; the session timeout allows three by default) and closes it at teardown.
 Appium does not generate load: give the group one virtual user per device.
+
+Set the group's **Role** to **Observer canary**. A new group that uses an Appium
+script starts that way, with one virtual user. A stepped ramp or closed-VUser model
+runs an observer group at its own size along the model's timing, winding down with any
+ramp-down: the model's load numbers size only the load groups. Under such a model an
+observer keeps the size it had when it became an observer. An observer group keeps its size while goal-based scaling resizes the load groups, so the
+device is never added or dropped mid-run. A traffic profile resizes every group it maps,
+so leave observer groups out of its mappings; the launch check warns when it maps one.
+Observer groups are capped at five virtual users. An Appium group left as a load group
+still runs, but the launch check warns when the test's goal scaling or traffic profile
+could resize it, since each virtual user it gains or loses opens or closes a device
+session.
+
+A step that finds its element waits for it to be ready too: an element that is on
+screen but still opening, covered, or redrawn is tried again until the step's element
+timeout runs out.
+
+When a step fails, its error class says why:
+
+- **timeout**: the element did not appear, show the expected text, or become ready in
+  time, or a command ran out of time;
+- **connection**: the Appium server could not be reached;
+- **session_lost**: the device's session ended (the server or the cloud closed it, or
+  the automation server on the device crashed). The iteration stops there. Before the
+  next one, APEX Load opens a new session and runs the script's init steps again, so the
+  app is back where the iteration starts. If the new session cannot be opened, that is
+  recorded as a session_lost error on a "session renewal" row and the iteration is
+  skipped; APEX Load tries again before later iterations, waiting 5 seconds after the
+  first failure and doubling up to 2 minutes. If the init steps fail after a new session
+  opens (the app may still be starting), their failures are recorded, the iteration is
+  skipped, and they run again 5 seconds later, before the next one. A debug replay
+  instead stops at a session it cannot reopen. A session lost during the very first
+  init ends that virtual user, as any failed init does. A transaction the lost session
+  left open (its end marker never ran) is recorded as failed;
+- **assertion**: the server's message reads like a failed check (it mentions an
+  expected value or a validation);
+- **other**: anything else the server refused.
+
+Appium steps carry no HTTP status, so a step retry limited to `5xx` responses never
+retries them; use `timeout` or `network` (a server that could not be reached) instead.
+A skipped iteration still counts toward an iteration limit and uses its data row.
+
+A redirect from the Appium server is followed only to a host the project's runtime
+target policy allows.
 
 ### Sizing From A Goal
 
@@ -2418,8 +2462,8 @@ eye.
 - **Metric SLA** — a pass/fail limit on route latency or a monitored metric, judged
   when a run ends. A system default applies to every run; a scenario can override it,
   turn it off or add its own.
-- **Observer group** — a small browser canary that measures the experience a real user
-  gets while load groups generate the pressure.
+- **Observer group** — a small browser or device canary that measures the experience a
+  real user gets while load groups generate the pressure.
 - **Pacing** — how often a VUser starts a new iteration.
 - **Ramp-up** — the period over which a group's VUsers are added.
 - **Rendezvous** — a synchronization point that holds VUsers until enough arrive, then

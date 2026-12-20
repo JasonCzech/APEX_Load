@@ -426,6 +426,20 @@ type CacheController interface {
 	ClearCache(ctx context.Context) error
 }
 
+// SessionRenewer is an optional capability of a protocol whose remote session
+// the server can end mid-run, such as a device observer's Appium session.
+// At the start of each iteration the engine asks whether the session was
+// lost; if it was, the engine opens it again and reruns the script's init
+// steps, as it does for a renewed browser session. A failed renewal is
+// recorded as an error and the iteration is skipped, so the next iteration
+// tries again.
+type SessionRenewer interface {
+	SessionLost() bool
+	// RenewSession opens a new session. After a failed attempt it may wait
+	// first, so attempts are spaced; it returns early when ctx ends.
+	RenewSession(ctx context.Context) error
+}
+
 // IterationController receives main-iteration boundaries, after session resets.
 // Calls are sequential and occur before that iteration's actions start.
 type IterationController interface {
@@ -879,6 +893,12 @@ type LifecycleControl struct {
 	EndIteration bool
 	Failed       bool
 }
+
+// SessionLostPrefix starts the error message of a step whose observer lost
+// its session: a browser observer sent to sign in, or a device whose Appium
+// session ended. The engine classifies such a step as session_lost whatever
+// its status code.
+const SessionLostPrefix = "session_lost:"
 
 // Result contains the outcome of a single action execution.
 //

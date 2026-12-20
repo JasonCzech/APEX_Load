@@ -2439,7 +2439,7 @@ describe('CommandCenterPrototype', () => {
     await click(buttonNamed('Adjust run'))
     const dialog = adjustRunDialog()
     const targetInput = inputWithin(dialog, 'Live Checkout target VUsers')
-    expect(targetInput.max).toBe('10')
+    expect(targetInput.max).toBe('5')
     await changeNumberInput(targetInput, '50')
 
     expect(targetInput.getAttribute('aria-invalid')).toBe('true')

@@ -3475,7 +3475,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	if role == GroupRoleObserver && vusers > observerMaxVUsers {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf(
-			"group[%d]: observer groups are diagnostic experience canaries capped at %d VUsers (got %d); use a load-role group for browser load",
+			"group[%d]: observer groups are diagnostic experience canaries capped at %d VUsers (got %d); use a load-role group for load",
 			index, observerMaxVUsers, vusers)
 	}
 	rampUpValue := firstNonEmpty(group.RampUp, derivedRampUp)

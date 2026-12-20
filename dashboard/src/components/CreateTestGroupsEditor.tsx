@@ -11,7 +11,7 @@ import { dialogBackdropProps } from './dialogBackdropProps'
 import RuntimeSettingsGroupEditor from './RuntimeSettingsGroupEditor'
 import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
 import { MAX_TRANSACTION_SLA_ENTRIES } from './scriptTransactionSlaModel'
-import { sameRuntimeOverrideRow } from './scenarioDraftUtils'
+import { DEFAULT_DRAFT_GROUP_VUSERS, sameRuntimeOverrideRow } from './scenarioDraftUtils'
 import { buildRuntimeSettingsPayload } from './scenarioPayloadUtils'
 import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
 import {
@@ -28,6 +28,9 @@ import GroupPlacementEditor from './GroupPlacementEditor'
 import {
   clampGroupIntoObserverRoleSnapshot,
   clampVUsersForRole,
+  enterDeviceObserverRoleSnapshot,
+  leaveDeviceObserverRoleSnapshot,
+  isObserverProtocol,
   maxVUsersForRole,
   OBSERVER_MAX_VUSERS,
   restoreObserverRoleSnapshot,
@@ -55,8 +58,12 @@ interface Props {
   draftScope?: string
 }
 
-function isBrowserScript(scripts: StoredScript[], scriptId: string): boolean {
-  return scripts.some((script) => script.id === scriptId && script.protocol === 'browser')
+function scriptProtocol(scripts: StoredScript[], scriptId: string): string | undefined {
+  return scripts.find((script) => script.id === scriptId)?.protocol
+}
+
+function isObserverScript(scripts: StoredScript[], scriptId: string): boolean {
+  return isObserverProtocol(scriptProtocol(scripts, scriptId))
 }
 
 type ObserverClampSnapshot = ObserverRoleClampSnapshot<LoadStageDraft>
@@ -257,10 +264,21 @@ export default function CreateTestGroupsEditor({
     return patch
   }
 
-  function restoreObserverClamp(idx: number, group: ScenarioDraftGroup): Partial<ScenarioDraftGroup> {
+  // An Appium script drives one device per VUser, so its group starts as a one-device observer.
+  function enterDeviceObserverRole(idx: number, group: ScenarioDraftGroup): Partial<ScenarioDraftGroup> {
+    const { patch, snapshot } = enterDeviceObserverRoleSnapshot(group)
+    if (snapshot) observerClampSnapshots.current.set(idx, snapshot)
+    return patch
+  }
+
+  // previousProtocol is the script the group leaves, when its script changes: a group made a
+  // one-device observer when it was created has no snapshot and returns to the default size.
+  function restoreObserverClamp(idx: number, group: ScenarioDraftGroup, previousProtocol?: string): Partial<ScenarioDraftGroup> {
     const snapshot = observerClampSnapshots.current.get(idx)
     observerClampSnapshots.current.delete(idx)
-    return restoreObserverRoleSnapshot(group, snapshot)
+    return previousProtocol === undefined
+      ? restoreObserverRoleSnapshot(group, snapshot)
+      : leaveDeviceObserverRoleSnapshot(group, snapshot, previousProtocol, DEFAULT_DRAFT_GROUP_VUSERS)
   }
 
   return (
@@ -309,8 +327,9 @@ export default function CreateTestGroupsEditor({
                 value={group.scriptId}
                 onChange={(event) => {
                   const scriptId = event.target.value
-                  const nextIsBrowser = isBrowserScript(scripts, scriptId)
-                  const leavesObserver = group.role === 'observer' && !nextIsBrowser
+                  const nextProtocol = scriptProtocol(scripts, scriptId)
+                  const previousProtocol = scriptProtocol(scripts, group.scriptId)
+                  const leavesObserver = group.role === 'observer' && !isObserverProtocol(nextProtocol)
                   stageScalingBaselines.current.delete(idx)
                   setVuserDrafts(current => {
                     if (!(idx in current)) return current
@@ -321,8 +340,9 @@ export default function CreateTestGroupsEditor({
                   onUpdateGroup(idx, {
                     scriptId,
                     ...(leavesObserver
-                      ? { role: 'load' as const, ...restoreObserverClamp(idx, group) }
-                      : {}),
+                      ? { role: 'load' as const, ...restoreObserverClamp(idx, group, previousProtocol ?? '') }
+                      // Between Appium scripts a group keeps the role its author gave it.
+                      : nextProtocol === 'appium' && previousProtocol !== 'appium' ? enterDeviceObserverRole(idx, group) : {}),
                   })
                 }}
                 required
@@ -444,11 +464,11 @@ export default function CreateTestGroupsEditor({
                       : restoreObserverClamp(idx, group)),
                   })
                 }}
-                title="Observer canaries are small browser groups that continuously report Web Vitals and stay pinned during goal-based scaling."
+                title="Observer canaries are small groups that measure what a person sees (a real browser reporting Web Vitals, or a real device driven through Appium) and stay pinned during goal-based scaling."
               >
                 <option value="load">Load</option>
-                <option value="observer" disabled={!isBrowserScript(scripts, group.scriptId)}>
-                  Observer canary{!isBrowserScript(scripts, group.scriptId) ? ' (browser scripts only)' : ''}
+                <option value="observer" disabled={!isObserverScript(scripts, group.scriptId)}>
+                  Observer canary{!isObserverScript(scripts, group.scriptId) ? ' (browser and Appium scripts only)' : ''}
                 </option>
               </select>
               {group.role === 'observer' && <small>Observer canaries are capped at {OBSERVER_MAX_VUSERS} VUsers.</small>}

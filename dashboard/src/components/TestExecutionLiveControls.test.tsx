@@ -254,7 +254,7 @@ describe('TestExecutionLiveControls', () => {
     expect(onAbort).toHaveBeenCalledTimes(1)
   })
 
-  it('caps observer target controls at 10 and preserves the load-group 1000000 limit', async () => {
+  it('caps observer target controls at 5 and preserves the load-group 1000000 limit', async () => {
     const onVuserTargetChange = vi.fn()
     const baseProps = {
       showControls: true,
@@ -293,15 +293,15 @@ describe('TestExecutionLiveControls', () => {
     }
     const observerTest = {
       ...buildRunningTest(),
-      total_vusers: 10,
-      groups: [{ ...buildRunningTest().groups[0], role: 'observer' as const, protocol: 'browser', vusers: 10 }],
+      total_vusers: 5,
+      groups: [{ ...buildRunningTest().groups[0], role: 'observer' as const, protocol: 'browser', vusers: 5 }],
     }
     await act(async () => {
       root.render(
         <TestExecutionLiveControls
           {...baseProps}
           test={observerTest}
-          vuserTargets={{ Checkout: 10 }}
+          vuserTargets={{ Checkout: 5 }}
           onVuserTargetChange={onVuserTargetChange}
         />,
       )
@@ -309,14 +309,14 @@ describe('TestExecutionLiveControls', () => {
 
     const observerSlider = container.querySelector<HTMLInputElement>('input[aria-label="Checkout VUser target"]')
     const observerInput = container.querySelector<HTMLInputElement>('input[aria-label="Checkout VUser target value"]')
-    expect(observerSlider?.max).toBe('10')
-    expect(observerInput?.max).toBe('10')
+    expect(observerSlider?.max).toBe('5')
+    expect(observerInput?.max).toBe('5')
     expect(observerInput).toBeTruthy()
     if (!observerInput) return
     await act(async () => {
       setInputValue(observerInput, '42')
     })
-    expect(onVuserTargetChange).toHaveBeenCalledWith('Checkout', 10)
+    expect(onVuserTargetChange).toHaveBeenCalledWith('Checkout', 5)
 
     await act(async () => {
       root.render(
