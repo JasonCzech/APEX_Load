@@ -601,6 +601,22 @@ type AppiumConfig struct {
 	// Metrics samples the app's and device's CPU, memory, battery, network
 	// and frames between steps.
 	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
+	// Evidence is what follows an app crash in a device session (the whole
+	// device log's key returns with its storage in MP4.3).
+	Evidence AppiumEvidenceConfig `json:"evidence,omitzero"`
+}
+
+// AppiumEvidenceConfig sets what follows an app crash. Crash and
+// not-responding detection is always on.
+type AppiumEvidenceConfig struct {
+	// RelaunchAfterCrash starts the app again before the step after a
+	// crash or not-responding event; on by default.
+	RelaunchAfterCrash *bool `json:"relaunch_after_crash,omitempty"`
+}
+
+// IsZero reports an evidence block the script did not set.
+func (e AppiumEvidenceConfig) IsZero() bool {
+	return e.RelaunchAfterCrash == nil
 }
 
 // AppiumMetricsConfig sets the device metrics sampler.

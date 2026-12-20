@@ -904,6 +904,15 @@ type LifecycleControl struct {
 // its status code.
 const SessionLostPrefix = "session_lost:"
 
+// AppCrashPrefix and AppNotRespondingPrefix start the error message of a
+// device step during or after which the app under test crashed or stopped
+// responding (pkg/protocol/appium crash detection). The engine classifies
+// such a step as app_crash or app_not_responding whatever its status code.
+const (
+	AppCrashPrefix         = "app_crash:"
+	AppNotRespondingPrefix = "app_not_responding:"
+)
+
 // Result contains the outcome of a single action execution.
 //
 // Values a protocol adapter HARVESTS FROM THE SYSTEM UNDER TEST — HTTP

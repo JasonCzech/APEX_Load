@@ -69,7 +69,8 @@ const (
 // browser group must belong to both workloads; baseline IDs are canonical.
 // archive.9: latest-compatible admission freezes its selection/rejection receipt.
 // archive.11: distributed browser clock envelopes project multi-generator steady spans and document windows.
-const rcaArchiveAdapterVersion = "archive.11"
+// archive.12: device crash and not-responding running totals per device label.
+const rcaArchiveAdapterVersion = "archive.12"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.
@@ -1335,9 +1336,11 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, timing, providers, imported, joint, documents := 0, 0, 0, 0, 0, 0
+	transactions, timing, providers, imported, joint, documents, devices := 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
+		case series.Kind == rca.SeriesDevice:
+			devices++
 		case series.Kind == rca.SeriesProvider:
 			providers++
 		case series.Kind == rca.SeriesImported:
@@ -1365,6 +1368,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if documents > 0 {
 		seriesDetail += fmt.Sprintf(", %d browser document series", documents)
+	}
+	if devices > 0 {
+		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "detection_series", Status: seriesStatus, Detail: seriesDetail})
 	topology := rca.CoverageComplete

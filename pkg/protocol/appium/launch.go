@@ -125,8 +125,10 @@ type launchOutcome struct {
 	// unmet is the app state that left the launch's precondition unmet
 	// (appStateUnknown: none).
 	unmet int
-	// started: the start command was sent.
-	started bool
+	// started: the start command was sent; startedOK: it succeeded (the
+	// app was started), which crash detection's app-state check needs.
+	started   bool
+	startedOK bool
 	// osState is the OS's launch state (osLaunch*), "" when it reported
 	// none; osLaunchMs its launch time (hasOSLaunch false when it reported
 	// none, never 0), osWaitMs the whole wait it reported.
@@ -443,13 +445,18 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 		}
 		text, _ := out.(string)
 		result.ResponseBody = text
-		return outcome.readAndroidLaunch(text)
+		if err := outcome.readAndroidLaunch(text); err != nil {
+			return err
+		}
+		outcome.startedOK = true
+		return nil
 	}
 	outcome.command = "activateApp"
 	err = a.command(func() error {
 		return a.driver.execute(ctx, a.session, "mobile: activateApp", appArgs(outcome.bundle), nil)
 	})
 	outcome.started = true
+	outcome.startedOK = err == nil
 	return err
 }
 

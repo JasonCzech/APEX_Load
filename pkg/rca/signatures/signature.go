@@ -12,7 +12,9 @@ import (
 
 // Version identifies the signature set; it is part of every analysis's
 // frozen inputs.
-const Version = "signatures.v3"
+//
+// signatures.v4 added device_app_crash and the app_crash evidence kind.
+const Version = "signatures.v4"
 
 // Evidence kinds: what a series measures.
 const (
@@ -39,6 +41,9 @@ const (
 	KindRateLimit      = "rate_limit"
 	KindTTFT           = "ttft"
 	KindTPOT           = "tpot"
+	// KindAppCrash is a device's app crashes and not-responding events
+	// (a mobile observer's running crash count).
+	KindAppCrash = "app_crash"
 )
 
 // Directions an anomaly moves in.
@@ -81,10 +86,13 @@ type Observation struct {
 }
 
 // Availability says whether any series measured a kind, and whether one
-// was connected to the symptom.
+// was connected to the symptom. Partial says a series of the kind was left
+// out because detection cut some of its anomalies in the symptom's window:
+// the kind's silence there is then no contradiction.
 type Availability struct {
 	Any       bool
 	Connected bool
+	Partial   bool
 }
 
 // Context is what a signature judges for one symptom.
@@ -121,6 +129,11 @@ type Signature struct {
 	Phases []PhaseIndicator
 	// Extra adds signature-specific support or contradiction.
 	Extra func(Context, *Result)
+	// InWindow: an indicator after the symptom's onset, still inside its
+	// window, is weak support rather than a contradiction (events such as
+	// crashes keep feeding a symptom already under way); full support needs
+	// one at or before the onset.
+	InWindow bool
 }
 
 // Result is a signature's verdict for one symptom.
@@ -135,6 +148,9 @@ type Result struct {
 	// Notes explain what strengthened the signature.
 	Notes   []string
 	Missing []string
+	// Partial are the signature's kinds whose series detection partly cut
+	// in the symptom's window (Availability.Partial).
+	Partial []string
 	Score   float64
 	// PhaseSupported says the symptom transaction's phase shift
 	// strengthened the signature; PhaseContradicted that it weakened it.
@@ -152,7 +168,15 @@ const (
 	penaltyFollows    = 0.5
 	penaltyFlat       = 1.0
 	penaltyFlatLoose  = 0.25
+	// weightFollowsInWindow scales an InWindow indicator that followed the
+	// symptom's onset: weaker than an unordered one (0.6). Their sum is
+	// capped at one unordered observation's weight.
+	weightFollowsInWindow = 0.3
 )
+
+// NoteUnderWay explains support from an InWindow indicator that began after
+// the symptom.
+const NoteUnderWay = "crashes during a symptom already under way: they began after its onset, so they are weak evidence of its cause"
 
 // Judge decides a signature for one symptom: missing evidence when none of
 // its required kinds was measured; supported when indicators moved in the
@@ -163,6 +187,11 @@ func (s Signature) Judge(ctx Context) Result {
 	if len(s.Symptoms) > 0 && !slices.Contains(s.Symptoms, ctx.Symptom.Kind) {
 		r.Verdict = NotApplicable
 		return r
+	}
+	for _, kind := range s.Required {
+		if ctx.Available[kind].Partial {
+			r.Partial = append(r.Partial, kind)
+		}
 	}
 	measured := false
 	for _, kind := range s.Required {
@@ -175,12 +204,25 @@ func (s Signature) Judge(ctx Context) Result {
 		return r
 	}
 	moved := map[string]bool{}
+	// After-onset (InWindow) support is weak and, however many series give
+	// it (one per device), adds at most what one unordered observation
+	// would: the strongest's weight as if unordered.
+	var underWay, underWayCap float64
 	for _, o := range ctx.Observations {
 		indicator := s.indicates(o)
 		if !indicator {
 			continue
 		}
 		moved[o.Kind] = true
+		if o.Order == Follows && s.InWindow {
+			r.Supporting = append(r.Supporting, o)
+			underWay += weight(o) * weightFollowsInWindow
+			unordered := o
+			unordered.Order = Unordered
+			underWayCap = math.Max(underWayCap, weight(unordered))
+			r.Notes = append(r.Notes, NoteUnderWay)
+			continue
+		}
 		if o.Order == Follows {
 			r.Contradicting = append(r.Contradicting, o)
 			r.Score -= penaltyFollows
@@ -189,12 +231,13 @@ func (s Signature) Judge(ctx Context) Result {
 		r.Supporting = append(r.Supporting, o)
 		r.Score += weight(o)
 	}
+	r.Score += math.Min(underWay, underWayCap)
 	// A measured indicator that never moved contradicts, unless another of
 	// the signature's indicators supports it: CPU pressure needs no memory
 	// pressure beside it.
 	for _, indicator := range s.Indicators {
 		available := ctx.Available[indicator.Kind]
-		if !available.Any || moved[indicator.Kind] || len(r.Supporting) > 0 {
+		if !available.Any || available.Partial || moved[indicator.Kind] || len(r.Supporting) > 0 {
 			continue
 		}
 		if available.Connected {
@@ -251,6 +294,7 @@ func All() []Signature {
 		ResourcePressure, GarbageCollection, PoolExhaustion, ConsumerLag, Rebalance,
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
+		DeviceAppCrash,
 	}
 }
 

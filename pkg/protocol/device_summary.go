@@ -54,19 +54,33 @@ type DeviceSampleFlusher interface {
 	FlushDeviceSamples() *DeviceMetrics
 }
 
+// Device event counters: what a device observer counts per device label
+// besides its samples (DeviceLabelSummary.AppCrashes, AppNotResponding).
+const (
+	DeviceCounterAppCrashes       = "app_crashes"
+	DeviceCounterAppNotResponding = "app_not_responding"
+)
+
 // DeviceSummary aggregates device observer samples over a window (a live
 // interval) or a whole run, per device label. Counters are window counts
 // (never running totals), so summaries of windows, groups and generators
-// add up.
+// add up: a run's summary holds the run's totals, an interval's the
+// events of that interval, and a running total is the sum of the
+// intervals so far (DeviceCrashRunningTotals).
 type DeviceSummary struct {
 	// SampleCount is how many sample rounds the summary covers;
 	// SkippedTicks how many sampling ticks took no sample (inside a step,
 	// or paused after a timed-out round); DroppedSamples how many rounds
 	// were lost before they reached a result.
-	SampleCount    int64                          `json:"sample_count"`
-	SkippedTicks   int64                          `json:"skipped_ticks,omitempty"`
-	DroppedSamples int64                          `json:"dropped_samples,omitempty"`
-	Devices        map[string]*DeviceLabelSummary `json:"devices,omitempty"`
+	SampleCount    int64 `json:"sample_count"`
+	SkippedTicks   int64 `json:"skipped_ticks,omitempty"`
+	DroppedSamples int64 `json:"dropped_samples,omitempty"`
+	// AppCrashes and AppNotResponding count the crashes and not-responding
+	// events the device observers detected in the window, all devices
+	// together.
+	AppCrashes       int64                          `json:"app_crashes,omitempty"`
+	AppNotResponding int64                          `json:"app_not_responding,omitempty"`
+	Devices          map[string]*DeviceLabelSummary `json:"devices,omitempty"`
 	// Sessions are the device session records that changed after a
 	// virtual user's last step (a metric source dropped, the app found),
 	// flushed when it ended: no step result carries them, so the run
@@ -90,13 +104,19 @@ type DeviceSessionRecord struct {
 
 // DeviceLabelSummary is one device's share of a DeviceSummary.
 type DeviceLabelSummary struct {
-	DeviceLabel    string                          `json:"device_label"`
-	AppPackage     string                          `json:"app_package,omitempty"`
-	SampleCount    int64                           `json:"sample_count"`
-	SkippedTicks   int64                           `json:"skipped_ticks,omitempty"`
-	DroppedSamples int64                           `json:"dropped_samples,omitempty"`
-	LastAt         time.Time                       `json:"last_at,omitzero"`
-	Metrics        map[string]*DeviceMetricSummary `json:"metrics,omitempty"`
+	DeviceLabel    string `json:"device_label"`
+	AppPackage     string `json:"app_package,omitempty"`
+	SampleCount    int64  `json:"sample_count"`
+	SkippedTicks   int64  `json:"skipped_ticks,omitempty"`
+	DroppedSamples int64  `json:"dropped_samples,omitempty"`
+	// CrashWatch says a device observer watched this device for crashes in
+	// the window, so zero crashes means none was detected rather than none
+	// looked for. AppCrashes and AppNotResponding are the window's counts.
+	CrashWatch       bool                            `json:"crash_watch,omitempty"`
+	AppCrashes       int64                           `json:"app_crashes,omitempty"`
+	AppNotResponding int64                           `json:"app_not_responding,omitempty"`
+	LastAt           time.Time                       `json:"last_at,omitzero"`
+	Metrics          map[string]*DeviceMetricSummary `json:"metrics,omitempty"`
 }
 
 // DeviceMetricSummary is one metric of one device: how many samples had
@@ -236,6 +256,26 @@ func (s *DeviceSummary) AddCounters(label string, skipped, dropped int64) {
 	device.DroppedSamples += dropped
 }
 
+// AddCrashCounts adds a device's crashes and not-responding events (the
+// window's, never running totals) and notes that it was watched.
+func (s *DeviceSummary) AddCrashCounts(label string, watched bool, crashes, notResponding int64) {
+	crashes, notResponding = max(crashes, 0), max(notResponding, 0)
+	if s == nil || (!watched && crashes == 0 && notResponding == 0) {
+		return
+	}
+	if strings.TrimSpace(label) == "" && crashes == 0 && notResponding == 0 {
+		// A session with no device label and nothing counted is no device
+		// to list: every Appium session is watched, metrics on or off.
+		return
+	}
+	device := s.device(label)
+	device.CrashWatch = device.CrashWatch || watched || crashes > 0 || notResponding > 0
+	s.AppCrashes += crashes
+	s.AppNotResponding += notResponding
+	device.AppCrashes += crashes
+	device.AppNotResponding += notResponding
+}
+
 // add merges another summary of the same metric: counts add, the average
 // is weighted by them, the maximum is the larger, and the latest value
 // (by sample time) wins.
@@ -270,6 +310,8 @@ func MergeDeviceSummaries(dst **DeviceSummary, src *DeviceSummary) {
 	out.SampleCount += max(src.SampleCount, 0)
 	out.SkippedTicks += max(src.SkippedTicks, 0)
 	out.DroppedSamples += max(src.DroppedSamples, 0)
+	out.AppCrashes += max(src.AppCrashes, 0)
+	out.AppNotResponding += max(src.AppNotResponding, 0)
 	for _, label := range sortedDeviceLabels(src.Devices) {
 		from := src.Devices[label]
 		if from == nil {
@@ -282,6 +324,9 @@ func MergeDeviceSummaries(dst **DeviceSummary, src *DeviceSummary) {
 		to.SampleCount += max(from.SampleCount, 0)
 		to.SkippedTicks += max(from.SkippedTicks, 0)
 		to.DroppedSamples += max(from.DroppedSamples, 0)
+		to.CrashWatch = to.CrashWatch || from.CrashWatch
+		to.AppCrashes += max(from.AppCrashes, 0)
+		to.AppNotResponding += max(from.AppNotResponding, 0)
 		if from.LastAt.After(to.LastAt) {
 			to.LastAt = from.LastAt
 		}
@@ -339,7 +384,8 @@ func sortStringsOtherLast(values []string) {
 
 // Empty reports a summary that covers nothing.
 func (s *DeviceSummary) Empty() bool {
-	return s == nil || (s.SampleCount == 0 && s.SkippedTicks == 0 && s.DroppedSamples == 0 && len(s.Devices) == 0 && len(s.Sessions) == 0 && s.SessionsDropped == 0)
+	return s == nil || (s.SampleCount == 0 && s.SkippedTicks == 0 && s.DroppedSamples == 0 && s.AppCrashes == 0 && s.AppNotResponding == 0 &&
+		len(s.Devices) == 0 && len(s.Sessions) == 0 && s.SessionsDropped == 0)
 }
 
 // AddSession keeps a virtual user's flushed session record (its protocol
@@ -498,14 +544,17 @@ func CompactDeviceMetrics(d *DeviceMetrics) *DeviceMetrics {
 		return nil
 	}
 	out := &DeviceMetrics{
-		SampleCount:    d.SampleCount,
-		SkippedTicks:   d.SkippedTicks,
-		DroppedSamples: d.DroppedSamples,
-		TrimmedSamples: d.TrimmedSamples,
-		DeviceLabel:    boundDeviceSummaryText(d.DeviceLabel),
-		AppPackage:     boundDeviceSummaryText(d.AppPackage),
-		SessionRecord:  cloneEvidenceMap(d.SessionRecord),
-		Sampler:        d.Sampler,
+		SampleCount:      d.SampleCount,
+		SkippedTicks:     d.SkippedTicks,
+		DroppedSamples:   d.DroppedSamples,
+		TrimmedSamples:   d.TrimmedSamples,
+		CrashWatch:       d.CrashWatch,
+		AppCrashes:       d.AppCrashes,
+		AppNotResponding: d.AppNotResponding,
+		DeviceLabel:      boundDeviceSummaryText(d.DeviceLabel),
+		AppPackage:       boundDeviceSummaryText(d.AppPackage),
+		SessionRecord:    cloneEvidenceMap(d.SessionRecord),
+		Sampler:          d.Sampler,
 	}
 	if len(d.Samples) > 0 {
 		samples := d.Samples
@@ -561,4 +610,55 @@ func cloneEvidenceValue(value any) any {
 	default:
 		return value
 	}
+}
+
+// DeviceCrashTotals is one device's crashes and not-responding events so
+// far in a run.
+type DeviceCrashTotals struct {
+	AppCrashes       int64
+	AppNotResponding int64
+}
+
+// DeviceCrashRunningTotals turns window summaries, in time order, into
+// running totals: for each window, every device label watched for crashes
+// in it or before, with its crashes and not-responding events up to the
+// window's end. A window without a summary (nil) keeps the totals so far; a
+// label not yet watched has no entry. Window counts merge across
+// generators; running totals are derived here, after the merge.
+func DeviceCrashRunningTotals(windows []*DeviceSummary) []map[string]DeviceCrashTotals {
+	return deviceCrashCounts(windows, true)
+}
+
+// DeviceCrashWindowCounts turns window summaries, in time order, into each
+// window's own counts: every device label watched for crashes in it or
+// before, with the crashes and not-responding events counted in that
+// window (0 when none, and for a window without a summary). Root-cause
+// analysis reads these as event series.
+func DeviceCrashWindowCounts(windows []*DeviceSummary) []map[string]DeviceCrashTotals {
+	return deviceCrashCounts(windows, false)
+}
+
+func deviceCrashCounts(windows []*DeviceSummary, running bool) []map[string]DeviceCrashTotals {
+	out := make([]map[string]DeviceCrashTotals, len(windows))
+	totals := map[string]DeviceCrashTotals{}
+	for i, window := range windows {
+		if !running {
+			for label := range totals {
+				totals[label] = DeviceCrashTotals{}
+			}
+		}
+		if window != nil {
+			for label, device := range window.Devices {
+				if device == nil || (!device.CrashWatch && device.AppCrashes <= 0 && device.AppNotResponding <= 0) {
+					continue
+				}
+				total := totals[label]
+				total.AppCrashes += max(device.AppCrashes, 0)
+				total.AppNotResponding += max(device.AppNotResponding, 0)
+				totals[label] = total
+			}
+		}
+		out[i] = maps.Clone(totals)
+	}
+	return out
 }

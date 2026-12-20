@@ -1586,6 +1586,64 @@ samples alike; one with metrics turned off does not.
   counts the ticks that fell inside a step or while sampling was paused. Samples taken after the virtual user's last step are not kept yet.
   Charts and the run report do not show them yet.
 
+**Crashes and not-responding events.** APEX watches the app under test for
+crashes and "not responding" (ANR) events during every Appium session; nothing
+needs to be turned on, but the script needs a generator that advertises
+`device_crash_v1`.
+
+- **How it finds them.** After every step, in the gap before the next one, APEX
+  reads the device log lines written since the previous step (Android logcat)
+  and looks for a fatal exception, a native crash or an ANR that names the
+  app's process. The read takes a few milliseconds and is left out of the
+  step's time and of the transactions around it. Crashes logged before the
+  session opened are ignored, and so are other apps' crashes. The apps watched
+  are the one the capabilities name (`appium:appPackage` / `appium:bundleId`)
+  and up to three more the script activated or launched (as soon as the
+  start command succeeded, so an app that crashes on its first launch is
+  caught); a crash in any of them counts and names the app. The launcher and
+  system apps never are watched. Only when the device log cannot be read does a failed step
+  that needs the app (tap, type, wait, or a launch whose start command
+  succeeded) ask whether the app is still running: two answers 300 ms apart
+  saying it is not count as a crash. With a readable log that shows nothing,
+  the step keeps its own error.
+- **What you see.** The step during or after which the crash happened fails
+  with `app_crash:` (or `app_not_responding:`), classed **App crash** or **App
+  not responding** in the error breakdown. Its evidence (`device_crash`) holds
+  the exception, the top stack frames and the log time, scrubbed like any
+  other evidence. A crash between iterations fails the next step, marked
+  "detected before the step began". A step whose own command succeeded is
+  then not counted as a screen transition or an app launch. A crash of a
+  watched app that is not the one in front (the capabilities' app after the
+  script switched to another) is counted and shown on the step
+  (`device_background_crash`, warning `appium_background_app_crash`), but
+  the step does not fail and that app is not started again. "In front" is
+  the app the script last activated or launched, except that when a step
+  fails, a watched app crashed during it, the app thought in front did not
+  crash and is not in the foreground, and the step could not have opened
+  an app itself (a launch, an activation or an execute step) (the script
+  went back to the crashed app with a back tap, say),
+  that crash is the step's result and the app is started again.
+- **After a crash.** The next step starts the app that crashed again first,
+  if it is still the app in front (not counted as a launch, not part of its
+  time). Protocol behavior & session › **Relaunch
+  after a crash** (`config.appium.evidence.relaunch_after_crash`) turns this
+  off.
+- **Counts.** Each device label counts its app crashes and not-responding
+  events per interval, including the crashes of every watched app
+  (companion apps and the fallback app included). The run totals are in
+  the run's device summary data; there is no dashboard panel for them yet,
+  and crash SLAs come with a later release (MP7.2). Root-cause analysis can
+  name **App crash on device** as a hypothesis when crashes happened in the
+  failures' window.
+- **Device logs.** Keeping each session's whole device log is not available
+  yet; it arrives with its storage in a later release.
+- **Limits.** iOS logs are not read yet (the crash format is unverified), so
+  only the "app not running after a failed step" check applies there. If the
+  device cloud blocks the log command, the session record says the log is
+  unavailable and only the app-state check applies. A crash that takes the
+  Appium session down with it is reported as a lost session, not counted as a
+  crash.
+
 **App launch timing.** One **appium_launch_app** step measures a cold or a warm launch
 of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that
 when it is not running, and confirms it stopped) or `warm` (it sends the app to the

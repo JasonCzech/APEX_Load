@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +42,27 @@ const (
 	LimitationHypothesesTruncated    = "hypotheses_truncated"
 	LimitationSignaturesUnmeasured   = "signatures_unmeasured"
 )
+
+// betterDeviceBurst reports whether burst a is better evidence for the
+// symptom than b: one not following the symptom beats one that does, then
+// the stronger, then the earlier.
+func betterDeviceBurst(a, b, symptom Anomaly) bool {
+	aFollows, bFollows := onsetOrder(a, symptom) == signatures.Follows, onsetOrder(b, symptom) == signatures.Follows
+	switch {
+	case aFollows != bFollows:
+		return !aFollows
+	case math.Abs(a.PeakZ) != math.Abs(b.PeakZ):
+		return math.Abs(a.PeakZ) > math.Abs(b.PeakZ)
+	}
+	return a.Onset.Before(b.Onset)
+}
+
+// deviceEvidence reports whether a series may stand as evidence of its kind:
+// an app crash is evidence only on a device's own series (SeriesDevice),
+// never on a backend counter the classifier calls a crash.
+func deviceEvidence(s Series, evidence string) bool {
+	return evidence != signatures.KindAppCrash || s.Kind == SeriesDevice
+}
 
 // measures is the evidence kind a series measures.
 func measures(s Series) string {
@@ -252,23 +274,51 @@ func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSe
 				transfer = append(transfer, shift.Transaction)
 			}
 		}
+		windowStart := symptom.Onset.Add(-LeadMargin)
+		// Each device event series gives one observation per symptom: its
+		// strongest burst at or before the onset (unordered with it), else
+		// its strongest after it, so bursts neither flood nor inflate.
+		device := map[string]Anomaly{}
+		for _, a := range anomalies {
+			s := byID[a.Series]
+			if s.Kind != SeriesDevice || a.Scope != symptom.Scope || a.Onset.Before(windowStart) || a.Onset.After(symptom.End) {
+				continue
+			}
+			if best, seen := device[a.Series]; !seen || betterDeviceBurst(a, best, symptom) {
+				device[a.Series] = a
+			}
+		}
 		for _, s := range series {
 			evidence := measures(s)
-			if evidence == "" || (!s.External() && !strings.HasPrefix(s.ID, NodeDependency+"/") && evidence != signatures.KindRateLimit) || !judged.Judged(symptom.Scope, s.ID) {
+			if evidence == "" || !deviceEvidence(s, evidence) || (!s.External() && !strings.HasPrefix(s.ID, NodeDependency+"/") && s.Kind != SeriesDevice && evidence != signatures.KindRateLimit) || !judged.Judged(symptom.Scope, s.ID) {
 				continue
 			}
 			available := ctx.Available[evidence]
+			if burst, has := device[s.ID]; s.Kind == SeriesDevice && !has && !judged.JudgedOver(symptom.Scope, s.ID, windowStart, symptom.End) {
+				// Detection cut some of its bursts in this window: its
+				// silence here says nothing.
+				available.Partial = true
+				ctx.Available[evidence] = available
+				continue
+			} else if s.Kind == SeriesDevice && has && onsetOrder(burst, symptom) == signatures.Follows && !judged.JudgedOver(symptom.Scope, s.ID, windowStart, partialCheckEnd(symptom, burst, s.Bucket)) {
+				// Only an after-onset burst was kept, and some before it
+				// were cut (before the onset, or within its uncertainty just
+				// after): an earlier, better one may be missing.
+				available.Partial = true
+			}
 			available.Any = true
 			available.Connected = available.Connected || walker.connected(seriesNodes(s), reached)
 			ctx.Available[evidence] = available
 		}
 		causes := map[string]Anomaly{}
 		causeNodes := map[string][]string{}
-		windowStart := symptom.Onset.Add(-LeadMargin)
 		for _, a := range anomalies {
+			if s := byID[a.Series]; s.Kind == SeriesDevice && device[a.Series].ID != a.ID {
+				continue
+			}
 			s := byID[a.Series]
 			evidence := measures(s)
-			if a.ID == symptom.ID || a.Scope != symptom.Scope || evidence == "" || symptomKind(a, s) != "" ||
+			if a.ID == symptom.ID || a.Scope != symptom.Scope || evidence == "" || !deviceEvidence(s, evidence) || symptomKind(a, s) != "" ||
 				evidence == signatures.KindLatency || evidence == signatures.KindTTFT || evidence == signatures.KindTPOT || evidence == signatures.KindErrors || evidence == signatures.KindThroughput {
 				continue
 			}
@@ -346,8 +396,9 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		Score: math.Round(r.Score*1000) / 1000, Falsification: sig.Falsification,
 		Chain: []ChainStep{}, Supporting: []EvidenceRef{}, Contradicting: []EvidenceRef{}, Competing: []string{}, Limitations: []string{}, ConfidenceReasons: []string{}, Nodes: []string{},
 	}
-	connected, precedes := false, false
+	connected, precedes, allFollow := false, false, len(r.Supporting) > 0
 	for _, o := range r.Supporting {
+		allFollow = allFollow && o.Order == signatures.Follows
 		h.Nodes = append(h.Nodes, causeNodes[o.AnomalyID]...)
 		relation := o.Order
 		if o.LoadCoincident {
@@ -375,13 +426,17 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	}
 	for _, name := range sig.Competing {
 		if results[name].Verdict == signatures.MissingEvidence {
-			h.Limitations = append(h.Limitations, fmt.Sprintf("competing %s could not be judged: %s not measured", name, strings.Join(results[name].Missing, ", ")))
+			h.Limitations = append(h.Limitations, fmt.Sprintf("competing %s could not be judged: %s", name, missingDetail(results[name])))
 		}
 	}
 	clean := len(r.Contradicting) == 0 && len(r.Reasons) == 0
 	switch {
 	case connected && precedes && clean:
 		h.Confidence = ConfidenceHigh
+	case allFollow:
+		// Evidence that only began after the symptom's onset is never
+		// better than weak, whatever connects it.
+		h.Confidence = ConfidenceLow
 	case connected:
 		h.Confidence = ConfidenceMedium
 	default:
@@ -392,13 +447,52 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	} else {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, "no used graph path connects the evidence to the symptom; approve the dependency's mapping to connect it")
 	}
-	if precedes {
+	switch {
+	case precedes:
 		h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began before the symptom by more than both onsets' uncertainty")
-	} else {
+	case allFollow:
+		h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence began after the symptom, while it was under way")
+	default:
 		h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence and the symptom began within their onsets' uncertainty, so their order is unknown")
 	}
 	h.ConfidenceReasons = append(append(h.ConfidenceReasons, r.Notes...), r.Reasons...)
+	if len(r.Partial) > 0 {
+		h.Limitations = append(h.Limitations, strings.Join(r.Partial, ", ")+" partly cut in the symptom's window: detection dropped some of its series' events there")
+	}
 	return h
+}
+
+// partialCheckEnd ends the span checked for cut bursts when a device's kept
+// burst follows the symptom: the onset plus its uncertainty and one bucket
+// (a cut burst there may have been unordered with the onset), or the kept
+// burst's onset, whichever is later.
+func partialCheckEnd(symptom, kept Anomaly, bucket time.Duration) time.Time {
+	end := symptom.Onset.Add(symptom.OnsetUncertainty + bucket)
+	if kept.Onset.After(end) {
+		return kept.Onset
+	}
+	return end
+}
+
+// missingDetail says why a signature lacked evidence: kinds not measured,
+// and kinds whose series detection partly cut in the window.
+func missingDetail(r signatures.Result) string {
+	var unmeasured, cut []string
+	for _, kind := range r.Missing {
+		if slices.Contains(r.Partial, kind) {
+			cut = append(cut, kind)
+		} else {
+			unmeasured = append(unmeasured, kind)
+		}
+	}
+	var parts []string
+	if len(unmeasured) > 0 {
+		parts = append(parts, strings.Join(unmeasured, ", ")+" not measured")
+	}
+	if len(cut) > 0 {
+		parts = append(parts, strings.Join(cut, ", ")+" partly cut")
+	}
+	return strings.Join(parts, "; ")
 }
 
 func confidenceOrder(c string) int {

@@ -291,3 +291,142 @@ func TestFlushedSessionRecordIsPublishedLikeStepEvidence(t *testing.T) {
 		t.Fatalf("published while credentials cannot be redacted: %v", got)
 	}
 }
+
+// crashResult is a device step carrying its session's crash running totals.
+func crashResult(lifetime uint64, label string, crashes, notResponding int) *protocol.Result {
+	return &protocol.Result{
+		ActionName: "Tap", Success: crashes == 0, Duration: 300 * time.Millisecond, DependencyType: "appium", VUserLifetime: lifetime,
+		ClientMetrics: &protocol.ClientMetrics{Device: &protocol.DeviceMetrics{
+			DeviceLabel: label, CrashWatch: true, AppCrashes: crashes, AppNotResponding: notResponding,
+		}},
+	}
+}
+
+// Crashes and not-responding events count into the window that reported
+// them, per device label, from each session's running totals; the merged
+// windows give the run total and the per-window running totals.
+func TestDeviceCrashCountsAreWindowCountsWithRunningTotals(t *testing.T) {
+	mc := NewMetricsCollector(16)
+	var windows []*protocol.DeviceSummary
+	for _, results := range [][]*protocol.Result{
+		{crashResult(1, "Pixel 8", 0, 0), crashResult(2, "Galaxy S24", 0, 0)},
+		{crashResult(1, "Pixel 8", 1, 0)},
+		// A step without the watch (no crash counts) keeps the totals.
+		{deviceResult(1, "Pixel 8", 100, time.Now(), 0, 0), crashResult(2, "Galaxy S24", 0, 1)},
+		{crashResult(1, "Pixel 8", 2, 0)},
+	} {
+		snap := mc.computeSnapshot(compactAll(results), time.Second)
+		windows = append(windows, snap.Device)
+	}
+	if windows[0] == nil || !windows[0].Devices["Pixel 8"].CrashWatch || windows[0].AppCrashes != 0 {
+		t.Fatalf("first window = %+v", windows[0])
+	}
+	if windows[1].AppCrashes != 1 || windows[1].Devices["Pixel 8"].AppCrashes != 1 {
+		t.Fatalf("second window = %+v", windows[1])
+	}
+	if windows[2].AppCrashes != 0 || windows[2].AppNotResponding != 1 || windows[2].Devices["Galaxy S24"].AppNotResponding != 1 {
+		t.Fatalf("third window = %+v", windows[2])
+	}
+	if windows[3].AppCrashes != 1 {
+		t.Fatalf("fourth window = %+v", windows[3])
+	}
+	var run *protocol.DeviceSummary
+	for _, window := range windows {
+		protocol.MergeDeviceSummaries(&run, window)
+	}
+	if run.AppCrashes != 2 || run.AppNotResponding != 1 || run.Devices["Pixel 8"].AppCrashes != 2 {
+		t.Fatalf("run = %+v", run)
+	}
+	running := protocol.DeviceCrashRunningTotals(windows)
+	if got := running[0]["Pixel 8"]; got.AppCrashes != 0 {
+		t.Fatalf("running[0] = %v", running[0])
+	}
+	if got := running[2]["Pixel 8"]; got.AppCrashes != 1 {
+		t.Fatalf("running[2] = %v", running[2])
+	}
+	if pixel, galaxy := running[3]["Pixel 8"], running[3]["Galaxy S24"]; pixel.AppCrashes != 2 || galaxy.AppNotResponding != 1 {
+		t.Fatalf("running[3] = %v", running[3])
+	}
+	// Root-cause analysis reads each window's own counts.
+	counts := protocol.DeviceCrashWindowCounts(windows)
+	if counts[0]["Pixel 8"].AppCrashes != 0 || counts[1]["Pixel 8"].AppCrashes != 1 || counts[2]["Pixel 8"].AppCrashes != 0 || counts[3]["Pixel 8"].AppCrashes != 1 ||
+		counts[2]["Galaxy S24"].AppNotResponding != 1 || counts[3]["Galaxy S24"].AppNotResponding != 0 {
+		t.Fatalf("window counts = %v", counts)
+	}
+	// A watched session without a device label and without a crash lists
+	// no device; one with a crash counts under "unknown".
+	snap := mc.computeSnapshot(compactAll([]*protocol.Result{crashResult(3, "", 0, 0)}), time.Second)
+	if snap.Device != nil && len(snap.Device.Devices) > 0 {
+		t.Fatalf("an unlabeled quiet session listed a device: %+v", snap.Device.Devices)
+	}
+	snap = mc.computeSnapshot(compactAll([]*protocol.Result{crashResult(3, "", 1, 0)}), time.Second)
+	if snap.Device == nil || snap.Device.Devices[protocol.DeviceSummaryUnknownLabel] == nil || snap.Device.AppCrashes != 1 {
+		t.Fatalf("an unlabeled crash: %+v", snap.Device)
+	}
+}
+
+func compactAll(results []*protocol.Result) []*protocol.Result {
+	for i, result := range results {
+		results[i] = compactMetricsResult(result)
+	}
+	return results
+}
+
+// deviceLogProtocol hands over a kept device log at teardown.
+type deviceLogProtocol struct {
+	scriptedResultProtocol
+	logs []protocol.DeviceLogArtifact
+}
+
+func (p *deviceLogProtocol) TakeDeviceLogArtifacts() []protocol.DeviceLogArtifact {
+	logs := p.logs
+	p.logs = nil
+	return logs
+}
+
+type deviceLogSink struct {
+	logs []ScrubbedDeviceLog
+}
+
+func (s *deviceLogSink) RecordResult(*protocol.Result) error { return nil }
+
+func (s *deviceLogSink) RecordDeviceLogArtifact(log ScrubbedDeviceLog) error {
+	s.logs = append(s.logs, log)
+	return nil
+}
+
+// Every line of a kept device log is scrubbed before the log leaves the
+// virtual user, and none leaves while runtime credentials cannot be
+// redacted.
+func TestDeviceLogIsScrubbed(t *testing.T) {
+	config, err := NewRedactionConfig([]RedactionRule{{Pattern: "customer-[0-9]+", Replacement: "CUSTOMER"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := func() []protocol.DeviceLogArtifact {
+		return []protocol.DeviceLogArtifact{{
+			Kind: protocol.ArtifactDeviceLog, DeviceLabel: "Pixel 8", LogType: "logcat", App: "com.example.app",
+			Head: []string{"12-20 10:26:10.403 100 100 I Synthetic: signed in as customer-42"},
+			Tail: []string{"12-20 10:26:11.403 100 100 I Synthetic: login password=synthetic-pass-1"},
+		}}
+	}
+	sink := &deviceLogSink{}
+	vu := &VUser{ID: 3, Group: "Mobile", RedactionConfig: config, Proto: &deviceLogProtocol{logs: raw()}}
+	vu.handOffDeviceLogs(sink)
+	if len(sink.logs) != 1 {
+		t.Fatalf("%d logs handed over", len(sink.logs))
+	}
+	text := string(sink.logs[0].Text)
+	if strings.Contains(text, "customer-42") || !strings.Contains(text, "signed in as CUSTOMER") || strings.Contains(text, "synthetic-pass-1") {
+		t.Fatalf("log not scrubbed: %q", text)
+	}
+	if sink.logs[0].Kind != protocol.ArtifactDeviceLog || sink.logs[0].VUserID != 3 || sink.logs[0].DeviceLabel != "Pixel 8" {
+		t.Fatalf("log = %+v", sink.logs[0])
+	}
+	blockedSink := &deviceLogSink{}
+	blocked := &VUser{ID: 3, Group: "Mobile", RedactionConfig: config, Proto: &deviceLogProtocol{logs: raw()}, runtimeCredentialRedactionErr: fmt.Errorf("runtime credential cannot be redacted")}
+	blocked.handOffDeviceLogs(blockedSink)
+	if len(blockedSink.logs) != 0 {
+		t.Fatalf("handed over while credentials cannot be redacted: %d", len(blockedSink.logs))
+	}
+}

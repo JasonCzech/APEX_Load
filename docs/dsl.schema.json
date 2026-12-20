@@ -8196,6 +8196,9 @@
         "element_timeout_ms": {
           "type": "integer"
         },
+        "evidence": {
+          "$ref": "#/$defs/AppiumEvidenceConfig"
+        },
         "metrics": {
           "$ref": "#/$defs/AppiumMetricsConfig"
         },
@@ -8210,6 +8213,15 @@
         },
         "timing": {
           "$ref": "#/$defs/AppiumTimingConfig"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumEvidenceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "relaunch_after_crash": {
+          "type": "boolean"
         }
       },
       "type": "object"

@@ -510,6 +510,9 @@ func (a *Appium) BeginIteration(ctx context.Context) error {
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	a.measureHubRTT(ctx)
+	// A crash between iterations is counted now and named by the next
+	// step, as found before it.
+	a.watchBetweenIterations(ctx)
 	return nil
 }
 

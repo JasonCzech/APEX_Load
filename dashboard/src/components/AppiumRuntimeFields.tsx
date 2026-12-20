@@ -6,9 +6,9 @@ import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 import {
   APPIUM_DEFAULT_METRICS_INTERVAL_MS, APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_STABLE_MS, APPIUM_MIN_METRICS_INTERVAL_MS,
-  appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith,
+  appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith,
 } from './appiumRuntimeModel'
-import type { AppiumMetricsConfig, AppiumTimingConfig } from '../types/scripts'
+import type { AppiumEvidenceConfig, AppiumMetricsConfig, AppiumTimingConfig } from '../types/scripts'
 
 function formatCapabilities(capabilities?: Record<string, unknown>): string {
   return JSON.stringify(capabilities || {}, null, 2)
@@ -78,6 +78,8 @@ export default function AppiumRuntimeFields({
   const metrics = current.metrics || {}
   const metricsChoice = typeof metrics.enabled === 'boolean' ? (metrics.enabled ? 'on' : 'off') : ''
   const setMetrics = (change: Partial<AppiumMetricsConfig>) => onChange({ ...current, metrics: appiumMetricsWith(current.metrics, change) })
+  const evidence = current.evidence || {}
+  const setEvidence = (change: Partial<AppiumEvidenceConfig>) => onChange({ ...current, evidence: appiumEvidenceWith(current.evidence, change) })
 
   // Laid out in the canonical groups the catalog assigns each field.
   return (
@@ -222,6 +224,14 @@ export default function AppiumRuntimeFields({
               disabled={!appiumMetricsOn(current)}
               onChangeMs={value => setMetrics({ interval_ms: value || undefined })}
             />
+          </label>
+          <label className="checkbox-label" data-catalog-path="config.appium.evidence.relaunch_after_crash">
+            <input
+              type="checkbox"
+              checked={evidence.relaunch_after_crash !== false}
+              onChange={e => setEvidence({ relaunch_after_crash: e.target.checked ? undefined : false })}
+            />
+            <span>Relaunch the app after a crash</span>
           </label>
         </div>
       </CanonicalSubGroup>

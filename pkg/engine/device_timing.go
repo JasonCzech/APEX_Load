@@ -23,10 +23,12 @@ type stepDeviceCount struct {
 // Excluded time is noted for every attempt (each attempt's overhead is real
 // time spent outside the screen). The transition or launch is counted once
 // per step: counted holds what earlier attempts of the same step counted,
-// so a retried tap does not make its one-screen transaction "multiple". A
-// retried launch is counted under the mode of its latest attempt (the one
-// whose row is published), replacing an earlier attempt's. counted may be
-// nil (a single attempt).
+// so a retried tap does not make its one-screen transaction "multiple". The
+// latest attempt (the one whose row is published) decides, replacing what
+// an earlier attempt counted: a retried launch counts under its last mode,
+// and an attempt that is no transition (an app crash found after its
+// command succeeded) takes back an earlier attempt's transition, so the
+// transaction and the row agree. counted may be nil (a single attempt).
 func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDeviceCount) {
 	if vu == nil || result == nil {
 		return
@@ -37,31 +39,25 @@ func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDevice
 	if counted == nil {
 		counted = &stepDeviceCount{}
 	}
-	if counted.transition {
-		return
-	}
-	if launch := result.DeviceLaunch; launch != "" {
-		if launch == counted.launch {
-			return
-		}
-		for _, state := range vu.sourceTransactions {
-			if state != nil && state.stoppedAt.IsZero() {
-				state.countLaunch(counted.launch, -1)
-				state.countLaunch(launch, 1)
-			}
-		}
-		counted.launch = launch
-		return
-	}
-	if !result.DeviceTransition || counted.launch != "" {
+	// A launch is counted as a launch, never also as a transition.
+	next := stepDeviceCount{launch: result.DeviceLaunch, transition: result.DeviceLaunch == "" && result.DeviceTransition}
+	if next == *counted {
 		return
 	}
 	for _, state := range vu.sourceTransactions {
-		if state != nil && state.stoppedAt.IsZero() {
+		if state == nil || !state.stoppedAt.IsZero() {
+			continue
+		}
+		state.countLaunch(counted.launch, -1)
+		state.countLaunch(next.launch, 1)
+		if counted.transition {
+			state.deviceTransitions = max(0, state.deviceTransitions-1)
+		}
+		if next.transition {
 			state.deviceTransitions++
 		}
 	}
-	counted.transition = true
+	*counted = next
 }
 
 // countLaunch adds delta launches of a mode to a transaction's counts.

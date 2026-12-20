@@ -312,3 +312,63 @@ func (d *webdriver) screenshot(ctx context.Context, session string) (string, err
 	err := d.call(ctx, http.MethodGet, "/session/"+url.PathEscape(session)+"/screenshot", nil, &encoded)
 	return encoded, err
 }
+
+// logEntry is one entry of a WebDriver log: the time the server stamped it
+// (milliseconds since the epoch), its level and its text. A logcat entry's
+// text is the threadtime line ("12-20 10:26:10.403 29038 29038 E
+// AndroidRuntime: FATAL EXCEPTION: main").
+type logEntry struct {
+	Timestamp float64 `json:"timestamp"`
+	Level     string  `json:"level"`
+	Message   string  `json:"message"`
+}
+
+// at is when the server stamped the entry; zero when it did not.
+func (e logEntry) at() time.Time {
+	if e.Timestamp <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(int64(e.Timestamp)).UTC()
+}
+
+// logPaths are the log endpoints to try, W3C extension first (Appium 2
+// and later), then the JSON Wire one older servers and some hubs keep.
+var logPaths = []string{"/se/log", "/log"}
+
+// logTypes lists the session's log types and the endpoint that answered.
+func (d *webdriver) logTypes(ctx context.Context, session string) ([]string, string, error) {
+	var lastErr error
+	for _, path := range logPaths {
+		var types []string
+		err := d.call(ctx, http.MethodGet, "/session/"+url.PathEscape(session)+path+"/types", nil, &types)
+		if err == nil {
+			return types, path, nil
+		}
+		lastErr = err
+		if !unknownCommand(err) {
+			break
+		}
+	}
+	return nil, "", lastErr
+}
+
+// readLog returns the entries of a log type added since the previous read
+// (the whole backlog on the first).
+func (d *webdriver) readLog(ctx context.Context, session, path, logType string) ([]logEntry, error) {
+	var entries []logEntry
+	err := d.call(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+path, map[string]string{"type": logType}, &entries)
+	return entries, err
+}
+
+// unknownCommand reports a server that does not implement a command.
+func unknownCommand(err error) bool {
+	var failure *webdriverError
+	if !errors.As(err, &failure) {
+		return false
+	}
+	switch failure.code {
+	case "unknown command", "unknown method", "unsupported operation":
+		return true
+	}
+	return failure.status == http.StatusNotFound || failure.status == http.StatusNotImplemented || failure.status == http.StatusMethodNotAllowed
+}

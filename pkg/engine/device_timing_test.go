@@ -449,3 +449,43 @@ func TestRetriedLaunchIsCountedOnceUnderItsLastMode(t *testing.T) {
 		t.Fatalf("Start: dimensions %v, launches %d", start.PropertyDimensions, start.DeviceLaunches)
 	}
 }
+
+// retriedCrashProtocol fails a tap's first attempt on its own (a missed
+// transition) and its second as an app crash found after the tap succeeded,
+// which the device observer leaves untagged.
+type retriedCrashProtocol struct {
+	deviceTimingProtocol
+	calls int
+}
+
+func (p *retriedCrashProtocol) Execute(_ context.Context, action *protocol.Action) (*protocol.Result, error) {
+	p.calls++
+	if p.calls == 1 {
+		return &protocol.Result{ActionName: action.Name, ErrorMessage: "timeout: no element matched", Duration: deviceStepUI, DeviceTransition: true}, nil
+	}
+	return &protocol.Result{ActionName: action.Name, ErrorMessage: protocol.AppCrashPrefix + " com.example.app crashed", Duration: deviceStepUI, NotRetryable: true}, nil
+}
+
+// The published attempt decides: a retried step whose last attempt is an
+// untagged app crash leaves its transaction without the first attempt's
+// transition, as its row is.
+func TestRetriedStepEndingInCrashTakesBackTheTransition(t *testing.T) {
+	proto := &retriedCrashProtocol{}
+	vu := newControlFlowVUser(proto, nil, nil)
+	sink := &sequenceCaptureSink{}
+	vu.ResultSink = sink
+	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_start_transaction", "Search")); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := vu.executeWithRetry(context.Background(), &protocol.Action{Name: "Tap", Type: "appium_tap"}, dsl.ErrorHandlingConfig{MaxRetries: 2, RetryDelayMs: 1})
+	if result == nil || proto.calls != 2 || result.DeviceTransition {
+		t.Fatalf("calls %d, result %+v", proto.calls, result)
+	}
+	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_end_transaction", "Search")); err != nil {
+		t.Fatal(err)
+	}
+	search := transactionNamed(t, sink, "Search")
+	if search.DeviceTransition || search.DeviceTransitions != 0 || search.PropertyDimensions[protocol.DeviceTransitionDimension] != "" {
+		t.Fatalf("Search kept the first attempt's transition: %v, %d", search.PropertyDimensions, search.DeviceTransitions)
+	}
+}

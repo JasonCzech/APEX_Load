@@ -406,6 +406,7 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		// The samples the branch's observer took after its last step, which
 		// no step will carry.
 		branchVU.flushDeviceSamples()
+		branchVU.handOffDeviceLogs(vu.ResultSink)
 		teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if teardownErr := callProtocolTeardown(teardownCtx, instance, branchVU.resultPublicationRedactionConfig()); teardownErr != nil && result.err == nil {

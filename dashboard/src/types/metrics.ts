@@ -42,6 +42,10 @@ export interface DeviceMetrics {
   device_label?: string
   app_package?: string
   step_wait_ms?: number
+  /** The session is watched for app crashes; the counts are its running totals. */
+  crash_watch?: boolean
+  app_crashes?: number
+  app_not_responding?: number
 }
 
 /** One sample round: values by metric name (cpu_pct, mem_pss_mb, ...), each value's source, and the generator's time. */

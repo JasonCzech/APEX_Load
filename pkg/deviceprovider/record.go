@@ -52,6 +52,23 @@ type SessionRecord struct {
 	// MetricSources says, for each device metric, which source the sampler
 	// kept, or why the metric is unavailable (nil: metrics off).
 	MetricSources map[string]MetricSource `json:"metric_sources,omitempty"`
+	// CrashWatchApp is the app crash detection watches (its process name
+	// must match) and CrashWatchFrom where it came from (capability,
+	// script_step, opened_app, sampler, app_in_front); CrashWatchReason
+	// says why no app is watched. CrashLogSource is the WebDriver log read
+	// for crash and not-responding blocks (logcat), or CrashLogUnavailable
+	// why none is read, in which case only a failed step's app state can
+	// show a crash.
+	// CrashWatchApps lists every watched app, most recent first, when the
+	// script brought more than one forward (comma-separated). A log that
+	// became readable again says so in CrashLogRecovered.
+	CrashWatchApp       string `json:"crash_watch_app,omitempty"`
+	CrashWatchFrom      string `json:"crash_watch_from,omitempty"`
+	CrashWatchReason    string `json:"crash_watch_reason,omitempty"`
+	CrashWatchApps      string `json:"crash_watch_apps,omitempty"`
+	CrashLogSource      string `json:"crash_log_source,omitempty"`
+	CrashLogUnavailable string `json:"crash_log_unavailable,omitempty"`
+	CrashLogRecovered   string `json:"crash_log_recovered,omitempty"`
 }
 
 // MetricSource is how one device metric is read: the source that worked,
@@ -176,16 +193,23 @@ func truncateRunes(text string, limit int) string {
 func (r SessionRecord) Evidence() map[string]any {
 	out := map[string]any{"provider": r.Provider}
 	for key, value := range map[string]string{
-		"app_package":      r.AppPackage,
-		"app_package_from": r.AppPackageFrom,
-		"provider_ref":     r.ProviderRef,
-		"dashboard_url":    r.DashboardURL,
-		"device_label":     r.DeviceLabel,
-		"platform":         r.Platform,
-		"platform_version": r.PlatformVersion,
-		"model":            r.Model,
-		"manufacturer":     r.Manufacturer,
-		"screen":           r.Screen,
+		"app_package":           r.AppPackage,
+		"app_package_from":      r.AppPackageFrom,
+		"provider_ref":          r.ProviderRef,
+		"dashboard_url":         r.DashboardURL,
+		"device_label":          r.DeviceLabel,
+		"platform":              r.Platform,
+		"platform_version":      r.PlatformVersion,
+		"model":                 r.Model,
+		"manufacturer":          r.Manufacturer,
+		"screen":                r.Screen,
+		"crash_watch_app":       r.CrashWatchApp,
+		"crash_watch_from":      r.CrashWatchFrom,
+		"crash_watch_reason":    r.CrashWatchReason,
+		"crash_watch_apps":      r.CrashWatchApps,
+		"crash_log_recovered":   r.CrashLogRecovered,
+		"crash_log_source":      r.CrashLogSource,
+		"crash_log_unavailable": r.CrashLogUnavailable,
 	} {
 		if value != "" {
 			out[key] = value
@@ -230,6 +254,21 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		AppPackage:      read("app_package"),
 		AppPackageFrom:  read("app_package_from"),
 		MetricSources:   metricSourcesFromEvidence(fields["metric_sources"]),
+		CrashWatchApp:   read("crash_watch_app"),
+		CrashWatchFrom:  read("crash_watch_from"),
+		CrashLogSource:  read("crash_log_source"),
+	}
+	if text, _ := fields["crash_log_unavailable"].(string); text != "" {
+		record.CrashLogUnavailable = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["crash_watch_reason"].(string); text != "" {
+		record.CrashWatchReason = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["crash_watch_apps"].(string); text != "" {
+		record.CrashWatchApps = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["crash_log_recovered"].(string); text != "" {
+		record.CrashLogRecovered = cleanFieldTo(text, maxReasonRunes)
 	}
 	if _, known := registry[record.Provider]; !known {
 		return SessionRecord{}, false

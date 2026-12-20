@@ -117,6 +117,12 @@ type Appium struct {
 	// with, looked for as each session opens until found (launch.go); it
 	// stays for the virtual user's later sessions, renewals included.
 	openedApp string
+	// crash watches the app for crashes and not-responding events
+	// (crash.go); always set once Init ran.
+	crash *crashWatch
+	// crashCheckTook is how long the last step's crash check took (left
+	// out of the step).
+	crashCheckTook time.Duration
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -124,7 +130,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1}}
 }
 
 // Init opens the Appium session the script's capabilities describe; a device
@@ -165,6 +171,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	if metrics := parseMetricsConfig(config, provider.Name()); metrics.enabled {
 		a.sampler = newDeviceSampler(metrics, provider.Name())
 	}
+	a.crash = newCrashWatch(parseEvidenceConfig(config))
 	if err := a.openSession(ctx); err != nil {
 		return err
 	}
@@ -192,11 +199,17 @@ func (a *Appium) openSession(ctx context.Context) error {
 		// The device's metric sources are found once per session; a
 		// provider's metrics API reads the new record.
 		a.probeMetrics(ctx, &a.record)
+		a.resolveOpenedApp(ctx)
+		// Crash detection reads and discards the log's backlog, so crashes
+		// from before the session are not this run's.
+		a.setupCrashWatch(ctx)
 		if previous.Provider == "" || !a.record.Equal(previous) {
 			a.recordPending = true
 		}
+		return nil
 	}
 	a.resolveOpenedApp(ctx)
+	a.setupCrashWatch(ctx)
 	return nil
 }
 
@@ -284,6 +297,12 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// after it, so the wait is not part of the step's time.
 	waited := a.lockSession()
 	defer a.busy.Unlock()
+	// After a crash the app is started again before the step's clock
+	// starts; like the wait, it is left out of the transactions around it.
+	relaunched, relaunch := a.relaunchAfterCrash(ctx, action)
+	// An unavailable log is probed again before the command, so the backlog
+	// it discards ends before this step's own lines.
+	relaunched += a.reprobeLog(ctx, action)
 	var answeredBefore int64
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
@@ -300,6 +319,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	timing := stepTiming{ctx: ctx, mode: mode}
 	a.step = &timing
 	err := a.execute(ctx, action, result)
+	// The command's own outcome, before any settle: whether an app it
+	// activated was started.
+	commandErr := err
 	a.step = nil
 	// ended is when the step's own work stopped: the command's answer, or
 	// the settle giving up; a failed launch is timed to it.
@@ -365,11 +387,40 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// the screen came: a failed one is a missed transition. An app launch
 	// is not one: it is counted as a launch (result.DeviceLaunch).
 	result.DeviceTransition = mode != SettleNone && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep)
+	// Crash detection reads the device log in the gap after the step: its
+	// time is not the step's (Duration is already set) and is left out of
+	// the transactions around it, like the sample wait.
+	// Whether the step's own commands were answered is taken before the
+	// log read, which the server answers too.
+	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
+	checked := time.Now()
+	var crash crashCheck
+	err, crash = a.checkCrashes(ctx, action, result, err, commandErr, timing.launch)
+	a.crashCheckTook = time.Since(checked)
+	result.ExcludedTime += a.crashCheckTook
+	launch := timing.launch
+	if crash.found {
+		// A step that became app_crash carries no launch measure. One whose
+		// own command succeeded, or that names an event from before it, is
+		// no failed transition or launch either: the crash is its outcome.
+		launch = nil
+		if crash.untagged {
+			result.DeviceTransition = false
+			result.DeviceLaunch = ""
+		}
+	}
+	if relaunch != nil {
+		if result.ProtocolEvidence == nil {
+			result.ProtocolEvidence = map[string]any{}
+		}
+		result.ProtocolEvidence[DeviceRelaunchEvidence] = relaunch
+	}
 	// The wait for a sample round left the step's own time out already;
 	// it leaves the transactions and the iteration around the step too.
-	result.ExcludedTime += waited
-	a.attachDeviceSamples(result, waited, a.driver != nil && a.driver.answered.Load() > answeredBefore)
-	a.attachLaunchMeasure(result, timing.launch)
+	result.ExcludedTime += waited + relaunched
+	a.attachDeviceSamples(result, waited, answered)
+	a.attachLaunchMeasure(result, launch)
+	a.attachCrashCounts(result)
 	a.attachSessionRecord(result)
 	if err != nil {
 		// A device step has no HTTP status: the error class comes from the

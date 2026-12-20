@@ -838,13 +838,16 @@ var _ protocol.DeviceSampleFlusher = (*Appium)(nil)
 // a sample round in flight, and leaves the sampler running. The device
 // session record rides along when it changed after the last step.
 func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
-	if a.sampler == nil {
+	if a.sampler == nil && a.crash == nil {
 		return nil
 	}
 	a.busy.Lock()
 	defer a.busy.Unlock()
+	// A crash after the last step is counted, though no step names it.
+	a.flushCrashes()
 	var carrier protocol.Result
 	a.attachDeviceSamples(&carrier, 0, false)
+	a.attachCrashCounts(&carrier)
 	// A record that changed since the last step (a source dropped, the app
 	// found) rides the flush: no step will carry it.
 	a.attachSessionRecord(&carrier)

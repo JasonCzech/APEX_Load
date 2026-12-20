@@ -532,7 +532,7 @@ func TestLaunchAppPreconditionUnmetFails(t *testing.T) {
 		if evidence := launchEvidence(t, result); evidence["precondition_unmet"] != "app state 4" || evidence["launch_ms"] != nil {
 			t.Fatalf("%s: evidence %v", mode, evidence)
 		}
-		if result.ClientMetrics != nil && result.ClientMetrics.Device != nil {
+		if result.ClientMetrics != nil && result.ClientMetrics.Device != nil && len(result.ClientMetrics.Device.Measures) > 0 {
 			t.Fatalf("%s: measured %+v", mode, result.ClientMetrics.Device)
 		}
 		if result.DeviceLaunch != mode {
@@ -662,8 +662,10 @@ func TestOpenedAppIsLookedForOnlyForLaunchScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if device.openedApp != "" || slices.Contains(lifecycle(fake), "mobile: getCurrentPackage") {
-		t.Fatalf("opened app %q, commands %v", device.openedApp, lifecycle(fake))
+	// Crash detection still asks which app is in front, once, to know whose
+	// crashes to count; it does not make it the app a launch starts.
+	if device.openedApp != "" || device.crash.app != contactsPackage || countOf(lifecycle(fake), "mobile: getCurrentPackage") != 1 {
+		t.Fatalf("opened app %q, crash app %q, commands %v", device.openedApp, device.crash.app, lifecycle(fake))
 	}
 }
 
@@ -890,4 +892,14 @@ func TestRealAppiumColdLaunch(t *testing.T) {
 		t.Fatalf("gaps between launch_ms and the OS's launch time %v ms", gaps)
 	}
 	t.Logf("median gap %.1f ms", gaps[len(gaps)/2])
+}
+
+func countOf(values []string, want string) int {
+	count := 0
+	for _, value := range values {
+		if value == want {
+			count++
+		}
+	}
+	return count
 }

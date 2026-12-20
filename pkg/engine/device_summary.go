@@ -34,6 +34,9 @@ type deviceCounterKey struct {
 
 type deviceCounterReading struct {
 	skipped, dropped int64
+	// crashes and notResponding are the session's crash and
+	// not-responding running totals (MP2.4).
+	crashes, notResponding int64
 }
 
 // addDeviceSamples counts a result's device samples into the window's
@@ -54,7 +57,10 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 	if r.VUserLifetime == 0 {
 		key.vuser, key.group = r.VUserID, r.Group
 	}
-	current := deviceCounterReading{skipped: int64(max(device.SkippedTicks, 0)), dropped: int64(max(device.DroppedSamples, 0))}
+	current := deviceCounterReading{
+		skipped: int64(max(device.SkippedTicks, 0)), dropped: int64(max(device.DroppedSamples, 0)),
+		crashes: int64(max(device.AppCrashes, 0)), notResponding: int64(max(device.AppNotResponding, 0)),
+	}
 	delta := current
 	if previous, seen := mc.deviceCounters[key]; seen {
 		if current.skipped >= previous.skipped {
@@ -62,6 +68,19 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 		}
 		if current.dropped >= previous.dropped {
 			delta.dropped -= previous.dropped
+		}
+		// Crash totals are carried only by the results that report them; a
+		// result without the watch keeps the previous totals.
+		if !device.CrashWatch {
+			current.crashes, current.notResponding = previous.crashes, previous.notResponding
+			delta.crashes, delta.notResponding = 0, 0
+		} else {
+			if current.crashes >= previous.crashes {
+				delta.crashes -= previous.crashes
+			}
+			if current.notResponding >= previous.notResponding {
+				delta.notResponding -= previous.notResponding
+			}
 		}
 	}
 	if r.SampleKind == protocol.SampleKindDeviceSamples {
@@ -81,6 +100,11 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 		mc.deviceCounters[key] = current
 	}
 	(*summary).AddCounters(device.DeviceLabel, delta.skipped, delta.dropped+int64(max(device.TrimmedSamples, 0)))
+	// Crashes and not-responding events count into the window they were
+	// reported in (window counts, which merge across generators); the run
+	// total is the merged run summary's, and the running totals per
+	// window are derived after the merge (protocol.DeviceCrashRunningTotals).
+	(*summary).AddCrashCounts(device.DeviceLabel, device.CrashWatch, delta.crashes, delta.notResponding)
 }
 
 // flushDeviceSamples records the device samples the protocol's observer
@@ -141,4 +165,96 @@ func (vu *VUser) publishableDeviceSessionRecord(record map[string]any) map[strin
 	evidence = protocol.BoundProtocolEvidence(evidence)
 	published, _ := evidence[deviceprovider.EvidenceKey].(map[string]any)
 	return published
+}
+
+// DeviceLogArtifactSink retains a device session's log (a
+// protocol.ArtifactDeviceLog artifact) in the run archive. The text it
+// receives is already scrubbed and within protocol.MaxDeviceLogBytes. No
+// protocol hands logs over yet and no sink exists: keeping the whole log,
+// its config key and its storage arrive together in MP4.3.
+type DeviceLogArtifactSink interface {
+	RecordDeviceLogArtifact(ScrubbedDeviceLog) error
+}
+
+// ScrubbedDeviceLog is a device session's log after the engine scrubbed
+// every line: what a DeviceLogArtifactSink receives.
+type ScrubbedDeviceLog struct {
+	Kind        string
+	VUserID     int
+	Group       string
+	DeviceLabel string
+	Platform    string
+	LogType     string
+	App         string
+	StartedAt   time.Time
+	EndedAt     time.Time
+	// Text is the log, one line per line, with a marker line where the
+	// middle was left out.
+	Text []byte
+	// OmittedLines and OmittedBytes count what was left out.
+	OmittedLines int64
+	OmittedBytes int64
+}
+
+// handOffDeviceLogs takes the device logs a protocol kept and gives them,
+// scrubbed, to a sink that retains them. Every line is scrubbed with the
+// result publication redaction config before the log leaves the virtual
+// user; while runtime credentials cannot be redacted, no log leaves it.
+// Without such a sink the logs are dropped (logged once per handoff).
+func (vu *VUser) handOffDeviceLogs(sink ResultSink) {
+	if vu == nil {
+		return
+	}
+	provider, ok := vu.Proto.(protocol.DeviceLogArtifactProvider)
+	if !ok {
+		return
+	}
+	logs := takeDeviceLogs(provider)
+	if len(logs) == 0 {
+		return
+	}
+	logSink, ok := sink.(DeviceLogArtifactSink)
+	if !ok {
+		slog.Warn("device logs have no run archive to go to and were dropped", "vuser", vu.ID, "logs", len(logs))
+		return
+	}
+	if err := vu.runtimeCredentialRedactionError(); err != nil {
+		slog.Warn("device logs were dropped: runtime credentials cannot be redacted", "vuser", vu.ID, "logs", len(logs))
+		return
+	}
+	for _, log := range logs {
+		scrubbed := vu.scrubDeviceLog(log)
+		if err := logSink.RecordDeviceLogArtifact(scrubbed); err != nil {
+			slog.Warn("device log was not retained in the run archive", "vuser", vu.ID, "err", err)
+		}
+	}
+}
+
+// scrubDeviceLog scrubs every line of a device log and writes it within
+// the device log bound (scrubbing can lengthen a line).
+func (vu *VUser) scrubDeviceLog(log protocol.DeviceLogArtifact) ScrubbedDeviceLog {
+	config := vu.resultPublicationRedactionConfig()
+	scrub := func(lines []string) []string {
+		out := make([]string, len(lines))
+		for i, line := range lines {
+			out[i] = scrubSensitiveTextWithConfig(line, config)
+		}
+		return out
+	}
+	text, omittedLines, omittedBytes := protocol.ComposeDeviceLog(scrub(log.Head), scrub(log.Tail), log.OmittedLines, log.OmittedBytes, protocol.MaxDeviceLogBytes)
+	return ScrubbedDeviceLog{
+		Kind: log.Kind, VUserID: vu.ID, Group: vu.Group,
+		DeviceLabel: scrubSensitiveTextWithConfig(log.DeviceLabel, config), Platform: log.Platform,
+		LogType: log.LogType, App: log.App, StartedAt: log.StartedAt, EndedAt: log.EndedAt,
+		Text: text, OmittedLines: omittedLines, OmittedBytes: omittedBytes,
+	}
+}
+
+func takeDeviceLogs(provider protocol.DeviceLogArtifactProvider) (out []protocol.DeviceLogArtifact) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	return provider.TakeDeviceLogArtifacts()
 }

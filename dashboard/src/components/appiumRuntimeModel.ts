@@ -1,4 +1,4 @@
-import type { AppiumConfig, AppiumMetricsConfig, AppiumProviderConfig, AppiumTimingConfig } from '../types/scripts'
+import type { AppiumConfig, AppiumEvidenceConfig, AppiumMetricsConfig, AppiumProviderConfig, AppiumTimingConfig } from '../types/scripts'
 
 /**
  * The provider block for a chosen provider name: none for the default
@@ -64,4 +64,14 @@ function serverHost(serverURL: string): string {
   } catch {
     return serverURL
   }
+}
+
+/**
+ * The evidence block after one change: relaunch_after_crash is kept only
+ * when off (on is the default), and a block with nothing set is none at all.
+ */
+export function appiumEvidenceWith(evidence: AppiumEvidenceConfig | undefined, change: Partial<AppiumEvidenceConfig>): AppiumEvidenceConfig | undefined {
+  const next: AppiumEvidenceConfig = { ...evidence, ...change }
+  if (next.relaunch_after_crash !== false) delete next.relaunch_after_crash
+  return Object.keys(next).length > 0 ? next : undefined
 }

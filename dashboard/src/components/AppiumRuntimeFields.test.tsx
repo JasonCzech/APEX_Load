@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppiumConfig } from '../types/scripts'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
-import { appiumDeviceSummary, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
+import { appiumDeviceSummary, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
 import { requiresScriptBaseURL } from './scriptAuthoringAssist'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -157,6 +157,23 @@ describe('AppiumRuntimeFields', () => {
     expect(appiumMetricsOn({ provider: { name: 'generic' }, metrics: { enabled: true } })).toBe(true)
     expect(appiumMetricsWith({ interval_ms: 5000 }, {})).toBeUndefined()
     expect(appiumMetricsWith(undefined, { interval_ms: 2000 })).toEqual({ interval_ms: 2000 })
+  })
+
+  it('edits crash evidence, leaving the default (relaunch on) out of the script', async () => {
+    let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />)
+    await act(async () => render())
+    // Keeping the whole device log returns with its storage (MP4.3).
+    expect(container.querySelector('[data-catalog-path="config.appium.evidence.logs"]')).toBeNull()
+    const relaunch = container.querySelector('[data-catalog-path="config.appium.evidence.relaunch_after_crash"] input') as HTMLInputElement
+    expect(relaunch.checked).toBe(true)
+    await act(async () => { relaunch.click() })
+    expect(config.evidence).toEqual({ relaunch_after_crash: false })
+    await act(async () => render())
+    await act(async () => { relaunch.click() })
+    expect(config.evidence).toBeUndefined()
+    expect(appiumEvidenceWith({ relaunch_after_crash: true }, {})).toBeUndefined()
   })
 
   it('accepts a stable window as long as the element wait (a settle always has the window plus a second)', async () => {

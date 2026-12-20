@@ -16,6 +16,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -223,10 +224,20 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if cut || monitors.droppedSeries > 0 {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget or analysis budget left out monitor evidence (%d series)", monitors.droppedSeries)})
 	}
+	// The devices' crash counts (a few series per device) come next.
+	deviceLimit := -1
+	if limit >= 0 {
+		deviceLimit = max(0, limit-len(monitors.series))
+	}
+	devices := newRCASeriesReader(deviceLimit, budget.MaxSeriesPoints)
+	addDeviceCrashSeries(devices, manifest, summaries)
+	if devices.droppedSeries > 0 {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d device crash series", devices.droppedSeries)})
+	}
 	// Joint action-dimension slices take what the series budget leaves.
 	jointDropped := joint.droppedSeries
 	if limit >= 0 {
-		if remaining := max(0, limit-len(monitors.series)); len(jointSeries) > remaining {
+		if remaining := max(0, limit-len(monitors.series)-len(devices.series)); len(jointSeries) > remaining {
 			jointDropped += len(jointSeries) - remaining
 			jointSeries = jointSeries[:remaining]
 		}
@@ -235,10 +246,63 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d joint action-dimension series", jointDropped)})
 	}
 	// One record of what the budget cut, across every kind of series.
-	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped)
-	budgeter.SeriesPoints(max(transactions.maxOffered, monitors.maxOffered, joint.maxOffered))
-	input.Series = append(append(transactions.list(), monitors.list()...), jointSeries...)
+	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
+	budgeter.SeriesPoints(max(transactions.maxOffered, monitors.maxOffered, joint.maxOffered, devices.maxOffered))
+	input.Series = append(append(append(transactions.list(), monitors.list()...), jointSeries...), devices.list()...)
 	return input, nil
+}
+
+// addDeviceCrashSeries adds, per device label a device observer watched
+// for crashes, its app crash and not-responding events per interval
+// (rca.SeriesDevice event series, unit events): each window's own counts,
+// merged across generators. Detection treats any count above zero as an
+// onset and the quiet buckets after it as a fresh baseline, so every burst
+// of crashes is its own anomaly. The running totals MP7.2's crash SLA reads
+// stay in the device summary and the report.
+func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) {
+	windows := archiveIntervalWindows(summaries)
+	if reader == nil || len(windows) == 0 {
+		return
+	}
+	device := make([]*protocol.DeviceSummary, len(windows))
+	watched := false
+	for i, w := range windows {
+		device[i] = summaries[w.summary].Device
+		if device[i] != nil {
+			for _, label := range device[i].Devices {
+				watched = watched || (label != nil && label.CrashWatch)
+			}
+		}
+	}
+	if !watched {
+		return
+	}
+	file := "interval_summaries.jsonl"
+	if manifest != nil && manifest.IntervalSummariesFile != "" {
+		file = manifest.IntervalSummariesFile
+	}
+	bucket := windows[0].end.Sub(windows[0].start)
+	templates := map[string]*rca.Series{}
+	series := func(label, counter string) *rca.Series {
+		id := rca.SeriesDevice + "/" + label + "/" + counter
+		if found := templates[id]; found != nil {
+			return found
+		}
+		created := &rca.Series{ID: id, Kind: rca.SeriesDevice, Measures: signatures.KindAppCrash, Unit: rca.SeriesUnitEvents,
+			// The events counted in each window.
+			Observation: rca.ObservationInterval, Bucket: bucket,
+			Evidence: rca.EvidenceRef{Kind: "interval", Locator: file + "#device=" + label}}
+		templates[id] = created
+		return created
+	}
+	counts := protocol.DeviceCrashWindowCounts(device)
+	for i, w := range windows {
+		for _, label := range slices.Sorted(maps.Keys(counts[i])) {
+			count := counts[i][label]
+			reader.add(series(label, protocol.DeviceCounterAppCrashes), rca.SeriesPoint{At: w.start, Value: float64(count.AppCrashes), Valid: true})
+			reader.add(series(label, protocol.DeviceCounterAppNotResponding), rca.SeriesPoint{At: w.start, Value: float64(count.AppNotResponding), Valid: true})
+		}
+	}
 }
 
 // transactionSeries builds one dimension's series from the interval

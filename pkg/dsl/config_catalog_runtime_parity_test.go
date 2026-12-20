@@ -728,6 +728,7 @@ var reviewedCatalogDefaults = map[string]string{
 	"config.appium.timing.probe":                              "\"source\"",  // appium.parseTimingConfig
 	"config.appium.timing.hub_correction":                     "true",        // appium.parseTimingConfig
 	"config.appium.metrics.interval_ms":                       "5000",        // appium.DefaultMetricsInterval
+	"config.appium.evidence.relaunch_after_crash":             "true",        // appium.parseEvidenceConfig
 	"config.appium.element_timeout_ms":                        "15000",
 	"config.appium.session_timeout_ms":                        "180000",
 	"config.browser.available_screen_height":                  "0",

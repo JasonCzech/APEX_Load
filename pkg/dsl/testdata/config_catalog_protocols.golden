@@ -1,5 +1,6 @@
 config.appium.capabilities	appium
 config.appium.element_timeout_ms	appium
+config.appium.evidence.relaunch_after_crash	appium
 config.appium.metrics.enabled	appium
 config.appium.metrics.interval_ms	appium
 config.appium.provider.name	appium

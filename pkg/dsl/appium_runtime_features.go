@@ -24,6 +24,12 @@ const FeatureDeviceMetricsV1 = appiumprotocol.FeatureDeviceMetricsV1
 // (appium_launch_app).
 const FeatureDeviceLaunchV1 = appiumprotocol.FeatureDeviceLaunchV1
 
+// FeatureDeviceCrashV1 is the generator feature for crash and
+// not-responding detection (and config.appium.evidence): every device
+// observer script needs it, so one run never classes a crashed step as
+// app_crash on one generator and as a timeout on another.
+const FeatureDeviceCrashV1 = appiumprotocol.FeatureDeviceCrashV1
+
 // RequiredAppiumRuntimeFeatures lists the features a device observer
 // script needs from its generator, so a generator that would ignore a key
 // refuses the script: device_observer_v1 once it names a provider, and
@@ -31,7 +37,8 @@ const FeatureDeviceLaunchV1 = appiumprotocol.FeatureDeviceLaunchV1
 // as commands with steps timed as screens, and device_metrics_v1 whenever
 // it samples device metrics, so every virtual user of a run samples (and
 // waits for samples) alike. An app launch step needs device_launch_v1 (and,
-// as it is timed until its ready element, device_timing_v1).
+// as it is timed until its ready element, device_timing_v1). Every device
+// observer script needs device_crash_v1: crash detection is always on.
 func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") {
 		return nil
@@ -49,6 +56,7 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if AppiumScriptLaunchesApp(script) {
 		features = append(features, FeatureDeviceLaunchV1)
 	}
+	features = append(features, FeatureDeviceCrashV1)
 	return features
 }
 

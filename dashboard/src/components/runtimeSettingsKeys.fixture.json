@@ -6,6 +6,8 @@
     "appium.capabilities.*",
     "appium.capabilities.*.**",
     "appium.element_timeout_ms",
+    "appium.evidence",
+    "appium.evidence.relaunch_after_crash",
     "appium.metrics",
     "appium.metrics.enabled",
     "appium.metrics.interval_ms",

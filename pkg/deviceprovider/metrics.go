@@ -39,3 +39,23 @@ type DeviceMetricsArtifact struct {
 type MetricsArtifactProvider interface {
 	DeviceMetricsArtifact(ctx context.Context, record SessionRecord) (*DeviceMetricsArtifact, error)
 }
+
+// ArtifactCrashLog is the artifact kind of a provider's own crash log for
+// a session (BrowserStack documents one per session; Kobiton's is
+// unverified).
+const ArtifactCrashLog = "crash_log"
+
+// CrashLogArtifact is a provider's crash log for an ended session.
+type CrashLogArtifact struct {
+	Kind        string
+	ContentType string
+	Body        []byte
+}
+
+// CrashLogProvider is the seam for a provider that offers its own crash log
+// once a session has ended (detection signal 3, after the device log and
+// the app state). No provider implements it yet: generic and local have
+// none, and the device cloud adapters come later.
+type CrashLogProvider interface {
+	CrashLog(ctx context.Context, record SessionRecord) (*CrashLogArtifact, error)
+}

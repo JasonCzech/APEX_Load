@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -43,6 +44,43 @@ func TestCarriedSamplesThatDoNotFitAreCountedApart(t *testing.T) {
 	}
 	if earlier.ClientMetrics.Device != nil {
 		t.Fatal("the retried attempt kept its samples")
+	}
+}
+
+// A failed, retried attempt's background crash (its evidence and warning)
+// goes to the published attempt, marked from_earlier_attempt; one that has
+// its own keeps the most recent earlier excerpt as earlier_attempt, never
+// a chain.
+func TestCarryKeepsABackgroundCrash(t *testing.T) {
+	background := func(r *Result) map[string]any {
+		excerpt, _ := r.ProtocolEvidence[DeviceBackgroundCrashEvidenceKey].(map[string]any)
+		return excerpt
+	}
+	first := &Result{WarningCodes: []string{WarningBackgroundAppCrash}, ProtocolEvidence: map[string]any{DeviceBackgroundCrashEvidenceKey: map[string]any{"app": "com.example.a", "relaunch": "skipped: not in front"}}}
+	second := &Result{}
+	CarryDeviceSamples(first, second)
+	if !slices.Contains(second.WarningCodes, WarningBackgroundAppCrash) || background(second)["app"] != "com.example.a" || background(second)["from_earlier_attempt"] != true {
+		t.Fatalf("second = %v, %v", second.WarningCodes, second.ProtocolEvidence)
+	}
+	// Three attempts, each with its own: the published one keeps only the
+	// one before it.
+	attempts := []*Result{}
+	for _, app := range []string{"com.example.a", "com.example.b", "com.example.c"} {
+		attempts = append(attempts, &Result{WarningCodes: []string{WarningBackgroundAppCrash}, ProtocolEvidence: map[string]any{DeviceBackgroundCrashEvidenceKey: map[string]any{"app": app}}})
+	}
+	CarryDeviceSamples(attempts[0], attempts[1])
+	CarryDeviceSamples(attempts[1], attempts[2])
+	last := background(attempts[2])
+	earlier, _ := last["earlier_attempt"].(map[string]any)
+	if len(attempts[2].WarningCodes) != 1 || last["app"] != "com.example.c" || earlier["app"] != "com.example.b" || earlier["earlier_attempt"] != nil || last["from_earlier_attempt"] != nil {
+		t.Fatalf("last = %v", last)
+	}
+	// An attempt with none after one that carried: only the most recent
+	// excerpt moves over.
+	fourth := &Result{}
+	CarryDeviceSamples(attempts[2], fourth)
+	if moved := background(fourth); moved["app"] != "com.example.c" || moved["earlier_attempt"] != nil || moved["from_earlier_attempt"] != true {
+		t.Fatalf("fourth = %v", moved)
 	}
 }
 

@@ -508,6 +508,10 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if metrics.IntervalMs > 0 {
 		cfg["appium_metrics_interval_ms"] = float64(metrics.IntervalMs)
 	}
+	evidence := appiumCfg.Evidence
+	if evidence.RelaunchAfterCrash != nil {
+		cfg["appium_evidence_relaunch_after_crash"] = *evidence.RelaunchAfterCrash
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {

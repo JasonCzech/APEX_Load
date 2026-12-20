@@ -2923,6 +2923,18 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Protocols:   protoAppium,
 		Scopes:      allScopes,
 	},
+	{
+		Path:        "config.appium.evidence.relaunch_after_crash",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Appium",
+		Label:       "Relaunch after a crash",
+		Description: "Start the app again before the step after a crash or not-responding event. The relaunch is left out of the step's time and is no launch measurement.",
+		Type:        ConfigFieldTypeBoolean,
+		Default:     true,
+		TriState:    true,
+		Protocols:   protoAppium,
+		Scopes:      allScopes,
+	},
 
 	// Browser (Playwright)
 	{

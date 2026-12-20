@@ -16,6 +16,15 @@ const DeviceObserverEvidenceKey = "device_observer"
 // arrived, so the step's time may include it.
 const WarningDeviceSampleTimedOut = "appium_device_sample_timed_out"
 
+// DeviceBackgroundCrashEvidenceKey is the protocol evidence key of a crash
+// or not-responding event of a watched app that was not in front: the step
+// carries it with WarningBackgroundAppCrash and does not fail.
+const DeviceBackgroundCrashEvidenceKey = "device_background_crash"
+
+// WarningBackgroundAppCrash marks a step during or after which a watched
+// app behind the one in front crashed or stopped responding.
+const WarningBackgroundAppCrash = "appium_background_app_crash"
+
 // Device metric names: what a device observer samples between steps
 // (pkg/protocol/appium). A sample carries the ones its sources supplied.
 const (
@@ -95,6 +104,15 @@ type DeviceMetrics struct {
 	// StepWaitMs is how long this step waited for a sample round already
 	// running when it was ready; it is not part of the step's time.
 	StepWaitMs float64 `json:"step_wait_ms,omitempty"`
+	// CrashWatch says the observer watches the app for crashes and
+	// not-responding events (pkg/protocol/appium crash detection); then
+	// AppCrashes and AppNotResponding are the observer's running totals of
+	// those it detected, like SampleCount, so the metrics collector counts
+	// what they grew by. Every result that carries device metrics carries
+	// the current totals.
+	CrashWatch       bool `json:"crash_watch,omitempty"`
+	AppCrashes       int  `json:"app_crashes,omitempty"`
+	AppNotResponding int  `json:"app_not_responding,omitempty"`
 	// SessionRecord is the device session record (its protocol evidence)
 	// when it changed after the last step: only a flush at the end of the
 	// virtual user carries it (DeviceSampleFlusher), since no step result
@@ -149,15 +167,40 @@ const MaxCarriedDeviceSamples = 120
 // CarryDeviceSamples moves what a device observer put on an earlier result
 // that will not be published (a retried attempt) onto the later one, so
 // none of it is lost with the attempt: its samples (oldest first), its
-// device session record when the later result has none, and the
-// sample-timeout warning. The counts are running totals, so the later
-// result's stand; the step waits add up.
+// device session record when the later result has none, the sample-timeout
+// and background-crash warnings, and a background crash's evidence: moved
+// over (marked from_earlier_attempt) when the later result has none, else
+// kept as its earlier_attempt; only the most recent earlier excerpt is
+// kept, never nested. The counts are running totals, so the later result's
+// stand; the step waits add up.
 func CarryDeviceSamples(earlier, later *Result) {
 	if earlier == nil || later == nil || earlier == later {
 		return
 	}
-	if slices.Contains(earlier.WarningCodes, WarningDeviceSampleTimedOut) && !slices.Contains(later.WarningCodes, WarningDeviceSampleTimedOut) {
-		later.WarningCodes = append(later.WarningCodes, WarningDeviceSampleTimedOut)
+	for _, code := range []string{WarningDeviceSampleTimedOut, WarningBackgroundAppCrash} {
+		if slices.Contains(earlier.WarningCodes, code) && !slices.Contains(later.WarningCodes, code) {
+			later.WarningCodes = append(later.WarningCodes, code)
+		}
+	}
+	if background, ok := earlier.ProtocolEvidence[DeviceBackgroundCrashEvidenceKey].(map[string]any); ok {
+		// The earlier attempt's own excerpt only: what it carried from an
+		// attempt before it is older.
+		moved := make(map[string]any, len(background))
+		for key, value := range background {
+			if key != "earlier_attempt" && key != "from_earlier_attempt" {
+				moved[key] = value
+			}
+		}
+		if later.ProtocolEvidence == nil {
+			later.ProtocolEvidence = map[string]any{}
+		}
+		switch own := later.ProtocolEvidence[DeviceBackgroundCrashEvidenceKey].(type) {
+		case nil:
+			moved["from_earlier_attempt"] = true
+			later.ProtocolEvidence[DeviceBackgroundCrashEvidenceKey] = moved
+		case map[string]any:
+			own["earlier_attempt"] = moved
+		}
 	}
 	if record, ok := earlier.ProtocolEvidence[DeviceObserverEvidenceKey]; ok {
 		if _, has := later.ProtocolEvidence[DeviceObserverEvidenceKey]; !has {
@@ -195,6 +238,9 @@ func CarryDeviceSamples(earlier, later *Result) {
 	to.SampleCount = max(to.SampleCount, from.SampleCount)
 	to.SkippedTicks = max(to.SkippedTicks, from.SkippedTicks)
 	to.DroppedSamples = max(to.DroppedSamples, from.DroppedSamples)
+	to.CrashWatch = to.CrashWatch || from.CrashWatch
+	to.AppCrashes = max(to.AppCrashes, from.AppCrashes)
+	to.AppNotResponding = max(to.AppNotResponding, from.AppNotResponding)
 }
 
 // HasBrowserMetrics reports client metrics that hold any browser measure:

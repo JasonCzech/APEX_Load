@@ -825,6 +825,15 @@ export interface AppiumConfig {
   // metrics is the device metrics sampler; a script that sets it needs
   // device_metrics_v1.
   metrics?: AppiumMetricsConfig
+  // evidence is what a session keeps beyond each step's result; crash
+  // detection itself is always on (device_crash_v1).
+  evidence?: AppiumEvidenceConfig
+}
+
+export interface AppiumEvidenceConfig {
+  // relaunch_after_crash starts the app again before the step after a
+  // crash; on when unset.
+  relaunch_after_crash?: boolean
 }
 
 export interface AppiumMetricsConfig {

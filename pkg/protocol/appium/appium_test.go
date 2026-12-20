@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -80,6 +81,23 @@ type fakeAppium struct {
 	// launch answers the app lifecycle commands of a launch step
 	// (launch_test.go); nil leaves them ordinary mobile commands.
 	launch *fakeLaunch
+	// logTypes are the log types the session lists (nil: logcat, bugreport
+	// and server); logBlocked makes the log commands unknown, as a provider
+	// that blocks them. logBatches are what successive log reads answer
+	// (the first is the backlog); a read past them answers none. logReads
+	// counts the reads.
+	logTypes   []string
+	logBlocked bool
+	logBatches [][]logEntry
+	logReads   int
+	// logOnScreenshot are log lines the next screenshot command writes: the
+	// next log read answers them (a step's own crash).
+	logOnScreenshot []logEntry
+	// appStates are what successive mobile: queryAppState answers give
+	// (crash_test.go); the last repeats. None leaves it an ordinary mobile
+	// command.
+	appStates    []float64
+	appStateRead int
 }
 
 // fakeEvent is one command the fake answered: a device metric command or
@@ -171,6 +189,28 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			reply(500, map[string]any{"error": "unknown error", "message": "'GET /screenshot' cannot be proxied to UiAutomator2 server because the instrumentation process is not running (probably crashed). Check the server log and/or the logcat output for more details"})
 		case f.ended && strings.HasPrefix(path, "/session/s1"):
 			reply(404, map[string]any{"error": "invalid session id", "message": "A session is either terminated or not started"})
+		case f.logBlocked && strings.HasPrefix(path, "/session/s1/se/log"), f.logBlocked && strings.HasPrefix(path, "/session/s1/log"):
+			reply(404, map[string]any{"error": "unknown command", "message": "The requested resource could not be found"})
+		case r.Method == http.MethodGet && path == "/session/s1/se/log/types":
+			types := f.logTypes
+			if types == nil {
+				types = []string{"logcat", "bugreport", "server"}
+			}
+			reply(200, types)
+		case r.Method == http.MethodPost && path == "/session/s1/se/log":
+			var batch []logEntry
+			if f.logReads < len(f.logBatches) {
+				batch = f.logBatches[f.logReads]
+			}
+			f.logReads++
+			if batch == nil {
+				batch = []logEntry{}
+			}
+			reply(200, batch)
+		case len(f.appStates) > 0 && r.Method == http.MethodPost && path == "/session/s1/execute/sync" && body["script"] == "mobile: queryAppState":
+			state := f.appStates[min(f.appStateRead, len(f.appStates)-1)]
+			f.appStateRead++
+			reply(200, state)
 		case r.Method == http.MethodPost && path == "/session/s1/element" && body["value"] == "Results":
 			f.readyLooks++
 			if f.readyLooks > f.readyAfter {
@@ -241,6 +281,13 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			f.taps++
 			reply(200, "done")
 		case r.Method == http.MethodGet && path == "/session/s1/screenshot":
+			if len(f.logOnScreenshot) > 0 {
+				for len(f.logBatches) <= f.logReads {
+					f.logBatches = append(f.logBatches, nil)
+				}
+				f.logBatches[f.logReads] = append(f.logBatches[f.logReads], f.logOnScreenshot...)
+				f.logOnScreenshot = nil
+			}
 			reply(200, "iVBORw0KGgo=")
 		case r.Method == http.MethodDelete && path == "/session/s1":
 			f.deletes++
@@ -319,8 +366,11 @@ func TestAppiumDrivesTheDevice(t *testing.T) {
 	if result := run(t, device, protocol.Action{Name: "Swipe", Type: "appium_execute", Params: map[string]any{"script": "mobile: swipe", "args": map[string]any{"direction": "up"}}}); !result.Success || result.ResponseBody != "done" {
 		t.Fatalf("execute = %+v", result)
 	}
-	if len(fake.executed) != 2 || fake.executed[0]["script"] != "mobile: activateApp" ||
-		fake.executed[1]["script"] != "mobile: swipe" || fake.executed[1]["args"].([]any)[0].(map[string]any)["direction"] != "up" {
+	// The failed wait asked for the app's state (crash detection); the fake
+	// answers no state, so nothing was detected.
+	executed := slices.DeleteFunc(slices.Clone(fake.executed), func(command map[string]any) bool { return command["script"] == "mobile: queryAppState" })
+	if len(executed) != 2 || executed[0]["script"] != "mobile: activateApp" ||
+		executed[1]["script"] != "mobile: swipe" || executed[1]["args"].([]any)[0].(map[string]any)["direction"] != "up" {
 		t.Fatalf("executed %v", fake.executed)
 	}
 	if result := run(t, device, protocol.Action{Name: "Evidence", Type: "appium_screenshot"}); !result.Success || result.ScreenshotBase64 != "iVBORw0KGgo=" {

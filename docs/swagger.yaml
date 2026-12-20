@@ -2574,6 +2574,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -4992,6 +4995,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -16760,13 +16766,27 @@ paths:
                     device_metrics:
                       type: object
                       properties:
+                        app_crashes:
+                          type: integer
+                          format: int64
+                        app_not_responding:
+                          type: integer
+                          format: int64
                         devices:
                           type: object
                           additionalProperties:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               app_package:
                                 type: string
+                              crash_watch:
+                                type: boolean
                               device_label:
                                 type: string
                               dropped_samples:
@@ -23876,6 +23896,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -25805,6 +25831,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -27140,6 +27169,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -29463,6 +29495,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -31586,6 +31621,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -73567,6 +73605,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -113493,6 +113537,9 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          additionalProperties: true
                         metrics:
                           type: object
                           additionalProperties: true
@@ -115142,6 +115189,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -118776,6 +118826,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -121446,6 +121502,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -124279,6 +124341,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -128284,6 +128349,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -130954,6 +131025,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -133787,6 +133864,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -137787,6 +137867,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -140457,6 +140543,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -143290,6 +143382,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -147302,6 +147397,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -149972,6 +150073,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -152805,6 +152912,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -156817,6 +156927,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -159487,6 +159603,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -162320,6 +162442,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -166332,6 +166457,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -169002,6 +169133,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -171835,6 +171972,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -175847,6 +175987,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -178517,6 +178663,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -181350,6 +181502,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -205815,6 +205970,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -207636,6 +207795,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -208625,6 +208788,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -211485,6 +211654,12 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                properties:
+                                  relaunch_after_crash:
+                                    type: boolean
+                                    nullable: true
                               metrics:
                                 type: object
                                 properties:
@@ -213244,6 +213419,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      description: 'Go type: AppiumEvidenceConfig'
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       description: 'Go type: AppiumMetricsConfig'
@@ -216083,6 +216262,12 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                properties:
+                                  relaunch_after_crash:
+                                    type: boolean
+                                    nullable: true
                               metrics:
                                 type: object
                                 properties:
@@ -217842,6 +218027,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      description: 'Go type: AppiumEvidenceConfig'
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       description: 'Go type: AppiumMetricsConfig'
@@ -219829,6 +220018,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -221698,6 +221890,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -222687,6 +222883,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -225546,6 +225748,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -227305,6 +227513,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -230019,6 +230231,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -231778,6 +231996,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -235363,6 +235585,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -237122,6 +237350,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -239379,6 +239611,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -243758,6 +243993,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -246272,6 +246510,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -249737,6 +249978,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -252015,6 +252259,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -254529,6 +254776,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -256757,6 +257007,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -257746,6 +258000,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -282937,6 +283197,9 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       additionalProperties: true
@@ -285170,6 +285433,12 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              properties:
+                                relaunch_after_crash:
+                                  type: boolean
+                                  nullable: true
                             metrics:
                               type: object
                               properties:
@@ -288650,6 +288919,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -291998,6 +292270,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -294130,6 +294405,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -296331,6 +296609,12 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              properties:
+                                relaunch_after_crash:
+                                  type: boolean
+                                  nullable: true
                             metrics:
                               type: object
                               properties:
@@ -299808,6 +300092,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -303061,6 +303348,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -305229,6 +305519,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -306791,6 +307087,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -311471,6 +311770,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -313077,6 +313382,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -315939,6 +316247,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -317545,6 +317859,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -323996,6 +324313,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -326111,6 +326431,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -329950,6 +330273,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -332065,6 +332391,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -335527,6 +335856,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -337089,6 +337424,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -339255,6 +339593,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -340861,6 +341205,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -347114,6 +347461,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -351261,6 +351611,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -353409,6 +353762,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -355656,6 +356012,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -357818,6 +358177,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -359900,6 +360262,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -364149,6 +364514,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -366505,6 +366873,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -368067,6 +368441,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -372719,6 +373096,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -374813,6 +375193,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -377159,6 +377542,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -379382,6 +379768,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -380988,6 +381380,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -383341,6 +383736,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -384947,6 +385348,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -390164,6 +390568,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -393504,6 +393911,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -395995,6 +396406,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -398431,6 +398845,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -400895,6 +401313,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -403507,6 +403929,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -405676,6 +406101,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -408486,6 +408914,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -411014,6 +411445,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -414572,6 +415006,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -417190,6 +417627,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -421038,6 +421478,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -423157,6 +423600,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -425196,6 +425642,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      description: 'Go type: AppiumEvidenceConfig'
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       description: 'Go type: AppiumMetricsConfig'
@@ -426994,6 +427444,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      description: 'Go type: AppiumEvidenceConfig'
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       description: 'Go type: AppiumMetricsConfig'
@@ -429190,6 +429644,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -431309,6 +431766,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -433348,6 +433808,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      description: 'Go type: AppiumEvidenceConfig'
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       description: 'Go type: AppiumMetricsConfig'
@@ -435146,6 +435610,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    evidence:
+                                      type: object
+                                      description: 'Go type: AppiumEvidenceConfig'
+                                      additionalProperties: true
                                     metrics:
                                       type: object
                                       description: 'Go type: AppiumMetricsConfig'
@@ -437829,6 +438297,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -439907,6 +440378,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -442245,6 +442719,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -444149,6 +444626,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -445945,6 +446426,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -447942,6 +448426,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -449504,6 +449994,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -451665,6 +452158,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -453271,6 +453770,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -458492,6 +458994,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -460592,6 +461097,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              additionalProperties: true
                             metrics:
                               type: object
                               additionalProperties: true
@@ -462655,6 +463163,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -464766,6 +465277,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  evidence:
+                                    type: object
+                                    additionalProperties: true
                                   metrics:
                                     type: object
                                     additionalProperties: true
@@ -467002,6 +467516,12 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              properties:
+                                relaunch_after_crash:
+                                  type: boolean
+                                  nullable: true
                             metrics:
                               type: object
                               properties:
@@ -469834,6 +470354,12 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            evidence:
+                              type: object
+                              properties:
+                                relaunch_after_crash:
+                                  type: boolean
+                                  nullable: true
                             metrics:
                               type: object
                               properties:
@@ -485934,6 +486460,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -486943,6 +487473,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -492959,6 +493495,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -494566,6 +495106,12 @@ paths:
                         device:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             devices:
                               type: object
                               additionalProperties:
@@ -501183,13 +501729,27 @@ paths:
                       device:
                         type: object
                         properties:
+                          app_crashes:
+                            type: integer
+                            format: int64
+                          app_not_responding:
+                            type: integer
+                            format: int64
                           devices:
                             type: object
                             additionalProperties:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 app_package:
                                   type: string
+                                crash_watch:
+                                  type: boolean
                                 device_label:
                                   type: string
                                 dropped_samples:
@@ -510452,6 +511012,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -517320,6 +517886,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -518927,6 +519497,12 @@ paths:
                         device:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             devices:
                               type: object
                               additionalProperties:
@@ -525544,13 +526120,27 @@ paths:
                       device:
                         type: object
                         properties:
+                          app_crashes:
+                            type: integer
+                            format: int64
+                          app_not_responding:
+                            type: integer
+                            format: int64
                           devices:
                             type: object
                             additionalProperties:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 app_package:
                                   type: string
+                                crash_watch:
+                                  type: boolean
                                 device_label:
                                   type: string
                                 dropped_samples:
@@ -534813,6 +535403,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -545506,6 +546102,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -549471,6 +550070,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -569164,13 +569766,27 @@ paths:
                   device_metrics:
                     type: object
                     properties:
+                      app_crashes:
+                        type: integer
+                        format: int64
+                      app_not_responding:
+                        type: integer
+                        format: int64
                       devices:
                         type: object
                         additionalProperties:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             app_package:
                               type: string
+                            crash_watch:
+                              type: boolean
                             device_label:
                               type: string
                             dropped_samples:
@@ -583689,6 +584305,9 @@ paths:
                               error_rate_floor_pct:
                                 type: number
                                 format: double
+                              event_floor:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -583746,6 +584365,7 @@ paths:
                               - cusum_h
                               - cusum_k
                               - error_rate_floor_pct
+                              - event_floor
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -585196,6 +585816,9 @@ paths:
                               error_rate_floor_pct:
                                 type: number
                                 format: double
+                              event_floor:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -585253,6 +585876,7 @@ paths:
                               - cusum_h
                               - cusum_k
                               - error_rate_floor_pct
+                              - event_floor
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -586253,6 +586877,9 @@ paths:
                               error_rate_floor_pct:
                                 type: number
                                 format: double
+                              event_floor:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -586310,6 +586937,7 @@ paths:
                               - cusum_h
                               - cusum_k
                               - error_rate_floor_pct
+                              - event_floor
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -588170,6 +588798,9 @@ paths:
                               error_rate_floor_pct:
                                 type: number
                                 format: double
+                              event_floor:
+                                type: number
+                                format: double
                               latency_floor_ms:
                                 type: number
                                 format: double
@@ -588227,6 +588858,7 @@ paths:
                               - cusum_h
                               - cusum_k
                               - error_rate_floor_pct
+                              - event_floor
                               - latency_floor_ms
                               - level_settle_ns
                               - level_tolerance
@@ -603360,6 +603992,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -604967,6 +605603,12 @@ paths:
                         device:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             devices:
                               type: object
                               additionalProperties:
@@ -611584,13 +612226,27 @@ paths:
                       device:
                         type: object
                         properties:
+                          app_crashes:
+                            type: integer
+                            format: int64
+                          app_not_responding:
+                            type: integer
+                            format: int64
                           devices:
                             type: object
                             additionalProperties:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 app_package:
                                   type: string
+                                crash_watch:
+                                  type: boolean
                                 device_label:
                                   type: string
                                 dropped_samples:
@@ -620853,6 +621509,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -627560,6 +628222,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -629167,6 +629833,12 @@ paths:
                         device:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             devices:
                               type: object
                               additionalProperties:
@@ -635784,13 +636456,27 @@ paths:
                       device:
                         type: object
                         properties:
+                          app_crashes:
+                            type: integer
+                            format: int64
+                          app_not_responding:
+                            type: integer
+                            format: int64
                           devices:
                             type: object
                             additionalProperties:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 app_package:
                                   type: string
+                                crash_watch:
+                                  type: boolean
                                 device_label:
                                   type: string
                                 dropped_samples:
@@ -645053,6 +645739,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -648439,6 +649131,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -649826,6 +650524,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -651167,6 +651871,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -652508,6 +653218,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -653916,6 +654632,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -655262,6 +655984,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -661302,6 +662030,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -662909,6 +663641,12 @@ paths:
                         device:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             devices:
                               type: object
                               additionalProperties:
@@ -669526,13 +670264,27 @@ paths:
                       device:
                         type: object
                         properties:
+                          app_crashes:
+                            type: integer
+                            format: int64
+                          app_not_responding:
+                            type: integer
+                            format: int64
                           devices:
                             type: object
                             additionalProperties:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 app_package:
                                   type: string
+                                crash_watch:
+                                  type: boolean
                                 device_label:
                                   type: string
                                 dropped_samples:
@@ -678795,6 +679547,12 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          evidence:
+                            type: object
+                            properties:
+                              relaunch_after_crash:
+                                type: boolean
+                                nullable: true
                           metrics:
                             type: object
                             properties:
@@ -682539,6 +683297,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -684688,6 +685449,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -686744,6 +687508,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -687691,6 +688459,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -689872,6 +690644,12 @@ paths:
                         device:
                           type: object
                           properties:
+                            app_crashes:
+                              type: integer
+                              format: int64
+                            app_not_responding:
+                              type: integer
+                              format: int64
                             devices:
                               type: object
                               additionalProperties:
@@ -696437,13 +697215,27 @@ paths:
                       device:
                         type: object
                         properties:
+                          app_crashes:
+                            type: integer
+                            format: int64
+                          app_not_responding:
+                            type: integer
+                            format: int64
                           devices:
                             type: object
                             additionalProperties:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 app_package:
                                   type: string
+                                crash_watch:
+                                  type: boolean
                                 device_label:
                                   type: string
                                 dropped_samples:
@@ -716118,6 +716910,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                description: 'Go type: AppiumEvidenceConfig'
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 description: 'Go type: AppiumMetricsConfig'
@@ -717127,6 +717923,12 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          properties:
+                            relaunch_after_crash:
+                              type: boolean
+                              nullable: true
                         metrics:
                           type: object
                           properties:
@@ -719293,6 +720095,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                evidence:
+                                  type: object
+                                  description: 'Go type: AppiumEvidenceConfig'
+                                  additionalProperties: true
                                 metrics:
                                   type: object
                                   description: 'Go type: AppiumMetricsConfig'
@@ -722987,6 +723793,12 @@ paths:
                             device:
                               type: object
                               properties:
+                                app_crashes:
+                                  type: integer
+                                  format: int64
+                                app_not_responding:
+                                  type: integer
+                                  format: int64
                                 devices:
                                   type: object
                                   additionalProperties:
@@ -725657,6 +726469,12 @@ paths:
                           device:
                             type: object
                             properties:
+                              app_crashes:
+                                type: integer
+                                format: int64
+                              app_not_responding:
+                                type: integer
+                                format: int64
                               devices:
                                 type: object
                                 additionalProperties:
@@ -728490,6 +729308,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              evidence:
+                                type: object
+                                additionalProperties: true
                               metrics:
                                 type: object
                                 additionalProperties: true
@@ -730802,6 +731623,9 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        evidence:
+                          type: object
+                          additionalProperties: true
                         metrics:
                           type: object
                           additionalProperties: true

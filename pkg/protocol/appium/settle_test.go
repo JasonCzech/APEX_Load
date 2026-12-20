@@ -114,8 +114,9 @@ func TestSettleNeverStableFailsAsTimeout(t *testing.T) {
 	if !result.NotRetryable {
 		t.Fatal("a tap carried out whose screen never settled may be retried, tapping again")
 	}
-	if result.ExcludedTime != 0 {
-		t.Fatalf("a failed step reported %s excluded", result.ExcludedTime)
+	// Only the crash check's log read after the step is left out.
+	if result.ExcludedTime != device.crashCheckTook {
+		t.Fatalf("a failed step reported %s excluded, the crash check took %s", result.ExcludedTime, device.crashCheckTook)
 	}
 }
 
@@ -170,7 +171,7 @@ func TestSettleNoneKeepsTheWholeStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, wall := timedRun(t, device, protocol.Action{Type: "appium_tap", Target: "Search"})
-	if !result.Success || result.DeviceTransition || result.ExcludedTime != 0 || result.Duration > wall || result.Duration < wall-5*time.Millisecond {
+	if !result.Success || result.DeviceTransition || result.ExcludedTime != device.crashCheckTook || result.Duration > wall || result.Duration < wall-5*time.Millisecond {
 		t.Fatalf("duration %s of %s, excluded %s, transition %v", result.Duration, wall, result.ExcludedTime, result.DeviceTransition)
 	}
 	evidence := stepEvidence(t, result)
@@ -199,7 +200,9 @@ func TestOnlyScreenChangingStepsSettleByDefault(t *testing.T) {
 		// An app launch settles only on the ready element it names.
 		{Type: "appium_activate_app", Params: map[string]any{"bundle_id": "com.example"}},
 	} {
-		if result := run(t, device, action); result.DeviceTransition || result.ExcludedTime != 0 {
+		// The crash check's log read after a step is left out of it, and
+		// is all that is.
+		if result := run(t, device, action); result.DeviceTransition || result.ExcludedTime != device.crashCheckTook {
 			t.Errorf("%s settled by default", action.Type)
 		}
 	}

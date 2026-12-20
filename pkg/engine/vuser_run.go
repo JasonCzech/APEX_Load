@@ -736,6 +736,8 @@ func (run *vuserRun) finalize() {
 	// Device samples taken after the last step ride on no step's result:
 	// hand them to the metrics before the protocol's teardown drops them.
 	run.vu.flushDeviceSamples()
+	// Device logs a protocol kept leave scrubbed (none does until MP4.3).
+	run.vu.handOffDeviceLogs(run.vu.ResultSink)
 	// A VUser that leaves because it was told to stop (the run, its
 	// group, a scale-down or a goal boundary) leaves its open
 	// transactions cut, not failed; one that ended on its own (its

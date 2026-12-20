@@ -3107,6 +3107,10 @@ export interface DeviceSummary {
   sample_count: number
   skipped_ticks?: number
   dropped_samples?: number
+  // App crashes and not-responding events the window counted (window
+  // counts; a run's are its total).
+  app_crashes?: number
+  app_not_responding?: number
   devices?: Record<string, DeviceLabelSummary>
   // Session records that changed after a VUser's last step (flushed when it
   // ended); interval summaries only — the report lists them as
@@ -3129,6 +3133,11 @@ export interface DeviceLabelSummary {
   sample_count: number
   skipped_ticks?: number
   dropped_samples?: number
+  // crash_watch: the label's sessions were watched for crashes, so 0 is a
+  // measured zero; app_crashes and app_not_responding are window counts.
+  crash_watch?: boolean
+  app_crashes?: number
+  app_not_responding?: number
   last_at?: string
   // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
   // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,
@@ -4154,6 +4163,8 @@ export interface MetricsHistoryPoint {
   errAssertion?: number
   errResourceLimit?: number
   errSessionLost?: number
+  errAppCrash?: number
+  errAppNotResponding?: number
   errOther?: number
   // LLM inference time-series metrics
   llmTtftP50Ms?: number

@@ -620,6 +620,11 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "A WebDriver session takes one command at a time, so samples are taken only in the gaps between steps (think time, pacing, iteration boundaries): a tick that falls inside a step is skipped, not queued, and a step that becomes ready while a sample is running waits for it, with its clock starting at its own first command. A script with few gaps gets few samples; each step result reports the session's sample count and the ticks skipped.",
 	},
 	{
+		Path:         "config.appium.evidence.relaunch_after_crash",
+		WhatItDoes:   "Starts the app again (mobile: activateApp) before the step that follows a crash or not-responding event, so the rest of the iteration runs against a live app.",
+		Implications: "The relaunch happens before the step's clock starts and is left out of the transactions around it; it is never counted as an app launch measurement. Set false to leave the app as the crash left it, for example when the script's next step starts the app itself. A step that launches, activates or closes the app is never preceded by a relaunch.",
+	},
+	{
 		Path:         "config.appium.element_timeout_ms",
 		WhatItDoes:   "Implicit wait timeout in milliseconds for locating mobile UI elements during Appium actions (default 15000 ms).",
 		Implications: "Balance against step responsiveness: too small flakes slow renders; too large slows failure detection.",
