@@ -1,8 +1,26 @@
-export const OBSERVER_MAX_VUSERS = 10
+// The backend's observerMaxVUsers (pkg/api/goal_controller.go): an observer
+// group is a diagnostic canary of at most five real browsers or devices.
+export const OBSERVER_MAX_VUSERS = 5
 export const LOAD_GROUP_MAX_VUSERS = 1_000_000
 
 type GroupRole = 'load' | 'observer' | undefined
 type GroupDemand = { vusers: number; stages?: Array<{ target_vusers?: number }> }
+
+// The protocols whose scripts may be observers: a real browser reporting Web
+// Vitals, or a real device driven through Appium. Keep in step with
+// observerProtocol in pkg/api/goal_controller.go.
+const OBSERVER_PROTOCOLS = new Set(['browser', 'appium'])
+
+export function isObserverProtocol(protocol?: string): boolean {
+  return OBSERVER_PROTOCOLS.has(protocol?.trim().toLowerCase() || '')
+}
+
+const OBSERVER_SCRIPT_REQUIRED = 'observer canaries require a browser or Appium script.'
+
+/** Whether a validation message is the "this script cannot be an observer" one. */
+export function isObserverScriptError(message?: string): boolean {
+  return Boolean(message?.includes(OBSERVER_SCRIPT_REQUIRED))
+}
 
 export function maxVUsersForRole(role: GroupRole): number {
   return role === 'observer' ? OBSERVER_MAX_VUSERS : LOAD_GROUP_MAX_VUSERS
@@ -68,8 +86,8 @@ export function validateGroupExecutionEnvelope({
   vusers: number
   label: string
 }): string | undefined {
-  if (role === 'observer' && protocol?.trim().toLowerCase() !== 'browser') {
-    return `${label}: observer canaries require a browser-protocol script.`
+  if (role === 'observer' && !isObserverProtocol(protocol)) {
+    return `${label}: ${OBSERVER_SCRIPT_REQUIRED}`
   }
   const maximum = maxVUsersForRole(role)
   if (!Number.isSafeInteger(vusers)) {
@@ -83,7 +101,7 @@ export function validateGroupExecutionEnvelope({
   return undefined
 }
 
-export type StageTargetEntry = { target_vusers?: number }
+export type StageTargetEntry = { target_vusers?: number; type?: string }
 
 export type ObserverRoleClampSnapshot<TStage extends StageTargetEntry = StageTargetEntry> = {
   clampedVUsers: number
@@ -141,6 +159,81 @@ export function clampGroupIntoObserverRoleSnapshot<TStage extends StageTargetEnt
     },
     snapshot,
   }
+}
+
+/**
+ * The role and size a brand-new group takes for its script: an Appium script
+ * drives one real device per VUser, so its group starts as a one-device
+ * observer. Not when the group already carries stages that no load shape
+ * manages (keepLoad): those stages size it, so it starts as a load group the
+ * author can change.
+ */
+export function newGroupRoleForScript(protocol: string | undefined, keepLoad: boolean): { role: 'observer'; vusers: 1 } | undefined {
+  if (keepLoad || (protocol ?? '').trim().toLowerCase() !== 'appium') return undefined
+  return { role: 'observer', vusers: 1 }
+}
+
+/** The size a load shape keeps an observer at: its own VUsers, within the observer cap. */
+export function observerShapeSize(vusers: number): number {
+  const size = Number.isFinite(vusers) ? Math.trunc(vusers) : 1
+  return Math.min(OBSERVER_MAX_VUSERS, Math.max(1, size))
+}
+
+/**
+ * An observer group under a load shape: the shape's timeline with its VUser
+ * targets set to the observer's own size, so the observer runs its few
+ * browsers or devices for as long as the load groups run, and its VUsers
+ * (the size) always equal its stage peak. A ramp-down keeps its own target
+ * (within the size), so the observer winds down and stops with the shape.
+ * The shape's numbers size only the load groups: they never change an
+ * observer's size.
+ */
+export function observerWithinShape<TStage extends StageTargetEntry>(stages: TStage[], size: number): { vusers: number; stages: TStage[] } {
+  return {
+    vusers: size,
+    stages: stages.map(stage => {
+      if (stage.target_vusers === undefined) return stage
+      return { ...stage, target_vusers: stage.type === 'ramp_down' ? Math.min(stage.target_vusers, size) : size }
+    }),
+  }
+}
+
+/**
+ * The patch that makes a group running an Appium script a one-device observer: each Appium
+ * VUser drives one device, so a group picks the observer role with one VUser unless its author
+ * already chose otherwise. A group already an observer, or one whose stages own its demand, is
+ * left alone. The snapshot restores the group's count if its script later leaves the observer
+ * protocols.
+ */
+export function enterDeviceObserverRoleSnapshot<TStage extends StageTargetEntry>(
+  group: { role?: GroupRole; vusers: number; stages?: TStage[] },
+): { patch: { role?: 'observer'; vusers?: number }; snapshot?: ObserverRoleClampSnapshot<TStage> } {
+  if (group.role === 'observer' || stagePeakVUsers(group.stages) > 0) return { patch: {} }
+  return {
+    patch: { role: 'observer', vusers: 1 },
+    snapshot: group.vusers === 1
+      ? undefined
+      : { clampedVUsers: 1, clampedStages: group.stages, previousVUsers: group.vusers, previousStages: group.stages },
+  }
+}
+
+/**
+ * The size a one-device observer returns to when it leaves the observer role
+ * for a load script: what its snapshot recorded, or, for a group that was
+ * made an observer when it was created (so nothing was recorded), the
+ * default load size.
+ */
+export function leaveDeviceObserverRoleSnapshot<TStage extends StageTargetEntry>(
+  group: { vusers: number; stages?: TStage[] },
+  snapshot: ObserverRoleClampSnapshot<TStage> | undefined,
+  previousProtocol: string | undefined,
+  defaultVUsers: number,
+): { vusers?: number; stages?: TStage[] } {
+  if (snapshot) return restoreObserverRoleSnapshot(group, snapshot)
+  if ((previousProtocol ?? '').trim().toLowerCase() === 'appium' && group.vusers === 1 && stagePeakVUsers(group.stages) === 0) {
+    return { vusers: defaultVUsers }
+  }
+  return {}
 }
 
 export function restoreObserverRoleSnapshot<TStage extends StageTargetEntry>(

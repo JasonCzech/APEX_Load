@@ -318,6 +318,52 @@ describe('runSetupDetailsModel and RunSetup tabs', () => {
     expect(container.querySelector<HTMLAnchorElement>('a')?.getAttribute('href')).toBe('#/monitoring?projectId=proj-1')
   })
 
+  it('shows a goal run\'s planned VUsers and peak target, or its starting VUsers when it has no calibration', async () => {
+    const goalTest = {
+      ...BASE_TEST,
+      scenario_mode: 'goal_oriented',
+      duration: '1m',
+      start_delay: undefined,
+      resource_baseline: false,
+      total_vusers: 2,
+      groups: [{ ...BASE_TEST.groups![0], name: 'checkout', vusers: 2, ramp_up: undefined, ramp_down: undefined }],
+      traffic_profile: {
+        version: 1,
+        runtime_target: 'tps',
+        mappings: [{ group_name: 'checkout', points: [
+          { offset_ms: 0, target: 5 }, { offset_ms: 15000, target: 10 }, { offset_ms: 30000, target: 5 }, { offset_ms: 45000, target: 10 },
+        ] }],
+      },
+      goal_config: { calibration: { groups: { checkout: {
+        group: 'checkout', transactions_per_iter: 5, step1_tps: 1, step1_iter_ms: 1000, step1_art_ms: 200, pacing_applied: true, applied_cycle_ms: 2500,
+      } } } },
+    } as unknown as TestSummary
+    const renderTab = (test: TestSummary) => act(async () => root.render(
+      <RunSetupScenarioTab
+        test={test}
+        manifest={null}
+        manifestError=""
+        manifestLoading={false}
+        onReloadManifest={vi.fn(async () => undefined)}
+        canManageTests
+        queuedScenarioPreview={buildQueuedScenarioPreview(test)}
+        snapshotSource="immutable_manifest"
+        groupColors={['#2563eb']}
+      />,
+    ))
+    await renderTab(goalTest)
+    // 10 TPS at 2 TPS a VUser plus the reserve, held through the 5 TPS dips.
+    expect(container.textContent).toContain('6 planned VUsers at peak')
+    expect(container.textContent).toContain('Peak target 10 TPS')
+    expect(container.textContent).toContain('kept for about a minute after it falls')
+    expect(container.textContent).not.toContain('2 planned VUsers')
+
+    await renderTab({ ...goalTest, goal_config: {} } as TestSummary)
+    expect(container.textContent).toContain('2 starting VUsers')
+    expect(container.textContent).toContain('A calibrated run shows its planned VUsers here')
+    expect(container.textContent).not.toContain('planned VUsers at peak')
+  })
+
   it('preserves Declared transactions when buildQueuedScenarioRows has run_snapshot alongside library script and supports live-table section focus', async () => {
     const rows = buildQueuedScenarioRows(
       BASE_TEST,

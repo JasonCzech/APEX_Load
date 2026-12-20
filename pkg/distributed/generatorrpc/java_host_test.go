@@ -23,9 +23,9 @@ import (
 )
 
 type javaHostTestPeer struct {
-	mu         sync.Mutex
-	calls      []javasidecar.BrokerFacadeRequest
-	readyDelay time.Duration
+	mu            sync.Mutex
+	calls         []javasidecar.BrokerFacadeRequest
+	cancelOnReady context.CancelFunc
 }
 
 func (p *javaHostTestPeer) count(op string) int {
@@ -52,7 +52,7 @@ func javaHostServiceFixture(t *testing.T) (*Service, *pb.WorkAssignment, *javaHo
 		}
 		peer.mu.Lock()
 		peer.calls = append(peer.calls, q)
-		delay := peer.readyDelay
+		cancel := peer.cancelOnReady
 		peer.mu.Unlock()
 		out := javasidecar.BrokerFacadeResponse{Contract: javasidecar.BrokerFacadeContract, RequestID: q.RequestID}
 		switch q.Operation {
@@ -70,10 +70,14 @@ func javaHostServiceFixture(t *testing.T) (*Service, *pb.WorkAssignment, *javaHo
 			out.State = "preparing"
 			out.LeaseMS = 3000
 		case "ready":
-			select {
-			case <-r.Context().Done():
+			if cancel != nil {
+				cancel()
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+					t.Error("ready request was not cancelled")
+				}
 				return
-			case <-time.After(delay):
 			}
 			out.RunID = q.RunID
 			out.State = "ready"
@@ -234,10 +238,16 @@ func TestJavaHostAssignmentStageStopCleansOnlyGroup(t *testing.T) {
 }
 func TestJavaHostAssignmentCancelledPreparationRollsBack(t *testing.T) {
 	service, q, peer, _ := javaHostServiceFixture(t)
-	peer.readyDelay = time.Second
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	// Cancel only after the reservation exists and preparation is in flight.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	peer.mu.Lock()
+	peer.cancelOnReady = cancel
+	peer.mu.Unlock()
 	ack, err := service.AssignWork(ctx, q)
+	if ctx.Err() != context.Canceled || peer.count("ready") == 0 {
+		t.Fatalf("did not cancel during preparation: ctx=%v err=%v", ctx.Err(), err)
+	}
 	if err == nil && ack.GetAccepted() {
 		t.Fatal("cancelled stage accepted")
 	}

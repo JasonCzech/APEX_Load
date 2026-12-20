@@ -33,6 +33,9 @@ func (tr *TestRunner) startTrafficProfileSchedules(ctx context.Context, test *Ma
 	}
 	for _, mapping := range profile.Mappings {
 		go tr.runTrafficProfileSchedule(ctx, testID, profile.RuntimeTarget, mapping, preBaseline, mge)
+		if profile.RuntimeTarget == "tps" {
+			go tr.runTrafficProfileVUserRelease(ctx, testID, mapping, preBaseline, mge)
+		}
 	}
 }
 
@@ -73,29 +76,20 @@ func (tr *TestRunner) runTrafficProfileSchedule(ctx context.Context, testID, run
 					if !tr.waitTestRunning(ctx, testID) {
 						return
 					}
-					tr.prewarmTrafficProfileGroup(testID, mapping.GroupName, previous.Target, point.Target)
+					// What the group's VUsers are kept for now: after a dip
+					// shorter than the hold, the step before it.
+					tr.mu.RLock()
+					hold := trafficProfileVUserHoldFor(tr.tests[tr.resolveRefKeyLocked(testID)], mapping.GroupName)
+					tr.mu.RUnlock()
+					heldFor := trafficProfileHeldTarget(mapping.Points, lead, 0, hold)
+					tr.prewarmTrafficProfileGroup(testID, mapping.GroupName, previous.Target, point.Target, heldFor)
 				}
 			}
 		}
 		if !tr.waitTestActiveRuntime(ctx, testID, activeOffset+pointOffset) {
 			return
 		}
-		var previous float64
-		var hadPrevious bool
-		if runtimeTarget != "vusers" {
-			tr.mu.RLock()
-			test := tr.tests[testID]
-			resumed := test != nil && test.stageScheduleResume
-			if test != nil {
-				if status, ok := test.GoalTargets[mapping.GroupName]; ok {
-					previous, hadPrevious = status.TargetTPS, true
-				}
-			}
-			tr.mu.RUnlock()
-			if !hadPrevious && index > 0 && !(index == startIndex && resumed) {
-				previous, hadPrevious = mapping.Points[index-1].Target, true
-			}
-		}
+		siblingRetries := 0
 		for {
 			if !tr.waitTestRunning(ctx, testID) {
 				return
@@ -106,10 +100,26 @@ func (tr *TestRunner) runTrafficProfileSchedule(ctx context.Context, testID, run
 				err = tr.scaleVUsersNow(testID, mapping.GroupName, int(math.Round(point.Target)), true)
 				unlockRuntimeAdj()
 			} else {
-				err = tr.applyTrafficProfileTPSTargetWithPrevious(testID, mapping.GroupName, point.Target, previous, hadPrevious)
+				err = tr.applyTrafficProfileTPSTarget(testID, mapping.GroupName, point.Target)
 			}
 			if err == nil {
 				break
+			}
+			var sibling *trafficProfileSiblingWakeError
+			if errors.As(err, &sibling) {
+				// The step itself is applied; a group it should have made
+				// room for could not start yet. That is tried again a few
+				// times, never for so long that this group's own next step
+				// or pre-warm waits on another group's generators.
+				siblingRetries++
+				if siblingRetries > trafficProfileSiblingWakeRetries || !waitContextDuration(ctx, initialRampScaleRetryInterval) {
+					if ctx.Err() != nil {
+						return
+					}
+					slog.Warn("traffic profile sibling wake not retried further", "test_id", singleLogLine(testID), "group", singleLogLine(mapping.GroupName), "error", singleLogLine(sibling.Error()))
+					break
+				}
+				continue
 			}
 			if tr.isTransientTrafficProfileScaleError(testID, err) {
 				if !waitContextDuration(ctx, initialRampScaleRetryInterval) {
@@ -271,34 +281,26 @@ func (tr *TestRunner) applyTrafficProfileTPSTarget(testID, groupName string, tar
 	return tr.applyTrafficProfileTPSTargetWithPrevious(testID, groupName, targetTPS, 0, false)
 }
 
-func (tr *TestRunner) applyTrafficProfileTPSTargetWithPrevious(testID, groupName string, targetTPS, previousHint float64, hasPreviousHint bool) error {
+// applyTrafficProfileTPSTargetWithPrevious moves a group's target (and so
+// its throughput cap). The previous target is no longer used: a step down
+// used to trim the group's VUsers here.
+func (tr *TestRunner) applyTrafficProfileTPSTargetWithPrevious(testID, groupName string, targetTPS, _ float64, _ bool) error {
 	testID = tr.resolveTrafficProfileTestID(testID)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 	defer unlockRuntimeAdj()
-	tr.mu.RLock()
-	previous, hadPrevious := 0.0, false
-	if hasPreviousHint {
-		previous, hadPrevious = previousHint, true
-	} else if test := tr.tests[testID]; test != nil {
-		if status, ok := test.GoalTargets[groupName]; ok {
-			previous, hadPrevious = status.TargetTPS, true
-		}
-	}
-	tr.mu.RUnlock()
 	if _, err := tr.updateGoalTargetTPSWithGates(testID, groupName, targetTPS, true); err != nil {
 		return err
 	}
 	tr.mu.RLock()
 	test := tr.tests[testID]
 	currentVUsers, found := testGroupVUsers(test, groupName)
-	desired := 0
-	if found {
-		desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, previous, targetTPS)
-	}
 	tr.mu.RUnlock()
 	if !found {
 		return fmt.Errorf("group not found: %s", groupName)
 	}
+	// A group woken from zero is sized for this target alone; a running one
+	// may hold the VUsers of a higher target it stepped down from.
+	tr.noteTrafficProfileSizedFor(testID, groupName, targetTPS, currentVUsers == 0)
 	if targetTPS == 0 {
 		if currentVUsers > 0 {
 			err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, 0, true, func(current *ManagedTest) error {
@@ -335,45 +337,28 @@ func (tr *TestRunner) applyTrafficProfileTPSTargetWithPrevious(testID, groupName
 	if currentVUsers == 0 {
 		return tr.wakeTrafficProfileGroup(testID, groupName)
 	}
-	if hadPrevious && targetTPS < previous && desired > 0 && desired < currentVUsers {
-		// A step down: the cap already holds the group to the lower target;
-		// release the VUsers it no longer needs, keeping the warm reserve.
-		err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, desired, true, func(current *ManagedTest) error {
-			if current == nil || current != test {
-				return errStaleTrafficProfileScale
-			}
-			for _, curGroup := range current.Groups {
-				if curGroup.Name == groupName {
-					if curGroup.RuntimeState == "ended" {
-						return errStaleTrafficProfileScale
-					}
-					break
-				}
-			}
-			freshVUsers, freshFound := testGroupVUsers(current, groupName)
-			if !freshFound || freshVUsers <= desired {
-				return errStaleTrafficProfileScale
-			}
-			freshTarget, hasFreshTarget := currentGoalTargetStatuses(current, time.Now().UTC())[groupName]
-			if !hasFreshTarget || math.Abs(freshTarget.TargetTPS-targetTPS) > 1e-9 {
-				return errStaleTrafficProfileScale
-			}
-			return goalMaxVUsersGuard(groupName, desired)(current)
-		})
-		if err != nil {
-			if errors.Is(err, errStaleTrafficProfileScale) {
-				return nil
-			}
-			if tr.isTransientTrafficProfileScaleError(testID, err) {
-				return err
-			}
-			slog.Warn("traffic profile step-down trim failed", "test_id", testID, "group", groupName, "target_vusers", desired, "error", err)
-		} else {
-			tr.wakeStarvedTrafficProfileGroups(testID, groupName)
-		}
+	// A step down releases no VUsers here: the cap already holds the group to
+	// the lower target, and its VUsers are kept for trafficProfileVUserHold in
+	// case the profile rises again (runTrafficProfileVUserRelease). A group
+	// that max_vusers keeps at zero is not made to wait for that: it takes
+	// what this one holds beyond its target now (a transient failure is
+	// returned, and the schedule applies the step again).
+	if err := tr.wakeStarvedTrafficProfileGroups(testID, groupName); err != nil {
+		return &trafficProfileSiblingWakeError{err: err}
 	}
 	return nil
 }
+
+// trafficProfileSiblingWakeRetries is how many times a step is applied
+// again because a group it made room for could not start.
+const trafficProfileSiblingWakeRetries = 5
+
+// trafficProfileSiblingWakeError is a transient failure to start a group
+// that another group's step made room for; the step itself was applied.
+type trafficProfileSiblingWakeError struct{ err error }
+
+func (e *trafficProfileSiblingWakeError) Error() string { return e.err.Error() }
+func (e *trafficProfileSiblingWakeError) Unwrap() error { return e.err }
 
 // isTransientTrafficProfileScaleError reports whether err reflects a temporary
 // readiness, initial-ramp, or pause race rather than a fatal configuration or
@@ -448,6 +433,17 @@ func (tr *TestRunner) wakeTrafficProfileGroup(testID, groupName string) error {
 		if ended || currentVUsers > 0 || targetStatus.TargetTPS <= 0 {
 			return nil
 		}
+		if limited && room < max(1, desired) {
+			// Other groups may hold VUsers through their dips: take back
+			// what this group needs, then look at the room again.
+			freed, err := tr.yieldHeldTrafficProfileVUsers(testID, groupName, max(1, desired)-max(room, 0))
+			if err != nil && room <= 0 {
+				return err
+			}
+			if freed > 0 {
+				continue
+			}
+		}
 		if limited && room <= 0 {
 			return nil
 		}
@@ -489,7 +485,9 @@ func (tr *TestRunner) wakeTrafficProfileGroup(testID, groupName string) error {
 
 // wakeStarvedTrafficProfileGroups wakes sibling load groups currently held at
 // 0 VUsers despite a positive TPS target once room opens under max_vusers.
-func (tr *TestRunner) wakeStarvedTrafficProfileGroups(testID, excludeGroup string) {
+// It returns the first transient error (a generator still ramping, a pause)
+// that kept a group from waking, for a caller that can retry.
+func (tr *TestRunner) wakeStarvedTrafficProfileGroups(testID, excludeGroup string) error {
 	tr.mu.RLock()
 	testID = tr.resolveRefKeyLocked(testID)
 	test := tr.tests[testID]
@@ -506,17 +504,33 @@ func (tr *TestRunner) wakeStarvedTrafficProfileGroups(testID, excludeGroup strin
 		}
 	}
 	tr.mu.RUnlock()
+	var transient error
 	for _, groupName := range starved {
 		if err := tr.wakeTrafficProfileGroup(testID, groupName); err != nil {
+			if tr.isTransientTrafficProfileScaleError(testID, err) {
+				if transient == nil {
+					transient = err
+				}
+				continue
+			}
 			slog.Warn("traffic profile sibling wake failed", "test_id", singleLogLine(testID), "group", singleLogLine(groupName), "error", singleLogLine(err.Error()))
 		}
 	}
+	return transient
 }
 
 // prewarmTrafficProfileGroup scales a group up to the VUsers its next, higher
 // target needs. A failure only costs the head start: the controller still
 // sizes the group once the step lands.
-func (tr *TestRunner) prewarmTrafficProfileGroup(testID, groupName string, currentTarget, nextTarget float64) {
+//
+// heldForTarget is the target the schedule says the group's VUsers are kept
+// for now, which a profile that keeps them through a dip leaves above
+// currentTarget; the target recorded when they were last sized
+// (trafficProfileSizedFor) is used when higher. A group
+// with no known rate is sized in proportion to it: in proportion to
+// currentTarget, VUsers kept from 10 TPS through a dip to 5 would double at
+// every return to 10.
+func (tr *TestRunner) prewarmTrafficProfileGroup(testID, groupName string, currentTarget, nextTarget, heldForTarget float64) {
 	testID = tr.resolveTrafficProfileTestID(testID)
 	unlockRuntimeAdj := tr.lockTestRuntimeAdjustmentShared(testID)
 	defer unlockRuntimeAdj()
@@ -533,12 +547,29 @@ func (tr *TestRunner) prewarmTrafficProfileGroup(testID, groupName string, curre
 		}
 	}
 	observedTarget, hasObservedTarget := currentGoalTargetStatuses(test, time.Now().UTC())[groupName]
-	desired := 0
+	desired, wanted := 0, 0
 	if found && !ended && hasObservedTarget && math.Abs(observedTarget.TargetTPS-currentTarget) <= 1e-9 {
-		desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, currentTarget, nextTarget)
+		// What the group was last sized for outranks the schedule: a
+		// release that was due and did not happen left its VUsers in place.
+		sizedFor := math.Max(math.Max(currentTarget, heldForTarget), test.trafficProfileSizedFor[groupName])
+		desired = trafficProfileGroupVUsers(test, groupName, currentVUsers, sizedFor, nextTarget)
+		wanted = trafficProfileGroupVUsersUnbounded(test, groupName, currentVUsers, sizedFor, nextTarget)
 	}
 	tr.mu.RUnlock()
-	if !found || ended || !hasObservedTarget || math.Abs(observedTarget.TargetTPS-currentTarget) > 1e-9 || desired <= currentVUsers {
+	if !found || ended || !hasObservedTarget || math.Abs(observedTarget.TargetTPS-currentTarget) > 1e-9 {
+		return
+	}
+	if nextTarget > currentTarget {
+		tr.noteTrafficProfileRise(testID, groupName, nextTarget)
+	}
+	if wanted > desired && wanted > currentVUsers {
+		// max_vusers leaves less room than the rise needs: take back what
+		// other groups hold through their dips.
+		if freed, _ := tr.yieldHeldTrafficProfileVUsers(testID, groupName, wanted-max(desired, currentVUsers)); freed > 0 {
+			desired = min(wanted, max(desired, currentVUsers)+freed)
+		}
+	}
+	if desired <= currentVUsers {
 		return
 	}
 	err := tr.scaleVUsersNowWithAdmissionGuard(testID, groupName, desired, true, func(current *ManagedTest) error {
@@ -607,6 +638,23 @@ func goalMaxVUsersGuard(groupName string, target int) vuserScaleAdmissionGuard {
 // the controller's per-step bound, and the result within the run's VUser
 // bounds. Zero when neither is known. The caller holds tr.mu.
 func trafficProfileGroupVUsers(test *ManagedTest, groupName string, currentVUsers int, previousTPS, targetTPS float64) int {
+	desired := trafficProfileGroupVUsersUnbounded(test, groupName, currentVUsers, previousTPS, targetTPS)
+	if desired == 0 {
+		return 0
+	}
+	return clampGroupVUsersToGoalBounds(test, groupName, desired)
+}
+
+// trafficProfileGroupVUsersUnbounded is trafficProfileGroupVUsers before the
+// run's VUser bounds: what the target needs, whatever room there is.
+//
+// A group paced by calibration is sized by its cycle. Its measured rate
+// reads low whenever some of its VUsers are still starting (they count as
+// busy and deliver nothing yet), and sizing a rise on that added VUsers for
+// the ones still logging in. So the cycle sizes a rise; a measured rate
+// that asks for more than the cycle does is left to the controller, which
+// answers a shortfall that lasts; and a release keeps whichever is more.
+func trafficProfileGroupVUsersUnbounded(test *ManagedTest, groupName string, currentVUsers int, previousTPS, targetTPS float64) int {
 	if test == nil || targetTPS <= 0 {
 		return 0
 	}
@@ -614,13 +662,39 @@ func trafficProfileGroupVUsers(test *ManagedTest, groupName string, currentVUser
 	if desired == 0 && previousTPS > 0 && currentVUsers > 0 {
 		desired = int(math.Ceil(float64(currentVUsers) * targetTPS / previousTPS))
 	}
+	if byCycle := goalVUsersForTPS(targetTPS, goalCalibratedPacedRate(test, groupName)); byCycle > 0 {
+		switch {
+		case byCycle >= currentVUsers:
+			desired = byCycle
+		case desired > currentVUsers:
+			desired = currentVUsers
+		default:
+			desired = max(desired, byCycle)
+		}
+	}
 	if desired == 0 {
 		return 0
 	}
 	if desired > currentVUsers {
 		desired = boundGoalScaleUpStep(currentVUsers, desired)
 	}
-	return clampGroupVUsersToGoalBounds(test, groupName, desired)
+	return desired
+}
+
+// goalCalibratedPacedRate is the transactions per second one VUser of a
+// group attempts at the cycle calibration paced it to; zero for a group
+// that is not paced by calibration.
+func goalCalibratedPacedRate(test *ManagedTest, group string) float64 {
+	// A run with calibration turned off keeps its stored results and paces
+	// nothing: their cycle is not in force.
+	if !goalCalibrationEnabled(test) {
+		return 0
+	}
+	receipt, ok := test.GoalConfig.Calibration.Groups[group]
+	if !ok || !receipt.PacingApplied {
+		return 0
+	}
+	return goalCalibrationSeedRate(receipt)
 }
 
 // clampGroupVUsersToGoalBounds keeps a group's new VUsers within the run's

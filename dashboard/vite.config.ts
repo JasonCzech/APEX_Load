@@ -1,3 +1,4 @@
+import { secureThreeUUIDs } from './scripts/three-uuid.mjs'
 import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { createRequire } from 'node:module'
@@ -36,7 +37,11 @@ function resolveBuildTime(explicit?: string) {
 const sharedBuildTime = resolveBuildTime(process.env.APEXLOAD_UX_BUILD_TIME || process.env.BUILD_TIME)
 
 export default defineConfig({
-  plugins: [react(), loadedDependencyFilter.plugin],
+  plugins: [
+    react(),
+    loadedDependencyFilter.plugin,
+    { name: 'three-uuid', apply: 'build', enforce: 'pre', transform: secureThreeUUIDs },
+  ],
   define: {
     __APEXLOAD_UX_VERSION__: JSON.stringify(process.env.APEXLOAD_UX_VERSION || dashboardPackage.version || 'dev'),
     __APEXLOAD_UX_BUILD_TIME__: JSON.stringify(sharedBuildTime),

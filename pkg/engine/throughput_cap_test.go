@@ -11,6 +11,97 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
+// A scale-down stops VUsers while they wait for slots. The slots they held
+// must not stand between the VUsers that remain and the target.
+func TestGroupThroughputCapReleasesSlotsOfVUsersThatStopWaiting(t *testing.T) {
+	c, attempts, _ := newCountedCap()
+	c.SetInitialCost(1)
+	c.Set(20, true)
+	leaving, leave := context.WithCancel(context.Background())
+	staying, stop := context.WithCancel(context.Background())
+	defer stop()
+	var wg sync.WaitGroup
+	var delivered atomic.Int64
+	worker := func(ctx context.Context, count *atomic.Int64) {
+		defer wg.Done()
+		for c.Admit(ctx) {
+			attempts.Add(1)
+			if count != nil {
+				count.Add(1)
+			}
+			c.IterationDone()
+		}
+	}
+	for range 120 {
+		wg.Add(1)
+		go worker(leaving, nil)
+	}
+	for range 5 {
+		wg.Add(1)
+		go worker(staying, &delivered)
+	}
+	// Every worker now holds a slot in a queue about six seconds deep.
+	time.Sleep(500 * time.Millisecond)
+	leave()
+	before := delivered.Load()
+	time.Sleep(2 * time.Second)
+	got := delivered.Load() - before
+	stop()
+	wg.Wait()
+	// Five workers can hold 20 a second by themselves: about 40 in two
+	// seconds. Queued behind the abandoned slots they managed about two.
+	// The floor leaves room for a loaded machine; the ceiling is the cap's.
+	if got < 20 || got > 46 {
+		t.Fatalf("the remaining workers delivered %d iterations in 2 s after the others stopped, want about 40", got)
+	}
+}
+
+func TestGroupThroughputCapAdmitsWhileVUsersStopOneAfterAnother(t *testing.T) {
+	c, attempts, _ := newCountedCap()
+	c.SetInitialCost(1)
+	// A slot every 250 ms.
+	c.Set(4, true)
+	staying, stop := context.WithCancel(context.Background())
+	defer stop()
+	var wg sync.WaitGroup
+	worker := func(ctx context.Context) {
+		defer wg.Done()
+		for c.Admit(ctx) {
+			attempts.Add(1)
+			c.IterationDone()
+		}
+	}
+	var leave []context.CancelFunc
+	for range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		leave = append(leave, cancel)
+		wg.Add(1)
+		go worker(ctx)
+	}
+	for range 12 {
+		wg.Add(1)
+		go worker(staying)
+	}
+	time.Sleep(300 * time.Millisecond)
+	before := attempts.Load()
+	// A ramp-down: a VUser stops every 100 ms, more than two to a slot.
+	// Were the queue released for each, the VUser at its head would be sent
+	// back a whole slot every 100 ms, and none would be admitted in these
+	// 2 s.
+	for _, cancel := range leave {
+		cancel()
+		time.Sleep(100 * time.Millisecond)
+	}
+	got := attempts.Load() - before
+	stop()
+	wg.Wait()
+	// Four a second for 2 s is eight, less the slots held by VUsers that
+	// stopped before their turn.
+	if got < 2 || got > 10 {
+		t.Fatalf("%d iterations were admitted while VUsers stopped one by one for 2 s, want several", got)
+	}
+}
+
 // runCappedWorkers drives workers that admit through the cap and record
 // txPerIteration attempts per iteration, the way VUsers record transactions,
 // and returns the attempts recorded in d.

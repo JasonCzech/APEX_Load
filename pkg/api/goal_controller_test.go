@@ -419,7 +419,9 @@ func TestNormalizeGroupRole(t *testing.T) {
 		{name: "load passes", role: "load", protocol: "kafka", want: GroupRoleLoad},
 		{name: "observer with browser", role: "observer", protocol: "browser", want: GroupRoleObserver},
 		{name: "canary alias", role: "Canary", protocol: "browser", want: GroupRoleObserver},
-		{name: "observer requires browser", role: "observer", protocol: "http", wantErr: true},
+		{name: "observer requires browser or appium", role: "observer", protocol: "http", wantErr: true},
+		{name: "observer with appium", role: "observer", protocol: "appium", want: GroupRoleObserver},
+		{name: "appium without a role stays load", role: "", protocol: "appium", want: GroupRoleLoad},
 		{name: "unknown role rejected", role: "spectator", protocol: "browser", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -468,6 +470,21 @@ func TestDistributeTargetVUsersForGoalPinsObservers(t *testing.T) {
 	}
 	if down["buyers"]+down["admins"] != 10 {
 		t.Errorf("load total after scale-down = %d, want 10", down["buyers"]+down["admins"])
+	}
+}
+
+// A device observer is pinned like a browser one: goal scaling never opens or
+// closes device sessions.
+func TestObserverDeviceGroupIsNotRescaled(t *testing.T) {
+	groups := []TestGroup{
+		{Name: "buyers", Protocol: "http", Role: GroupRoleLoad},
+		{Name: "ipad", Protocol: "appium", Role: GroupRoleObserver, VUsers: 1},
+	}
+	current := map[string]int{"buyers": 40, "ipad": 1}
+	for _, total := range []int{200, 5} {
+		if targets := distributeTargetVUsersForGoal(groups, current, total, nil); targets["ipad"] != 1 {
+			t.Fatalf("total %d: device observer scaled to %d, must stay at 1", total, targets["ipad"])
+		}
 	}
 }
 

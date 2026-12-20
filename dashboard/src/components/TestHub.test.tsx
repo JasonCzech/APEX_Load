@@ -612,7 +612,9 @@ describe('TestHub', () => {
       name: 'Stepped browser',
       script_id: 'browser-script',
       role: 'observer',
-      vusers: 20,
+      // An observer keeps its own size and follows the seed's timeline at it.
+      vusers: 2,
+      stages: [{ type: 'hold', duration: '5m', target_vusers: 2 }],
       iterations: 7,
       initialization: 'at_once',
       runtimeSettings: {
@@ -9187,7 +9189,7 @@ describe('TestHub', () => {
     const roleSelect0 = () => container.querySelector<HTMLSelectElement>('#scenario-group-role-0')!
     const roleSelect1 = () => container.querySelector<HTMLSelectElement>('#scenario-group-role-1')!
     await act(async () => setSelectValue(roleSelect0(), 'observer'))
-    expect(container.textContent).toContain('Observer canaries are capped at 10 VUsers.')
+    expect(container.textContent).toContain('Observer canaries are capped at 5 VUsers.')
     await act(async () => setSelectValue(roleSelect0(), 'load'))
 
     await clickWizardStep('Run settings')
@@ -9203,7 +9205,7 @@ describe('TestHub', () => {
     await act(async () => setSelectValue(roleSelect0(), 'load'))
     await clickWizardStep('Run settings')
     await clickScenarioSettingsSection('Target load')
-    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('10')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('5')
 
     // Removing Group 1 shifts Group 2's snapshot from index 1 -> 0 so restoring back to load recovers 30 VUsers.
     await clickWizardStep('Start')
@@ -10027,7 +10029,7 @@ describe('TestHub', () => {
     await clickScenarioSettingsSection('Target load')
 
     const obsErrorJump = Array.from(container.querySelectorAll<HTMLButtonElement>('section.ux-form-errors button')).find(btn => (
-      btn.textContent?.includes('observer canaries require a browser-protocol script')
+      btn.textContent?.includes('observer canaries require a browser or Appium script')
     ))!
     expect(obsErrorJump).toBeTruthy()
     await act(async () => { obsErrorJump.click() })
@@ -10086,6 +10088,202 @@ describe('TestHub', () => {
     expect(goalFixBtn).toBeTruthy()
     await act(async () => { goalFixBtn.click() })
     expect(wizardStepButton('Run settings')?.getAttribute('aria-current')).toBe('step')
+  })
+
+  it('keeps a browser observer at its size when it switches to an Appium script', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-browser', name: 'Mobile Checkout', protocol: 'browser', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const seeded = {
+      ...scenarioFixture('scn-observer-to-device', 'Observer To Device'),
+      scripts: [
+        { order: 0, script_id: 'script-browser', script_name: 'Mobile Checkout', protocol: 'browser', role: 'observer', vusers: 2 },
+      ],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [seeded], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(seeded, 'to-device') as never)
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-observer-to-device" testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} />))
+    await flushPromises()
+
+    expect(container.querySelector<HTMLSelectElement>('#scenario-group-role-0')?.value).toBe('observer')
+    await chooseLibraryScriptForGroup('iPad Search', 0)
+    expect(container.querySelector<HTMLSelectElement>('#scenario-group-role-0')?.value).toBe('observer')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('2')
+  })
+
+  it('makes a load group that picks an Appium script a one-device observer, and restores it when the script changes back', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const seeded = {
+      ...scenarioFixture('scn-device-observer', 'Device Observer'),
+      scripts: [
+        { order: 0, script_id: 'script-http', script_name: 'Orders API', protocol: 'http', vusers: 40, ramp_up: '1m' },
+      ],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [seeded], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(seeded, 'device') as never)
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-device-observer" testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} />))
+    await flushPromises()
+
+    const groupCard = () => container.querySelector('.scenario-script-group-card')!
+    const roleSelect = () => container.querySelector<HTMLSelectElement>('#scenario-group-role-0')!
+    const useScript = async (scriptName: string) => {
+      const changeScriptBtn = Array.from(groupCard().querySelectorAll('button')).find(button => (
+        button.getAttribute('aria-label')?.includes('change the script')
+      ))!
+      await act(async () => { changeScriptBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushTimeouts()
+      const useBtn = Array.from(document.body.querySelectorAll('.scenario-existing-script-library button')).find(button => (
+        button.textContent?.includes('Use for Group 1') && button.closest('tr')?.textContent?.includes(scriptName)
+      ))!
+      await act(async () => { useBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushTimeouts()
+    }
+
+    expect(roleSelect().value).toBe('load')
+    await useScript('iPad Search')
+    expect(roleSelect().value).toBe('observer')
+    await useScript('Orders API')
+    expect(roleSelect().value).toBe('load')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('40')
+  })
+
+  it('holds an Appium observer at its own size on the stepped ramp timeline that sizes the load groups', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const stored: StoredScenario = {
+      id: 'scn-device-ramp', name: 'Device under a ramp', duration: '5m', scenario_mode: 'vuser_driven',
+      scripts: [
+        { order: 0, script_id: 'script-http', script_name: 'Orders API', protocol: 'http', vusers: 20 },
+        { order: 1, script_id: 'script-appium', script_name: 'iPad Search', protocol: 'appium', role: 'observer', vusers: 1 },
+      ],
+      created_at: '', updated_at: '', script_count: 2,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    await selectManualShapeByName('Stepped Ramp')
+    const load = findControlByLabel<HTMLInputElement>(container, 'Ending load level', 'input')
+    await act(async () => setInputValue(load!, '16'))
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).toHaveBeenCalledOnce()
+    const payload = apiMock.updateScenario.mock.calls[0][1]
+    expect(payload.groups[0].vusers).toBe(16)
+    expect(payload.groups[0].stages?.length).toBeGreaterThan(0)
+    // The observer follows the ramp's timeline at its own size.
+    expect(payload.groups[1].role).toBe('observer')
+    expect(payload.groups[1].vusers).toBe(1)
+    const observerStages = payload.groups[1].stages ?? []
+    expect(observerStages.map((stage: { duration: string }) => stage.duration)).toEqual(payload.groups[0].stages.map((stage: { duration: string }) => stage.duration))
+    expect(Math.max(...observerStages.map((stage: { target_vusers?: number }) => stage.target_vusers ?? 0))).toBe(1)
+  })
+
+  it('seeds a closed-VUser model from the load group and lets its peak pass the observer cap when an observer comes first', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const stored: StoredScenario = {
+      id: 'scn-device-closed', name: 'Device in a closed model', duration: '5m', scenario_mode: 'vuser_driven',
+      scripts: [
+        { order: 0, script_id: 'script-appium', script_name: 'iPad Search', protocol: 'appium', role: 'observer', vusers: 3 },
+        { order: 1, script_id: 'script-http', script_name: 'Orders API', protocol: 'http', vusers: 20 },
+      ],
+      created_at: '', updated_at: '', script_count: 2,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 2 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    await selectManualShapeByName('Closed VUser')
+    const peak = () => findControlByLabel<HTMLInputElement>(container, 'Peak VUsers', 'input')
+    expect(peak()?.value).toBe('20')
+    // A peak typed below the observer's size on the way (1, then 30) never shrinks it.
+    await act(async () => setInputValue(peak()!, '1'))
+    await act(async () => setInputValue(peak()!, '30'))
+    await clickButton('Save scenario')
+    await flushPromises()
+    expect(apiMock.updateScenario).toHaveBeenCalledOnce()
+    const payload = apiMock.updateScenario.mock.calls[0][1]
+    expect(payload.groups[1].vusers).toBe(30)
+    expect(payload.groups[0].vusers).toBe(3)
+    expect(Math.max(...(payload.groups[0].stages ?? []).map((stage: { target_vusers?: number }) => stage.target_vusers ?? 0))).toBe(3)
+  })
+
+  it('keeps the role an author gave an Appium group when it moves to another Appium script, and gives a new observer the load default when it leaves for a load script', async () => {
+    const scripts = [
+      { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-appium-2', name: 'iPad Checkout', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+      { id: 'script-http', name: 'Orders API', protocol: 'http', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },
+    ]
+    const seeded = {
+      ...scenarioFixture('scn-device-role', 'Device Role'),
+      scripts: [
+        { order: 0, script_id: 'script-appium', script_name: 'iPad Search', protocol: 'appium', role: 'load', vusers: 3 },
+      ],
+      script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts, count: 3 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [seeded], count: 1 })
+    apiMock.getScenario.mockResolvedValue(withScenarioAuthoring(seeded, 'device-role') as never)
+    await act(async () => root.render(<TestHub initialView="builder" initialScenarioId="scn-device-role" testStatuses={{}} onSelectTest={vi.fn()} onCreateTestFromScenario={vi.fn()} />))
+    await flushPromises()
+
+    const roleSelect = () => container.querySelector<HTMLSelectElement>('#scenario-group-role-0')!
+    const useScript = async (scriptName: string) => {
+      await clickWizardStep('Start')
+      const changeScriptBtn = Array.from(container.querySelectorAll('.scenario-script-group-card button')).find(button => (
+        button.getAttribute('aria-label')?.includes('change the script')
+      ))!
+      await act(async () => { changeScriptBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushTimeouts()
+      const useBtn = Array.from(document.body.querySelectorAll('.scenario-existing-script-library button')).find(button => (
+        button.textContent?.includes('Use for Group 1') && button.closest('tr')?.textContent?.includes(scriptName)
+      ))!
+      await act(async () => { useBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flushTimeouts()
+    }
+    expect(roleSelect().value).toBe('load')
+    await useScript('iPad Checkout')
+    expect(roleSelect().value).toBe('load')
+    await useScript('iPad Search')
+    expect(roleSelect().value).toBe('load')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('3')
+
+    // A one-device observer with nothing recorded (it was made one when it
+    // was created) returns to the load default when it takes a load script.
+    await clickWizardStep('Start')
+    await act(async () => setSelectValue(roleSelect(), 'observer'))
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    const vusers = container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')!
+    await act(async () => setInputValue(vusers, '1'))
+    await useScript('Orders API')
+    expect(roleSelect().value).toBe('load')
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Target load')
+    expect(container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')?.value).toBe('5')
   })
 
   it('disables Save scenario on incomplete edits to saved scenarios, offers Save as new draft, and shows custom group name in Choose script', async () => {

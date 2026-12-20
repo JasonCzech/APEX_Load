@@ -86,6 +86,25 @@ func TestTCPDiagnosticsParsing(t *testing.T) {
 	}
 }
 
+func TestPctDeltaBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		current, previous, total, want float64
+	}{
+		{"partial", 12, 10, 8, 25},
+		{"idle", 12, 10, 2, 100},
+		{"rounded total", 12, 10, math.Nextafter(2, 0), 100},
+		{"counter reset", 1, 10, 8, 0},
+		{"no interval", 12, 10, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pctDelta(tc.current, tc.previous, tc.total); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCPUShapePercent(t *testing.T) {
 	user, system, iowait, steal := cpuShapePercent(
 		cpu.TimesStat{User: 10, System: 5, Idle: 80, Iowait: 2, Steal: 1},

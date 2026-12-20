@@ -111,6 +111,42 @@ type goalCalibrationJob struct {
 // have without calibration; only cancellation stops the run. distributed is
 // set for a run whose groups run on generators.
 func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *ManagedTest, distributed bool) error {
+	if test == nil {
+		return nil
+	}
+	// The run's window counts calibration's time until it has finished
+	// (goalCalibrationWindow); a run that calibrates again (a distributed
+	// run requeued) has that time ahead of it again.
+	tr.mu.Lock()
+	test.goalCalibrationSpent = false
+	tr.mu.Unlock()
+	if err := tr.calibrateGoalRunBeforeStart(ctx, test, distributed); err != nil {
+		return err
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	calibrated := goalCalibrationEnabled(test)
+	test.goalCalibrationSpent = true
+	if !calibrated || test.StopAt == nil || test.StopAt.IsZero() || isTerminalTestStatus(test.Status) {
+		return nil
+	}
+	// A run with a stop time had its load shortened by the time calibration
+	// was given. What calibration did not use goes back to the load now,
+	// before the engine and the run's records are built with the duration.
+	snap, err := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC()))
+	if err != nil {
+		return err
+	}
+	if snap.applied && test.Duration != snap.duration {
+		if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
+			restoreManagedTestDurationSnapshotLocked(test, snap)
+			return fmt.Errorf("persist stop_at duration after calibration: %w", saveErr)
+		}
+	}
+	return nil
+}
+
+func (tr *TestRunner) calibrateGoalRunBeforeStart(ctx context.Context, test *ManagedTest, distributed bool) error {
 	tr.mu.Lock()
 	if goalCalibrationEnabled(test) && !isTerminalTestStatus(test.Status) && test.preCalibration != nil {
 		restorePreCalibrationInputsLocked(test)
@@ -266,6 +302,10 @@ func (tr *TestRunner) runPreRunGoalCalibration(ctx context.Context, test *Manage
 
 	// The quota evidence a raise of the starting VUsers is admitted on is
 	// read before the lock, as a runtime scale-up reads it.
+	// The probes are over: none of calibration's time is still ahead.
+	tr.mu.Lock()
+	test.goalCalibrationSpent = true
+	tr.mu.Unlock()
 	tr.mu.RLock()
 	admissionNow := time.Now().UTC()
 	admissionWindow := launchWindowForTestAt(test, admissionNow, admissionNow)

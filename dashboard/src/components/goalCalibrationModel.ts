@@ -33,6 +33,26 @@ export function withGoalCalibration(goalConfig: GoalConfig | undefined, enabled:
   return next
 }
 
+/**
+ * The goal config a traffic profile starts a scenario with. The first TPS
+ * profile a scenario is given turns calibration on: its targets can move
+ * every few seconds, and a calibrated cycle is what lets VUsers be sized
+ * ahead of each change. A config that already says, and a scenario that
+ * already had a TPS profile (its author has seen the box), are left alone.
+ */
+export function trafficProfileGoalConfig(goalConfig: GoalConfig, runtimeTarget: string | undefined, hadTpsProfile: boolean): GoalConfig {
+  if (runtimeTarget !== 'tps' || hadTpsProfile || goalConfig.calibration) return goalConfig
+  return withGoalCalibration(goalConfig, true)
+}
+
+/**
+ * A run's own choice of calibration over its scenario's: undefined when the
+ * choice is the scenario's setting, so nothing is sent for it.
+ */
+export function goalCalibrationRunOverride(goalConfig: GoalConfig | undefined, choice: boolean | undefined): boolean | undefined {
+  return choice === undefined || choice === goalCalibrationEnabled(goalConfig) ? undefined : choice
+}
+
 /** A headroom percent clamped to what the controller accepts; undefined when not a number. */
 export function normalizeGoalCalibrationHeadroom(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined

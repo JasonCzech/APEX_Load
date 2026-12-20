@@ -824,6 +824,11 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	shouldContinue := runReplayPhase(ctx, vu, script.Init, "init", false, opts.IgnoreThinkTime, globalThinkCfg, report, onProgress, opts.DebugController)
 	for iter := 0; iter < iterations && shouldContinue; iter++ {
 		vu.currentIteration.Store(int64(iter + 1))
+		if renewer, ok := vu.Proto.(protocol.SessionRenewer); ok && renewer.SessionLost() {
+			// A transaction the lost session left open ends failed before
+			// the renewal's init may open it again, as in a load run.
+			appendReplaySourceTransactionFinalizations(report, vu.finalizeOpenSourceTransactions(lostSessionTransactionReason), vu.RedactionConfig, onProgress, vu.unredactedDebug)
+		}
 		// A transaction still open from an earlier iteration is carried into
 		// this one, as in a load run.
 		vu.carryOpenSourceTransactions(int64(iter + 1))
@@ -853,6 +858,21 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 			if step, err := vu.clearReplayIterationUserState(ctx, &vu.Script.Config); err != nil {
 				report.Success = false
 				report.Error = "prepare replay iteration " + step + ": " + vu.replayPublicationError(err)
+				shouldContinue = false
+				break
+			}
+		}
+		// A device session the server ended is opened again, and init puts
+		// the app back where the iteration starts, as in a load run. A debug
+		// run stops when the session cannot be opened.
+		if renewer, ok := vu.Proto.(protocol.SessionRenewer); ok && renewer.SessionLost() {
+			if err := renewer.RenewSession(ctx); err != nil {
+				report.Success = false
+				report.Error = "prepare replay iteration: " + vu.replayPublicationError(err)
+				shouldContinue = false
+				break
+			}
+			if !runReplayPhase(ctx, vu, script.Init, "init", false, opts.IgnoreThinkTime, globalThinkCfg, report, onProgress, opts.DebugController) {
 				shouldContinue = false
 				break
 			}

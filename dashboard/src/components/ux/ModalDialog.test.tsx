@@ -112,6 +112,10 @@ describe('ModalDialog', () => {
     expect(initialDialog.tagName).toBe('DIV')
     expect(initialDialog.getAttribute('tabindex')).toBe('-1')
     expect(initialDialog.querySelector('form.ux-modal-form')).toBeTruthy()
+    // Let the opening focus timer finish before replacing the form and testing Tab.
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(initialDialog.querySelector('button[aria-label="Close"]'))
+    })
 
     await act(async () => {
       root.render(

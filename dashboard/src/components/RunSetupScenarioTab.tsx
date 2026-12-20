@@ -6,6 +6,7 @@ import { copyTextToClipboard } from '../utils/clipboardUtils'
 import { downloadBlob } from '../utils/fileUtils'
 import { formatTimeCompact } from '../utils/timeUtils'
 import LoadPlanChart from './LoadPlanChart'
+import { plannedGoalVUsers } from './goalPlannedVUsersModel'
 import PreparationControls from './PreparationControls'
 import type { QueuedScenarioPreview } from './testExecutionScenarioModel'
 import { buildScenarioSnapshot, type ScenarioSnapshotSource } from './useExecutionScenarioPreviewModel'
@@ -156,6 +157,45 @@ export default function RunSetupScenarioTab({
   const plannedStopAt = plannedTest.stop_at ?? stopAt
   const plannedGroups = useMemo(() => plannedTest.groups || [], [plannedTest.groups])
   const browserRuntimeSummary = formatScenarioBrowserSummary(plannedTest)
+  // A goal run's saved groups hold only its starting VUsers: the chart draws
+  // the VUsers each group's target needs through the run, and the targets.
+  const goalOriented = plannedTest.scenario_mode === 'goal_oriented' || trafficProfile?.runtime_target === 'tps'
+  const plannedLoad = useMemo(() => {
+    if (!goalOriented) return undefined
+    const groupTargets: Record<string, number | undefined> = {}
+    // A run that has not started has no target status yet: its targets are
+    // the worksheet's per-group ones, or the whole goal for a single group.
+    const worksheet = goalConfig?.workload_shape_config?.goal_driven?.groups
+    const loadGroups = plannedGroups.filter(group => group.role !== 'observer')
+    plannedGroups.forEach((group, index) => {
+      const authored = Number(worksheet?.[`group_${index}`]?.target_tps)
+      if (authored > 0) groupTargets[group.name] = authored
+      else if (!worksheet && loadGroups.length === 1 && group.role !== 'observer') groupTargets[group.name] = goalConfig?.target_average_tps
+    })
+    for (const [name, status] of Object.entries(plannedTest.goal_targets || {})) {
+      if (Number(status?.target_tps) > 0) groupTargets[name] = status?.target_tps
+    }
+    return plannedGoalVUsers({
+      points: queuedScenarioPreview.points,
+      preBaselineSeconds: queuedScenarioPreview.preBaselineSeconds,
+      steadySeconds: queuedScenarioPreview.steadySeconds,
+      groups: plannedGroups,
+      trafficProfile,
+      goalConfig,
+      groupTargets,
+    })
+  }, [goalConfig, goalOriented, plannedGroups, plannedTest.goal_targets, queuedScenarioPreview, trafficProfile])
+  const plannedLoadSized = Boolean(plannedLoad?.sizedGroups.length)
+  const plannedTpsSeries = queuedScenarioPreview.peakTps === undefined ? [] : [
+    ...((queuedScenarioPreview.tpsGroupIndexes || []).length > 1
+      ? (queuedScenarioPreview.tpsGroupIndexes || []).map(index => ({
+        key: `group${index}Tps`,
+        label: `${plannedGroups[index]?.name || `Group ${index + 1}`} target TPS`,
+        color: groupColors[index % groupColors.length],
+      }))
+      : []),
+    { key: 'totalTps', label: 'Target TPS', color: 'var(--warning)' },
+  ]
 
   const authoredTransactionSlas = useMemo(() => {
     const rows: Array<{ group: string; transaction: string; thresholdMs: number; requiredPct: number; scope: string }> = []
@@ -275,7 +315,20 @@ export default function RunSetupScenarioTab({
             <p>Configured stages, ramp model, termination rules, and scenario-level runtime defaults.</p>
           </div>
           <div className="run-setup-card-actions">
-            <span className="run-setup-badge">{queuedScenarioPreview.totalVUsers} planned VUsers</span>
+            {goalOriented ? (
+              <>
+                <span className="run-setup-badge">
+                  {plannedLoadSized && !plannedLoad?.unsizedGroups.length
+                    ? `${plannedLoad?.peakVUsers} planned VUsers at peak`
+                    : `${queuedScenarioPreview.totalVUsers} starting VUsers`}
+                </span>
+                {queuedScenarioPreview.peakTps !== undefined && (
+                  <span className="run-setup-badge">Peak target {Number(queuedScenarioPreview.peakTps.toFixed(2))} TPS</span>
+                )}
+              </>
+            ) : (
+              <span className="run-setup-badge">{queuedScenarioPreview.totalVUsers} planned VUsers</span>
+            )}
             <span className="run-setup-badge">
               {plannedTest.termination_mode === 'iterations' ? 'Iteration completion' : `Duration ${plannedTest.duration || 'Not set'}`}
             </span>
@@ -286,7 +339,8 @@ export default function RunSetupScenarioTab({
           <div className="run-setup-chart-wrap">
             <LoadPlanChart
               label="Planned load model"
-              points={queuedScenarioPreview.points}
+              points={plannedLoad?.points ?? queuedScenarioPreview.points}
+              tps={plannedTpsSeries}
               totalSeconds={queuedScenarioPreview.totalSeconds}
               groups={plannedGroups.map((group, index) => ({
                 key: `group${index}`,
@@ -299,6 +353,16 @@ export default function RunSetupScenarioTab({
             <p className="run-setup-muted">
               Steady state {formatTimeCompact(queuedScenarioPreview.steadySeconds)} · Total planned timeline {formatTimeCompact(queuedScenarioPreview.totalSeconds)} · Derived solely from saved group stages, ramps, start delay, and baseline windows.
             </p>
+            {goalOriented && (
+              <p className="run-setup-muted" id="run-setup-planned-vusers-note">
+                {plannedLoadSized
+                  ? 'VUsers are an estimate: what each target needs at the calibrated rate, with a 12% reserve, and never fewer than the group starts with until a target falls. They are added a few seconds before a target rises and kept for about a minute after it falls (longer for a group paced at a long cycle), so short dips do not stop and restart them. The controller adds more if the run falls short.'
+                  : 'VUsers shown are the starting VUsers. No group of this run has a usable calibration result, so the controller sizes each group from what it measures once load starts. A calibrated run shows its planned VUsers here.'}
+                {plannedLoadSized && plannedLoad && plannedLoad.unsizedGroups.length > 0
+                  ? ` Not calibrated, shown at starting VUsers: ${plannedLoad.unsizedGroups.join(', ')}.`
+                  : ''}
+              </p>
+            )}
           </div>
         )}
 

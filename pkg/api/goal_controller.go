@@ -12,8 +12,9 @@ import (
 )
 
 // Group roles. Load groups generate protocol traffic and participate in
-// goal-based scaling; observer groups are small browser experience canaries
-// that continuously report Web Vitals and are pinned during scaling.
+// goal-based scaling; observer groups are small experience canaries — real
+// browsers reporting Web Vitals, or real devices driven through Appium — that
+// are pinned during scaling.
 const (
 	GroupRoleLoad     = "load"
 	GroupRoleObserver = "observer"
@@ -29,13 +30,25 @@ const (
 	observerMaxVUsers = 5
 )
 
+// observerProtocol reports whether a script of this protocol can be an
+// observer: a real browser, or a real device driven through Appium. Either
+// measures what a person sees while the load groups make the load.
+func observerProtocol(protocol string) bool {
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "browser", "appium":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeGroupRole(role string, protocol string, index int) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "", GroupRoleLoad:
 		return GroupRoleLoad, nil
 	case GroupRoleObserver, "canary":
-		if protocol != "browser" {
-			return "", fmt.Errorf("group[%d]: observer groups require a browser-protocol script (got %s); experience canaries observe through a real browser", index, protocol)
+		if !observerProtocol(protocol) {
+			return "", fmt.Errorf("group[%d]: observer groups require a browser or appium script (got %s); experience canaries observe through a real browser or device", index, protocol)
 		}
 		return GroupRoleObserver, nil
 	default:
@@ -705,6 +718,19 @@ func evaluateGoalControllerForTest(test *ManagedTest, now time.Time, currentTota
 		controllerLive = &windowLive
 	}
 	update := evaluateGoalController(now, currentTotalVUsers, controllerLive, evalConfig, test.goalControl)
+	if update.ShouldScale && update.ScaleDirection == "down" && test.TrafficProfile != nil && test.TrafficProfile.RuntimeTarget == "tps" {
+		// A TPS profile's VUsers are released by its schedule, a hold after
+		// its target falls (runTrafficProfileVUserRelease). The cap holds
+		// the rate meanwhile; a window that reads over target is the
+		// iterations a higher step started still completing, and shedding
+		// VUsers for it left the next rise short.
+		update.ShouldScale = false
+		update.TargetTotal = currentTotalVUsers
+		update.ScaleDirection, update.ScaleReason = "", ""
+		if update.Status != nil {
+			update.Status.SuggestedTotalVUsers = currentTotalVUsers
+		}
+	}
 	if !update.ShouldStop && live != nil {
 		var minVUsers *int
 		if test.GoalConfig != nil {
@@ -1061,6 +1087,9 @@ func recordPublishedGoalThroughputWithReadiness(test *ManagedTest, live *LiveMet
 		return
 	}
 	targets := effectiveGoalTargetStatuses(test, live.Timestamp)
+	if test.goalControl != nil {
+		test.goalControl.shortAcrossTargets = test.TrafficProfile != nil && test.TrafficProfile.RuntimeTarget == "tps"
+	}
 	recordGoalThroughputSampleWithReadiness(test.goalControl, goalThroughputSampleOf(test, live, targets), loadReady)
 }
 

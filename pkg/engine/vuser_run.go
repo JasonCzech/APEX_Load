@@ -64,7 +64,18 @@ type vuserRun struct {
 	iterationExitRequested bool
 	iterationStarted       bool
 	iterationGenuineAbort  bool
+	// renewalInitPending marks a renewed session whose init steps have not
+	// yet run to the end: they run again before the next iteration.
+	renewalInitPending bool
 }
+
+// lostSessionTransactionReason ends a source transaction whose end marker a
+// lost device session (or the init that follows its renewal) never reached.
+const lostSessionTransactionReason = "source transaction ended without a matching end marker: the device session ended"
+
+// renewalInitRetryDelay spaces init re-runs after a renewed session's init
+// failed, so a step that fails at once is not run in a tight loop.
+var renewalInitRetryDelay = 5 * time.Second
 
 func (vu *VUser) Run(ctx context.Context) {
 	boundCtx, cleanup, err := vu.bindSourceSamplerBoundary(ctx)
@@ -412,6 +423,48 @@ func (run *vuserRun) claimIteration() bool {
 	return true
 }
 
+// renewLostSession opens a session the server ended (a device observer's)
+// and reruns the script's init steps, which put the app where the iteration
+// starts. A renewal that fails is recorded, as a session_lost error, and the
+// iteration is skipped: the protocol spaces its next attempt. Init that
+// fails after a renewal (its failed steps are recorded) skips the iteration
+// too, and runs again before the next one, after renewalInitRetryDelay: a
+// device that just came back may drop its session again or still be cold.
+func (run *vuserRun) renewLostSession(renewer protocol.SessionRenewer) (ready, skipped bool) {
+	if renewer.SessionLost() {
+		if err := renewer.RenewSession(run.iterationBoundaryCtx); err != nil {
+			if run.iterationBoundaryCtx.Err() != nil {
+				return false, false
+			}
+			run.vu.recordSessionRenewalError(err)
+			return false, true
+		}
+		run.renewalInitPending = true
+	}
+	if run.renewalInitPending && !run.vu.SkipInit && len(run.vu.Script.Init) > 0 &&
+		!run.vu.runLifecycleActionsWithContexts(run.iterCtx, run.iterationBoundaryCtx, run.vu.Script.Init, "init", false, run.logger, run.logCfg, run.cfg.ErrorHandling) {
+		if run.iterationBoundaryCtx.Err() != nil {
+			return false, false
+		}
+		run.logger.Warn("init after the session renewal failed; it runs again before the next iteration", "iteration", run.iteration+1)
+		// Nothing of this iteration runs: its open transactions end failed
+		// and its reservations go back before the wait, so peers and goals
+		// are not held up by it.
+		run.vu.finalizeOpenSourceTransactions(lostSessionTransactionReason)
+		run.releasePreIterationReservations()
+		timer := time.NewTimer(renewalInitRetryDelay)
+		defer timer.Stop()
+		select {
+		case <-run.ctx.Done():
+			return false, false
+		case <-timer.C:
+		}
+		return false, true
+	}
+	run.renewalInitPending = false
+	return true, false
+}
+
 // prepareIteration runs the fallible setup of an admitted iteration and then
 // commits its reservations. It reports ready when the iteration's actions may
 // run, skipped when the live tables skipped the iteration (it counts without
@@ -421,6 +474,17 @@ func (run *vuserRun) prepareIteration() (ready, skipped bool) {
 	iterStart := time.Now()
 	run.previousIterStart = iterStart
 	run.vu.currentIteration.Store(int64(run.iteration + 1))
+	renewer, renews := run.vu.Proto.(protocol.SessionRenewer)
+	renewing := renews && (renewer.SessionLost() || run.renewalInitPending)
+	if renewing {
+		// A transaction the lost session left open cannot end now: it ends
+		// failed in the iteration it opened in, and the renewed session's
+		// init and iteration may open it again.
+		run.vu.finalizeOpenSourceTransactions(lostSessionTransactionReason)
+		// Those may have held the VUser's goal slots: the renewal waits on
+		// the context a VUser with none would.
+		run.restoreIterationBoundary()
+	}
 	// A transaction still open from an earlier iteration is carried into
 	// this one, so the iteration it is recorded in never goes backward.
 	run.vu.carryOpenSourceTransactions(int64(run.iteration + 1))
@@ -466,6 +530,12 @@ func (run *vuserRun) prepareIteration() (ready, skipped bool) {
 		if step, err := run.vu.clearIterationUserState(run.iterationBoundaryCtx, run.cfg); err != nil {
 			run.logger.Error("iteration "+step+" failed", "iteration", run.iteration+1, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
 			return false, false
+		}
+	}
+	if renewing {
+		if ready, skipped := run.renewLostSession(renewer); !ready {
+			run.releasePreIterationReservations()
+			return false, skipped
 		}
 	}
 	if err := run.vu.beginLiveTableIteration(run.iterationBoundaryCtx); err != nil {

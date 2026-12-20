@@ -1046,8 +1046,21 @@ type ManagedTest struct {
 	scaleAdjustmentPrevious      map[string]int
 	cancel                       context.CancelFunc
 	groupSpecs                   []engine.GroupConfig
-	pinnedSecrets                *runPinnedSecretState
-	runtimeHydrationError        string
+	// goalCalibrationSpent is set once the run's pre-run calibration has
+	// finished: its time is then no longer ahead of the run
+	// (goalCalibrationWindow).
+	goalCalibrationSpent bool
+	// trafficProfileRises are the rises a TPS profile has pre-warmed groups
+	// for and not yet stepped to, by group: until then the group's VUsers
+	// beyond its current target are not spare (yieldHeldTrafficProfileVUsers).
+	// Guarded by the runner's mu.
+	trafficProfileRises map[string]trafficProfileRise
+	// trafficProfileSizedFor is the target each TPS-profile group's VUsers
+	// were last sized for: raised when a step lands, lowered when a release
+	// trims the group. Guarded by tr.mu.
+	trafficProfileSizedFor map[string]float64
+	pinnedSecrets          *runPinnedSecretState
+	runtimeHydrationError  string
 	// storedRuntimeSettingsError and unreadableRuntimeSettings record a root
 	// runtime settings row that could not be decoded on load: the run cannot
 	// be restored for execution, and a rewrite keeps the row as stored.
@@ -1988,6 +2001,10 @@ type goalControllerState struct {
 	// groupShortSince is when each goal group's current shortfall began
 	// (see trackGoalGroupShortfall).
 	groupShortSince map[string]goalShortfallSpell
+	// shortAcrossTargets is set for a run whose targets a TPS traffic
+	// profile moves: a group's shortfall spell then carries over a target
+	// change (see trackGoalGroupShortfall).
+	shortAcrossTargets bool
 }
 
 type telemetryDiagnosticState struct {
@@ -3435,7 +3452,12 @@ type CreateTestRequest struct {
 	ResourceBaseline bool                         `json:"resource_baseline,omitempty"`
 	Assignment       *GeneratorAssignmentSettings `json:"assignment,omitempty"`
 	GoalConfig       *GoalConfig                  `json:"goal_config,omitempty"`
-	TrafficProfile   *TrafficProfile              `json:"traffic_profile,omitempty"`
+	// GoalCalibration turns pre-run goal calibration on or off for this
+	// run, over the goal config's own setting; omitted, that setting
+	// stands. Goal-oriented runs only. Calibration probes each group before
+	// the load starts, and its time is part of the run's window.
+	GoalCalibration *bool           `json:"goal_calibration,omitempty"`
+	TrafficProfile  *TrafficProfile `json:"traffic_profile,omitempty"`
 	// JointEvidence chooses the run's joint evidence v4 projection.
 	JointEvidence *engine.JointProjection `json:"joint_evidence,omitempty"`
 	Groups        []CreateGroupEntry      `json:"groups,omitempty"`
@@ -3748,7 +3770,8 @@ type CreateGroupEntry struct {
 	InitStrategy            string `json:"initialization,omitempty"` // "at_runtime", "at_once"
 	// Role distinguishes load-bearing groups ("load", default) from experience
 	// canaries ("observer", alias "canary"): small browser groups that emit
-	// Web Vitals continuously, are pinned during goal-based scaling, and stay
+	// Web Vitals continuously, or Appium groups that each drive one device,
+	// pinned during goal-based scaling, and stay
 	// within the diagnostic canary density envelope. Use the group Assignment
 	// to place observers on dedicated capacity or a specific load zone.
 	Role string `json:"role,omitempty"`

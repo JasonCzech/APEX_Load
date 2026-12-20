@@ -2943,8 +2943,8 @@ describe('ScriptEditor', () => {
     const steps = Array.from({ length: 125 }, (_, index) => ({ ...initialScript.actions[0], name: `Step ${index + 1}`, target: `/s${index}` }))
     const marker = (fn: string) => ({ name: 'Browse', type: 'source_transaction', params: { function: fn } }) as unknown as ScriptDefinition['actions'][number]
     // The list needs a height to render the rows in view.
-    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.classList.contains('script-outline-treeview') ? 600 : height.get!.call(this) } })
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!
+    Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get(this: Element) { return this.classList.contains('script-outline-treeview') ? 600 : height.get!.call(this) } })
     try {
       await act(async () => { root.render(<ScriptEditor initialScript={{ ...initialScript, actions: [marker('lr_start_transaction'), ...steps, marker('lr_end_transaction')] }} />) })
       const tree = container.querySelector<HTMLElement>('[role="tree"]')!
@@ -2957,7 +2957,7 @@ describe('ScriptEditor', () => {
       expect(group().getAttribute('aria-expanded')).toBe('false')
       expect(document.activeElement).toBe(group())
     } finally {
-      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height)
+      Object.defineProperty(Element.prototype, 'clientHeight', height)
     }
   })
 

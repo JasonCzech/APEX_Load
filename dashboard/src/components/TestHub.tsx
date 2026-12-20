@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { goalCalibrationGroupName } from './goalCalibrationModel'
+import { goalCalibrationGroupName, trafficProfileGoalConfig } from './goalCalibrationModel'
 import GoalCalibrationSettings, { type GoalConfigUpdate } from './GoalCalibrationSettings'
 import { useScriptApi } from '../hooks/api/useScriptApi'
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual'
@@ -147,6 +147,13 @@ import {
   clampGroupIntoObserverRoleSnapshot,
   clampVUsersForRole,
   maxSharedVUsersForRoles,
+  enterDeviceObserverRoleSnapshot,
+  leaveDeviceObserverRoleSnapshot,
+  observerShapeSize,
+  observerWithinShape,
+  isObserverProtocol,
+  isObserverScriptError,
+  newGroupRoleForScript,
   maxVUsersForRole,
   OBSERVER_MAX_VUSERS,
   remapIndexMapOnRemove,
@@ -1734,7 +1741,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 	const closedVUserConfig: ClosedVUserConfig = useMemo(
 		() => closedVUserStoredConfig || {
 			scope: 'scenario',
-			scenario: cloneClosedVUserDefinition(undefined, closedVUserDefinitionFromGroup(formGroups[0], form.duration)),
+			scenario: cloneClosedVUserDefinition(undefined, closedVUserDefinitionFromGroup(formGroups.find(group => group.role !== 'observer') ?? formGroups[0], form.duration)),
 		},
 		[closedVUserStoredConfig, form.duration, formGroups],
 	)
@@ -3490,7 +3497,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 					stepCount: definition.step_count,
 					vusersPerStep: definition.vusers_per_step,
 				})
-				if (plan.error) return group
+				if (plan.error) return group.role === 'observer' ? { ...group, ...observerWithinShape(group.stages, observerShapeSize(group.vusers)) } : group
+				if (group.role === 'observer') {
+					// An observer follows the ramp's timeline at its own size: the ramp sizes the load groups.
+					return { ...group, ...observerWithinShape(plan.stages, observerShapeSize(group.vusers)), ramp_up: '', ramp_down: '' }
+				}
 				return { ...group, stages: plan.stages, vusers: definition.end_vusers, ramp_up: '', ramp_down: '' }
 			})
 			const goalConfig: GoalConfig = {
@@ -3503,13 +3514,21 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 		setLoadModelValidationError('')
 	}
 
+	// A group that changes role under a stepped ramp or closed-VUser model takes
+	// the model's stages for its new role (an observer held to its own size).
+	const reapplyGuidedShape = () => {
+		if (isSteppedRamp) updateSteppedRamp()
+		if (isGuidedClosedVUser) updateClosedVUser()
+	}
+
 	const updateClosedVUser = (definitionPatch?: Partial<ClosedVUserDefinition>, scope?: 'scenario' | 'group') => {
 		setForm(previous => {
 			const otherShapeConfig = { ...(previous.goal_config?.workload_shape_config || {}) }
 			delete otherShapeConfig.stepped_ramp
 			const currentConfig = previous.goal_config?.workload_shape_config?.closed_vuser
 			const nextScope = scope || currentConfig?.scope || 'scenario'
-			const scenarioFallback = closedVUserDefinitionFromGroup(previous.groups[0], previous.duration)
+			// The first load group seeds the model: an observer's small size is not the load's.
+			const scenarioFallback = closedVUserDefinitionFromGroup(previous.groups.find(group => group.role !== 'observer') ?? previous.groups[0], previous.duration)
 			const scenarioDefinition = cloneClosedVUserDefinition(currentConfig?.scenario, scenarioFallback)
 			const groupDefinitions: Record<string, ClosedVUserDefinition> = {}
 			previous.groups.forEach((group, index) => {
@@ -3538,13 +3557,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 					rampDownEnabled: definition.ramp_down_enabled,
 					rampDown: definition.ramp_down,
 				})
-				if (plan.error) return group
+				if (plan.error) return group.role === 'observer' ? { ...group, ...observerWithinShape(group.stages, observerShapeSize(group.vusers)) } : group
+				// An observer follows the model's timeline at its own size: the model sizes the load groups.
+				const observer = group.role === 'observer' ? observerWithinShape(plan.stages, observerShapeSize(group.vusers)) : undefined
 				return {
 					...group,
-					vusers: definition.peak_vusers,
+					vusers: observer?.vusers ?? definition.peak_vusers,
 					ramp_up: definition.ramp_up,
 					ramp_down: definition.ramp_down_enabled ? definition.ramp_down : '',
-					stages: plan.stages,
+					stages: observer?.stages ?? plan.stages,
 				}
 			})
 			const plans = (nextScope === 'group' ? Object.values(groupDefinitions) : [scenarioDefinition])
@@ -3778,6 +3799,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         {
           ...emptyScenarioGroup(script.id, prev.groups.length),
           vusers: vusersForScriptGroup(emptyScenarioGroup(script.id, prev.groups.length), script),
+          // An Appium script drives one device per VUser: its group starts as a one-device observer.
+          ...newGroupRoleForScript(script.protocol, false),
           name: scenarioGroupNameAfterScriptSelection(
             '',
             prev.groups.length,
@@ -3820,17 +3843,27 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       // author is told to re-enter them.
       const credentials = script.id !== targetGroup.script_id ? scenarioGroupWithoutMaskedCredentials(targetGroup) : { group: targetGroup, cleared: false }
       const scriptChanged = Boolean(targetGroup.script_id && targetGroup.script_id !== script.id)
-      const switchingObserverToLoad = targetGroup.role === 'observer' && script.protocol !== 'browser'
+      const switchingObserverToLoad = targetGroup.role === 'observer' && !isObserverProtocol(script.protocol)
       const observerSnapshot = switchingObserverToLoad ? observerRoleSnapshotsRef.current.get(targetIndex) : undefined
+      // An observer that moves to another browser or Appium script stays an observer.
+      const staysObserver = targetGroup.role === 'observer' && isObserverProtocol(script.protocol)
       if (scriptChanged || switchingObserverToLoad) {
         observerRoleSnapshotsRef.current.delete(targetIndex)
       }
+      // An Appium script drives one device per VUser, so a group that moves to one from another
+      // kind of script becomes a one-device observer; between Appium scripts it keeps its role.
+      // Under a stepped ramp or closed-VUser model the shape owns every group's stages, so they do
+      // not keep the group a load group: the shape is reapplied to the new observer below.
+      const deviceObserver = script.protocol === 'appium' && previousScript?.protocol !== 'appium'
+        ? enterDeviceObserverRoleSnapshot(isSteppedRamp || isGuidedClosedVUser ? { ...targetGroup, stages: [] } : targetGroup)
+        : { patch: {} }
+      if (deviceObserver.snapshot) observerRoleSnapshotsRef.current.set(targetIndex, deviceObserver.snapshot)
       if (scriptChanged && targetGroup.parameterOverrides && Object.keys(targetGroup.parameterOverrides).length > 0) {
         setSavedInputWarnings([])
         setInputsNotice(`Parameter overrides for ${targetGroup.name || `Group ${targetIndex + 1}`} were cleared because the script changed.`)
       }
       const restoredObserverPatch = switchingObserverToLoad
-        ? restoreObserverRoleSnapshot(targetGroup, observerSnapshot)
+        ? leaveDeviceObserverRoleSnapshot(targetGroup, observerSnapshot, previousScript?.protocol, DEFAULT_GROUP_VUSERS)
         : {}
       const effectiveGroupForVUsers = {
         ...targetGroup,
@@ -3842,12 +3875,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         ...(scriptChanged ? { parameterOverrides: undefined, parameterOverridesScriptId: undefined } : {}),
         vusers: restoredObserverPatch.vusers !== undefined
           ? restoredObserverPatch.vusers
-          : vusersForScriptGroup(effectiveGroupForVUsers, script, previousScript),
+          // An observer keeps its size when it moves to an Appium script.
+          : deviceObserver.patch.vusers ?? (script.protocol === 'appium' && staysObserver ? targetGroup.vusers : vusersForScriptGroup(effectiveGroupForVUsers, script, previousScript)),
         ...(restoredObserverPatch.stages ? { stages: restoredObserverPatch.stages } : {}),
         name,
         ...(credentials.cleared ? { runtimeSettings: credentials.group.runtimeSettings } : {}),
         ...(switchingObserverToLoad ? { role: 'load' as const } : {}),
+        ...(deviceObserver.patch.role ? { role: deviceObserver.patch.role } : {}),
       })
+      if (switchingObserverToLoad || deviceObserver.patch.role) reapplyGuidedShape()
       if (credentials.cleared) setSavedNotice(scriptChoiceClearedCredentialNotice(name || targetGroup.name || `Group ${targetIndex + 1}`, script.name || script.id))
       setScriptSelectionTargetIndex(null)
       window.setTimeout(() => {
@@ -4126,7 +4162,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 		}
     if (observerEnvelopeError) {
       setLoadModelValidationError(observerEnvelopeError)
-      if (observerEnvelopeError.toLowerCase().includes('browser-protocol script')) {
+      if (isObserverScriptError(observerEnvelopeError)) {
         openScriptComposition()
       } else {
         openRunSettingsTarget('scenario', 'composition')
@@ -4259,7 +4295,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 		}
     if (observerEnvelopeError) {
       setError(observerEnvelopeError)
-      if (observerEnvelopeError.toLowerCase().includes('browser-protocol script')) {
+      if (isObserverScriptError(observerEnvelopeError)) {
         openScriptComposition()
       } else {
         openRunSettingsTarget('scenario', 'composition')
@@ -5523,8 +5559,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     if (observerEnvelopeError) {
       push(
         observerEnvelopeError,
-        observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? 'Fix in Start' : 'Fix VUsers',
-        observerEnvelopeError.toLowerCase().includes('browser-protocol script')
+        isObserverScriptError(observerEnvelopeError) ? 'Fix in Start' : 'Fix VUsers',
+        isObserverScriptError(observerEnvelopeError)
           ? { kind: 'scripts' }
           : { kind: 'run', tab: 'scenario', section: 'composition' },
       )
@@ -5562,7 +5598,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const configuredRailItems = useMemo<ConfiguredScenarioItem[]>(() => {
     const activeReleaseName = applicationContext?.releases.find(release => release.id === effectiveScenarioReleaseId)?.name
     const assignedScripts = formGroups.filter(group => group.script_id).length
-    const observerNeedsBrowserScript = observerEnvelopeError.toLowerCase().includes('browser-protocol script')
+    const observerNeedsBrowserScript = isObserverScriptError(observerEnvelopeError)
     const hasScriptsIssue = assignedScripts === 0 || assignedScripts < formGroups.length || Boolean(scenarioGroupNameError) || blockedScriptGroups.length > 0 || observerNeedsBrowserScript
     const hasRunIssue = goalSizingIncomplete
       || !(form.termination_mode === 'iterations' || isValidDurationInput(form.duration))
@@ -5954,7 +5990,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         return { currentValueText: script?.name || 'Not selected', statusBadge: script ? 'Configured' : 'Needs attention' }
       }
       case 'group.vusers': {
-        const vusers = isGuidedClosedVUser ? activeClosedVUserDefinition.peak_vusers : activeStageGroup.vusers
+        const vusers = isGuidedClosedVUser && activeStageGroup.role !== 'observer' ? activeClosedVUserDefinition.peak_vusers : activeStageGroup.vusers
         return { currentValueText: `${vusers} VUsers`, statusBadge: 'Configured' }
       }
       case 'group.role': {
@@ -6412,7 +6448,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       const emptyIndex = groups.findIndex(group => !group.script_id)
                       const index = emptyIndex >= 0 ? emptyIndex : groups.length
                       const group = emptyIndex >= 0 ? groups[index] : emptyScenarioGroup('', index)
-                      const nextGroup = { ...group, script_id: script.id, vusers: vusersForScriptGroup(group, script, findScriptById(scriptsById, group.script_id)), name: scenarioGroupNameAfterScriptSelection(group.name, index, script.name, '', groups.map(item => item.name)) }
+                      const nextGroup = {
+                        ...group,
+                        script_id: script.id,
+                        vusers: vusersForScriptGroup(group, script, findScriptById(scriptsById, group.script_id)),
+                        // These groups had no script: an Appium one starts as a one-device observer,
+                        // unless the empty group carries stages no shape manages.
+                        ...newGroupRoleForScript(script.protocol, group.stages.length > 0 && !isSteppedRamp && !isGuidedClosedVUser),
+                        name: scenarioGroupNameAfterScriptSelection(group.name, index, script.name, '', groups.map(item => item.name)),
+                      }
                       if (group.script_id !== script.id) {
                         delete nextGroup.parameterOverrides
                         delete nextGroup.parameterOverridesScriptId
@@ -6421,6 +6465,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     }
                     return { ...current, groups: ensureScenarioGroups(groups) }
                   })
+                  reapplyGuidedShape()
                   setScriptSelectionTargetIndex(null); setPickedScriptIds([])
                 }}>Add selected scripts ({pickedScriptIds.length})</button>
               </div>
@@ -6574,7 +6619,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         duration: result.traffic_profile.target_duration,
                         scenario_mode: result.traffic_profile.runtime_target === 'vusers' ? 'vuser_driven' : 'goal_oriented',
                         traffic_profile: result.traffic_profile,
-                        goal_config: goal ? structuredClone(goal) : undefined,
+                        goal_config: goal ? trafficProfileGoalConfig(structuredClone(goal), result.traffic_profile.runtime_target, previous.traffic_profile?.runtime_target === 'tps') : undefined,
                         groups: previous.groups.map((group, index) => {
                           const name = group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`
                           const mapping = managed.get(name)
@@ -6611,7 +6656,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         duration: result.traffic_profile.target_duration,
                         scenario_mode: result.traffic_profile.runtime_target === 'vusers' ? 'vuser_driven' : 'goal_oriented',
                         traffic_profile: result.traffic_profile,
-                        goal_config: goal ? structuredClone(goal) : undefined,
+                        goal_config: goal ? trafficProfileGoalConfig(structuredClone(goal), result.traffic_profile.runtime_target, previous.traffic_profile?.runtime_target === 'tps') : undefined,
                         groups: previous.groups.map((group, index) => {
                           const name = group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`
                           const mapping = managed.get(name)
@@ -6893,7 +6938,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <span role="columnheader" className="scenario-group-header-help">
                 <span>Role</span>
                 <InfoPopover label="About group role" title="Role" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                  <p><strong>Load</strong> groups scale with the workload curve. <strong>Observer</strong> canary groups stay bounded (1–10 VUsers) to diagnose latency or browser UX without skewing bulk traffic.</p>
+                  <p><strong>Load</strong> groups scale with the workload curve. <strong>Observer</strong> canary groups stay bounded (1–{OBSERVER_MAX_VUSERS} VUsers) to diagnose latency, browser or device UX without skewing bulk traffic.</p>
                 </InfoPopover>
               </span>
               <span role="columnheader"><span className="sr-only">Actions</span></span>
@@ -6963,7 +7008,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       <div className="scenario-label-with-help scenario-group-label-row">
                         <label htmlFor={`scenario-group-role-${index}`} className="scenario-group-label">Role</label>
                         <InfoPopover label={`About role for ${groupLabel}`} title="Role" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                          <p>Load groups drive planned VUsers; Observer groups run 1–10 canary VUsers to capture latency or browser evidence alongside load.</p>
+                          <p>Load groups drive planned VUsers; Observer groups run 1–{OBSERVER_MAX_VUSERS} canary VUsers to capture latency, browser or device evidence alongside load.</p>
                         </InfoPopover>
                       </div>
                       <select
@@ -6977,6 +7022,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                             if (snapshot) observerRoleSnapshotsRef.current.set(index, snapshot)
                             else observerRoleSnapshotsRef.current.delete(index)
                             updateScenarioGroup(index, { role, ...patch })
+                            reapplyGuidedShape()
                             return
                           }
                           const snapshot = observerRoleSnapshotsRef.current.get(index)
@@ -6985,12 +7031,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                             role,
                             ...restoreObserverRoleSnapshot(group, snapshot),
                           })
+                          reapplyGuidedShape()
                         }}
-                        title="Observer canaries are small browser groups that continuously report Web Vitals and stay pinned during goal-based scaling."
+                        title="Observer canaries are small groups that measure what a person sees (a real browser reporting Web Vitals, or a real device driven through Appium) and stay pinned during goal-based scaling."
                       >
                         <option value="load">Load</option>
-                        {/* Observer canaries are browser groups: other scripts are not offered the role. */}
-                        {(selectedScript?.protocol === 'browser' || group.role === 'observer') && <option value="observer">Observer canary</option>}
+                        {/* Observer canaries are browser or Appium groups: other scripts are not offered the role. */}
+                        {(isObserverProtocol(selectedScript?.protocol) || group.role === 'observer') && <option value="observer">Observer canary</option>}
                       </select>
                       {group.role === 'observer' && <small>Observer canaries are capped at {OBSERVER_MAX_VUSERS} VUsers.</small>}
                     </div>
@@ -7035,10 +7082,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 	        ? activeGroupVUserMax
 	        : Math.min(activeGroupVUserMax, Math.max(100, Number(activeStageGroup.vusers) * 2 || 100))
 	      const releaseVUserSliderMax = () => setFrozenVUserSliderMax(null)
+	      // The model holds observers at their own size, so only load groups bound the shared peak.
 	      const closedVUserPeakMax = closedVUserConfig.scope === 'scenario'
-	        ? maxSharedVUsersForRoles(formGroups.map(group => group.role))
-	        : activeGroupVUserMax
+	        ? maxSharedVUsersForRoles(formGroups.filter(group => group.role !== 'observer').map(group => group.role))
+	        : maxVUsersForRole(activeStageGroup.role === 'observer' ? 'load' : activeStageGroup.role)
 	      const activeGroupLabel = activeStageGroup.name || `Group ${activeGroupIndex + 1}`
+	      // An observer runs at its own size for the whole model: the model's numbers size the load groups.
+	      const guidedObserverNote = activeStageGroup.role === 'observer'
+	        ? <p className="scenario-assignment-copy secondary" data-testid="guided-observer-note">{activeGroupLabel} is an observer canary: it follows this profile's timing at its own {activeStageGroup.vusers} VUser{activeStageGroup.vusers === 1 ? '' : 's'}; the VUser numbers here do not size it.</p>
+	        : null
 
       const renderGuidedScenarioExtras = () => <>
         {scenarioSettingsSection === 'stages' && !isSteppedRamp && <div className="scenario-subpanel">
@@ -7216,6 +7268,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 											<span>Peak VUsers</span>
 												<div className="stepped-ramp-unit-input"><IntegerField label="Peak VUsers" unit="VUsers" min={1} max={closedVUserPeakMax} value={activeClosedVUserDefinition.peak_vusers} onCommit={peak => updateClosedVUser({ peak_vusers: peak })} /></div>
 										</label>
+										{closedVUserConfig.scope === 'group' && guidedObserverNote}
 									</div>
 								</div>
 							</section>
@@ -7253,6 +7306,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 							<div className="stepped-ramp-section-body">
 								<h5 id="stepped-range-title">Load range</h5>
 								<p>Set the initial and final load levels. Run phases controls total duration.</p>
+								{steppedRampConfig.scope === 'group' && guidedObserverNote}
 								<div className="stepped-ramp-fields three">
 									<label className="scenario-field" data-scenario-field="run.stepped_start_vusers"><span>Starting load level</span><div className="stepped-ramp-unit-input"><input className="settings-input" type="number" min={0} value={activeSteppedRampDefinition.start_vusers} onChange={event => updateSteppedRamp({ start_vusers: Math.max(0, Number(event.target.value) || 0) })} /><span>VUsers</span></div></label>
 									<label className="scenario-field" data-scenario-field="run.stepped_end_vusers"><span>Ending load level</span><div className="stepped-ramp-unit-input"><input className="settings-input" type="number" min={1} value={activeSteppedRampDefinition.end_vusers} onChange={event => updateSteppedRamp({ end_vusers: Math.max(0, Number(event.target.value) || 0) })} /><span>VUsers</span></div></label>
@@ -8450,7 +8504,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             { message: slaEditorError, onResolve: openSlaErrorTarget },
             { message: jointEvidenceBlockingMessage, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
             { message: monitorEditorError, onResolve: () => openRunSettingsTarget('scenario', 'advanced') },
-            { message: observerEnvelopeError, onResolve: () => observerEnvelopeError.toLowerCase().includes('browser-protocol script') ? openScriptComposition() : openRunSettingsTarget('scenario', 'composition') },
+            { message: observerEnvelopeError, onResolve: () => isObserverScriptError(observerEnvelopeError) ? openScriptComposition() : openRunSettingsTarget('scenario', 'composition') },
             { message: aggregateEnvelopeError, onResolve: () => openRunSettingsTarget('scenario', 'composition') },
             { message: assignmentValidationError, onResolve: () => openRunSettingsTarget('infrastructure') },
             { message: scenarioGroupNameError, onResolve: openScriptComposition },

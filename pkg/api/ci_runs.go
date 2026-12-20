@@ -2074,6 +2074,9 @@ func collectCITargetHosts(script *dsl.Script, baseURLOverride string, resolvers 
 		{script.Config.Network.Host, "config.network.host"}, {script.Config.Network.Address, "config.network.address"},
 		{script.Config.Kafka.SchemaRegistryURL, "config.kafka.schema_registry_url"}, {script.Config.HTTP.Proxy.URL, "config.http.proxy.url"},
 		{script.Config.Browser.Proxy.Server, "config.browser.proxy.server"},
+		// A device cloud's hub URL carries the cloud's credentials in its user
+		// info, usually as {{secret.*}} references; only its host is a target.
+		{urlWithoutUserinfo(script.Config.Appium.ServerURL), "config.appium.server_url"},
 	} {
 		if err := add(entry.raw, entry.label, true); err != nil {
 			return nil, false, err
@@ -2179,6 +2182,29 @@ func concreteTemplatedTargetHosts(raw string) ([]string, bool) {
 		return nil, false
 	}
 	return []string{host}, true
+}
+
+// urlWithoutUserinfo drops the user info (user:password@) from an
+// absolute URL's authority, leaving any other text as it is. It works on the
+// text, because a URL whose user info holds {{secret.*}} references does not
+// parse.
+func urlWithoutUserinfo(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	schemeEnd := strings.Index(trimmed, "://")
+	if schemeEnd < 0 {
+		return trimmed
+	}
+	authorityStart := schemeEnd + len("://")
+	rest := trimmed[authorityStart:]
+	authorityEnd := len(rest)
+	if cut := strings.IndexAny(rest, "/?#"); cut >= 0 {
+		authorityEnd = cut
+	}
+	at := strings.LastIndex(rest[:authorityEnd], "@")
+	if at < 0 {
+		return trimmed
+	}
+	return trimmed[:authorityStart] + rest[at+1:]
 }
 
 func ciActionParamString(params map[string]any, key string) string {

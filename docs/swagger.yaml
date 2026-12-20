@@ -112718,6 +112718,9 @@ paths:
                 folder_id:
                   type: string
                   nullable: true
+                goal_calibration:
+                  type: boolean
+                  nullable: true
                 goal_config:
                   type: object
                   properties:
@@ -114356,6 +114359,9 @@ paths:
                       nullable: true
                     folder_id:
                       type: string
+                      nullable: true
+                    goal_calibration:
+                      type: boolean
                       nullable: true
                     goal_config:
                       type: object
@@ -483103,6 +483109,9 @@ paths:
                 folder_id:
                   type: string
                   nullable: true
+                goal_calibration:
+                  type: boolean
+                  nullable: true
                 goal_config:
                   type: object
                   properties:
@@ -712109,6 +712118,9 @@ paths:
                 folder_id:
                   type: string
                   nullable: true
+                goal_calibration:
+                  type: boolean
+                  nullable: true
                 goal_config:
                   type: object
                   properties:
@@ -726694,6 +726706,9 @@ paths:
                 folder_id:
                   type: string
                   nullable: true
+                goal_calibration:
+                  type: boolean
+                  nullable: true
                 goal_config:
                   type: object
                   properties:
@@ -728336,6 +728351,9 @@ paths:
                         - code
                         - message
                         - severity
+                  calibration_seconds:
+                    type: integer
+                    format: int64
                   candidate_window:
                     type: object
                     properties:

@@ -597,7 +597,7 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 	t.Cleanup(hub.Stop)
 
 	var mode atomic.Int32 // 0 = allow, 1 = transient miss, 2 = explicit revoke
-	var nonDebugDeliveryCalls atomic.Int32
+	var deliveryCalls atomic.Int32
 	transientChecked := make(chan struct{}, 16)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hub.serveDebugSessionWSWithDetailedAuth(
@@ -627,9 +627,7 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 				}
 			},
 			func(context.Context) (bool, bool) {
-				if mode.Load() == 9 {
-					nonDebugDeliveryCalls.Add(1)
-				}
+				deliveryCalls.Add(1)
 				return true, false
 			},
 		)
@@ -679,12 +677,15 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 
 	// 4. Exhausting 4 consecutive transient misses closes with 1008 (&& bound), while a
 	// non-debug broadcast does NOT invoke deliveryAuth on a debug-only socket.
+	waitForHubClientCount(t, hub, 0)
+	deliveryCalls.Store(0)
 	mode.Store(0)
 	conn2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial second debug ws: %v", err)
 	}
 	defer func() { _ = conn2.Close() }()
+	waitForHubClientCount(t, hub, 1)
 	hub.BroadcastJSON(map[string]any{"type": "test_status", "test_id": "unrelated", "project_id": "proj-r6"})
 	mode.Store(1)
 	for i := 0; i < 4; i++ {
@@ -696,8 +697,8 @@ func TestR6SO39DebugWebSocketTransientAuthGraceAndExplicitRevocation(t *testing.
 	if !errors.As(closeErr2, &ce2) || ce2.Code != websocket.ClosePolicyViolation {
 		t.Fatalf("expected ClosePolicyViolation (1008) on 4th transient miss, got %v", closeErr2)
 	}
-	if nonDebugDeliveryCalls.Load() != 0 {
-		t.Fatalf("expected 0 deliveryAuth calls on !msg.debug, got %d", nonDebugDeliveryCalls.Load())
+	if got := deliveryCalls.Load(); got != 4 {
+		t.Fatalf("expected deliveryAuth only for the four debug messages, got %d calls", got)
 	}
 
 	// Direct recordTransientAuthMiss checks && bounds + reset cleanly.

@@ -1,5 +1,6 @@
 import { readStoredString, writeStoredString } from '../utils/browserStorage'
 import type { CanonicalRuntimeGroupId } from './runtime-settings/canonicalRuntimeTaxonomy'
+import { OBSERVER_MAX_VUSERS } from './observerGroupModel'
 import type { ScenarioSourceMode, ScenarioWizardStep } from './scenarioWizardUtils'
 export {
   parseSelectedScenarioField,
@@ -222,7 +223,7 @@ export function getScenarioStepHelp(
         title: 'Choose scripts and group roles',
         summary: 'Each group binds one runnable script, its VUser role, and how virtual users initialize.',
         points: [
-          'Load groups drive the planned traffic curve; observer groups run 1–10 canary/diagnostic VUsers.',
+          `Load groups drive the planned traffic curve; observer groups run 1–${OBSERVER_MAX_VUSERS} canary/diagnostic VUsers (real browsers or devices).`,
           'At runtime waits until each VUser starts before running init; At once starts init together when the group begins.',
           'Assigning an application and release files the scenario without locking where it can run later.',
         ],

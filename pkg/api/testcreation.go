@@ -377,6 +377,8 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 		grantID:                      test.grantID,
 		reservedVUsers:               test.reservedVUsers,
 		reservedWindowEndAt:          cloneTimePtr(test.reservedWindowEndAt),
+		// The snapshot's launch window must be the run's own.
+		goalCalibrationSpent: test.goalCalibrationSpent,
 	}
 }
 
@@ -1590,6 +1592,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, fmt.Errorf("invalid duration: termination_mode must be duration or iterations")
 	}
 
+	if err := applyGoalCalibrationRequest(&req); err != nil {
+		return nil, err
+	}
 	scenarioMode, err := validateScenarioRequestWithRevisionSource(req, revisionSource)
 	if err != nil {
 		return nil, err
@@ -1980,6 +1985,14 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		}
 		if conflict := importPromotionLaunchConflict(test.Groups); conflict != nil {
 			return nil, fmt.Errorf("%s: %s", conflict.Code, conflict.Message)
+		}
+	}
+	// A run with a stop time resolved its load duration from the request,
+	// before it was known to calibrate: its load must leave room for the
+	// calibration ahead of it too, or be refused here and not at its start.
+	if test.StopAt != nil && !test.StopAt.IsZero() && goalCalibrationWindow(test) > 0 {
+		if _, err := recomputeManagedTestDurationForStopAtLocked(test, stopAtAnchorStart); err != nil {
+			return nil, err
 		}
 	}
 	return test, nil
@@ -3462,7 +3475,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	if role == GroupRoleObserver && vusers > observerMaxVUsers {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf(
-			"group[%d]: observer groups are diagnostic experience canaries capped at %d VUsers (got %d); use a load-role group for browser load",
+			"group[%d]: observer groups are diagnostic experience canaries capped at %d VUsers (got %d); use a load-role group for load",
 			index, observerMaxVUsers, vusers)
 	}
 	rampUpValue := firstNonEmpty(group.RampUp, derivedRampUp)

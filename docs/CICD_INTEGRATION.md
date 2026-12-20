@@ -367,7 +367,7 @@ jobs:
           include-hidden-files: true
 ```
 
-The canonical action provisions Node 22 for signed-manifest validation. An
+The canonical action provisions Node 24 for signed-manifest validation. An
 air-gapped GHES installation must mirror the pinned `actions/setup-node` action
 and Node toolcache, as well as the APEX release assets. The public key file in
 the example is reviewed source protected by CODEOWNERS; it is not a secret.

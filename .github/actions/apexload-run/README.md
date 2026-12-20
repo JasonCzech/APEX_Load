@@ -46,7 +46,7 @@ Because the default evidence directory is `.apexload`, set the uploader's
 `include-hidden-files: true` input for those explicit output paths; do not enable
 hidden files for broad or untrusted directories.
 When the action downloads `apexctl`, its pinned `actions/setup-node` step
-provides Node 22 for strict signed-manifest validation; mirror that action and
+provides Node 24 for strict signed-manifest validation; mirror that action and
 toolcache on air-gapped GHES runners.
 
 The `validity` output carries the run's validity verdict. For projects that

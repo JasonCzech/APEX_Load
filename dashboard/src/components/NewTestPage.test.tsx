@@ -136,6 +136,12 @@ vi.mock('recharts', () => ({
   ),
 }))
 
+/** The first argument of a mock's most recent call. */
+function lastCallArg(mock: { mock: { calls: unknown[][] } }): unknown {
+  const calls = mock.mock.calls
+  return calls.length ? calls[calls.length - 1][0] : undefined
+}
+
 describe('NewTestPage', () => {
   let container: HTMLDivElement
   let root: Root
@@ -1814,6 +1820,121 @@ describe('NewTestPage', () => {
     expect(profileCard?.querySelector('[data-key="totalTps"]')?.getAttribute('data-name')).toBe('Target TPS')
     expect(Array.from(profileCard?.querySelectorAll('[data-testid="mock-y-axis"]') || []).map(axis => axis.getAttribute('data-label'))).toEqual(['TPS'])
     expect(profileCard?.textContent).not.toContain('peak VUsers')
+  })
+
+  it('offers calibration for a goal run in Run timing and sends the choice only when it differs from the scenario', async () => {
+    const goalScenario = (goalConfig: Record<string, unknown>) => ({
+      scenarios: [{
+        id: 'scenario-goal', name: 'Adaptive Goal', duration: '3m', scenario_mode: 'goal_oriented', script_shakeout: false, resource_baseline: false,
+        goal_config: goalConfig,
+        scripts: [{ order: 1, name: 'Checkout', script_id: 'script-1', script_name: 'Checkout Script', protocol: 'http', vusers: 9 }],
+        script_count: 1, created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z', associated_releases: [],
+      }],
+    })
+    apiMock.listScenarios.mockResolvedValue(goalScenario({ target_average_tps: 75, min_vusers: 1, max_vusers: 100 }))
+    // The controller reports the time calibration is given only for a run that calibrates.
+    apiMock.preflightTest.mockImplementation(async (payload: { goal_calibration?: boolean }) => ({
+      decision: 'start_now', start_now_allowed: true, schedule_allowed: false, queue_allowed: false,
+      candidate_window: { start_at: '2026-05-12T20:00:00Z', end_at: '2026-05-12T20:04:10Z', duration_seconds: 250 },
+      blocking_conflicts: [], warnings: [],
+      ...(payload.goal_calibration ? { calibration_seconds: 70 } : {}),
+    }))
+
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushDebouncedPreflight()
+
+    const timing = container.querySelector('section[aria-label="Run timing"]') as HTMLElement
+    const toggle = () => timing.querySelector<HTMLInputElement>('#new-test-calibration-toggle')!
+    const hint = () => timing.querySelector('#new-test-calibration-hint')?.textContent || ''
+    const lastPreflight = () => lastCallArg(apiMock.preflightTest) as Record<string, unknown>
+    expect(toggle().checked).toBe(false)
+    expect(toggle().closest('label')?.textContent).toContain('Calibrate scripts before load starts')
+    expect(hint()).toContain('Off.')
+    expect(lastPreflight()).not.toHaveProperty('goal_calibration')
+
+    await act(async () => { toggle().click() })
+    await flushDebouncedPreflight()
+    expect(toggle().checked).toBe(true)
+    expect(lastPreflight()).toMatchObject({ goal_calibration: true })
+    expect(hint()).toContain('Adds up to 1m 10s before load starts')
+    expect(hint()).toContain("part of the run's window")
+    expect(hint()).toContain('This run only')
+    expect(timing.textContent).toContain('3m + up to 1m 10s calibration')
+
+    // Back at the scenario's own setting, nothing is sent for it.
+    await act(async () => { toggle().click() })
+    await flushDebouncedPreflight()
+    expect(toggle().checked).toBe(false)
+    expect(lastPreflight()).not.toHaveProperty('goal_calibration')
+    expect(hint()).not.toContain('This run only')
+    expect(timing.textContent).not.toContain('calibration')
+
+    // The launch carries the choice too.
+    await act(async () => { toggle().click() })
+    await flushDebouncedPreflight()
+    const start = Array.from(timing.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Start now') as HTMLButtonElement
+    expect(start.disabled).toBe(false)
+    await act(async () => { start.click() })
+    await flushPromises()
+    expect(lastCallArg(apiMock.createTest)).toMatchObject({ goal_calibration: true })
+  })
+
+  it('starts the calibration choice at a scenario that calibrates, and turns it off for one run', async () => {
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-goal', name: 'Adaptive Goal', duration: '3m', scenario_mode: 'goal_oriented', script_shakeout: false, resource_baseline: false,
+        goal_config: { target_average_tps: 75, min_vusers: 1, max_vusers: 100, calibration: { pre_run_mode: 'auto' } },
+        scripts: [{ order: 1, name: 'Checkout', script_id: 'script-1', script_name: 'Checkout Script', protocol: 'http', vusers: 9 }],
+        script_count: 1, created_at: '2026-08-31T00:00:00Z', updated_at: '2026-08-31T00:00:00Z', associated_releases: [],
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await flushDebouncedPreflight()
+    const toggle = container.querySelector<HTMLInputElement>('#new-test-calibration-toggle')!
+    expect(toggle.checked).toBe(true)
+    expect(lastCallArg(apiMock.preflightTest)).not.toHaveProperty('goal_calibration')
+    await act(async () => { toggle.click() })
+    await flushDebouncedPreflight()
+    expect(lastCallArg(apiMock.preflightTest)).toMatchObject({ goal_calibration: false })
+  })
+
+  it('does not offer calibration for a VUser-driven scenario', async () => {
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    expect(container.querySelector('section[aria-label="Run timing"]')).not.toBeNull()
+    expect(container.querySelector('#new-test-calibration-toggle')).toBeNull()
   })
 
   it('sends run-level trace context for approved origins', async () => {
@@ -4022,7 +4143,7 @@ describe('NewTestPage', () => {
     expect(document.querySelector('.run-group-modal')).toBeNull()
   })
 
-  it('blocks observer VUsers above ten with inline validation instead of a global diagnostic', async () => {
+  it('blocks observer VUsers above five with inline validation instead of a global diagnostic', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         id: 'scenario-1',
@@ -4036,7 +4157,7 @@ describe('NewTestPage', () => {
           script_name: 'Checkout Canary Script',
           protocol: 'browser',
           role: 'observer',
-          vusers: 10,
+          vusers: 5,
         }],
         script_count: 1,
         created_at: '2026-05-12T20:00:00Z',
@@ -4068,18 +4189,18 @@ describe('NewTestPage', () => {
     if (!modal) return
     const vusersInput = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
     const saveButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')
-    expect(vusersInput?.max).toBe('10')
+    expect(vusersInput?.max).toBe('5')
     expect(saveButton).toBeTruthy()
     expect(vusersInput).toBeTruthy()
     if (!vusersInput || !saveButton) return
 
-    await act(async () => setInputValue(vusersInput, '11'))
+    await act(async () => setInputValue(vusersInput, '6'))
 
     const inlineError = modal.querySelector<HTMLElement>('#new-test-group-vusers-error')
     expect(vusersInput.getAttribute('aria-invalid')).toBe('true')
     expect(vusersInput.getAttribute('aria-describedby')).toBe('new-test-group-vusers-error')
     expect(inlineError?.getAttribute('role')).toBe('alert')
-    expect(inlineError?.textContent).toBe('Checkout Canary: observer canaries must use between 1 and 10 VUsers.')
+    expect(inlineError?.textContent).toBe('Checkout Canary: observer canaries must use between 1 and 5 VUsers.')
     expect(saveButton.disabled).toBe(true)
     expect(container.querySelector('.new-test-error-diagnostic')).toBeNull()
 
@@ -4087,7 +4208,7 @@ describe('NewTestPage', () => {
     expect(document.querySelector('.run-group-modal')).toBe(modal)
     expect(container.querySelector('.new-test-error-diagnostic')).toBeNull()
 
-    await act(async () => setInputValue(vusersInput, '9'))
+    await act(async () => setInputValue(vusersInput, '4'))
     expect(modal.querySelector('#new-test-group-vusers-error')).toBeNull()
     expect(vusersInput.getAttribute('aria-invalid')).toBe('false')
     expect(saveButton.disabled).toBe(false)

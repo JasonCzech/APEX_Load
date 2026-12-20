@@ -30,6 +30,9 @@ type goalAccuracyTarget struct {
 	// change what the target does from 25 s into it.
 	loadStart func() *time.Time
 	change    string
+	// delay is how long a request takes (60 ms when zero), and login how
+	// long a VUser's init action takes before its first iteration.
+	delay, login time.Duration
 }
 
 func (target *goalAccuracyTarget) arrivals() []time.Time {
@@ -47,6 +50,14 @@ func (*goalAccuracyProtocol) HealthCheck(context.Context) error          { retur
 
 func (p *goalAccuracyProtocol) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
 	now := time.Now()
+	if action.Name == "login" {
+		// A VUser's start-up cost: not a transaction of the load.
+		select {
+		case <-ctx.Done():
+		case <-time.After(p.target.login):
+		}
+		return &protocol.Result{ActionName: action.Name, StartTime: now, Success: true, Duration: p.target.login}, nil
+	}
 	p.target.mu.Lock()
 	p.target.arrived = append(p.target.arrived, now)
 	if action.Name == "a" {
@@ -59,6 +70,9 @@ func (p *goalAccuracyProtocol) Execute(ctx context.Context, action *protocol.Act
 		elapsed = now.Sub(*start)
 	}
 	delay, ok := 60*time.Millisecond, true
+	if p.target.delay > 0 {
+		delay = p.target.delay
+	}
 	changed := elapsed >= 25*time.Second
 	switch {
 	case p.target.change == "latency" && changed:
@@ -87,6 +101,20 @@ type goalAccuracyScenario struct {
 	// profile, when set, is the TPS staircase (offset → target) the run
 	// follows instead of a flat 60 TPS.
 	profile []trafficprofile.RuntimePoint
+	// seconds is the run's length (60 when zero); delay and login are the
+	// target's request time and each VUser's start-up time.
+	seconds      int
+	delay, login time.Duration
+	// alternates marks a profile that swings between two targets every
+	// 15 seconds.
+	alternates bool
+}
+
+func (scenario goalAccuracyScenario) length() int {
+	if scenario.seconds > 0 {
+		return scenario.seconds
+	}
+	return 60
 }
 
 type goalAccuracyRun struct {
@@ -102,10 +130,14 @@ type goalAccuracyRun struct {
 	iterations map[int]int
 	peakVU     int
 	status     string
+	// calibration describes the group's calibration receipt, if any, and
+	// changes each change of the group's VUsers during the load.
+	calibration string
+	changes     []string
 }
 
-// runGoalAccuracyScenario runs one 60-second goal run and returns what the
-// target received.
+// runGoalAccuracyScenario runs one goal run (60 seconds unless the scenario
+// says otherwise) and returns what the target received.
 func runGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) goalAccuracyRun {
 	t.Helper()
 	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "goal-accuracy.db"))
@@ -113,7 +145,8 @@ func runGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) goalAc
 		t.Fatal(err)
 	}
 	defer store.Close()
-	target := &goalAccuracyTarget{change: scenario.change}
+	target := &goalAccuracyTarget{change: scenario.change, delay: scenario.delay, login: scenario.login}
+	length := fmt.Sprintf("%ds", scenario.length())
 	name := registerRunnerTestProtocol(t, "goal-accuracy", func() protocol.Protocol { return &goalAccuracyProtocol{target} })
 	server := NewServer(ServerConfig{Store: store})
 	runner := server.runner
@@ -122,16 +155,20 @@ func runGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) goalAc
 	if _, err := runner.UpdateSystemSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	runner.StoreScript(&dsl.Script{ID: "accuracy", Name: "accuracy", Protocol: name, Version: "1.0.0", Actions: []dsl.Action{
+	script := &dsl.Script{ID: "accuracy", Name: "accuracy", Protocol: name, Version: "1.0.0", Actions: []dsl.Action{
 		{Name: "a", Type: "request", Target: "/"}, {Name: "b", Type: "request", Target: "/"},
 		{Name: "c", Type: "request", Target: "/"}, {Name: "d", Type: "request", Target: "/"},
-	}})
+	}}
+	if scenario.login > 0 {
+		script.Init = []dsl.Action{{Name: "login", Type: "request", Target: "/"}}
+	}
+	runner.StoreScript(script)
 	flat, minVUsers, maxVUsers := 60.0, 2, 120
 	goal := &GoalConfig{TargetAverageTPS: &flat, MinVUsers: &minVUsers, MaxVUsers: &maxVUsers}
 	if scenario.calibrate {
 		goal.Calibration = &runcontract.GoalCalibrationConfig{PreRunMode: runcontract.GoalCalibrationAlways}
 	}
-	created, err := runner.CreateTest(CreateTestRequest{Name: scenario.name, Duration: "60s", ScenarioMode: "goal_oriented", GoalConfig: goal,
+	created, err := runner.CreateTest(CreateTestRequest{Name: scenario.name, Duration: length, ScenarioMode: "goal_oriented", GoalConfig: goal,
 		Groups: []CreateGroupEntry{{Name: "G", ScriptID: "accuracy", VUsers: 6}}})
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +180,7 @@ func runGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) goalAc
 		}
 		runner.mu.Lock()
 		runner.tests[created.ID].TrafficProfile = &TrafficProfile{Version: 1, RuntimeTarget: "tps", ValueSemantics: "tps", Interpolation: "step",
-			SourceDuration: "60s", TargetDuration: "60s", GapPolicy: "hold", RefreshedAt: time.Now(),
+			SourceDuration: length, TargetDuration: length, GapPolicy: "hold", RefreshedAt: time.Now(),
 			Mappings: []TrafficProfileMapping{{GroupName: "G", PeakTarget: peak, Points: scenario.profile}}}
 		runner.mu.Unlock()
 	}
@@ -163,10 +200,21 @@ func runGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) goalAc
 	run := goalAccuracyRun{perSecond: map[int]float64{}, vusers: map[int]int{}, recorded: map[int]float64{}, iterations: map[int]int{}}
 	deadline := time.Now().Add(4 * time.Minute)
 	var final *ManagedTest
+	lastSecond := -1
 	for time.Now().Before(deadline) {
 		test, _ := runner.GetTest(created.ID)
 		if start := target.loadStart(); start != nil && test != nil && len(test.Groups) > 0 {
 			second := int(time.Since(*start).Seconds())
+			if previous, seen := run.vusers[lastSecond]; seen && previous != test.Groups[0].VUsers {
+				reason := "the profile's schedule"
+				runner.mu.RLock()
+				if state := runner.tests[created.ID].goalControl; state != nil && state.lastScaleAt != nil && time.Since(*state.lastScaleAt) < time.Second {
+					reason = "the controller: " + state.lastScaleReason
+				}
+				runner.mu.RUnlock()
+				run.changes = append(run.changes, fmt.Sprintf("%.1f s: %d to %d (%s)", time.Since(*start).Seconds(), previous, test.Groups[0].VUsers, reason))
+			}
+			lastSecond = second
 			run.vusers[second] = test.Groups[0].VUsers
 			run.peakVU = max(run.peakVU, test.Groups[0].VUsers)
 			runner.mu.RLock()
@@ -186,6 +234,13 @@ func runGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) goalAc
 		t.Fatalf("%s: the run did not finish", scenario.name)
 	}
 	run.status = final.Status
+	if final.GoalConfig != nil && final.GoalConfig.Calibration != nil {
+		if receipt, ok := final.GoalConfig.Calibration.Groups["G"]; ok {
+			run.calibration = fmt.Sprintf("calibration: paced %v at %d ms (fitted %d ms), %.1f transactions and %.0f ms an iteration, recommends %d to start and %d at peak, deferred %q, pacing skipped %q, note %q",
+				receipt.PacingApplied, receipt.AppliedCycleMs, receipt.CalibratedCycleMs, receipt.TransactionsPerIter, receipt.Step1IterMs,
+				receipt.RecommendedStartVUsers, receipt.RecommendedPeakVUsers, receipt.DeferredReason, receipt.PacingSkippedReason, receipt.PacingNote)
+		}
+	}
 	// Each iteration sends four requests and records five transactions (the
 	// four and the iteration's own); count the target's arrivals in
 	// transactions so they compare with the TPS target.
@@ -217,7 +272,13 @@ func (run goalAccuracyRun) mean(from, to int) float64 {
 
 func (run goalAccuracyRun) report(scenario goalAccuracyScenario) string {
 	out := fmt.Sprintf("%s: status %s, peak VUsers %d\n", scenario.name, run.status, run.peakVU)
-	for from := 0; from < 60; from += 5 {
+	if run.calibration != "" {
+		out += "  " + run.calibration + "\n"
+	}
+	for _, change := range run.changes {
+		out += "  VUsers " + change + "\n"
+	}
+	for from := 0; from < scenario.length(); from += 5 {
 		recorded, samples := 0.0, 0
 		for second := from; second < from+5; second++ {
 			if value, ok := run.recorded[second]; ok {
@@ -246,7 +307,7 @@ func requireWithin(t *testing.T, run goalAccuracyRun, scenario goalAccuracyScena
 
 func TestGoalLoadAccuracyEndToEnd(t *testing.T) {
 	if testing.Short() {
-		t.Skip("runs six one-minute goal runs")
+		t.Skip("runs eight goal runs of a minute or more, in two groups")
 	}
 	// Set once for all the runs: a test that sets the environment cannot
 	// run its subtests in parallel otherwise. Run IDs keep archives apart.
@@ -257,6 +318,8 @@ func TestGoalLoadAccuracyEndToEnd(t *testing.T) {
 	goalCalibrationStep1Duration, goalCalibrationStep2Duration = 4*time.Second, 5*time.Second
 
 	staircase := []trafficprofile.RuntimePoint{{OffsetMS: 0, Target: 20}, {OffsetMS: 20000, Target: 80}, {OffsetMS: 40000, Target: 30}}
+	alternating := []trafficprofile.RuntimePoint{{OffsetMS: 0, Target: 40}, {OffsetMS: 15000, Target: 80}, {OffsetMS: 30000, Target: 40},
+		{OffsetMS: 45000, Target: 80}, {OffsetMS: 60000, Target: 40}, {OffsetMS: 75000, Target: 80}}
 	scenarios := []goalAccuracyScenario{
 		{name: "steady, calibrated", calibrate: true},
 		{name: "steady, uncalibrated"},
@@ -265,60 +328,108 @@ func TestGoalLoadAccuracyEndToEnd(t *testing.T) {
 		{name: "profile steps, calibrated", calibrate: true, profile: staircase},
 		{name: "profile steps, uncalibrated", profile: staircase},
 	}
-	// The runs share the probe-length overrides above, so they run side by
-	// side inside one group that finishes before the overrides are undone.
-	t.Run("runs", func(t *testing.T) {
-		for _, scenario := range scenarios {
-			t.Run(scenario.name, func(t *testing.T) {
-				t.Parallel()
-				run := runGoalAccuracyScenario(t, scenario)
-				t.Log(run.report(scenario))
-				if run.status != "COMPLETE" {
-					t.Fatalf("%s: status %s", scenario.name, run.status)
-				}
-				// No second may burst far past the target: the cap holds
-				// attempts to it, with a VUser's worth of slack.
-				for second := 0; second < 60; second++ {
-					if limit := 60*1.25 + 5; scenario.profile == nil && run.perSecond[second] > limit {
-						t.Errorf("%s: second %d received %.0f transactions, past %.0f", scenario.name, second, run.perSecond[second], limit)
-					}
-				}
-				switch {
-				case scenario.profile != nil:
-					// Each step is on target within 5 s of starting, and a
-					// step down neither stalls nor adds VUsers.
-					requireWithin(t, run, scenario, 5, 20, 20, 5)
-					requireWithin(t, run, scenario, 25, 40, 80, 5)
-					requireWithin(t, run, scenario, 43, 59, 30, 5)
-					requireWithin(t, run, scenario, 40, 43, 30, 20)
-					if run.vusers[58] > run.vusers[39]+2 {
-						t.Errorf("%s: VUsers rose from %d to %d after the step down\n%s", scenario.name, run.vusers[39], run.vusers[58], run.report(scenario))
-					}
-				case scenario.change == "latency":
-					requireWithin(t, run, scenario, 5, 25, 60, 5)
-					requireWithin(t, run, scenario, 40, 59, 60, 5)
-				case scenario.change == "failures":
-					// Attempts stay on target; failures are not answered
-					// with VUsers, which would only send more failures.
-					sum, samples := 0.0, 0
-					for second := 5; second < 59; second++ {
-						if attempted, ok := run.recorded[second]; ok {
-							sum, samples = sum+attempted, samples+1
-						}
-					}
-					if samples == 0 || math.Abs(sum/float64(samples)-60) > 3 {
-						t.Errorf("%s: the run recorded %.1f attempted TPS over %d samples, want 60 ±5%%\n%s", scenario.name, sum/math.Max(1, float64(samples)), samples, run.report(scenario))
-					}
-					if run.peakVU > 2*run.vusers[24]+2 {
-						t.Errorf("%s: VUsers rose from %d to %d once requests failed\n%s", scenario.name, run.vusers[24], run.peakVU, run.report(scenario))
-					}
-				default:
-					requireWithin(t, run, scenario, 5, 59, 60, 5)
-					if run.peakVU > 20 {
-						t.Errorf("%s: peaked at %d VUsers for a load 8 deliver\n%s", scenario.name, run.peakVU, run.report(scenario))
-					}
-				}
-			})
+	// A target that swings every 15 s, against a slower target (a 1 s
+	// iteration) whose VUsers take 4 s to log in.
+	swings := []goalAccuracyScenario{
+		{name: "alternating, calibrated", calibrate: true, profile: alternating, alternates: true, seconds: 90, delay: 250 * time.Millisecond, login: 4 * time.Second},
+		{name: "alternating, uncalibrated", profile: alternating, alternates: true, seconds: 90, delay: 250 * time.Millisecond, login: 4 * time.Second},
+	}
+	// The runs of a group share its probe lengths, so they run side by
+	// side inside a group that finishes before the lengths change.
+	group := func(name string, scenarios []goalAccuracyScenario) {
+		t.Run(name, func(t *testing.T) {
+			for _, scenario := range scenarios {
+				t.Run(scenario.name, func(t *testing.T) {
+					t.Parallel()
+					checkGoalAccuracyScenario(t, scenario)
+				})
+			}
+		})
+	}
+	group("runs", scenarios)
+	// Long enough for a probe's VUsers to log in and still complete
+	// iterations.
+	goalCalibrationStep1Duration, goalCalibrationStep2Duration = 9*time.Second, 9*time.Second
+	group("swings", swings)
+}
+
+// checkGoalAccuracyScenario runs one scenario and checks what its target
+// received against what the scenario asks for.
+func checkGoalAccuracyScenario(t *testing.T, scenario goalAccuracyScenario) {
+	run := runGoalAccuracyScenario(t, scenario)
+	t.Log(run.report(scenario))
+	if run.status != "COMPLETE" {
+		t.Fatalf("%s: status %s", scenario.name, run.status)
+	}
+	// No second may burst far past the target: the cap holds
+	// attempts to it, with a VUser's worth of slack.
+	for second := 0; second < 60; second++ {
+		if limit := 60*1.25 + 5; scenario.profile == nil && run.perSecond[second] > limit {
+			t.Errorf("%s: second %d received %.0f transactions, past %.0f", scenario.name, second, run.perSecond[second], limit)
 		}
-	})
+	}
+	switch {
+	case scenario.alternates:
+		// Every interval is on target from 3 s after its step
+		// (the first from 8 s: the starting VUsers log in), and
+		// the VUsers that served a high interval are kept
+		// through the low one that follows.
+		for interval, point := range scenario.profile {
+			from := interval*15 + 3
+			if interval == 0 {
+				from = 8
+			}
+			// The run's last second is its ramp-down, as elsewhere.
+			requireWithin(t, run, scenario, from, min(interval*15+15, scenario.seconds-1), point.Target, 5)
+		}
+		// A second the run did not sample would read as no VUsers.
+		at := func(second int) int {
+			vusers, seen := run.vusers[second]
+			if !seen {
+				t.Fatalf("%s: no VUser count recorded at %d s\n%s", scenario.name, second, run.report(scenario))
+			}
+			return vusers
+		}
+		for _, high := range []int{28, 58} {
+			if low := high + 14; at(low) < at(high)-1 {
+				t.Errorf("%s: VUsers fell from %d to %d through a 15 s dip\n%s", scenario.name, at(high), at(low), run.report(scenario))
+			}
+		}
+		if at(88) > at(28)+2 {
+			t.Errorf("%s: VUsers grew from %d to %d across the same swings\n%s", scenario.name, at(28), at(88), run.report(scenario))
+		}
+	case scenario.profile != nil:
+		// Each step is on target within 5 s of starting, and a
+		// step down neither stalls nor adds VUsers.
+		requireWithin(t, run, scenario, 5, 20, 20, 5)
+		requireWithin(t, run, scenario, 25, 40, 80, 5)
+		requireWithin(t, run, scenario, 43, 59, 30, 5)
+		requireWithin(t, run, scenario, 40, 43, 30, 20)
+		if run.vusers[58] > run.vusers[39]+2 {
+			t.Errorf("%s: VUsers rose from %d to %d after the step down\n%s", scenario.name, run.vusers[39], run.vusers[58], run.report(scenario))
+		}
+	case scenario.change == "latency":
+		requireWithin(t, run, scenario, 5, 25, 60, 5)
+		requireWithin(t, run, scenario, 40, 59, 60, 5)
+	case scenario.change == "failures":
+		// Attempts stay on target; failures are not answered
+		// with VUsers, which would only send more failures.
+		sum, samples := 0.0, 0
+		for second := 5; second < 59; second++ {
+			if attempted, ok := run.recorded[second]; ok {
+				sum, samples = sum+attempted, samples+1
+			}
+		}
+		if samples == 0 || math.Abs(sum/float64(samples)-60) > 3 {
+			t.Errorf("%s: the run recorded %.1f attempted TPS over %d samples, want 60 ±5%%\n%s", scenario.name, sum/math.Max(1, float64(samples)), samples, run.report(scenario))
+		}
+		if run.peakVU > 2*run.vusers[24]+2 {
+			t.Errorf("%s: VUsers rose from %d to %d once requests failed\n%s", scenario.name, run.vusers[24], run.peakVU, run.report(scenario))
+		}
+	default:
+		requireWithin(t, run, scenario, 5, 59, 60, 5)
+		if run.peakVU > 20 {
+			t.Errorf("%s: peaked at %d VUsers for a load 8 deliver\n%s", scenario.name, run.peakVU, run.report(scenario))
+		}
+	}
 }

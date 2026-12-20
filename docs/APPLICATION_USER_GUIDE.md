@@ -1261,9 +1261,9 @@ A scenario brings together:
   80% browse and 20% checkout. A new group starts at 5 VUsers, the Fixed VUsers
   default, and a browser group at 2, since each browser VUser runs its own browser. A
   group's `role` distinguishes a normal **load** group from an **observer** group
-  (shown as **Observer canary**, and offered only for browser scripts) — a browser
-  experience canary that measures what a real user sees while the load groups
-  generate the pressure.
+  (shown as **Observer canary**, and offered only for browser and Appium scripts) —
+  an experience canary, a real browser or device, that measures what a real user sees
+  while the load groups generate the pressure.
 - **Load model** — total VUsers, ramp pattern, and duration. Multi-stage groups let you
   express step loads (ramp to 100, hold, ramp to 300, hold) rather than a single slope.
   The load chart draws the plan as the engine runs it, one VUser at a time: a ramp-up
@@ -1394,6 +1394,50 @@ transaction** and **End transaction** steps, as in any script. Each virtual user
 opens its Appium session at init (a device cloud may take minutes to allocate the
 device; the session timeout allows three by default) and closes it at teardown.
 Appium does not generate load: give the group one virtual user per device.
+
+Set the group's **Role** to **Observer canary**. A new group that uses an Appium
+script starts that way, with one virtual user. A stepped ramp or closed-VUser model
+runs an observer group at its own size along the model's timing, winding down with any
+ramp-down: the model's load numbers size only the load groups. Under such a model an
+observer keeps the size it had when it became an observer. An observer group keeps its size while goal-based scaling resizes the load groups, so the
+device is never added or dropped mid-run. A traffic profile resizes every group it maps,
+so leave observer groups out of its mappings; the launch check warns when it maps one.
+Observer groups are capped at five virtual users. An Appium group left as a load group
+still runs, but the launch check warns when the test's goal scaling or traffic profile
+could resize it, since each virtual user it gains or loses opens or closes a device
+session.
+
+A step that finds its element waits for it to be ready too: an element that is on
+screen but still opening, covered, or redrawn is tried again until the step's element
+timeout runs out.
+
+When a step fails, its error class says why:
+
+- **timeout**: the element did not appear, show the expected text, or become ready in
+  time, or a command ran out of time;
+- **connection**: the Appium server could not be reached;
+- **session_lost**: the device's session ended (the server or the cloud closed it, or
+  the automation server on the device crashed). The iteration stops there. Before the
+  next one, APEX Load opens a new session and runs the script's init steps again, so the
+  app is back where the iteration starts. If the new session cannot be opened, that is
+  recorded as a session_lost error on a "session renewal" row and the iteration is
+  skipped; APEX Load tries again before later iterations, waiting 5 seconds after the
+  first failure and doubling up to 2 minutes. If the init steps fail after a new session
+  opens (the app may still be starting), their failures are recorded, the iteration is
+  skipped, and they run again 5 seconds later, before the next one. A debug replay
+  instead stops at a session it cannot reopen. A session lost during the very first
+  init ends that virtual user, as any failed init does. A transaction the lost session
+  left open (its end marker never ran) is recorded as failed;
+- **assertion**: the server's message reads like a failed check (it mentions an
+  expected value or a validation);
+- **other**: anything else the server refused.
+
+Appium steps carry no HTTP status, so a step retry limited to `5xx` responses never
+retries them; use `timeout` or `network` (a server that could not be reached) instead.
+A skipped iteration still counts toward an iteration limit and uses its data row.
+
+A redirect from the Appium server is followed only to a host the project's runtime
+target policy allows.
 
 ### Sizing From A Goal
 
@@ -1563,7 +1607,20 @@ is never offered more than the requested rate; the controller holds its VUsers r
 than adding more, and the run still judges attainment on passed transactions, so a run
 with errors reads as under target while its attempted TPS (reported by the API as
 `attempted_tps` when there are failures) is on it. A traffic profile starts at its first point, so the seed VUsers wait rather
-than run flat out. The run is judged over the last 10 s: it warns when it is 5% or
+than run flat out. A TPS traffic profile's rate follows every point of the profile at
+once, because the engine's rate limit moves with the target. Its VUsers do not follow
+every point: each group is sized for the highest target from a minute ago to a few
+seconds ahead. VUsers are added shortly before a rise and released only when the
+target has stayed lower for a minute (or four of the group's calibrated cycles, if
+longer), so a profile that swings every few seconds keeps the VUsers of its high
+steps through the low ones instead of stopping and starting them, and logging them
+in again, at every swing. Meanwhile the VUsers a low step does not need wait for
+their turn. A profile group gives up early the VUsers it holds beyond its
+current target (or beyond a rise it is seconds from) when **Max VUsers** would
+otherwise keep another group from its own rise. On the run's **Scenario setup**
+tab, the planned load chart draws these planned VUsers for calibrated groups
+beside the target TPS; a group with no calibration result is drawn at its
+starting VUsers, since it is sized from what the run measures. The run is judged over the last 10 s: it warns when it is 5% or
 more over or under its target, Command Center shows each group's target, its gap
 ("4.0% under", "12.0% over") and, for a traffic profile, its point in the profile
 and the next change, and states the VUser guardrail once for the whole run. The
@@ -1606,7 +1663,17 @@ A group that cannot be probed runs as it would without calibration: open workloa
 scripts with rendezvous points or live tables, scripts that fail (the receipt keeps
 the error, with secrets removed), scripts that record no business transaction, and
 Java and browser groups of distributed runs. Calibration is off unless you turn it
-on. The probes always run on the controller, also for distributed runs, whose
+on; the scenario editor turns it on for you the first time you give a scenario a
+TPS traffic profile, and you can turn it off there. **New Run → Run timing** has
+the same checkbox for one run: it starts at the scenario's setting, and changing
+it there leaves the scenario as it was. The time calibration is given (about a
+minute for every load group, whether or not its probe ends up being skipped or
+a stored result reused; the page shows the controller's figure) is part of the
+run's window: the window check, a scheduled or reserved run and a timeslot all
+count it, and a run with a stop time plans a load that much shorter, so it still
+ends by the stop time. Time calibration does not use goes back to the load,
+up to the length of the run's traffic profile. Schedules use the scenario's
+setting, and their slots leave room for it. The probes always run on the controller, also for distributed runs, whose
 generators then receive each group's calibrated pacing and transactions per
 iteration; when the controller's network path to the system under test differs
 from the generators', the measured iteration times may too. A later run of the same
@@ -2365,8 +2432,8 @@ eye.
 - **Metric SLA** — a pass/fail limit on route latency or a monitored metric, judged
   when a run ends. A system default applies to every run; a scenario can override it,
   turn it off or add its own.
-- **Observer group** — a small browser canary that measures the experience a real user
-  gets while load groups generate the pressure.
+- **Observer group** — a small browser or device canary that measures the experience a
+  real user gets while load groups generate the pressure.
 - **Pacing** — how often a VUser starts a new iteration.
 - **Ramp-up** — the period over which a group's VUsers are added.
 - **Rendezvous** — a synchronization point that holds VUsers until enough arrive, then

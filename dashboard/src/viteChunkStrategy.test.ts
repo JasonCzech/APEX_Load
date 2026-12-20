@@ -208,6 +208,12 @@ describe('chunkNameForModule', () => {
     expect(chunkNameForModule(modulePath('yaml/browser/dist/index.js'))).toBe('vendor-yaml')
   })
 
+  it('keeps Recharts decimal arithmetic out of the startup vendor chunk', () => {
+    expect(chunkNameForModule(modulePath('decimal.js-light/decimal.mjs'))).toBe('vendor-recharts')
+    expect(chunkNameForModule(modulePath('decimal.js/decimal.mjs'))).toBe('vendor')
+    expect(chunkNameForModule('/repo/dashboard/src/decimal.js-light/format.ts')).toBeUndefined()
+  })
+
   it('splits CodeMirror into language, parser and core chunks', () => {
     expect(chunkNameForModule(modulePath('@codemirror/lang-json/dist/index.js'))).toBe('vendor-codemirror-languages')
     expect(chunkNameForModule(modulePath('@lezer/highlight/dist/index.js'))).toBe('vendor-codemirror-parser')

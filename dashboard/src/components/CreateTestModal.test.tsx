@@ -410,7 +410,7 @@ describe('CreateTestModal', () => {
     })
 
     expect(apiMock.createTest).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('observer canaries must use between 1 and 10 VUsers')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('observer canaries must use between 1 and 5 VUsers')
   })
 
   it('blocks aggregate staged demand above the backend one-million VUser limit', async () => {

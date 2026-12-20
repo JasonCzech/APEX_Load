@@ -140,22 +140,22 @@ describe('useExecutionLiveControls', () => {
     expect(readTestId('duration')).toBe('20m')
   })
 
-  it('caps observer live scaling at 10 while load groups retain larger targets', async () => {
+  it('caps observer live scaling at 5 while load groups retain larger targets', async () => {
     apiMock.scaleVUsers.mockResolvedValue(undefined)
     await act(async () => {
       root.render(<LiveControlsHarness test={{
         ...buildRunningTest(),
-        total_vusers: 10,
-        groups: [{ ...buildRunningTest().groups[0], role: 'observer', protocol: 'browser', vusers: 10 }],
+        total_vusers: 5,
+        groups: [{ ...buildRunningTest().groups[0], role: 'observer', protocol: 'browser', vusers: 5 }],
       }} />)
     })
 
     await click('set-target')
-    expect(readTestId('target')).toBe('10')
-    expect(readTestId('projected-total')).toBe('10')
+    expect(readTestId('target')).toBe('5')
+    expect(readTestId('projected-total')).toBe('5')
 
     await click('scale')
-    expect(apiMock.scaleVUsers).toHaveBeenCalledWith('test-1', 'Checkout', 10, { action: 'run' })
+    expect(apiMock.scaleVUsers).toHaveBeenCalledWith('test-1', 'Checkout', 5, { action: 'run' })
   })
 
   it('passes gradual VUser ramp options through the api bridge', async () => {

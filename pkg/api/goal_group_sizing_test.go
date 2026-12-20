@@ -1882,7 +1882,7 @@ func TestGoalControllerUpdateAtomicTargetAndDirectionGuardOnRace(t *testing.T) {
 		goalControl: &goalControllerState{groupRates: map[string]float64{"P": 2.0}},
 	}
 	runnerPrewarmOK.tests[prewarmOKTest.ID] = prewarmOKTest
-	runnerPrewarmOK.prewarmTrafficProfileGroup(prewarmOKTest.ID, "P", 0, 20)
+	runnerPrewarmOK.prewarmTrafficProfileGroup(prewarmOKTest.ID, "P", 0, 20, 0)
 	runnerPrewarmOK.mu.RLock()
 	gotPrewarmFromZero := prewarmOKTest.Groups[0].VUsers
 	runnerPrewarmOK.mu.RUnlock()
@@ -1941,7 +1941,7 @@ func TestGoalControllerUpdateAtomicTargetAndDirectionGuardOnRace(t *testing.T) {
 		pwDone := make(chan struct{})
 		go func() {
 			defer close(pwDone)
-			runnerPW.prewarmTrafficProfileGroup(pwTest.ID, "P", 10, 20)
+			runnerPW.prewarmTrafficProfileGroup(pwTest.ID, "P", 10, 20, 0)
 		}()
 		time.Sleep(15 * time.Millisecond)
 		pwCase.mutateUnderLck(runnerPW, pwTest)
@@ -2465,7 +2465,7 @@ func TestGoalControllerPausePreReadinessAndUnappliedProfileAggregateFallback(t *
 		if err := runner.applyTrafficProfileTPSTargetWithPrevious(runKey, "G", 20, 0, true); err != nil {
 			t.Fatalf("applyTrafficProfileTPSTargetWithPrevious(refKey): %v", err)
 		}
-		runner.prewarmTrafficProfileGroup(runKey, "G", 20, 40)
+		runner.prewarmTrafficProfileGroup(runKey, "G", 20, 40, 0)
 		runner.mu.RLock()
 		gVUsersAfterRefKey := test.Groups[0].VUsers
 		runner.mu.RUnlock()

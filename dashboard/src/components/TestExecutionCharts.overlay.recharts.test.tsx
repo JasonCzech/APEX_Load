@@ -64,6 +64,12 @@ describe('TestExecutionCharts real Recharts overlay rendering', () => {
       } as DOMRect
     }
 
+    // Recharts measures the content box from client dimensions on resize.
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(520)
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('recharts-legend-wrapper') ? 20 : 170
+    })
+
     globalThis.ResizeObserver = class MockResizeObserver {
       private readonly callback: ResizeObserverCallback
 
@@ -103,6 +109,7 @@ describe('TestExecutionCharts real Recharts overlay rendering', () => {
       root.unmount()
     })
     container.remove()
+    vi.restoreAllMocks()
     if (originalOffsetWidth) {
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth)
     }

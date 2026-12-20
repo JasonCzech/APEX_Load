@@ -292,6 +292,19 @@ func TestWebSocketControlledWriteFailureRetainsSuccessfulReconnectEvidence(t *te
 
 func TestWebSocketControlledEndpointLifecycleTimeoutAndClientAnalysis(t *testing.T) {
 	var connections atomic.Int64
+	// A completed client write does not imply that the server has handled it.
+	received := make(chan string, 2)
+	waitForReceipt := func(want string) {
+		t.Helper()
+		select {
+		case got := <-received:
+			if got != want {
+				t.Fatalf("unexpected reconnect payload %q, want %q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("server did not receive %s", want)
+		}
+	}
 	var pingsReceived atomic.Int64
 	var pongsSent atomic.Int64
 	var textReceived atomic.Int64
@@ -304,7 +317,7 @@ func TestWebSocketControlledEndpointLifecycleTimeoutAndClientAnalysis(t *testing
 			return
 		}
 		defer conn.Close()
-		connNum := connections.Add(1)
+		connections.Add(1)
 		conn.SetPingHandler(func(payload string) error {
 			pingsReceived.Add(1)
 			// Emit 1 unmatched pong followed by 1 matched pong, then 1 text message after a brief delay so ReceiveMs > PingRTTMs.
@@ -334,15 +347,15 @@ func TestWebSocketControlledEndpointLifecycleTimeoutAndClientAnalysis(t *testing
 				_ = conn.WriteControl(gorilla.CloseMessage, gorilla.FormatCloseMessage(gorilla.CloseNormalClosure, "normal-bye"), time.Now().Add(time.Second))
 				return
 			case "trigger-abnormal-close":
+				received <- string(body)
 				abnormalClosesSent.Add(1)
 				_ = conn.WriteControl(gorilla.CloseMessage, gorilla.FormatCloseMessage(gorilla.CloseInternalServerErr, "abnormal-err"), time.Now().Add(time.Second))
 				return
 			case "trigger-idle-timeout":
-				// Hold connection open without sending any frame so ws_receive times out.
-				time.Sleep(250 * time.Millisecond)
+				received <- string(body)
+				// Return to ReadMessage without replying until the client times out.
 			default:
 				_ = conn.WriteMessage(gorilla.TextMessage, []byte("conn-"+strings.TrimSpace(string(body))))
-				_ = connNum
 			}
 		}
 	}))
@@ -423,6 +436,7 @@ func TestWebSocketControlledEndpointLifecycleTimeoutAndClientAnalysis(t *testing
 		t.Fatalf("reconnect send after normal peer close failed: %+v err=%v", resReconn1, err)
 	}
 	dReconn1 := record(resReconn1)
+	waitForReceipt("trigger-abnormal-close")
 	if dReconn1.Reconnects != 1 || dReconn1.ReconnectMs == nil || connections.Load() != 2 {
 		t.Fatalf("expected reconnect to connection #2, got connections=%d diag=%+v", connections.Load(), dReconn1)
 	}
@@ -443,6 +457,7 @@ func TestWebSocketControlledEndpointLifecycleTimeoutAndClientAnalysis(t *testing
 		t.Fatalf("reconnect send after abnormal close failed: %+v err=%v", resReconn2, err)
 	}
 	dReconn2 := record(resReconn2)
+	waitForReceipt("trigger-idle-timeout")
 	if dReconn2.Reconnects != 1 || connections.Load() != 3 {
 		t.Fatalf("expected reconnect to connection #3, got connections=%d diag=%+v", connections.Load(), dReconn2)
 	}

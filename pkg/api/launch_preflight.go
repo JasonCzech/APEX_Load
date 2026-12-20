@@ -90,6 +90,10 @@ type LaunchPreflightResponse struct {
 	// get a concrete recovery path (recommended generator count/targets) rather
 	// than just a wall. Mirrors the recommendation returned by the estimate API.
 	RecommendedAssignment *AssignmentRecommendation `json:"recommended_assignment,omitempty"`
+	// CalibrationSeconds is the time pre-run goal calibration is given
+	// before the load starts; it is part of the candidate window. Zero when
+	// the run does not calibrate.
+	CalibrationSeconds int `json:"calibration_seconds,omitempty"`
 }
 
 type launchCapacityEvent struct {
@@ -171,7 +175,9 @@ func launchGroupCapacities(test *ManagedTest, start, now time.Time) []launchGrou
 		pause += max(time.Duration(0), now.Sub(*test.PausedAt))
 	}
 	preBaseline, _ := testexec.ResourceBaselineWindows(test.ResourceBaseline)
-	offset := testexec.StartDelayWindow(test.StartDelay) + preBaseline + pause
+	// Calibration runs before the start delay and the load: the groups'
+	// VUsers are placed after it, where the window has them.
+	offset := goalCalibrationWindow(test) + testexec.StartDelayWindow(test.StartDelay) + preBaseline + pause
 	groups := make([]launchGroupCapacity, 0, len(test.Groups))
 	for _, group := range test.Groups {
 		if group.RuntimeState == "ended" {
@@ -567,6 +573,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 		warnings = append(warnings, *warning)
 	}
 	warnings = append(warnings, observerIdentityOverlapLaunchWarnings(preview.Groups)...)
+	warnings = append(warnings, appiumLoadGroupLaunchWarnings(preview)...)
 
 	// Durable occurrence/reservation reads can block on another transaction.
 	// Keep them completely outside the global runner lock, then evaluate the
@@ -658,6 +665,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 		BlockingConflicts:     blocking,
 		Warnings:              warnings,
 		RecommendedAssignment: recommendation,
+		CalibrationSeconds:    int(math.Ceil(goalCalibrationWindow(preview).Seconds())),
 	}, nil
 }
 
@@ -1073,7 +1081,9 @@ func launchWindowForTestAt(test *ManagedTest, start time.Time, now time.Time) La
 	duration := time.Minute
 	maxRampDown := time.Duration(0)
 	if test != nil {
-		startDelay = testexec.StartDelayWindow(test.StartDelay)
+		// Pre-run calibration runs before the start delay and the load
+		// clock; its time is ahead of the run until it has finished.
+		startDelay = goalCalibrationWindow(test) + testexec.StartDelayWindow(test.StartDelay)
 		if test.Duration > 0 {
 			duration = test.Duration
 		}
@@ -1348,6 +1358,64 @@ func launchTestStatusOccupiesCurrentCapacity(status string) bool {
 	return status == "RUNNING" || status == "INITIALIZING" || status == "PAUSED"
 }
 
+// appiumLoadGroupLaunchWarnings warns about an Appium group that runs as a
+// load group in a test whose goal scaling or traffic profile resizes load
+// groups:
+// each of its VUsers drives one device, so a resize opens or closes device
+// sessions mid-run. The observer role keeps the group as authored.
+func appiumLoadGroupLaunchWarnings(test *ManagedTest) []LaunchConflict {
+	if test == nil {
+		return nil
+	}
+	// Goal-based scaling resizes every load group, and a traffic profile the
+	// groups it maps; a goal config that only carries SLAs resizes none.
+	goalScaled := normalizeScenarioMode(test.ScenarioMode) == "goal_oriented"
+	profiled := map[string]bool{}
+	if test.TrafficProfile != nil {
+		for _, mapping := range test.TrafficProfile.Mappings {
+			profiled[normalizeEffectiveGroupName(mapping.GroupName)] = true
+		}
+	}
+	if !goalScaled && len(profiled) == 0 {
+		return nil
+	}
+	var warnings []LaunchConflict
+	for index, group := range test.Groups {
+		name := group.Name
+		if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("group %d", index+1)
+		}
+		mapped := profiled[normalizeEffectiveGroupName(group.Name)]
+		if isObserverTestGroup(group) {
+			// Goal-based scaling leaves observers alone, but a traffic profile
+			// resizes every group it maps, observers too.
+			if mapped {
+				warnings = append(warnings, LaunchConflict{
+					Code:       "observer_group_profile_mapped",
+					Severity:   "warning",
+					Source:     "device_observer",
+					ResourceID: name,
+					Message: fmt.Sprintf("Observer group %q is mapped by the traffic profile, which resizes it to the profile's targets; an observer above %d VUsers is refused mid-run. Remove its mapping to keep it at the size you set.",
+						name, observerMaxVUsers),
+				})
+			}
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(group.Protocol), "appium") || !goalScaled && !mapped {
+			continue
+		}
+		warnings = append(warnings, LaunchConflict{
+			Code:       "appium_load_group_resizable",
+			Severity:   "warning",
+			Source:     "device_observer",
+			ResourceID: name,
+			Message: fmt.Sprintf("Group %q runs an Appium script as a load group, so goal-based scaling or the traffic profile may change its VUser count, and each VUser drives one device. Set the group's role to observer to keep it at the size you set.",
+				name),
+		})
+	}
+	return warnings
+}
+
 func isObserverTestGroup(g TestGroup) bool {
 	switch strings.ToLower(strings.TrimSpace(g.Role)) {
 	case GroupRoleObserver, "canary":
@@ -1565,6 +1633,7 @@ func (tr *TestRunner) launchCapacityEventForScenarioLocked(schedule *storage.Sce
 			ScriptID:                     script.ScriptID,
 			ScriptName:                   firstNonEmpty(script.ScriptName, script.Name),
 			Protocol:                     script.Protocol,
+			Role:                         script.Role,
 			VUsers:                       script.VUsers,
 			RampUp:                       script.RampUp,
 			RampDown:                     script.RampDown,
@@ -1594,6 +1663,11 @@ func (tr *TestRunner) launchCapacityEventForScenarioLocked(schedule *storage.Sce
 		ResourceBaseline: scenario.ResourceBaseline,
 		RuntimeSettings:  cloneRuntimeSettings(scenario.RuntimeSettings),
 		Assignment:       cloneGeneratorAssignmentSettings(scenario.Assignment),
+		// A scheduled run calibrates as its scenario says: the slot's
+		// window leaves room for it (goalCalibrationWindow).
+		ScenarioMode:   scenario.ScenarioMode,
+		GoalConfig:     cloneGoalConfig(scenario.GoalConfig),
+		TrafficProfile: cloneTrafficProfile(scenario.TrafficProfile),
 	}
 	advisory := tr.estimateCapacityAdvisoryForAssignment(testLike.ProjectID, groups, totalVUsers, duration, scenario.ResourceBaseline, testLike.RuntimeSettings, testLike.Assignment)
 	testLike.CapacityAdvisory = advisory
