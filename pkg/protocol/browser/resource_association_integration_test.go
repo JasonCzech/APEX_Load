@@ -170,8 +170,9 @@ func TestChromiumResourcesJoinTheDocumentsThatIssuedThem(t *testing.T) {
 		t.Fatalf("first stylesheet load cache %v", css.Cache)
 	}
 
-	// A revisit is a new document and serves the stylesheet from cache.
-	second := associationVisit(t, b, "/")
+	// Navigate to a distinct document URL so Chromium cannot treat the visit
+	// as a reload and revalidate the otherwise fresh /app.css resource.
+	second := associationVisit(t, b, "/?visit=2")
 	docs = documentsByScope(b)
 	if len(docs["main_frame"]) != 3 {
 		t.Fatalf("documents after revisit %v", docs)
