@@ -2900,6 +2900,29 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Protocols:   protoAppium,
 		Scopes:      allScopes,
 	},
+	{
+		Path:        "config.appium.metrics.enabled",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Appium",
+		Label:       "Sample device metrics",
+		Description: "Sample the app's CPU, memory, battery, network and frames between steps. Unset, it is on for the local provider and off for generic.",
+		Type:        ConfigFieldTypeBoolean,
+		TriState:    true,
+		Protocols:   protoAppium,
+		Scopes:      allScopes,
+	},
+	{
+		Path:        "config.appium.metrics.interval_ms",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Appium",
+		Label:       "Device metrics interval",
+		Description: "How often a device sample is due; samples are taken only in the gaps between steps, so a tick that falls inside a step is skipped.",
+		Type:        ConfigFieldTypeInt,
+		Unit:        "ms",
+		Default:     5000,
+		Protocols:   protoAppium,
+		Scopes:      allScopes,
+	},
 
 	// Browser (Playwright)
 	{

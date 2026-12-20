@@ -445,8 +445,15 @@ func (a *Appium) observeScreen(ctx context.Context) (string, error) {
 
 // measureHubRTT sets hubRTT to the median of hubProbeCount status calls; a
 // probe that fails is left out, and none succeeding keeps the last figure.
+// It is measured for the step correction and for the device sampler, whose
+// budget leaves the round trip out whatever hub_correction says (steps use
+// it only with hub_correction on). For the sampler alone it is measured at
+// most once per samplerRTTRefresh, not at every iteration.
 func (a *Appium) measureHubRTT(ctx context.Context) {
-	if a.driver == nil || !a.timing.hubCorrection {
+	if a.driver == nil || (!a.timing.hubCorrection && a.sampler == nil) {
+		return
+	}
+	if !a.timing.hubCorrection && !a.hubMeasuredAt.IsZero() && time.Since(a.hubMeasuredAt) < samplerRTTRefresh {
 		return
 	}
 	samples := make([]time.Duration, 0, hubProbeCount)
@@ -468,11 +475,19 @@ func (a *Appium) measureHubRTT(ctx context.Context) {
 	}
 	slices.Sort(samples)
 	a.hubRTT = samples[len(samples)/2]
+	// Only a measurement that worked waits for the next refresh.
+	a.hubMeasuredAt = time.Now()
 }
+
+// samplerRTTRefresh is how often the hub round trip is measured again when
+// only the device sampler uses it.
+const samplerRTTRefresh = time.Minute
 
 // BeginIteration measures the hub round trip again: a device cloud's path
 // may change over a run.
 func (a *Appium) BeginIteration(ctx context.Context) error {
+	a.busy.Lock()
+	defer a.busy.Unlock()
 	a.measureHubRTT(ctx)
 	return nil
 }

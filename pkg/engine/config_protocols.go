@@ -496,6 +496,13 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if timing.HubCorrection != nil {
 		cfg["appium_timing_hub_correction"] = *timing.HubCorrection
 	}
+	metrics := appiumCfg.Metrics
+	if metrics.Enabled != nil {
+		cfg["appium_metrics_enabled"] = *metrics.Enabled
+	}
+	if metrics.IntervalMs > 0 {
+		cfg["appium_metrics_interval_ms"] = float64(metrics.IntervalMs)
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {

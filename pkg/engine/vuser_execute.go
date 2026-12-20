@@ -1228,6 +1228,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		if result.StatusCode == 429 || (result.ServerTelemetry != nil && result.ServerTelemetry.LLM != nil && result.ServerTelemetry.LLM.Throttled) {
 			throttledAttempts++
 		}
+		// A retried attempt is not published: the device samples it
+		// carried go with this one, whichever way it returns.
+		protocol.CarryDeviceSamples(lastResult, result)
 		result.Attempts = attemptCount
 		result.ThrottledAttempts = throttledAttempts
 		result.RetryWaitMs = totalRetryWaitMs

@@ -5,9 +5,10 @@ import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 import {
-  APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_STABLE_MS, appiumProviderFor, appiumTimingWith,
+  APPIUM_DEFAULT_METRICS_INTERVAL_MS, APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_STABLE_MS, APPIUM_MIN_METRICS_INTERVAL_MS,
+  appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith,
 } from './appiumRuntimeModel'
-import type { AppiumTimingConfig } from '../types/scripts'
+import type { AppiumMetricsConfig, AppiumTimingConfig } from '../types/scripts'
 
 function formatCapabilities(capabilities?: Record<string, unknown>): string {
   return JSON.stringify(capabilities || {}, null, 2)
@@ -74,6 +75,9 @@ export default function AppiumRuntimeFields({
   const settle = (timing.settle || '').trim().toLowerCase()
   const probe = (timing.probe || '').trim().toLowerCase()
   const setTiming = (change: Partial<AppiumTimingConfig>) => onChange({ ...current, timing: appiumTimingWith(current.timing, change) })
+  const metrics = current.metrics || {}
+  const metricsChoice = typeof metrics.enabled === 'boolean' ? (metrics.enabled ? 'on' : 'off') : ''
+  const setMetrics = (change: Partial<AppiumMetricsConfig>) => onChange({ ...current, metrics: appiumMetricsWith(current.metrics, change) })
 
   // Laid out in the canonical groups the catalog assigns each field.
   return (
@@ -194,6 +198,30 @@ export default function AppiumRuntimeFields({
               onChange={e => setTiming({ hub_correction: e.target.checked ? undefined : false })}
             />
             <span>Subtract the Appium server round trip</span>
+          </label>
+          <label data-catalog-path="config.appium.metrics.enabled">
+            <span>Device metrics</span>
+            <select
+              value={metricsChoice}
+              onChange={e => setMetrics({ enabled: e.target.value === '' ? undefined : e.target.value === 'on' })}
+            >
+              <option value="">{`Provider default (${appiumMetricsOn({ ...current, metrics: undefined }) ? 'on' : 'off'}: on for local, off for generic)`}</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+            <span className="field-hint">
+              CPU, memory, battery, network and frames, sampled only between steps. CPU, frames and battery temperature need the local provider and Appium started with --allow-insecure=uiautomator2:adb_shell.
+            </span>
+          </label>
+          <label data-catalog-path="config.appium.metrics.interval_ms">
+            <span>Device metrics interval (ms)</span>
+            <MillisecondsInput
+              valueMs={metrics.interval_ms}
+              fallbackMs={APPIUM_DEFAULT_METRICS_INTERVAL_MS}
+              min={APPIUM_MIN_METRICS_INTERVAL_MS}
+              disabled={!appiumMetricsOn(current)}
+              onChangeMs={value => setMetrics({ interval_ms: value || undefined })}
+            />
           </label>
         </div>
       </CanonicalSubGroup>

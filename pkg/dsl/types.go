@@ -598,6 +598,24 @@ type AppiumConfig struct {
 	// Timing is how a step's time is measured: until the next screen is
 	// ready (settled), with the automation overhead left out.
 	Timing AppiumTimingConfig `json:"timing,omitzero"`
+	// Metrics samples the app's and device's CPU, memory, battery, network
+	// and frames between steps.
+	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
+}
+
+// AppiumMetricsConfig sets the device metrics sampler.
+type AppiumMetricsConfig struct {
+	// Enabled turns sampling on or off; unset, it is on for any provider
+	// but generic (a lab device the run owns) and off for generic.
+	Enabled *bool `json:"enabled,omitempty"`
+	// IntervalMs is how often a sample is due, in milliseconds; defaults to
+	// 5000, at least 1000. Samples are taken only between steps.
+	IntervalMs int `json:"interval_ms,omitempty"`
+}
+
+// IsZero reports a metrics block the script did not set.
+func (m AppiumMetricsConfig) IsZero() bool {
+	return m.Enabled == nil && m.IntervalMs == 0
 }
 
 // AppiumTimingConfig sets how device steps are timed.

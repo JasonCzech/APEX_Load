@@ -610,6 +610,16 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "A step's raw time includes the command travelling to the device and the last screen read travelling back, one round trip in all. Without the correction a distant device cloud adds its network latency to every step. When the round trip is larger than the raw time, the step reports 0 with the warning appium_hub_rtt_exceeds_ui, and the correction is unreliable for it.",
 	},
 	{
+		Path:         "config.appium.metrics.enabled",
+		WhatItDoes:   "Samples the app's CPU, memory (PSS), the battery level and temperature, network bytes and frame statistics while the device session runs. Unset, it is on for the local provider and off for generic; set it to turn sampling on or off for either.",
+		Implications: "Each metric keeps the first source that works when the session opens, and the device session record (device_observer evidence, metric_sources) names it, or says why the metric is unavailable. Memory, battery and network come from Appium's mobile: getPerformanceData and mobile: batteryInfo. CPU (top), frames (dumpsys gfxinfo) and battery temperature (dumpsys thermalservice) need mobile: shell, which APEX sends only with the local provider and which works only when Appium was started with --allow-insecure=uiautomator2:adb_shell. Memory, CPU and frames are the app's own (appium:appPackage, else the app in front when the session opened); battery and network are the whole device's. Network bytes are the change since the previous sample, from Android's recorded statistics, which it updates in steps rather than live. iOS reports almost nothing: each missing metric says why. A source that fails three samples in a row is not tried again, and a sample round whose commands take more than 500 ms drops its slowest optional source for the rest of the session.",
+	},
+	{
+		Path:         "config.appium.metrics.interval_ms",
+		WhatItDoes:   "How often a device sample is due, in milliseconds (default 5000, at least 1000).",
+		Implications: "A WebDriver session takes one command at a time, so samples are taken only in the gaps between steps (think time, pacing, iteration boundaries): a tick that falls inside a step is skipped, not queued, and a step that becomes ready while a sample is running waits for it, with its clock starting at its own first command. A script with few gaps gets few samples; each step result reports the session's sample count and the ticks skipped.",
+	},
+	{
 		Path:         "config.appium.element_timeout_ms",
 		WhatItDoes:   "Implicit wait timeout in milliseconds for locating mobile UI elements during Appium actions (default 15000 ms).",
 		Implications: "Balance against step responsiveness: too small flakes slow renders; too large slows failure detection.",

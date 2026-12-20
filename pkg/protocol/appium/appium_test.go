@@ -67,6 +67,24 @@ type fakeAppium struct {
 	// taps counts the clicks and mobile commands carried out; with no
 	// sources set, each leads to a new screen, as in an app.
 	taps int
+	// metrics answers the device metric commands (metrics_test.go), keyed
+	// by metricKey; a command it has no answer for is an ordinary mobile
+	// command.
+	metrics map[string]*fakeMetric
+	// clickDelay slows every click.
+	clickDelay time.Duration
+	// step tags the commands logged in events with the step the test is
+	// running (0: none).
+	step   int
+	events []fakeEvent
+}
+
+// fakeEvent is one command the fake answered: a device metric command or
+// not, the step the test was running, and when it arrived and was answered.
+type fakeEvent struct {
+	metric     string
+	step       int
+	start, end time.Time
 }
 
 func (f *fakeAppium) handler(t *testing.T) http.Handler {
@@ -75,11 +93,21 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 		defer f.mu.Unlock()
 		path := strings.TrimPrefix(r.URL.Path, "/wd/hub")
 		f.commands = append(f.commands, r.Method+" "+path)
+		event := len(f.events)
+		f.events = append(f.events, fakeEvent{step: f.step, start: time.Now()})
+		defer func() { f.events[event].end = time.Now() }()
 		if user, password, ok := r.BasicAuth(); ok {
 			f.auth = user + ":" + password
 		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		metric := ""
+		if r.Method == http.MethodPost && path == "/session/s1/execute/sync" {
+			if key := metricKey(body); f.metrics[key] != nil {
+				metric = key
+				f.events[event].metric = key
+			}
+		}
 		reply := func(status int, value any) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
@@ -116,7 +144,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 		case r.Method == http.MethodPost && path == "/session":
 			caps, _ := body["capabilities"].(map[string]any)
 			f.capabilities, _ = caps["alwaysMatch"].(map[string]any)
-			if f.capabilities["platformName"] != "iOS" {
+			if f.capabilities["platformName"] != "iOS" && f.capabilities["platformName"] != "Android" {
 				reply(500, map[string]any{"error": "session not created", "message": "platformName is required\nstack trace"})
 				return
 			}
@@ -155,6 +183,11 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			reply(404, map[string]any{"error": "no such element", "message": "An element could not be located"})
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/click":
+			if f.clickDelay > 0 {
+				f.mu.Unlock()
+				time.Sleep(f.clickDelay)
+				f.mu.Lock()
+			}
 			if f.staleClicks > 0 {
 				f.staleClicks--
 				reply(404, map[string]any{"error": "stale element reference", "message": "The element is no longer attached"})
@@ -180,6 +213,18 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				return
 			}
 			reply(200, "3 results")
+		case metric != "":
+			answer := f.metrics[metric]
+			answer.calls++
+			if delay := answer.delay; delay > 0 {
+				answer.inFlight++
+				f.mu.Unlock()
+				time.Sleep(delay)
+				f.mu.Lock()
+				answer.inFlight--
+			}
+			status, value := answer.answer(answer.calls)
+			reply(status, value)
 		case r.Method == http.MethodPost && path == "/session/s1/execute/sync":
 			f.executed = append(f.executed, body)
 			// An app launch or a gesture moves the screen too.

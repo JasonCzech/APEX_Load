@@ -26,6 +26,28 @@ export interface ClientMetrics {
   layout_duration_ms?: number
   task_duration_ms?: number
   long_task_count?: number
+  /** A device observer's (Appium) samples, taken between steps. */
+  device?: DeviceMetrics
+}
+
+/** The device samples a device observer step's result carries. */
+export interface DeviceMetrics {
+  samples?: DeviceSample[]
+  sample_count: number
+  skipped_ticks?: number
+  dropped_samples?: number
+  trimmed_samples?: number
+  device_label?: string
+  app_package?: string
+  step_wait_ms?: number
+}
+
+/** One sample round: values by metric name (cpu_pct, mem_pss_mb, ...), each value's source, and the generator's time. */
+export interface DeviceSample {
+  at: string
+  values?: Record<string, number>
+  sources?: Record<string, string>
+  round_ms: number
 }
 
 export interface ActiveLoadLevel {

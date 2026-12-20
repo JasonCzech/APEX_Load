@@ -285,7 +285,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		}
 		incrementArchiveCount(report.BySOAPFaultCode, faultCode)
 		incrementArchiveCount(report.BySOAPFaultCategory, faultCategory)
-		if tx.ClientMetrics != nil {
+		// A device observer's samples are not browser measures.
+		if tx.ClientMetrics.HasBrowserMetrics() {
 			if report.Overview.Browser == nil {
 				report.Overview.Browser = &BrowserLiveMetrics{}
 			}
@@ -946,7 +947,7 @@ func (acc *runArchiveWeb2MigrationAccumulator) merge(tx TransactionEvent) error 
 	}
 	acc.evidence["console_entries"] += len(tx.ConsoleEntries)
 	acc.evidence["network_entries"] += len(tx.NetworkEntries)
-	if tx.ClientMetrics != nil {
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		acc.evidence["client_metrics"]++
 	}
 	return nil
@@ -1539,7 +1540,7 @@ func countBrowserArtifactsForTransaction(tx TransactionEvent) int64 {
 	if tx.DOMSummary != nil {
 		count++
 	}
-	if tx.ClientMetrics != nil {
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		count++
 	}
 	if tx.PageURL != "" || tx.PageTitle != "" {

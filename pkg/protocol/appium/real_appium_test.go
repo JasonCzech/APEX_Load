@@ -220,3 +220,74 @@ func settleNavigationRuns(t *testing.T, config map[string]any, label string) map
 	}
 	return stats
 }
+
+// TestRealAppiumSamplerReturnsMemoryAndBattery samples the Settings app on
+// a real server with the local provider: memory, battery and network come
+// from getPerformanceData and batteryInfo; with the server's adb_shell
+// feature on (--allow-insecure=uiautomator2:adb_shell), CPU, frames and the
+// battery temperature come from mobile: shell. Every metric left out says
+// why.
+func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.sampler == nil {
+		t.Fatal("metrics are off for the local provider")
+	}
+	device.stopSampler()
+	record := device.SessionRecord()
+	t.Logf("app %s (from %s) on %s", record.AppPackage, record.AppPackageFrom, record.DeviceLabel)
+	for _, metric := range protocol.DeviceMetricNames {
+		source := record.MetricSources[metric]
+		if source.Source == "" && source.Unavailable == "" {
+			t.Errorf("%s has neither a source nor a reason", metric)
+		}
+		t.Logf("%-16s source %-40q scope %-6s unavailable %q", metric, source.Source, source.Scope, source.Unavailable)
+	}
+	for _, metric := range []string{protocol.DeviceMetricMemPSSMB, protocol.DeviceMetricBatteryPct, protocol.DeviceMetricNetRxBytes, protocol.DeviceMetricNetTxBytes} {
+		if record.MetricSources[metric].Source == "" {
+			t.Errorf("%s is unavailable: %s", metric, record.MetricSources[metric].Unavailable)
+		}
+	}
+
+	// Steps that draw frames, with gaps the sampler uses between them.
+	realStep(t, device, protocol.Action{Name: "Open search", Type: "appium_tap", Target: "com.android.settings:id/search_bar_title", Params: map[string]any{"using": "id"}})
+	for range 2 {
+		time.Sleep(time.Second)
+		started := time.Now()
+		sampleOnce(device)
+		t.Logf("sample round took %s", time.Since(started).Round(time.Millisecond))
+	}
+	result := realStep(t, device, protocol.Action{Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressKey", "args": map[string]any{"keycode": 4}, "settle": "none"}})
+	if result.ClientMetrics == nil || result.ClientMetrics.Device == nil {
+		t.Fatal("the step carries no device samples")
+	}
+	samples := result.ClientMetrics.Device.Samples
+	if len(samples) != 2 {
+		t.Fatalf("samples = %d", len(samples))
+	}
+	for i, sample := range samples {
+		t.Logf("sample %d (%.0f ms): %v", i, sample.RoundMs, sample.Values)
+	}
+	last := samples[len(samples)-1].Values
+	for _, metric := range []string{protocol.DeviceMetricMemPSSMB, protocol.DeviceMetricBatteryPct, protocol.DeviceMetricNetRxBytes, protocol.DeviceMetricNetTxBytes} {
+		if _, ok := last[metric]; !ok {
+			t.Errorf("the last sample has no %s", metric)
+		}
+	}
+	if last[protocol.DeviceMetricMemPSSMB] < 10 || last[protocol.DeviceMetricBatteryPct] <= 0 {
+		t.Errorf("implausible values: %v", last)
+	}
+	if record.MetricSources[protocol.DeviceMetricCPUPct].Source == "mobile: shell top" {
+		if _, ok := last[protocol.DeviceMetricCPUPct]; !ok {
+			t.Error("top is kept but the sample has no cpu_pct")
+		}
+		if _, ok := last[protocol.DeviceMetricBatteryTempC]; !ok {
+			t.Error("thermalservice is kept but the sample has no battery_temp_c")
+		}
+	}
+}

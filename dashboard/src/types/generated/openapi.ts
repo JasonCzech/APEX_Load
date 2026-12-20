@@ -788,6 +788,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -1714,6 +1715,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -8673,6 +8675,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -9403,6 +9409,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -9901,6 +9908,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -10798,6 +10806,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -11597,6 +11606,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -18123,6 +18133,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -19083,6 +19094,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -19859,6 +19871,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -20601,6 +20614,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -21222,6 +21236,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -21905,6 +21920,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -22620,6 +22636,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -23302,6 +23319,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -24403,6 +24421,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -25176,6 +25195,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -25950,6 +25970,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -27245,6 +27266,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -29115,6 +29137,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -29780,6 +29806,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -30703,6 +30730,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -31368,6 +31399,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -32298,6 +32330,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -33449,6 +33482,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -34346,6 +34380,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -36910,6 +36945,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -37904,6 +37940,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -39380,6 +39417,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -40695,6 +40736,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -41483,6 +41525,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -47822,6 +47865,7 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: Record<string, unknown>;
               "provider"?: Record<string, unknown>;
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -48423,6 +48467,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -51294,6 +51339,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -52793,6 +52839,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -53155,6 +53202,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -54199,6 +54250,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -54864,6 +54919,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -55755,6 +55811,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -57045,6 +57105,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -58243,6 +58304,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -58614,6 +58676,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -60598,6 +60664,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -65795,6 +65862,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -69634,6 +69705,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -70534,6 +70606,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -71338,6 +71411,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -72238,6 +72312,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -75004,6 +75079,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -75375,6 +75451,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -76205,6 +76285,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -77295,6 +77376,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -78104,6 +78186,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -79243,6 +79326,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -82326,6 +82410,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -84518,6 +84603,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -84803,6 +84889,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -98071,6 +98158,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -101048,6 +101136,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -102373,6 +102462,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -113284,6 +113374,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -113949,6 +114043,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -114628,6 +114723,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -115594,6 +115690,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -116374,6 +116471,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -117444,6 +117542,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -117729,6 +117828,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -118454,6 +118554,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -118739,6 +118840,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -121276,6 +121378,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -126473,6 +126576,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -127427,6 +127534,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -127966,6 +128077,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -128490,6 +128605,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -129014,6 +129133,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -130014,6 +130137,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -130753,6 +130877,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -131464,6 +131589,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -131806,6 +131932,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -136792,6 +136919,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -137733,6 +137861,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -138516,6 +138645,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -144626,6 +144756,7 @@ export interface operations {
                   "appium"?: {
                     "capabilities"?: Record<string, unknown>;
                     "element_timeout_ms"?: number;
+                    "metrics"?: Record<string, unknown>;
                     "provider"?: Record<string, unknown>;
                     "server_url"?: string;
                     "session_timeout_ms"?: number;
@@ -150687,6 +150818,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -150972,6 +151104,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -151744,6 +151877,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -152029,6 +152163,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -152750,6 +152885,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -153035,6 +153171,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -154899,6 +155036,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -160096,6 +160234,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -161508,6 +161650,7 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: Record<string, unknown>;
               "provider"?: Record<string, unknown>;
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -163691,6 +163834,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -164773,6 +164917,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -165562,6 +165707,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -166420,6 +166566,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -167528,6 +167675,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -168304,6 +168452,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -169046,6 +169195,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -169667,6 +169817,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -170926,6 +171077,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -171700,6 +171852,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -174605,6 +174758,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -175385,6 +175539,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -176158,6 +176313,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -179627,6 +179783,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -182634,6 +182791,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -185641,6 +185799,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -188648,6 +188807,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -191655,6 +191815,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -192426,6 +192587,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -193038,6 +193203,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -193844,6 +194010,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -194456,6 +194626,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -196776,6 +196947,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -201973,6 +202145,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -202958,6 +203134,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -203243,6 +203420,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -204078,6 +204256,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -204363,6 +204542,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -205084,6 +205264,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -205369,6 +205550,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -206212,6 +206394,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -208058,6 +208241,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -208493,6 +208677,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -209325,6 +209510,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -210254,6 +210440,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -212260,6 +212447,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -212892,6 +213083,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -213808,6 +214000,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -214440,6 +214636,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -216143,6 +216340,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -216835,6 +217033,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -217447,6 +217649,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -218184,6 +218387,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -218469,6 +218673,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -219026,6 +219231,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -219638,6 +219847,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -220375,6 +220585,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -220660,6 +220871,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -221353,6 +221565,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -221985,6 +222201,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -222941,6 +223158,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -223226,6 +223444,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -223860,6 +224079,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -224492,6 +224715,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -225448,6 +225672,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -225733,6 +225958,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -226363,6 +226589,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -226995,6 +227225,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -227951,6 +228182,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -228236,6 +228468,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -228870,6 +229103,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -229502,6 +229739,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -230458,6 +230696,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -230743,6 +230982,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -231584,6 +231824,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -231869,6 +232110,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -232599,6 +232841,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -232884,6 +233127,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -233425,6 +233669,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -233710,6 +233955,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -234526,6 +234772,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -234811,6 +235058,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -235527,6 +235775,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -235812,6 +236061,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -238735,6 +238985,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -243932,6 +244183,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -245333,6 +245588,7 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -246120,6 +246376,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -250555,6 +250812,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -250917,6 +251175,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -251959,6 +252221,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -252624,6 +252890,7 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -253560,6 +253827,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -254847,6 +255118,7 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "metrics"?: Record<string, unknown>;
                   "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
@@ -255840,6 +256112,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -256125,6 +256398,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -256860,6 +257134,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -257145,6 +257420,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -257880,6 +258156,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -258165,6 +258442,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -258900,6 +259178,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -259185,6 +259464,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -260521,6 +260801,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -261068,6 +261352,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -262106,6 +262394,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -263553,6 +263845,7 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: Record<string, unknown>;
                 "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -263915,6 +264208,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
               "provider"?: {
                 "name"?: string;
               };
@@ -264961,6 +265258,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
                 "provider"?: {
                   "name"?: string;
                 };
@@ -265957,6 +266258,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -266242,6 +266544,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;

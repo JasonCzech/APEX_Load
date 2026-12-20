@@ -1254,7 +1254,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				recordDurationSample(jointDigests, jointDurationSum, joint, r.Duration)
 			}
 
-			if r.ClientMetrics != nil {
+			// A device observer's samples (ClientMetrics.Device) are not
+			// browser measures: they never count as page samples.
+			if r.ClientMetrics.HasBrowserMetrics() {
 				if snap.Browser == nil {
 					snap.Browser = &BrowserMetricsSummary{}
 				}

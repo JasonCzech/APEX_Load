@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -70,6 +71,8 @@ func elementNotReady(err error) bool {
 type webdriver struct {
 	base   *url.URL
 	client *http.Client
+	// answered counts the commands the server answered (any status).
+	answered atomic.Int64
 }
 
 // maxWebDriverRedirects bounds the redirects one command may follow.
@@ -142,6 +145,7 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 	if err != nil {
 		return fmt.Errorf("appium %s %s: %w", method, path, redactUserInfo(err))
 	}
+	d.answered.Add(1)
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxWebDriverResponseBytes+1))
 	if err != nil {

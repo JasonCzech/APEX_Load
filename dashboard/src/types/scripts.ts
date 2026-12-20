@@ -822,6 +822,16 @@ export interface AppiumConfig {
   // timing is how device steps are timed (settle timing); a script that
   // sets it needs device_timing_v1.
   timing?: AppiumTimingConfig
+  // metrics is the device metrics sampler; a script that sets it needs
+  // device_metrics_v1.
+  metrics?: AppiumMetricsConfig
+}
+
+export interface AppiumMetricsConfig {
+  // enabled: unset, on for the local provider and off for generic.
+  enabled?: boolean
+  // interval_ms: 5000 when unset, at least 1000.
+  interval_ms?: number
 }
 
 export interface AppiumProviderConfig {

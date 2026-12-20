@@ -2574,6 +2574,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -4989,6 +4992,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -23801,6 +23807,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -25721,6 +25736,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -27053,6 +27071,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -29373,6 +29394,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -31493,6 +31517,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -52854,6 +52881,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -53689,6 +53720,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -55064,6 +55100,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -55899,6 +55939,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -57321,6 +57366,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -58156,6 +58205,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -59446,6 +59500,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -60281,6 +60339,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -61571,6 +61634,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -62406,6 +62473,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -73426,6 +73498,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -113343,6 +113424,9 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          additionalProperties: true
                         provider:
                           type: object
                           additionalProperties: true
@@ -114989,6 +115073,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -124061,6 +124148,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -133504,6 +133594,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -142942,6 +143035,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -152392,6 +152488,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -161842,6 +161941,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -171292,6 +171394,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -180742,6 +180847,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -183136,6 +183244,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -183971,6 +184083,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -186183,6 +186300,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -187018,6 +187139,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -189344,6 +189470,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -190179,6 +190309,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -192383,6 +192518,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -193218,6 +193357,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -195410,6 +195554,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -196245,6 +196393,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -198442,6 +198595,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -199277,6 +199434,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -201475,6 +201637,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -202310,6 +202476,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -205141,6 +205312,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -206958,6 +207133,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -207943,6 +208122,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -210794,6 +210982,15 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                properties:
+                                  enabled:
+                                    type: boolean
+                                    nullable: true
+                                  interval_ms:
+                                    type: integer
+                                    format: int64
                               provider:
                                 type: object
                                 properties:
@@ -212544,6 +212741,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      description: 'Go type: AppiumMetricsConfig'
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       description: 'Go type: AppiumProviderConfig'
@@ -215379,6 +215580,15 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                properties:
+                                  enabled:
+                                    type: boolean
+                                    nullable: true
+                                  interval_ms:
+                                    type: integer
+                                    format: int64
                               provider:
                                 type: object
                                 properties:
@@ -217129,6 +217339,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      description: 'Go type: AppiumMetricsConfig'
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       description: 'Go type: AppiumProviderConfig'
@@ -219112,6 +219326,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -220978,6 +221195,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -221963,6 +222184,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -224813,6 +225043,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -226563,6 +226802,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -229273,6 +229516,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -231023,6 +231275,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -234604,6 +234860,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -236354,6 +236619,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -238607,6 +238876,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -242983,6 +243255,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -245494,6 +245769,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -248956,6 +249234,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -251231,6 +251512,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -253742,6 +254026,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -255967,6 +256254,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -256952,6 +257243,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -259910,6 +260210,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -260745,6 +261049,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -262958,6 +263267,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -263793,6 +264106,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -266122,6 +266440,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -266957,6 +267279,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -269162,6 +269489,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -269997,6 +270328,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -272190,6 +272526,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -273025,6 +273365,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -275488,6 +275833,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -276323,6 +276672,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -278522,6 +278876,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -279357,6 +279715,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -282071,6 +282434,9 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       additionalProperties: true
@@ -284301,6 +284667,15 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  nullable: true
+                                interval_ms:
+                                  type: integer
+                                  format: int64
                             provider:
                               type: object
                               properties:
@@ -287772,6 +288147,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -291117,6 +291495,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -293246,6 +293627,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -295444,6 +295828,15 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  nullable: true
+                                interval_ms:
+                                  type: integer
+                                  format: int64
                             provider:
                               type: object
                               properties:
@@ -298912,6 +299305,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -302162,6 +302558,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -304327,6 +304726,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -305880,6 +306288,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -307827,6 +308238,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -308662,6 +309077,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -310548,6 +310968,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -312145,6 +312574,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -315004,6 +315436,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -316601,6 +317042,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -319266,6 +319710,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -320101,6 +320549,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -323040,6 +323493,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -325152,6 +325608,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -328988,6 +329447,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -331100,6 +331562,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -334559,6 +335024,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -336112,6 +336586,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -338275,6 +338752,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -339872,6 +340358,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -342537,6 +343026,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -343372,6 +343865,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -346113,6 +346611,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -350257,6 +350758,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -352402,6 +352906,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -354646,6 +355153,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -356805,6 +357315,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -358884,6 +359397,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -363130,6 +363646,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -365483,6 +366002,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -367036,6 +367564,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -368985,6 +369516,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -369820,6 +370355,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -371676,6 +372216,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -373767,6 +374310,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -376110,6 +376656,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -378330,6 +378879,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -379927,6 +380485,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -382277,6 +382838,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -383874,6 +384444,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -386539,6 +387112,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -387374,6 +387951,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -389079,6 +389661,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -392416,6 +393001,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -394903,6 +395492,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -397336,6 +397928,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -399796,6 +400392,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -402404,6 +403004,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -404570,6 +405173,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -407377,6 +407983,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -409902,6 +410511,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -413457,6 +414069,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -416072,6 +416687,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -419917,6 +420535,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -422033,6 +422654,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -424069,6 +424693,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      description: 'Go type: AppiumMetricsConfig'
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       description: 'Go type: AppiumProviderConfig'
@@ -425863,6 +426491,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      description: 'Go type: AppiumMetricsConfig'
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       description: 'Go type: AppiumProviderConfig'
@@ -428055,6 +428687,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -430171,6 +430806,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -432207,6 +432845,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      description: 'Go type: AppiumMetricsConfig'
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       description: 'Go type: AppiumProviderConfig'
@@ -434001,6 +434643,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    metrics:
+                                      type: object
+                                      description: 'Go type: AppiumMetricsConfig'
+                                      additionalProperties: true
                                     provider:
                                       type: object
                                       description: 'Go type: AppiumProviderConfig'
@@ -436680,6 +437326,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -438755,6 +439404,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -441090,6 +441742,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -442991,6 +443646,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -444783,6 +445442,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -446777,6 +447439,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -448330,6 +449001,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -450488,6 +451162,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -452085,6 +452768,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -454750,6 +455436,10 @@ paths:
                               cls_score:
                                 type: number
                                 format: double
+                              device:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               device_platform:
                                 type: string
                               device_profile:
@@ -455585,6 +456275,11 @@ paths:
                                 cls_score:
                                   type: number
                                   format: double
+                                device:
+                                  type: object
+                                  description: 'Go type: DeviceMetrics'
+                                  additionalProperties: true
+                                  nullable: true
                                 device_platform:
                                   type: string
                                 device_profile:
@@ -457294,6 +457989,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -459391,6 +460089,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              additionalProperties: true
                             provider:
                               type: object
                               additionalProperties: true
@@ -461451,6 +462152,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -463559,6 +464263,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  metrics:
+                                    type: object
+                                    additionalProperties: true
                                   provider:
                                     type: object
                                     additionalProperties: true
@@ -465792,6 +466499,15 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  nullable: true
+                                interval_ms:
+                                  type: integer
+                                  format: int64
                             provider:
                               type: object
                               properties:
@@ -468615,6 +469331,15 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            metrics:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  nullable: true
+                                interval_ms:
+                                  type: integer
+                                  format: int64
                             provider:
                               type: object
                               properties:
@@ -484706,6 +485431,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -485711,6 +486440,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -491718,6 +492456,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -509109,6 +509851,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -515968,6 +516719,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -533359,6 +534114,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -544043,6 +544807,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -548005,6 +548772,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -601813,6 +602583,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -619204,6 +619978,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -625902,6 +626685,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -643293,6 +644080,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -646670,6 +647466,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -648048,6 +648853,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -649380,6 +650194,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -650712,6 +651535,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -652111,6 +652943,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -653448,6 +654289,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -659479,6 +660329,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -676870,6 +677724,15 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          metrics:
+                            type: object
+                            properties:
+                              enabled:
+                                type: boolean
+                                nullable: true
+                              interval_ms:
+                                type: integer
+                                format: int64
                           provider:
                             type: object
                             properties:
@@ -680605,6 +681468,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -682751,6 +683617,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -684804,6 +685673,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -685747,6 +686620,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -714072,6 +714949,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                description: 'Go type: AppiumMetricsConfig'
+                                additionalProperties: true
                               provider:
                                 type: object
                                 description: 'Go type: AppiumProviderConfig'
@@ -715077,6 +715958,15 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              nullable: true
+                            interval_ms:
+                              type: integer
+                              format: int64
                         provider:
                           type: object
                           properties:
@@ -717234,6 +718124,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                metrics:
+                                  type: object
+                                  description: 'Go type: AppiumMetricsConfig'
+                                  additionalProperties: true
                                 provider:
                                   type: object
                                   description: 'Go type: AppiumProviderConfig'
@@ -726365,6 +727259,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              metrics:
+                                type: object
+                                additionalProperties: true
                               provider:
                                 type: object
                                 additionalProperties: true
@@ -728674,6 +729571,9 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        metrics:
+                          type: object
+                          additionalProperties: true
                         provider:
                           type: object
                           additionalProperties: true

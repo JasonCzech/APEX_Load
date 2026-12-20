@@ -8138,6 +8138,9 @@
         "element_timeout_ms": {
           "type": "integer"
         },
+        "metrics": {
+          "$ref": "#/$defs/AppiumMetricsConfig"
+        },
         "provider": {
           "$ref": "#/$defs/AppiumProviderConfig"
         },
@@ -8149,6 +8152,18 @@
         },
         "timing": {
           "$ref": "#/$defs/AppiumTimingConfig"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumMetricsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "interval_ms": {
+          "type": "integer"
         }
       },
       "type": "object"

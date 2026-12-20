@@ -740,6 +740,10 @@ type ClientMetrics struct {
 	// load and are left out; CLS, INP, long tasks and resources cover this
 	// step only.
 	SameDocument bool `json:"same_document,omitempty"`
+	// Device holds a device observer's (protocol appium) app and device
+	// samples, taken between steps. A result carrying only Device has no
+	// browser measures: see HasBrowserMetrics.
+	Device *DeviceMetrics `json:"device,omitempty"`
 }
 
 type ServerTelemetry struct {

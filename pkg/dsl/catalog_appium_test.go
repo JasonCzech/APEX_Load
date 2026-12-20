@@ -132,7 +132,8 @@ func TestScriptDigestStableWithoutProvider(t *testing.T) {
 	if issues := ValidateScriptIssues(script); len(issues) != 0 {
 		t.Fatalf("local provider issues = %v", issues)
 	}
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1}) {
+	// The local provider samples device metrics by default.
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1}) {
 		t.Fatalf("features with a provider = %v", features)
 	}
 	if encoded, _ := json.Marshal(script.Config.Appium); !strings.Contains(string(encoded), `"provider":{"name":"local"}`) {
@@ -179,5 +180,52 @@ func TestDeviceTransitionDimensionNameIsReserved(t *testing.T) {
 	issues := ValidatePropertyAnalytics([]PropertyAnalytics{{Name: protocol.DeviceTransitionDimension, Extraction: "screen", Values: []string{"a"}}})
 	if !slices.ContainsFunc(issues, func(issue string) bool { return strings.Contains(issue, "is reserved: device steps") }) {
 		t.Fatalf("issues = %v", issues)
+	}
+}
+
+// Device metrics a script sets need a generator that samples; a script that
+// sets none serializes as before.
+func TestAppiumMetricsConfigValidatesAndRequiresFeature(t *testing.T) {
+	script := appiumObserverScript()
+	if encoded, _ := json.Marshal(script.Config.Appium); strings.Contains(string(encoded), "metrics") {
+		t.Fatalf("appium config without metrics = %s", encoded)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); slices.Contains(features, FeatureDeviceMetricsV1) {
+		t.Fatalf("features without metrics = %v", features)
+	}
+	on, off := true, false
+	script.Config.Appium.Metrics = AppiumMetricsConfig{Enabled: &on, IntervalMs: 2000}
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("issues = %v", issues)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceMetricsV1}) {
+		t.Fatalf("features with metrics = %v", features)
+	}
+	// The feature follows whether the generator would sample, not whether
+	// the block is set.
+	for name, tc := range map[string]struct {
+		provider string
+		metrics  AppiumMetricsConfig
+		want     bool
+	}{
+		"local by default":       {"local", AppiumMetricsConfig{}, true},
+		"local, interval only":   {" Local ", AppiumMetricsConfig{IntervalMs: 2000}, true},
+		"local, off":             {"local", AppiumMetricsConfig{Enabled: &off}, false},
+		"generic, interval only": {"generic", AppiumMetricsConfig{IntervalMs: 2000}, false},
+		"generic, on":            {"", AppiumMetricsConfig{Enabled: &on}, true},
+	} {
+		script.Config.Appium.Provider.Name = tc.provider
+		script.Config.Appium.Metrics = tc.metrics
+		if got := slices.Contains(RequiredAppiumRuntimeFeatures(script), FeatureDeviceMetricsV1); got != tc.want {
+			t.Errorf("%s: requires device_metrics_v1 = %v", name, got)
+		}
+	}
+	script.Config.Appium.Provider.Name = ""
+	script.Config.Appium.Metrics = AppiumMetricsConfig{Enabled: &on, IntervalMs: 2000}
+	for _, ms := range []int{500, -1, 3_600_000} {
+		script.Config.Appium.Metrics.IntervalMs = ms
+		if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, "config.appium.metrics.interval_ms must be from 1000 to 600000") {
+			t.Errorf("interval %d: issues = %q", ms, issues)
+		}
 	}
 }

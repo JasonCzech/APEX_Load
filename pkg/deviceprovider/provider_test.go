@@ -2,6 +2,7 @@ package deviceprovider
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -64,7 +65,7 @@ func TestDescribeBuildsDeviceLabel(t *testing.T) {
 	provider, _ := Lookup(Local)
 	record := provider.Describe("s1", returned)
 	want := SessionRecord{Provider: Local, DeviceLabel: "sdk_gphone64_arm64 · Android 16", Platform: "Android", PlatformVersion: "16", Model: "sdk_gphone64_arm64", Manufacturer: "Google", Screen: "1080x2400"}
-	if record != want {
+	if !reflect.DeepEqual(record, want) {
 		t.Fatalf("record = %#v\nwant %#v", record, want)
 	}
 	if encoded, _ := json.Marshal(record.Evidence()); strings.Contains(string(encoded), "emulator-5554") {
@@ -114,5 +115,51 @@ func TestRecordFromEvidenceCleansAndBounds(t *testing.T) {
 	}
 	if _, ok := RecordFromEvidence("local"); ok {
 		t.Fatal("a non-map value was accepted")
+	}
+}
+
+// The metric sources travel with the record and come back cleaned: known
+// metrics only, bounded reasons, a scope that is app or device.
+func TestRecordCarriesMetricSources(t *testing.T) {
+	record := SessionRecord{
+		Provider: Local, Platform: "Android", AppPackage: "com.android.settings", AppPackageFrom: "capabilities",
+		MetricSources: map[string]MetricSource{
+			"mem_pss_mb": {Source: "mobile: getPerformanceData memoryinfo", Scope: MetricScopeApp},
+			"cpu_pct":    {Unavailable: "mobile: shell top: shell sources are tried only with the local provider"},
+		},
+	}
+	encoded, err := json.Marshal(record.Evidence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	sources := decoded["metric_sources"].(map[string]any)
+	sources["made_up_metric"] = map[string]any{"source": "x"}
+	sources["battery_pct"] = map[string]any{"source": "mobile: batteryInfo", "scope": "galaxy", "unavailable": strings.Repeat("slow ", 100)}
+	back, ok := RecordFromEvidence(decoded)
+	if !ok {
+		t.Fatal("the record did not read back")
+	}
+	if back.AppPackage != "com.android.settings" || back.AppPackageFrom != "capabilities" || len(back.MetricSources) != 3 {
+		t.Fatalf("record = %+v", back)
+	}
+	if back.MetricSources["mem_pss_mb"] != record.MetricSources["mem_pss_mb"] || back.MetricSources["cpu_pct"] != record.MetricSources["cpu_pct"] {
+		t.Fatalf("sources = %+v", back.MetricSources)
+	}
+	if battery := back.MetricSources["battery_pct"]; battery.Scope != "" || len([]rune(battery.Unavailable)) > maxReasonRunes {
+		t.Fatalf("battery = %+v", battery)
+	}
+	// Records with sources compare by value.
+	same := record
+	same.MetricSources = map[string]MetricSource{"mem_pss_mb": record.MetricSources["mem_pss_mb"], "cpu_pct": record.MetricSources["cpu_pct"]}
+	if !record.Equal(same) {
+		t.Fatal("equal records differ")
+	}
+	same.MetricSources["cpu_pct"] = MetricSource{Unavailable: "dropped"}
+	if record.Equal(same) {
+		t.Fatal("a changed source compares equal")
 	}
 }

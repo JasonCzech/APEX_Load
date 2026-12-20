@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
@@ -12,6 +13,10 @@ import (
 
 // maxAppiumTimeoutMs bounds an Appium session or element timeout.
 const maxAppiumTimeoutMs = 10 * 60 * 1000
+
+// minAppiumMetricsIntervalMs is the floor of the device metrics interval
+// (the protocol's MinMetricsInterval).
+const minAppiumMetricsIntervalMs = int(appiumprotocol.MinMetricsInterval / time.Millisecond)
 
 // maxAppiumStableMs bounds the stable-screen window (the protocol's bound).
 const maxAppiumStableMs = 60 * 1000
@@ -211,6 +216,9 @@ func validateAppiumScriptIssues(script *Script) []string {
 		if _, err := deviceprovider.Lookup(cfg.Provider.Name); err != nil {
 			issues = append(issues, "config.appium.provider.name: "+err.Error())
 		}
+	}
+	if ms := cfg.Metrics.IntervalMs; ms != 0 && (ms < minAppiumMetricsIntervalMs || ms > maxAppiumTimeoutMs) {
+		issues = append(issues, fmt.Sprintf("config.appium.metrics.interval_ms must be from %d to %d", minAppiumMetricsIntervalMs, maxAppiumTimeoutMs))
 	}
 	timing := cfg.Timing
 	if settle := strings.ToLower(strings.TrimSpace(timing.Settle)); settle != "" && !slices.Contains(appiumprotocol.ConfigSettleModes, settle) {

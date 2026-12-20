@@ -1,4 +1,4 @@
-import type { AppiumConfig, AppiumProviderConfig, AppiumTimingConfig } from '../types/scripts'
+import type { AppiumConfig, AppiumMetricsConfig, AppiumProviderConfig, AppiumTimingConfig } from '../types/scripts'
 
 /**
  * The provider block for a chosen provider name: none for the default
@@ -24,6 +24,29 @@ export function appiumTimingWith(timing: AppiumTimingConfig | undefined, change:
   if (!next.probe || next.probe === 'source') delete next.probe
   if (next.hub_correction !== false) delete next.hub_correction
   return Object.keys(next).length > 0 ? next : undefined
+}
+
+/** The device metrics interval the generator uses when none is set, and its floor. */
+export const APPIUM_DEFAULT_METRICS_INTERVAL_MS = 5000
+export const APPIUM_MIN_METRICS_INTERVAL_MS = 1000
+
+/**
+ * The metrics block after one change: an unset switch follows the provider
+ * (on for local, off for generic), the default interval is left out, and a
+ * block with nothing set is none at all.
+ */
+export function appiumMetricsWith(metrics: AppiumMetricsConfig | undefined, change: Partial<AppiumMetricsConfig>): AppiumMetricsConfig | undefined {
+  const next: AppiumMetricsConfig = { ...metrics, ...change }
+  if (typeof next.enabled !== 'boolean') delete next.enabled
+  if (!next.interval_ms || next.interval_ms === APPIUM_DEFAULT_METRICS_INTERVAL_MS) delete next.interval_ms
+  return Object.keys(next).length > 0 ? next : undefined
+}
+
+/** Whether a script samples device metrics: its switch, else its provider's default. */
+export function appiumMetricsOn(config?: AppiumConfig): boolean {
+  if (typeof config?.metrics?.enabled === 'boolean') return config.metrics.enabled
+  const provider = (config?.provider?.name || '').trim().toLowerCase()
+  return provider !== '' && provider !== 'generic'
 }
 
 /** One line naming the device an Appium script drives. */

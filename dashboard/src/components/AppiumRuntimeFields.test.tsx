@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppiumConfig } from '../types/scripts'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
-import { appiumDeviceSummary, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
+import { appiumDeviceSummary, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
 import { requiresScriptBaseURL } from './scriptAuthoringAssist'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -129,6 +129,34 @@ describe('AppiumRuntimeFields', () => {
     expect(config.timing).toBeUndefined()
     expect(appiumTimingWith({ settle: 'auto', probe: 'source', hub_correction: true, stable_ms: 500 }, {})).toBeUndefined()
     expect(appiumTimingWith(undefined, { stable_ms: 800 })).toEqual({ stable_ms: 800 })
+  })
+
+  it('edits device metrics, following the provider until the script turns them on or off', async () => {
+    let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' }, provider: { name: 'local' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />)
+    await act(async () => render())
+    const enabled = container.querySelector('[data-catalog-path="config.appium.metrics.enabled"] select') as HTMLSelectElement
+    expect(enabled.value).toBe('')
+    expect(enabled.options[0].textContent).toContain('Provider default (on')
+    await act(async () => {
+      enabled.value = 'off'
+      enabled.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.metrics).toEqual({ enabled: false })
+    await act(async () => render())
+    const interval = container.querySelector('[data-catalog-path="config.appium.metrics.interval_ms"] input') as HTMLInputElement
+    expect(interval.disabled).toBe(true)
+    await act(async () => {
+      enabled.value = ''
+      enabled.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.metrics).toBeUndefined()
+    expect(appiumMetricsOn({})).toBe(false)
+    expect(appiumMetricsOn({ provider: { name: ' Local ' } })).toBe(true)
+    expect(appiumMetricsOn({ provider: { name: 'generic' }, metrics: { enabled: true } })).toBe(true)
+    expect(appiumMetricsWith({ interval_ms: 5000 }, {})).toBeUndefined()
+    expect(appiumMetricsWith(undefined, { interval_ms: 2000 })).toEqual({ interval_ms: 2000 })
   })
 
   it('accepts a stable window as long as the element wait (a settle always has the window plus a second)', async () => {

@@ -1557,6 +1557,7 @@ func CloneBrowserClientMetrics(metrics *protocol.ClientMetrics) *protocol.Client
 	cloned := *metrics
 	cloned.DocumentEvidence = metrics.DocumentEvidence.Clone()
 	cloned.RuntimeAvailability = metrics.RuntimeAvailability.Clone()
+	cloned.Device = metrics.Device.Clone()
 	return &cloned
 }
 

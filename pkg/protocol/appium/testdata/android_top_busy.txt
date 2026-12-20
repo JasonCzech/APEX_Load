@@ -1,0 +1,17 @@
+Tasks: 402 total,   4 running, 398 sleeping,   0 stopped,   0 zombie
+  Mem:  2531868K total,  2269960K used,   261908K free,     9604K buffers
+ Swap:  1898896K total,   536348K used,  1362548K free,  1104884K cached
+400%cpu  12%user   0%nice 104%sys 264%idle   0%iow  20%irq   0%sirq   0%host
+  PID %CPU[ARGS]
+  464  0.0 zygote64
+  922  0.0 wpa_supplicant -Dnl80211 -iwlan0 -c/vendor/etc/wifi/wpa_supplicant.conf -g@android:wpa_wlan0
+  603  0.0 wificond
+ 1030  0.0 webview_zygote
+  240  0.0 vold --blkid_context=u:r:blkid:s0 --blkid_untrusted_context=u:r:blkid_untrusted:s0 --fsck_context=u:r:fsck:s0 --fsck_untrusted_context=u:r:fsck_untrusted:s0
+   98  0.0 ueventd
+  575  0.0 traced_probes
+  576  0.0 traced
+ 4160  4.0 top -b -n 1 -o PID,%CPU,ARGS
+ 3563  0.0 io.appium.settings
+ 2828  0.0 com.google.android.settings.intelligence
+ 4074 72.0 com.android.settings

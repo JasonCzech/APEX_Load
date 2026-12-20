@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // EvidenceKey is the ProtocolEvidence key a device session record travels
@@ -14,7 +17,7 @@ import (
 // after a field changes. The run's evidence scrubber redacts any value whose
 // key names a session, token or secret (pkg/engine redaction), so the key
 // avoids those words; the record holds no credential.
-const EvidenceKey = "device_observer"
+const EvidenceKey = protocol.DeviceObserverEvidenceKey
 
 // maxFieldRunes and maxLabelRunes bound the strings a server reports, which
 // a run report shows and keys results by.
@@ -41,7 +44,43 @@ type SessionRecord struct {
 	Model           string `json:"model,omitempty"`
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	Screen          string `json:"screen,omitempty"`
+	// AppPackage is the app the device metrics describe, and AppPackageFrom
+	// where it came from: "capabilities" (appium:appPackage) or
+	// "current_package" (the app in front when the session opened).
+	AppPackage     string `json:"app_package,omitempty"`
+	AppPackageFrom string `json:"app_package_from,omitempty"`
+	// MetricSources says, for each device metric, which source the sampler
+	// kept, or why the metric is unavailable (nil: metrics off).
+	MetricSources map[string]MetricSource `json:"metric_sources,omitempty"`
 }
+
+// MetricSource is how one device metric is read: the source that worked,
+// whether the value is the app's or the whole device's, or the reason the
+// device could not supply it.
+type MetricSource struct {
+	Source string `json:"source,omitempty"`
+	// Scope is MetricScopeApp or MetricScopeDevice.
+	Scope string `json:"scope,omitempty"`
+	// Unavailable is why the metric is not sampled; set, Source names the
+	// source that was dropped or failed mid-session, if any.
+	Unavailable string `json:"unavailable,omitempty"`
+	// Note is something to know about a kept source: its fixed caveat (for
+	// getPerformanceData cpuinfo, that it is dumpsys cpuinfo's window
+	// average), and whether its commands alone run over the sample round's
+	// budget. AppNote says an app source has not found the app's process
+	// for several samples.
+	Note    string `json:"note,omitempty"`
+	AppNote string `json:"app_note,omitempty"`
+}
+
+// Metric scopes: a value for the app under test, or for the whole device.
+const (
+	MetricScopeApp    = "app"
+	MetricScopeDevice = "device"
+)
+
+// maxReasonRunes bounds an unavailable reason.
+const maxReasonRunes = 240
 
 // DescribeDevice reads the device from the capabilities an Appium server
 // answered with. Servers report the model as deviceModel (Android) or only
@@ -111,13 +150,17 @@ func capabilityString(capabilities map[string]any, name string) string {
 }
 
 func cleanField(text string) string {
+	return cleanFieldTo(text, maxFieldRunes)
+}
+
+func cleanFieldTo(text string, limit int) string {
 	cleaned := strings.Map(func(r rune) rune {
 		if r == utf8.RuneError || unicode.IsControl(r) {
 			return ' '
 		}
 		return r
 	}, text)
-	return truncateRunes(strings.Join(strings.Fields(cleaned), " "), maxFieldRunes)
+	return truncateRunes(strings.Join(strings.Fields(cleaned), " "), limit)
 }
 
 func truncateRunes(text string, limit int) string {
@@ -133,6 +176,8 @@ func truncateRunes(text string, limit int) string {
 func (r SessionRecord) Evidence() map[string]any {
 	out := map[string]any{"provider": r.Provider}
 	for key, value := range map[string]string{
+		"app_package":      r.AppPackage,
+		"app_package_from": r.AppPackageFrom,
 		"provider_ref":     r.ProviderRef,
 		"dashboard_url":    r.DashboardURL,
 		"device_label":     r.DeviceLabel,
@@ -145,6 +190,19 @@ func (r SessionRecord) Evidence() map[string]any {
 		if value != "" {
 			out[key] = value
 		}
+	}
+	if len(r.MetricSources) > 0 {
+		sources := make(map[string]any, len(r.MetricSources))
+		for metric, source := range r.MetricSources {
+			entry := map[string]any{}
+			for key, value := range map[string]string{"source": source.Source, "scope": source.Scope, "unavailable": source.Unavailable, "note": source.Note, "app_note": source.AppNote} {
+				if value != "" {
+					entry[key] = value
+				}
+			}
+			sources[metric] = entry
+		}
+		out["metric_sources"] = sources
 	}
 	return out
 }
@@ -169,6 +227,9 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		Model:           read("model"),
 		Manufacturer:    read("manufacturer"),
 		Screen:          read("screen"),
+		AppPackage:      read("app_package"),
+		AppPackageFrom:  read("app_package_from"),
+		MetricSources:   metricSourcesFromEvidence(fields["metric_sources"]),
 	}
 	if _, known := registry[record.Provider]; !known {
 		return SessionRecord{}, false
@@ -190,7 +251,41 @@ func safeDashboardURL(raw string) bool {
 	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
 }
 
+// metricSourcesFromEvidence reads metric_sources back: known metric names
+// only, each field cleaned and bounded.
+func metricSourcesFromEvidence(value any) map[string]MetricSource {
+	entries, isMap := value.(map[string]any)
+	if !isMap {
+		return nil
+	}
+	out := map[string]MetricSource{}
+	for metric, raw := range entries {
+		if !slices.Contains(protocol.DeviceMetricNames, metric) {
+			continue
+		}
+		fields, _ := raw.(map[string]any)
+		read := func(key string, limit int) string {
+			text, _ := fields[key].(string)
+			return cleanFieldTo(text, limit)
+		}
+		source := MetricSource{Source: read("source", maxFieldRunes), Scope: read("scope", maxFieldRunes), Unavailable: read("unavailable", maxReasonRunes), Note: read("note", maxReasonRunes), AppNote: read("app_note", maxReasonRunes)}
+		if source.Scope != MetricScopeApp && source.Scope != MetricScopeDevice {
+			source.Scope = ""
+		}
+		out[metric] = source
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // Equal reports whether two records hold the same fields.
 func (r SessionRecord) Equal(other SessionRecord) bool {
-	return maps.Equal(r.Evidence(), other.Evidence())
+	flat := func(record SessionRecord) map[string]any {
+		evidence := record.Evidence()
+		delete(evidence, "metric_sources")
+		return evidence
+	}
+	return maps.Equal(flat(r), flat(other)) && maps.Equal(r.MetricSources, other.MetricSources)
 }

@@ -1506,6 +1506,85 @@ inconclusive. For a CI run with **require SLA**, the built-in counts as the scri
   (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
   transaction); that keeps the built-in target.
 
+**Device metrics.** While the session runs, APEX samples the app and the device:
+CPU (`cpu_pct`, the app's share of the whole device), memory (`mem_pss_mb`, the app's
+proportional set size), battery level and temperature (`battery_pct`,
+`battery_temp_c`), network bytes received and sent (`net_rx_bytes`, `net_tx_bytes`,
+the change since the previous sample) and frames (`janky_frames_pct` and
+`frame_p90_ms`, over the frames drawn since the previous sample). Runtime settings ›
+Protocol behavior & session › **Device metrics** turns it on or off
+(`config.appium.metrics.enabled`); left unset it is on for the **Local** provider and
+off for **Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
+is how often a sample is due: every 5 seconds by default, at most once a second. A
+script that samples (metrics on, or left unset with the Local provider) needs
+generators that advertise `device_metrics_v1`, so every virtual user of the run
+samples alike; one with metrics turned off does not.
+
+- **Only between steps.** An Appium session takes one command at a time, so a sample
+  never runs inside a step: samples use the gaps (think time, pacing, the end of an
+  iteration). A tick that falls inside a step is skipped, not saved for later; a step
+  that is ready while a sample is running waits for it, and its time starts with its
+  own first command, so the wait is not counted, neither in the step nor in the
+  transaction or iteration around it (the step's result shows it as
+  `step_wait_ms`). A script with no think time gets few
+  samples: each step's result says how many the session has taken and how many ticks
+  were skipped.
+- **Where each value comes from.** When the session opens, APEX tries each metric's
+  sources in order and keeps the first that works. Memory, battery and network come
+  from Appium (`mobile: getPerformanceData`, `mobile: batteryInfo`). Appium's own CPU
+  figure covers only apps that used CPU in the last few minutes, so CPU comes from
+  `top` when it answers (with other providers, from Appium's figure: an average
+  over `dumpsys cpuinfo`'s window of several minutes, not per interval, and 0 while
+  the app runs but is idle); frames come from `dumpsys
+  gfxinfo` and the battery temperature from `dumpsys thermalservice`. Those three run
+  through `mobile: shell`, which APEX sends **only with the Local provider**, and which
+  works only when Appium was started with
+  `--allow-insecure=uiautomator2:adb_shell`. Memory, CPU and frames are the app's own
+  (the app in `appium:appPackage`, else the app in front when the session opened);
+  battery and network are the whole device's. Network bytes come from Android's
+  recorded statistics, which it updates in steps, so a sample often shows 0 and a
+  later one the traffic since.
+- **What is missing, and why.** The session's device record (`device_observer`
+  evidence on its first step) lists `metric_sources`: each metric's source and whether
+  it is the app's or the device's, or why the device could not supply it (for example
+  "shell sources are tried only with the local provider", or the start flag above).
+  iOS reports almost nothing through Appium, so on iOS most metrics say so. A source
+  that fails three samples in a row is not tried again. A sample's commands may take
+  500 ms (not counting `top`'s own 250 ms measuring window, or the server round
+  trip, which is measured whatever `hub_correction` says, and answers that found no
+  app); when three samples in a row go over, the slowest source of the third (never
+  memory) is dropped for the rest of the session, and several slow sources are shed
+  one at a time; a sample under the budget starts the count over. If memory alone takes longer, nothing is
+  dropped and the record notes it until memory is fast again. A sample is cut off
+  after 5 seconds: the source still running is blamed only if it used at least half
+  of that itself (it is then not asked again, memory after three such samples), and
+  sampling pauses until the next step's command has been answered; that step
+  carries the warning `appium_device_sample_timed_out`, because the device may still
+  have been finishing the abandoned command. If the session-open check runs out of
+  time, the sources it did not get to say "not probed" and are tried again after
+  the next step; one that hung there (or failed once) is not asked again in that
+  session, and if finding the app hung, the app's metrics say there is no app
+  package. The app not running (stopped, or
+  crashed and not yet back) is not a failure: its metrics are missing from those
+  samples and return with the app. Appium takes about a second to say the app is
+  not there (measured: memory and CPU each about 1.1 s), so such a source then sits
+  out the next two samples. An app that never runs (a wrong or uninstalled package)
+  therefore costs about 2.2 seconds of device time every third sample; steps that
+  wait for it do not count the wait, and the record's note explains. The "three
+  samples" counted for that note are samples in which the source was asked: with
+  the pauses, about 35 seconds at the default interval. After three samples in a row without the app's
+  process the record notes it (`app_note`): the app is not running, or check
+  `appium:appPackage`, since a wrong package, or an app whose process has another
+  name, looks the same; the note goes once the process has been seen twice. Each
+  change re-attaches the record to the next step that runs (to the published
+  attempt, if that step is retried).
+- **Where the samples go.** Each step's result carries the samples taken in the gap
+  before it (`client_metrics.device`), each with its values, their sources and the
+  generator's time; a step that was retried carries the samples, record and
+  warning of its earlier attempts too. Each result's `skipped_ticks`
+  counts the ticks that fell inside a step or while sampling was paused. Samples taken after the virtual user's last step are not kept yet.
+  Charts and the run report do not show them yet.
+
 When a step fails, its error class says why:
 
 - **timeout**: the element did not appear, show the expected text, or become ready in

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
@@ -94,10 +95,18 @@ type Appium struct {
 	// round trip (settle.go). step times the running step's own command.
 	// idleWait is the session's UiAutomator2 idle wait, switched off while a
 	// settle watches the screen (0: none to switch).
-	timing   timingConfig
-	hubRTT   time.Duration
-	step     *stepTiming
-	idleWait time.Duration
+	timing timingConfig
+	hubRTT time.Duration
+	// hubMeasuredAt is when hubRTT was last measured.
+	hubMeasuredAt time.Time
+	step          *stepTiming
+	idleWait      time.Duration
+	// busy serializes the session: a WebDriver session takes one command
+	// at a time, so a step, an iteration start and a renewal hold it for
+	// their whole length, and a sample round (metrics.go) takes it only
+	// when it is free. sampler is nil when config.appium.metrics is off.
+	busy    sync.Mutex
+	sampler *deviceSampler
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -105,7 +114,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1}}
 }
 
 // Init opens the Appium session the script's capabilities describe; a device
@@ -142,10 +151,14 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
 	a.timing = parseTimingConfig(config)
+	if metrics := parseMetricsConfig(config, provider.Name()); metrics.enabled {
+		a.sampler = newDeviceSampler(metrics, provider.Name())
+	}
 	if err := a.openSession(ctx); err != nil {
 		return err
 	}
 	a.measureHubRTT(ctx)
+	a.startSampler()
 	return nil
 }
 
@@ -163,11 +176,14 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.lostReason = ""
 	a.readIdleWait(ctx)
 	if a.provider != nil {
-		record := a.provider.Describe(session, capabilities)
-		if a.record.Provider == "" || !record.Equal(a.record) {
+		previous := a.record
+		a.record = a.provider.Describe(session, capabilities)
+		// The device's metric sources are found once per session; a
+		// provider's metrics API reads the new record.
+		a.probeMetrics(ctx, &a.record)
+		if previous.Provider == "" || !a.record.Equal(previous) {
 			a.recordPending = true
 		}
-		a.record = record
 	}
 	return nil
 }
@@ -208,6 +224,8 @@ func (a *Appium) SessionLost() bool {
 // so a device that stays unavailable is asked for a session at a bounded
 // rate; each failure is still reported, as session_lost.
 func (a *Appium) RenewSession(ctx context.Context) error {
+	a.busy.Lock()
+	defer a.busy.Unlock()
 	if !a.SessionLost() {
 		return nil
 	}
@@ -250,6 +268,14 @@ func configDuration(config map[string]any, key string, fallback time.Duration) t
 
 // Execute runs one step on the device.
 func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
+	// A sample round in flight finishes first; the step's clock starts
+	// after it, so the wait is not part of the step's time.
+	waited := a.lockSession()
+	defer a.busy.Unlock()
+	var answeredBefore int64
+	if a.driver != nil {
+		answeredBefore = a.driver.answered.Load()
+	}
 	start := time.Now()
 	result := &protocol.Result{
 		ActionName:       protocol.ActionName(action),
@@ -285,6 +311,10 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// A step meant to move to a new screen is a transition whether or not
 	// the screen came: a failed one is a missed transition.
 	result.DeviceTransition = mode != SettleNone
+	// The wait for a sample round left the step's own time out already;
+	// it leaves the transactions and the iteration around the step too.
+	result.ExcludedTime += waited
+	a.attachDeviceSamples(result, waited, a.driver != nil && a.driver.answered.Load() > answeredBefore)
 	a.attachSessionRecord(result)
 	if err != nil {
 		// A device step has no HTTP status: the error class comes from the
@@ -551,6 +581,10 @@ func isAutomationServerGone(err error) bool {
 
 // Teardown closes the session, so a device cloud frees the device.
 func (a *Appium) Teardown(ctx context.Context) error {
+	// Samples taken after the virtual user's last step ride on no result
+	// and are dropped here; MP2.2 flushes them with the session's device
+	// metrics.
+	a.stopSampler()
 	if a.driver == nil {
 		return nil
 	}

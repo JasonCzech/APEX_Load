@@ -756,3 +756,23 @@ func TestBrowserResourceFailureAttribution(t *testing.T) {
 		t.Fatalf("lost attribution %+v", rows)
 	}
 }
+
+// A device observer's samples are not browser diagnostics: a browser event
+// neither carries nor counts them.
+func TestBrowserDiagnosticsLeaveDeviceSamplesOut(t *testing.T) {
+	device := &protocol.DeviceMetrics{SampleCount: 1, Samples: []protocol.DeviceSample{{Values: map[string]float64{protocol.DeviceMetricMemPSSMB: 60}}}}
+	if got := cloneBrowserDiagnosticClientMetrics(&protocol.ClientMetrics{Device: device}); got != nil {
+		t.Fatalf("device-only metrics = %+v, want none", got)
+	}
+	got := cloneBrowserDiagnosticClientMetrics(&protocol.ClientMetrics{LCPMs: 1200, Device: device})
+	if got == nil || got.LCPMs != 1200 || got.Device != nil {
+		t.Fatalf("browser metrics with device samples = %+v", got)
+	}
+	step := TransactionEvent{ActionName: "Tap", ClientMetrics: &protocol.ClientMetrics{Device: device}}
+	if archiveTransactionHasBrowserDiagnostics(step) {
+		t.Fatal("a device step counted as a browser transaction")
+	}
+	if count := countBrowserArtifactsForTransaction(step); count != 0 {
+		t.Fatalf("a device step's samples counted as %d browser artifacts", count)
+	}
+}

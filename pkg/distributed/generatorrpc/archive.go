@@ -1434,6 +1434,7 @@ func cloneArchiveClientMetrics(metrics *protocol.ClientMetrics) *protocol.Client
 		return nil
 	}
 	cloned := *metrics
+	cloned.Device = metrics.Device.Clone()
 	cloned.DeviceProfile = truncateSnapshotField(cloned.DeviceProfile, 512)
 	cloned.DevicePlatform = truncateSnapshotField(cloned.DevicePlatform, 512)
 	cloned.DeviceTier = truncateSnapshotField(cloned.DeviceTier, 512)
