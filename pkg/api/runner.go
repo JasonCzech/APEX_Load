@@ -3770,7 +3770,8 @@ type CreateGroupEntry struct {
 	InitStrategy            string `json:"initialization,omitempty"` // "at_runtime", "at_once"
 	// Role distinguishes load-bearing groups ("load", default) from experience
 	// canaries ("observer", alias "canary"): small browser groups that emit
-	// Web Vitals continuously, are pinned during goal-based scaling, and stay
+	// Web Vitals continuously, or Appium groups that each drive one device,
+	// pinned during goal-based scaling, and stay
 	// within the diagnostic canary density envelope. Use the group Assignment
 	// to place observers on dedicated capacity or a specific load zone.
 	Role string `json:"role,omitempty"`

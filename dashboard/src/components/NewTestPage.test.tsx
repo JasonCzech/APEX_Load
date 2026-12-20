@@ -4143,7 +4143,7 @@ describe('NewTestPage', () => {
     expect(document.querySelector('.run-group-modal')).toBeNull()
   })
 
-  it('blocks observer VUsers above ten with inline validation instead of a global diagnostic', async () => {
+  it('blocks observer VUsers above five with inline validation instead of a global diagnostic', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [{
         id: 'scenario-1',
@@ -4157,7 +4157,7 @@ describe('NewTestPage', () => {
           script_name: 'Checkout Canary Script',
           protocol: 'browser',
           role: 'observer',
-          vusers: 10,
+          vusers: 5,
         }],
         script_count: 1,
         created_at: '2026-05-12T20:00:00Z',
@@ -4189,18 +4189,18 @@ describe('NewTestPage', () => {
     if (!modal) return
     const vusersInput = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
     const saveButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply to this run')
-    expect(vusersInput?.max).toBe('10')
+    expect(vusersInput?.max).toBe('5')
     expect(saveButton).toBeTruthy()
     expect(vusersInput).toBeTruthy()
     if (!vusersInput || !saveButton) return
 
-    await act(async () => setInputValue(vusersInput, '11'))
+    await act(async () => setInputValue(vusersInput, '6'))
 
     const inlineError = modal.querySelector<HTMLElement>('#new-test-group-vusers-error')
     expect(vusersInput.getAttribute('aria-invalid')).toBe('true')
     expect(vusersInput.getAttribute('aria-describedby')).toBe('new-test-group-vusers-error')
     expect(inlineError?.getAttribute('role')).toBe('alert')
-    expect(inlineError?.textContent).toBe('Checkout Canary: observer canaries must use between 1 and 10 VUsers.')
+    expect(inlineError?.textContent).toBe('Checkout Canary: observer canaries must use between 1 and 5 VUsers.')
     expect(saveButton.disabled).toBe(true)
     expect(container.querySelector('.new-test-error-diagnostic')).toBeNull()
 
@@ -4208,7 +4208,7 @@ describe('NewTestPage', () => {
     expect(document.querySelector('.run-group-modal')).toBe(modal)
     expect(container.querySelector('.new-test-error-diagnostic')).toBeNull()
 
-    await act(async () => setInputValue(vusersInput, '9'))
+    await act(async () => setInputValue(vusersInput, '4'))
     expect(modal.querySelector('#new-test-group-vusers-error')).toBeNull()
     expect(vusersInput.getAttribute('aria-invalid')).toBe('false')
     expect(saveButton.disabled).toBe(false)

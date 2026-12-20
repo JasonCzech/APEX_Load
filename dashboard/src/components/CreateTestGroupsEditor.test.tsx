@@ -14,6 +14,7 @@ import { type LoadStageDraft, type ScenarioDraftGroup, type StoredScript } from 
 const scripts = [
   { id: 'script-http', name: 'Checkout API', protocol: 'http', version: '1.0.0', created_at: '2026-06-01T00:00:00Z' },
   { id: 'script-browser', name: 'Login Journey', protocol: 'browser', version: '1.0.0', created_at: '2026-06-01T00:00:00Z' },
+  { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-06-01T00:00:00Z' },
 ] as StoredScript[]
 
 function draftGroup(patch: Partial<ScenarioDraftGroup> = {}): ScenarioDraftGroup {
@@ -53,7 +54,7 @@ describe('CreateTestGroupsEditor', () => {
     return select as HTMLSelectElement
   }
 
-  it('gates the observer role to browser-protocol scripts', async () => {
+  it('gates the observer role to browser and Appium scripts', async () => {
     const onUpdateGroup = vi.fn()
     await act(async () => {
       root.render(
@@ -72,7 +73,64 @@ describe('CreateTestGroupsEditor', () => {
     expect(select.value).toBe('load')
     const observerOption = Array.from(select.options).find(option => option.value === 'observer')
     expect(observerOption?.disabled).toBe(true)
-    expect(observerOption?.textContent).toContain('browser scripts only')
+    expect(observerOption?.textContent).toContain('browser and Appium scripts only')
+  })
+
+  it('offers the observer role to an Appium group, and makes a load group choosing an Appium script a one-device observer', async () => {
+    const onUpdateGroup = vi.fn()
+    const render = async (group: ScenarioDraftGroup) => {
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor
+            scenarioMode="vuser_driven"
+            groups={[group]}
+            scripts={scripts}
+            onAddGroup={vi.fn()}
+            onUpdateGroup={onUpdateGroup}
+            onRemoveGroup={vi.fn()}
+          />,
+        )
+      })
+    }
+    await render(draftGroup({ scriptId: 'script-appium', role: 'observer', vusers: 1 }))
+    expect(Array.from(roleSelect().options).find(option => option.value === 'observer')?.disabled).toBe(false)
+
+    await render(draftGroup())
+    const scriptSelect = Array.from(container.querySelectorAll('select')).find(element =>
+      Array.from(element.options).some(option => option.value === 'script-appium')) as HTMLSelectElement
+    await act(async () => {
+      scriptSelect.value = 'script-appium'
+      scriptSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateGroup).toHaveBeenLastCalledWith(0, { scriptId: 'script-appium', role: 'observer', vusers: 1 })
+  })
+
+  it('keeps the role of an Appium group between Appium scripts, and gives a default one-device observer the load size when it takes a load script', async () => {
+    const appiumScripts = [...scripts, { id: 'script-appium-2', name: 'iPad Checkout', protocol: 'appium', version: '1.0.0', created_at: '2026-06-01T00:00:00Z' }] as StoredScript[]
+    const onUpdateGroup = vi.fn()
+    const render = async (group: ScenarioDraftGroup) => {
+      await act(async () => {
+        root.render(
+          <CreateTestGroupsEditor scenarioMode="vuser_driven" groups={[group]} scripts={appiumScripts} onAddGroup={vi.fn()} onUpdateGroup={onUpdateGroup} onRemoveGroup={vi.fn()} />,
+        )
+      })
+    }
+    const pick = async (scriptId: string) => {
+      const scriptSelect = Array.from(container.querySelectorAll('select')).find(element =>
+        Array.from(element.options).some(option => option.value === 'script-appium-2')) as HTMLSelectElement
+      await act(async () => {
+        scriptSelect.value = scriptId
+        scriptSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    await render(draftGroup({ scriptId: 'script-appium', role: 'load', vusers: 3 }))
+    await pick('script-appium-2')
+    expect(onUpdateGroup).toHaveBeenLastCalledWith(0, { scriptId: 'script-appium-2' })
+
+    // The default group for an Appium script is made an observer when it is created, with nothing recorded.
+    await render(draftGroup({ scriptId: 'script-appium', role: 'observer', vusers: 1 }))
+    await pick('script-http')
+    expect(onUpdateGroup).toHaveBeenLastCalledWith(0, { scriptId: 'script-http', role: 'load', vusers: 10 })
   })
 
   it('lets browser-script groups become observer canaries', async () => {
@@ -98,7 +156,7 @@ describe('CreateTestGroupsEditor', () => {
       select.value = 'observer'
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(onUpdateGroup).toHaveBeenCalledWith(0, { role: 'observer' })
+    expect(onUpdateGroup).toHaveBeenCalledWith(0, { role: 'observer', vusers: 5 })
   })
 
   it('shows the persisted observer role', async () => {
@@ -150,7 +208,7 @@ describe('CreateTestGroupsEditor', () => {
       root.render(
         <CreateTestGroupsEditor
           scenarioMode="vuser_driven"
-          groups={[draftGroup({ scriptId: 'script-browser', role: 'observer', vusers: 10 })]}
+          groups={[draftGroup({ scriptId: 'script-browser', role: 'observer', vusers: 5 })]}
           scripts={scripts}
           onAddGroup={vi.fn()}
           onUpdateGroup={onUpdateGroup}
@@ -160,14 +218,14 @@ describe('CreateTestGroupsEditor', () => {
     })
 
     const observerVusers = container.querySelector<HTMLInputElement>('input[type="number"]')
-    expect(observerVusers?.max).toBe('10')
-    expect(container.textContent).toContain('Observer canaries are capped at 10 VUsers.')
+    expect(observerVusers?.max).toBe('5')
+    expect(container.textContent).toContain('Observer canaries are capped at 5 VUsers.')
     expect(observerVusers).toBeTruthy()
     if (!observerVusers) return
     await act(async () => {
-      setInputValue(observerVusers, '11')
+      setInputValue(observerVusers, '6')
     })
-    expect(onUpdateGroup).toHaveBeenCalledWith(0, { vusers: 10 })
+    expect(onUpdateGroup).toHaveBeenCalledWith(0, { vusers: 5 })
 
     onUpdateGroup.mockClear()
     await act(async () => {
@@ -187,7 +245,7 @@ describe('CreateTestGroupsEditor', () => {
     await act(async () => {
       setSelectValue(roleSelect(), 'observer')
     })
-    expect(onUpdateGroup).toHaveBeenCalledWith(0, { role: 'observer', vusers: 10 })
+    expect(onUpdateGroup).toHaveBeenCalledWith(0, { role: 'observer', vusers: 5 })
   })
 
   // Guards the seam, not one value: the observer role switch has two consumers
@@ -410,8 +468,8 @@ describe('CreateTestGroupsEditor', () => {
       setSelectValue(roleSelect(), 'observer')
     })
     const clamped = { ...group, ...(onUpdateGroup.mock.calls[0][1] as Partial<ScenarioDraftGroup>) }
-    expect(clamped.vusers).toBe(10)
-    expect(clamped.stages?.map(stage => stage.target_vusers)).toEqual([10, 10, undefined])
+    expect(clamped.vusers).toBe(5)
+    expect(clamped.stages?.map(stage => stage.target_vusers)).toEqual([5, 5, undefined])
 
     onUpdateGroup.mockClear()
     await act(async () => {

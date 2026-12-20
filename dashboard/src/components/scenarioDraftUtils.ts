@@ -8,6 +8,7 @@ import {
   TestSummary,
 } from '../types'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
+import { newGroupRoleForScript } from './observerGroupModel'
 import {
   isFieldOverridden,
   isPartialRuntimeDraft,
@@ -298,11 +299,16 @@ function updateScenarioGroup(group: ScenarioDraftGroup, patch: Partial<ScenarioD
   }
 }
 
+/** The VUsers a new load group in a test draft starts with. */
+export const DEFAULT_DRAFT_GROUP_VUSERS = 10
+
 export function buildDefaultScenarioGroup(scripts: StoredScript[]): ScenarioDraftGroup {
   return {
     name: '',
     scriptId: scripts[0]?.id || '',
-    vusers: 10,
+    vusers: DEFAULT_DRAFT_GROUP_VUSERS,
+    // An Appium script drives one device per VUser: its group starts as a one-device observer.
+    ...newGroupRoleForScript(scripts[0]?.protocol, false),
     rampUp: '',
 		rampDown: '',
 		startOffset: '',

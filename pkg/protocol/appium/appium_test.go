@@ -26,6 +26,23 @@ type fakeAppium struct {
 	// staleClicks is how many clicks or text reads answer stale element
 	// reference.
 	staleClicks int
+	// ended makes every command on session s1 answer invalid session id, as
+	// a server does after the device or its automation server went away.
+	ended bool
+	// sessions counts the sessions opened.
+	sessions int
+	// crashed makes every command on session s1 answer what a real Appium
+	// answers once UiAutomator2's instrumentation died: the session stays,
+	// but no command on it can succeed.
+	crashed bool
+	// busyTypes is how many text entries answer invalid element state, as a
+	// real Android search field does while it opens.
+	busyTypes int
+	// clears counts the clear commands.
+	clears int
+	// deletes counts session deletes; deleteFails is how many answer 500.
+	deletes     int
+	deleteFails int
 }
 
 func (f *fakeAppium) handler(t *testing.T) http.Handler {
@@ -54,7 +71,26 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				reply(500, map[string]any{"error": "session not created", "message": "platformName is required\nstack trace"})
 				return
 			}
-			reply(200, map[string]any{"sessionId": "s1", "capabilities": f.capabilities})
+			f.sessions++
+			f.ended = false
+			answered := map[string]any{"deviceName": "iPad (10th generation)"}
+			for key, value := range f.capabilities {
+				answered[key] = value
+			}
+			reply(200, map[string]any{"sessionId": "s1", "capabilities": answered})
+		case r.Method == http.MethodDelete && path == "/session/s1" && f.deleteFails > 0:
+			f.deletes++
+			f.deleteFails--
+			reply(500, map[string]any{"error": "unknown error", "message": "the hub could not reach the device"})
+		case f.crashed && r.Method == http.MethodDelete && path == "/session/s1":
+			f.deletes++
+			f.deleted = true
+			f.crashed = false
+			reply(200, nil)
+		case f.crashed && strings.HasPrefix(path, "/session/s1"):
+			reply(500, map[string]any{"error": "unknown error", "message": "'GET /screenshot' cannot be proxied to UiAutomator2 server because the instrumentation process is not running (probably crashed). Check the server log and/or the logcat output for more details"})
+		case f.ended && strings.HasPrefix(path, "/session/s1"):
+			reply(404, map[string]any{"error": "invalid session id", "message": "A session is either terminated or not started"})
 		case r.Method == http.MethodPost && path == "/session/s1/element":
 			f.looks++
 			if body["using"] == "accessibility id" && body["value"] == "Search" && f.looks >= 3 {
@@ -70,8 +106,14 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			reply(200, nil)
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/clear":
+			f.clears++
 			reply(200, nil)
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/value":
+			if f.busyTypes > 0 {
+				f.busyTypes--
+				reply(400, map[string]any{"error": "invalid element state", "message": "Cannot set the element to 'acme'. Did you interact with the correct element?"})
+				return
+			}
 			f.typed = append(f.typed, body["text"].(string))
 			reply(200, nil)
 		case r.Method == http.MethodGet && path == "/session/s1/element/e1/text":
@@ -87,6 +129,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 		case r.Method == http.MethodGet && path == "/session/s1/screenshot":
 			reply(200, "iVBORw0KGgo=")
 		case r.Method == http.MethodDelete && path == "/session/s1":
+			f.deletes++
 			f.deleted = true
 			reply(200, nil)
 		default:
@@ -189,7 +232,7 @@ func containsCommand(commands []string, want string) bool {
 }
 
 // A screen that re-renders between finding an element and tapping it is
-// looked at again, once.
+// looked at again, until the step's wait runs out.
 func TestAppiumFindsAStaleElementAgain(t *testing.T) {
 	fake := &fakeAppium{looks: 2, staleClicks: 1}
 	device, err := startAppium(t, fake, map[string]any{"platformName": "iOS"})
@@ -200,9 +243,18 @@ func TestAppiumFindsAStaleElementAgain(t *testing.T) {
 		t.Fatalf("tap after a stale element = %+v", result)
 	}
 	fake.staleClicks = 2
-	if result := run(t, device, protocol.Action{Name: "Go", Type: "appium_tap", Target: "Search"}); result.Success || !strings.Contains(result.ErrorMessage, "stale element reference") {
+	if result := run(t, device, protocol.Action{Name: "Go", Type: "appium_tap", Target: "Search"}); !result.Success {
 		t.Fatalf("a twice-stale element = %+v", result)
 	}
+	fake.staleClicks = 1000
+	result := run(t, device, protocol.Action{Name: "Go", Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(600)}})
+	if result.Success || !strings.HasPrefix(result.ErrorMessage, `timeout: element "Search" was not ready for appium_tap within 600ms: appium stale element reference`) {
+		t.Fatalf("an element that stays stale = %+v", result)
+	}
+	if result.StatusCode != 0 || !strings.HasPrefix(result.ErrorMessage, timeoutPrefix) {
+		t.Fatalf("an element that stays stale must fail as a timeout: %+v", result)
+	}
+	fake.staleClicks = 0
 	// A wait reads the text of the element it finds again.
 	fake.staleClicks = 1
 	if result := run(t, device, protocol.Action{Name: "Results", Type: "appium_wait", Target: "Search"}); !result.Success || result.ResponseBody != "3 results" {
@@ -246,5 +298,29 @@ func TestAppiumKeepsCredentialsOutOfErrors(t *testing.T) {
 	})
 	if err == nil || strings.Contains(err.Error(), "super-secret-key") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A field that is on screen but not ready for text (a real Android search
+// field while it opens) is typed into once it is ready, cleared again first.
+func TestAppiumTypesOnceTheFieldIsReady(t *testing.T) {
+	fake := &fakeAppium{looks: 2, busyTypes: 2}
+	device, err := startAppium(t, fake, map[string]any{"platformName": "iOS"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run(t, device, protocol.Action{Name: "Query", Type: "appium_type", Target: "Search", Value: "acme", Params: map[string]any{"clear": true}}); !result.Success {
+		t.Fatalf("type into a field that opens = %+v", result)
+	}
+	if len(fake.typed) != 1 || fake.typed[0] != "acme" || fake.clears != 3 {
+		t.Fatalf("typed %v after %d clears, want acme once after 3", fake.typed, fake.clears)
+	}
+	fake.busyTypes = 1000
+	result := run(t, device, protocol.Action{Name: "Query", Type: "appium_type", Target: "Search", Value: "acme", Params: map[string]any{"timeout_ms": float64(600)}})
+	if result.Success || !strings.Contains(result.ErrorMessage, "was not ready for appium_type within 600ms: appium invalid element state") {
+		t.Fatalf("a field that never takes text = %+v", result)
+	}
+	if result.StatusCode != 0 || !strings.HasPrefix(result.ErrorMessage, timeoutPrefix) {
+		t.Fatalf("a field that never takes text must fail as a timeout: %+v", result)
 	}
 }

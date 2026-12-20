@@ -112,3 +112,109 @@ func TestPreflightLaunchWarnsWhenObserversShareLoadUsers(t *testing.T) {
 	}
 	t.Fatalf("warnings = %+v", preflight.Warnings)
 }
+
+func storeAppiumObserverScripts(runner *TestRunner) {
+	runner.StoreScript(&dsl.Script{
+		ID: "ipad-script", Name: "iPad search", Protocol: "appium", Version: "1.0.0",
+		Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{
+			ServerURL:    "http://127.0.0.1:4723",
+			Capabilities: map[string]any{"platformName": "iOS", "appium:bundleId": "com.example.search"},
+		}},
+		Actions: []dsl.Action{{Name: "Search", Type: "appium_tap", Target: "Search"}},
+	})
+	runner.StoreScript(&dsl.Script{
+		ID: "api-script", Name: "API", Protocol: "http", Version: "1.0.0",
+		Config:  dsl.ScriptConfig{BaseURL: "https://api.example.test"},
+		Actions: []dsl.Action{{Name: "Query", Type: "request", Method: "GET", Target: "/search"}},
+	})
+}
+
+// An Appium group may be an observer; one left without a role is still a
+// load group of any size, as stored scenarios expect.
+func TestAppiumGroupAcceptsExplicitObserverRole(t *testing.T) {
+	runner := NewTestRunner(10, NewHub(), nil)
+	storeAppiumObserverScripts(runner)
+	preflight, err := runner.PreflightLaunch(LaunchPreflightRequest{CreateTestRequest: CreateTestRequest{
+		Name: "Device under load", Duration: "5m",
+		Groups: []CreateGroupEntry{{Name: "ipad", ScriptID: "ipad-script", VUsers: 1, Role: "observer"}, {Name: "load", ScriptID: "api-script", VUsers: 20}},
+	}})
+	if err != nil {
+		t.Fatalf("PreflightLaunch: %v", err)
+	}
+	for _, warning := range preflight.Warnings {
+		if warning.Code == "appium_load_group_resizable" {
+			t.Fatalf("an observer device group was warned about: %+v", warning)
+		}
+	}
+	if _, err := runner.PreflightLaunch(LaunchPreflightRequest{CreateTestRequest: CreateTestRequest{
+		Name: "Too many devices", Duration: "5m",
+		Groups: []CreateGroupEntry{{Name: "ipad", ScriptID: "ipad-script", VUsers: observerMaxVUsers + 1, Role: "observer"}},
+	}}); err == nil || !strings.Contains(err.Error(), "capped at") {
+		t.Fatalf("an observer device group over the cap: %v", err)
+	}
+}
+
+func TestAppiumGroupWithoutRoleStaysLoad(t *testing.T) {
+	runner := NewTestRunner(10, NewHub(), nil)
+	storeAppiumObserverScripts(runner)
+	preflight, err := runner.PreflightLaunch(LaunchPreflightRequest{CreateTestRequest: CreateTestRequest{
+		Name: "Stored device group", Duration: "5m",
+		Groups: []CreateGroupEntry{{Name: "ipads", ScriptID: "ipad-script", VUsers: 10}},
+	}})
+	if err != nil {
+		t.Fatalf("a role-less Appium group with 10 VUsers: %v", err)
+	}
+	for _, warning := range preflight.Warnings {
+		if warning.Code == "appium_load_group_resizable" {
+			t.Fatalf("a fixed-size test warned about resizing: %+v", warning)
+		}
+	}
+	if len(preflight.Warnings) > 0 {
+		t.Logf("other warnings: %+v", preflight.Warnings)
+	}
+}
+
+// When goal scaling can resize load groups, an Appium load group is warned
+// about: each VUser it gains or loses opens or closes a device session.
+func TestPreflightWarnsAboutResizableAppiumLoadGroup(t *testing.T) {
+	test := &ManagedTest{ScenarioMode: "goal_oriented", Groups: []TestGroup{
+		{Name: "ipads", Protocol: "appium", Role: GroupRoleLoad},
+		{Name: "watcher", Protocol: "appium", Role: GroupRoleObserver},
+		{Name: "load", Protocol: "http", Role: GroupRoleLoad},
+	}}
+	warnings := appiumLoadGroupLaunchWarnings(test)
+	if len(warnings) != 1 || warnings[0].ResourceID != "ipads" || warnings[0].Severity != "warning" || !strings.Contains(warnings[0].Message, "role to observer") {
+		t.Fatalf("warnings = %+v", warnings)
+	}
+	test.ScenarioMode = "vuser_driven"
+	if warnings := appiumLoadGroupLaunchWarnings(test); len(warnings) != 0 {
+		t.Fatalf("a fixed-size test: %+v", warnings)
+	}
+	test.TrafficProfile = &TrafficProfile{}
+	if warnings := appiumLoadGroupLaunchWarnings(test); len(warnings) != 0 {
+		t.Fatalf("an empty traffic profile: %+v", warnings)
+	}
+	test.TrafficProfile = &TrafficProfile{Mappings: []TrafficProfileMapping{{GroupName: "load"}}}
+	if warnings := appiumLoadGroupLaunchWarnings(test); len(warnings) != 0 {
+		t.Fatalf("a traffic profile that maps only the HTTP group: %+v", warnings)
+	}
+	test.TrafficProfile = &TrafficProfile{Mappings: []TrafficProfileMapping{{GroupName: "load"}, {GroupName: "ipads"}}}
+	if warnings := appiumLoadGroupLaunchWarnings(test); len(warnings) != 1 || warnings[0].ResourceID != "ipads" {
+		t.Fatalf("a traffic profile that maps the Appium group: %+v", warnings)
+	}
+	// A profile resizes an observer it maps too, whatever its script.
+	test.Groups = append(test.Groups, TestGroup{Name: "canary", Protocol: "browser", Role: "canary"})
+	test.TrafficProfile = &TrafficProfile{Mappings: []TrafficProfileMapping{{GroupName: "Watcher"}, {GroupName: "canary"}}}
+	warnings = appiumLoadGroupLaunchWarnings(test)
+	if len(warnings) != 2 || warnings[0].ResourceID != "watcher" || warnings[1].ResourceID != "canary" ||
+		warnings[0].Code != "observer_group_profile_mapped" || !strings.Contains(warnings[0].Message, "above 5 VUsers") {
+		t.Fatalf("a traffic profile that maps observers: %+v", warnings)
+	}
+	test.ScenarioMode = "goal_oriented"
+	test.TrafficProfile = nil
+	for _, warning := range appiumLoadGroupLaunchWarnings(test) {
+		if warning.Code == "observer_group_profile_mapped" {
+			t.Fatalf("goal-based scaling leaves observers alone: %+v", warning)
+		}
+	}
+}

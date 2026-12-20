@@ -31,9 +31,20 @@ const (
 	defaultElementTimeout = 15 * time.Second
 	defaultCommandTimeout = time.Minute
 	elementPollInterval   = 250 * time.Millisecond
+	// initialRenewalBackoff and maxRenewalBackoff space the attempts to
+	// reopen a lost session that keep failing.
+	initialRenewalBackoff = 5 * time.Second
+	maxRenewalBackoff     = 2 * time.Minute
 	// maxElementTimeout bounds a wait a script asks for (the DSL's bound).
 	maxElementTimeout = 10 * time.Minute
 	defaultLocator    = "accessibility id"
+	// timeoutPrefix starts the error of a step whose element or text did not
+	// appear in time, so the step is classed as a timeout.
+	timeoutPrefix = "timeout:"
+	// maxAbandonedSessions bounds the lost sessions kept for deletion.
+	maxAbandonedSessions = 8
+	// abandonedDeleteTimeout bounds one delete of a lost session.
+	abandonedDeleteTimeout = 10 * time.Second
 )
 
 // Locators lists the element locator strategies a step may use.
@@ -53,6 +64,24 @@ type Appium struct {
 	sessionTimeout time.Duration
 	elementTimeout time.Duration
 	session        string
+	// sessionCapabilities are the capabilities the server answered with: the
+	// device, OS and provider session it actually allocated.
+	sessionCapabilities map[string]any
+	// lost marks a session the server ended; the engine opens a new one at
+	// the next iteration (see RenewSession). lostReason is what the server
+	// said, which the steps that follow in the same iteration repeat.
+	lost       bool
+	lostReason string
+	// abandoned holds lost sessions the server still holds (their
+	// automation server crashed under them): renewal deletes them first, so
+	// a device cloud frees the device, and teardown deletes any whose delete
+	// failed. At most maxAbandonedSessions are kept.
+	abandoned []string
+	// renewFailures counts renewals that failed in a row; nextRenewal is
+	// when the next may be tried, so a device that stays unavailable is not
+	// asked for a session in a tight loop.
+	renewFailures int
+	nextRenewal   time.Time
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -61,12 +90,13 @@ func (a *Appium) Name() string { return ProtocolName }
 // cloud may take minutes to allocate a device and install the app.
 func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	serverURL := protocol.ConfigString(config, "appium_server_url")
-	driver, err := newWebDriver(serverURL)
+	policyHosts := protocol.TargetPolicyHosts(config)
+	driver, err := newWebDriver(serverURL, policyHosts)
 	if err != nil {
 		return err
 	}
 	// A governed run reaches only the hosts its runtime policy allows.
-	if err := protocol.ValidateTargetURL(serverURL, protocol.TargetPolicyHosts(config)); err != nil {
+	if err := protocol.ValidateTargetURL(serverURL, policyHosts); err != nil {
 		return err
 	}
 	a.driver = driver
@@ -76,14 +106,73 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	}
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
+	return a.openSession(ctx)
+}
+
+// openSession starts the device session the script's capabilities describe.
+func (a *Appium) openSession(ctx context.Context) error {
 	sessionCtx, cancel := context.WithTimeout(ctx, a.sessionTimeout)
 	defer cancel()
-	session, err := a.driver.newSession(sessionCtx, a.capabilities)
+	session, capabilities, err := a.driver.newSession(sessionCtx, a.capabilities)
 	if err != nil {
 		return fmt.Errorf("start the appium session: %w", err)
 	}
 	a.session = session
+	a.sessionCapabilities = capabilities
+	a.lost = false
+	a.lostReason = ""
 	return nil
+}
+
+// SessionCapabilities returns the capabilities the server answered with when
+// it opened the current session (nil before a session is open).
+func (a *Appium) SessionCapabilities() map[string]any {
+	return a.sessionCapabilities
+}
+
+// SessionLost reports a session the server ended (protocol.SessionRenewer):
+// a lost device session ends its iteration, and the engine renews it before
+// the next.
+func (a *Appium) SessionLost() bool {
+	return a.lost && a.driver != nil
+}
+
+// RenewSession opens a new session in place of a lost one. After a failed
+// attempt the next waits renewalBackoff, doubling up to maxRenewalBackoff,
+// so a device that stays unavailable is asked for a session at a bounded
+// rate; each failure is still reported, as session_lost.
+func (a *Appium) RenewSession(ctx context.Context) error {
+	if !a.SessionLost() {
+		return nil
+	}
+	if wait := time.Until(a.nextRenewal); wait > 0 {
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	a.deleteAbandoned(ctx)
+	if err := a.openSession(ctx); err != nil {
+		a.renewFailures++
+		a.nextRenewal = time.Now().Add(renewalBackoff(a.renewFailures))
+		return fmt.Errorf("%s could not reopen the appium session (attempt %d): %w", protocol.SessionLostPrefix, a.renewFailures, err)
+	}
+	a.renewFailures = 0
+	a.nextRenewal = time.Time{}
+	return nil
+}
+
+// renewalBackoff is the wait after the given number of failed renewals in a
+// row: 5 s, 10 s, 20 s, ... up to 2 minutes.
+func renewalBackoff(failures int) time.Duration {
+	wait := initialRenewalBackoff
+	for i := 1; i < failures && wait < maxRenewalBackoff; i++ {
+		wait *= 2
+	}
+	return min(wait, maxRenewalBackoff)
 }
 
 func configDuration(config map[string]any, key string, fallback time.Duration) time.Duration {
@@ -106,10 +195,25 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	err := a.execute(ctx, action, result)
 	result.Duration = time.Since(start)
 	if err != nil {
+		// A device step has no HTTP status: the error class comes from the
+		// message (timeout, connection, session_lost or other), not from a
+		// status code the server never meant for the step.
 		result.Success = false
 		result.ErrorMessage = err.Error()
-		if result.StatusCode == 0 {
-			result.StatusCode = 500
+		if a.lost || isSessionGone(err) {
+			if !a.lost && isAutomationServerGone(err) {
+				// The oldest kept session gives way: the newest is the
+				// device most likely still held.
+				if len(a.abandoned) >= maxAbandonedSessions {
+					a.abandoned = a.abandoned[1:]
+				}
+				a.abandoned = append(a.abandoned, a.session)
+			}
+			a.markSessionLost(err)
+			if !strings.HasPrefix(result.ErrorMessage, protocol.SessionLostPrefix) {
+				result.ErrorMessage = protocol.SessionLostPrefix + " the appium session ended: " + result.ErrorMessage
+			}
+			result.LifecycleControl = &protocol.LifecycleControl{EndIteration: true, Failed: true}
 		}
 		return result, nil
 	}
@@ -130,6 +234,9 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		return fmt.Errorf("appium action is required")
 	}
 	if a.session == "" {
+		if a.lost {
+			return fmt.Errorf("%s the appium session ended earlier and is opened again at the next iteration: %s", protocol.SessionLostPrefix, a.lostReason)
+		}
 		return fmt.Errorf("the appium session is not open")
 	}
 	commandCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout+a.waitTimeout(action))
@@ -208,12 +315,26 @@ func (a *Appium) waitForText(ctx context.Context, action *protocol.Action) (stri
 		if err == nil && (want == "" || strings.Contains(text, want)) {
 			return text, nil
 		}
+		if err != nil && waitCtx.Err() != nil && ctx.Err() == nil && !isSessionGone(err) {
+			// The wait ran out during a command: say what it waited for.
+			if pending == nil && strings.HasPrefix(err.Error(), timeoutPrefix) {
+				// Finding the element ran out: that error says so.
+				return text, err
+			}
+			if pending == nil {
+				pending = fmt.Errorf("%s element %q could not be read within %s: %w", timeoutPrefix, action.Target, a.waitTimeout(action), err)
+			}
+			if !strings.HasPrefix(pending.Error(), timeoutPrefix) {
+				pending = fmt.Errorf("%s %w", timeoutPrefix, pending)
+			}
+			return text, pending
+		}
 		if err != nil && !errors.Is(err, errStaleElement) {
 			return text, err
 		}
 		pending = err
 		if err == nil {
-			pending = fmt.Errorf("element %q shows %q, not %q within %s", action.Target, firstLine(text), want, a.waitTimeout(action))
+			pending = fmt.Errorf("%s element %q shows %q, not %q within %s", timeoutPrefix, action.Target, firstLine(text), want, a.waitTimeout(action))
 		}
 		timer := time.NewTimer(elementPollInterval)
 		select {
@@ -222,25 +343,39 @@ func (a *Appium) waitForText(ctx context.Context, action *protocol.Action) (stri
 			if ctx.Err() != nil {
 				return text, ctx.Err()
 			}
+			if !strings.HasPrefix(pending.Error(), timeoutPrefix) {
+				pending = fmt.Errorf("%s %w", timeoutPrefix, pending)
+			}
 			return text, pending
 		case <-timer.C:
 		}
 	}
 }
 
-// onElement finds the step's element and acts on it, finding it again once
-// when the screen re-rendered in between (a stale element reference).
+// onElement finds the step's element and acts on it. Finding the element and
+// its being ready share one wait: an element that is present but not ready
+// for the action (see elementNotReady) is found again and retried until the
+// wait runs out, which fails the step as a timeout.
 func (a *Appium) onElement(ctx context.Context, action *protocol.Action, act func(element string) error) error {
-	for attempt := 0; ; attempt++ {
-		element, err := a.find(ctx, action)
+	timeout := a.waitTimeout(action)
+	deadline := time.Now().Add(timeout)
+	for {
+		element, err := a.findUntil(ctx, action, deadline, timeout)
 		if err != nil {
 			return err
 		}
 		err = act(element)
-		if attempt == 0 && errors.Is(err, errStaleElement) {
-			continue
+		if err == nil || !elementNotReady(err) {
+			return err
 		}
-		return err
+		if time.Now().Add(elementPollInterval).After(deadline) {
+			return fmt.Errorf("%s element %q was not ready for %s within %s: %w", timeoutPrefix, action.Target, action.Type, timeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(elementPollInterval):
+		}
 	}
 }
 
@@ -252,9 +387,8 @@ func (a *Appium) waitTimeout(action *protocol.Action) time.Duration {
 	return a.elementTimeout
 }
 
-// find waits for the step's element: its target, located by params.using
-// (accessibility id unless the step names another strategy).
-func (a *Appium) find(ctx context.Context, action *protocol.Action) (string, error) {
+// locator is the step's locator strategy: params.using, or accessibility id.
+func (a *Appium) locator(action *protocol.Action) (string, error) {
 	if strings.TrimSpace(action.Target) == "" {
 		return "", fmt.Errorf("%s needs a target element", action.Type)
 	}
@@ -262,22 +396,101 @@ func (a *Appium) find(ctx context.Context, action *protocol.Action) (string, err
 	if named, _ := action.Params["using"].(string); strings.TrimSpace(named) != "" {
 		using = strings.ToLower(strings.TrimSpace(named))
 	}
-	return a.driver.waitForElement(ctx, a.session, using, action.Target, a.waitTimeout(action), elementPollInterval)
+	return using, nil
+}
+
+// findUntil waits for the step's element, its target located by params.using
+// (accessibility id unless the step names another strategy), until the
+// deadline of a wait that may have started earlier.
+func (a *Appium) findUntil(ctx context.Context, action *protocol.Action, deadline time.Time, timeout time.Duration) (string, error) {
+	using, err := a.locator(action)
+	if err != nil {
+		return "", err
+	}
+	return a.driver.waitForElementUntil(ctx, a.session, using, action.Target, deadline, timeout, elementPollInterval)
+}
+
+// markSessionLost forgets a session the server ended. It is not deleted: the
+// server no longer knows it.
+func (a *Appium) markSessionLost(cause error) {
+	if !a.lost {
+		a.lostReason = strings.TrimSpace(strings.TrimPrefix(cause.Error(), protocol.SessionLostPrefix))
+	}
+	a.session = ""
+	a.sessionCapabilities = nil
+	a.lost = true
+}
+
+// isSessionGone reports a WebDriver error that means the session can take no
+// more commands: the server no longer knows it (W3C "invalid session id",
+// after the device went away or the hub expired an idle session), or its
+// automation server died under it.
+func isSessionGone(err error) bool {
+	var failure *webdriverError
+	return errors.As(err, &failure) && (failure.code == "invalid session id" || isAutomationServerGone(err))
+}
+
+// isAutomationServerGone reports a session the server still holds whose
+// device-side automation server died, so no command on it can succeed: a
+// real Appium with UiAutomator2 answers every command with "unknown error
+// ... the instrumentation process is not running (probably crashed)". Only a
+// new session recovers.
+func isAutomationServerGone(err error) bool {
+	var failure *webdriverError
+	return errors.As(err, &failure) && failure.code == "unknown error" &&
+		strings.Contains(failure.message, "instrumentation process is not running")
 }
 
 // Teardown closes the session, so a device cloud frees the device.
 func (a *Appium) Teardown(ctx context.Context) error {
-	if a.driver == nil || a.session == "" {
+	if a.driver == nil {
 		return nil
 	}
 	session := a.session
 	a.session = ""
-	teardownCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
-	defer cancel()
-	if err := a.driver.deleteSession(teardownCtx, session); err != nil && !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("close the appium session: %w", err)
+	var errs []error
+	if session != "" {
+		teardownCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
+		err := a.driver.deleteSession(teardownCtx, session)
+		cancel()
+		if err != nil && !errors.Is(err, context.Canceled) && !isUnknownSession(err) {
+			errs = append(errs, fmt.Errorf("close the appium session: %w", err))
+		}
 	}
-	return nil
+	// A lost session the server would not delete at renewal is asked again.
+	if err := a.deleteAbandoned(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		errs = append(errs, fmt.Errorf("close a lost appium session: %w", err))
+	}
+	a.abandoned = nil
+	return errors.Join(errs...)
+}
+
+// deleteAbandoned deletes the lost sessions the server still holds and keeps
+// those it could not delete, so a later renewal or teardown asks again. A
+// server that no longer knows a session has freed it. Each delete is bounded
+// by abandonedDeleteTimeout: a hung hub delays a renewal by that much, not
+// by a full command timeout.
+func (a *Appium) deleteAbandoned(ctx context.Context) error {
+	var kept []string
+	var lastErr error
+	for _, session := range a.abandoned {
+		deleteCtx, cancel := context.WithTimeout(ctx, abandonedDeleteTimeout)
+		err := a.driver.deleteSession(deleteCtx, session)
+		cancel()
+		if err != nil && !isUnknownSession(err) {
+			kept = append(kept, session)
+			lastErr = err
+		}
+	}
+	a.abandoned = kept
+	return lastErr
+}
+
+// isUnknownSession reports a server answering that it no longer knows the
+// session: for a delete, the session is already gone.
+func isUnknownSession(err error) bool {
+	var failure *webdriverError
+	return errors.As(err, &failure) && failure.code == "invalid session id"
 }
 
 // HealthCheck asks the Appium server for its status.

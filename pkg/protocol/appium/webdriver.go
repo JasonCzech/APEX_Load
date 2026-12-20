@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // webdriverElementKey is the W3C WebDriver element reference key; Appium also
@@ -46,6 +48,22 @@ func (e *webdriverError) Is(target error) bool {
 	return (target == errNoSuchElement || target == errStaleElement) && e.code == target.Error()
 }
 
+// elementNotReady reports a W3C error for an element that is present but
+// cannot take the action yet: still animating in, covered, disabled for a
+// moment, or re-rendered since it was found. A real Android search field
+// refuses text with "invalid element state" while it opens.
+func elementNotReady(err error) bool {
+	var failure *webdriverError
+	if !errors.As(err, &failure) {
+		return false
+	}
+	switch failure.code {
+	case "invalid element state", "element not interactable", "element click intercepted", "stale element reference":
+		return true
+	}
+	return false
+}
+
 // webdriver is a W3C WebDriver client for one Appium server: the local
 // Appium of a simulator host, or a device cloud's hub (whose credentials ride
 // in the URL's user info).
@@ -54,12 +72,40 @@ type webdriver struct {
 	client *http.Client
 }
 
-func newWebDriver(serverURL string) (*webdriver, error) {
+// maxWebDriverRedirects bounds the redirects one command may follow.
+const maxWebDriverRedirects = 5
+
+func newWebDriver(serverURL string, policyHosts []string) (*webdriver, error) {
 	parsed, err := url.Parse(strings.TrimRight(strings.TrimSpace(serverURL), "/"))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("appium server_url must be an http or https URL")
 	}
-	return &webdriver{base: parsed, client: &http.Client{}}, nil
+	// The environment's proxy, when there is one, is held to the same target
+	// policy as the server, as for the other protocols.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = protocol.NewTargetPolicyProxy(http.ProxyFromEnvironment, policyHosts)
+	return &webdriver{base: parsed, client: &http.Client{Transport: transport, CheckRedirect: redirectPolicy(policyHosts)}}, nil
+}
+
+// redirectPolicy re-checks every redirect hop against the run's target
+// policy: a hub may not send a governed run to a host the run may not reach,
+// off http(s), or from https to http (Go would resend the hub credentials to
+// the same host in clear text). It follows at most maxWebDriverRedirects.
+func redirectPolicy(policyHosts []string) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		// via holds the requests already sent: the first, then one per
+		// redirect followed, so this is redirect number len(via).
+		if len(via) > maxWebDriverRedirects {
+			return fmt.Errorf("appium server redirected more than %d times", maxWebDriverRedirects)
+		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			return fmt.Errorf("appium server redirected to a %s URL", req.URL.Scheme)
+		}
+		if req.URL.Scheme == "http" && len(via) > 0 && via[len(via)-1].URL.Scheme == "https" {
+			return fmt.Errorf("appium server redirected from https to http")
+		}
+		return protocol.ValidateTargetURL(req.URL.String(), policyHosts)
+	}
 }
 
 // endpoint is the server URL with path appended.
@@ -177,17 +223,18 @@ type newSessionValue struct {
 	Capabilities map[string]any `json:"capabilities"`
 }
 
-// newSession starts a session on the device the capabilities name.
-func (d *webdriver) newSession(ctx context.Context, capabilities map[string]any) (string, error) {
+// newSession starts a session on the device the capabilities name, and
+// returns its id and the capabilities the server answered with.
+func (d *webdriver) newSession(ctx context.Context, capabilities map[string]any) (string, map[string]any, error) {
 	var value newSessionValue
 	body := map[string]any{"capabilities": map[string]any{"alwaysMatch": capabilities, "firstMatch": []any{map[string]any{}}}}
 	if err := d.call(ctx, http.MethodPost, "/session", body, &value); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if value.SessionID == "" {
-		return "", fmt.Errorf("appium did not return a session id")
+		return "", nil, fmt.Errorf("appium did not return a session id")
 	}
-	return value.SessionID, nil
+	return value.SessionID, value.Capabilities, nil
 }
 
 func (d *webdriver) deleteSession(ctx context.Context, session string) error {
@@ -215,14 +262,19 @@ func (d *webdriver) findElement(ctx context.Context, session, using, value strin
 
 // waitForElement polls for an element until it appears or timeout passes.
 func (d *webdriver) waitForElement(ctx context.Context, session, using, value string, timeout, poll time.Duration) (string, error) {
-	deadline := time.Now().Add(timeout)
+	return d.waitForElementUntil(ctx, session, using, value, time.Now().Add(timeout), timeout, poll)
+}
+
+// waitForElementUntil polls for an element until it appears or deadline
+// passes; timeout is the step's whole wait, which the error names.
+func (d *webdriver) waitForElementUntil(ctx context.Context, session, using, value string, deadline time.Time, timeout, poll time.Duration) (string, error) {
 	for {
 		id, err := d.findElement(ctx, session, using, value)
 		if err == nil || !errors.Is(err, errNoSuchElement) {
 			return id, err
 		}
 		if time.Now().Add(poll).After(deadline) {
-			return "", fmt.Errorf("no element matched %s %q within %s", using, value, timeout)
+			return "", fmt.Errorf("%s no element matched %s %q within %s", timeoutPrefix, using, value, timeout)
 		}
 		select {
 		case <-ctx.Done():
