@@ -181,7 +181,7 @@ func TestBuildDesktopLocalFindsWailsInCustomGoBin(t *testing.T) {
 	toolDir := t.TempDir()
 	goBinDir := t.TempDir()
 	writeExecutable(t, filepath.Join(goBinDir, "wails"), `#!/bin/sh
-if [ "${1:-}" = "version" ]; then printf '%s\n' v2.16.0; fi
+if [ "${1:-}" = "version" ]; then printf '%s\n' v2.17.2; fi
 `)
 	writeExecutable(t, filepath.Join(toolDir, "go"), `#!/bin/sh
 if [ "${1:-}" != "env" ]; then exit 2; fi
@@ -224,7 +224,7 @@ func TestBuildDesktopLocalToleratesWailsVersionBanner(t *testing.T) {
 	toolDir := t.TempDir()
 	writeExecutable(t, filepath.Join(toolDir, "wails"), `#!/bin/sh
 if [ "${1:-}" = "version" ]; then
-  printf '%s\n' v2.16.0
+  printf '%s\n' v2.17.2
   i=0
   while [ "$i" -lt 4096 ]; do
     printf '%s\n' 'If Wails is useful to you or your company, please consider sponsoring the project'
@@ -272,7 +272,7 @@ set -eu
 if [ "${1:-}" = "install" ]; then
   cat > "$FAKE_GOBIN/wails" <<'WAILS'
 #!/bin/sh
-if [ "${1:-}" = "version" ]; then printf '%s\n' v2.16.0; fi
+if [ "${1:-}" = "version" ]; then printf '%s\n' v2.17.2; fi
 WAILS
   chmod 0755 "$FAKE_GOBIN/wails"
   printf '%s\n' "$2" > "$FAKE_INSTALL_MARKER"
@@ -312,7 +312,7 @@ esac
 	if err != nil {
 		t.Fatalf("fake go install was not called: %v", err)
 	}
-	if got, want := strings.TrimSpace(string(installed)), "github.com/wailsapp/wails/v2/cmd/wails@v2.16.0"; got != want {
+	if got, want := strings.TrimSpace(string(installed)), "github.com/wailsapp/wails/v2/cmd/wails@v2.17.2"; got != want {
 		t.Fatalf("installed module = %q, want %q", got, want)
 	}
 }
@@ -339,7 +339,7 @@ fi
 	fakeWails := filepath.Join(toolDir, "wails")
 	writeExecutable(t, fakeWails, `#!/bin/sh
 if [ "${1:-}" = "version" ]; then
-  printf '%s\n' v2.16.0
+  printf '%s\n' v2.17.2
 fi
 `)
 
@@ -400,7 +400,7 @@ esac
 	writeExecutable(t, filepath.Join(toolDir, "npm"), "#!/bin/sh\nexit 0\n")
 	fakeWails := filepath.Join(toolDir, "wails")
 	writeExecutable(t, fakeWails, `#!/bin/sh
-if [ "${1:-}" = "version" ]; then printf '%s\n' v2.16.0; fi
+if [ "${1:-}" = "version" ]; then printf '%s\n' v2.17.2; fi
 `)
 	writeFakeMakensis(t, toolDir)
 
@@ -482,7 +482,7 @@ func TestBuildDesktopLocalRequiresExactWailsVersion(t *testing.T) {
 	}
 	writeFakeMakensis(t, toolDir)
 
-	for _, reported := range []string{"v12.16.0", "v2.16.0-dev", ""} {
+	for _, reported := range []string{"v12.17.2", "v2.17.2-dev", ""} {
 		t.Run("reported_"+strings.ReplaceAll(reported, ".", "_"), func(t *testing.T) {
 			fakeWails := filepath.Join(toolDir, "wails-"+strings.NewReplacer(".", "_", "-", "_").Replace(reported))
 			if reported == "" {
@@ -502,7 +502,7 @@ func TestBuildDesktopLocalRequiresExactWailsVersion(t *testing.T) {
 			if err == nil {
 				t.Fatalf("non-exact Wails version %q unexpectedly passed:\n%s", reported, output)
 			}
-			if !strings.Contains(string(output), "differs from pinned v2.16.0") {
+			if !strings.Contains(string(output), "differs from pinned v2.17.2") {
 				t.Fatalf("Wails mismatch was not actionable:\n%s", output)
 			}
 		})
