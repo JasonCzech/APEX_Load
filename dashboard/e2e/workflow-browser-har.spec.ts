@@ -62,7 +62,7 @@ async function runManagedChainUI(page: Page, trackRun: (id: string) => void, eng
           config: { browser: { engine: 'chromium', headless: true } },
           actions: [
             { name: 'Open page', type: 'browser_navigate', target: `${target.origin}/page` },
-            { name: 'Click action', type: 'browser_click', selector: '#go' },
+            { name: 'Click action', type: 'browser_click', selector: '#go', sync: { type: 'network_idle', timeout_ms: 5000 } },
             { name: 'Wait clicked', type: 'browser_wait', selector: '#status', wait_for: { type: 'text', value: 'clicked', timeout_ms: 5000 } },
           ],
         },

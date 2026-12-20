@@ -9,9 +9,8 @@ import { createWorkspace, scopeQuery } from './support/workspace'
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'wait' }) })
 
 // Playwright follows an option's enclosing label to its select when checking
-// enabled/disabled state. Check the native option itself. Its programmatic
-// selectOption can bypass disabled choices, so exercise malformed-draft
-// admission separately from the native disabled contract.
+// enabled/disabled state. Check the native option itself, then inject a
+// malformed draft separately. Playwright refuses to select disabled options.
 async function assertProtectedColumnsUnavailable(column: Locator, area: Locator) {
   await expect(column).toBeEnabled()
   for (const name of ['credentials.password (protected)', 'api.key (protected)']) {
@@ -22,7 +21,10 @@ async function assertProtectedColumnsUnavailable(column: Locator, area: Locator)
   const save = area.getByRole('button', { name: 'Save mapping', exact: true })
   await expect(validate).toBeEnabled(); await expect(save).toBeEnabled()
   for (const protectedValue of ['["credentials","password"]', '["api","key"]']) {
-    await column.selectOption(protectedValue)
+    await column.evaluate((select: HTMLSelectElement, value) => {
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }, protectedValue)
     await expect(column).toHaveValue(protectedValue)
     const disclosure = area.getByRole('alert').filter({ hasText: 'Protected credential columns cannot become analytical timestamps, measurement values, metric names or identity labels.' })
     await expect(disclosure).toHaveCount(1); await expect(disclosure).toBeVisible()
