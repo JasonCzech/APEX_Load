@@ -87,7 +87,7 @@ func Lookup(name string) (Provider, error) {
 // MergeCapabilities returns the provider's defaults with the script's own
 // capabilities over them, key by key: what the script wrote always wins.
 func MergeCapabilities(defaults, script map[string]any) map[string]any {
-	merged := make(map[string]any, len(defaults)+len(script))
+	merged := make(map[string]any, max(len(defaults), len(script)))
 	maps.Copy(merged, defaults)
 	maps.Copy(merged, script)
 	return merged
