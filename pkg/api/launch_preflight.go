@@ -573,6 +573,7 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 		warnings = append(warnings, *warning)
 	}
 	warnings = append(warnings, observerIdentityOverlapLaunchWarnings(preview.Groups)...)
+	warnings = append(warnings, appiumLoadGroupLaunchWarnings(preview)...)
 
 	// Durable occurrence/reservation reads can block on another transaction.
 	// Keep them completely outside the global runner lock, then evaluate the
@@ -1355,6 +1356,64 @@ const coordinatedStartLeadBound = 10 * time.Second
 
 func launchTestStatusOccupiesCurrentCapacity(status string) bool {
 	return status == "RUNNING" || status == "INITIALIZING" || status == "PAUSED"
+}
+
+// appiumLoadGroupLaunchWarnings warns about an Appium group that runs as a
+// load group in a test whose goal scaling or traffic profile resizes load
+// groups:
+// each of its VUsers drives one device, so a resize opens or closes device
+// sessions mid-run. The observer role keeps the group as authored.
+func appiumLoadGroupLaunchWarnings(test *ManagedTest) []LaunchConflict {
+	if test == nil {
+		return nil
+	}
+	// Goal-based scaling resizes every load group, and a traffic profile the
+	// groups it maps; a goal config that only carries SLAs resizes none.
+	goalScaled := normalizeScenarioMode(test.ScenarioMode) == "goal_oriented"
+	profiled := map[string]bool{}
+	if test.TrafficProfile != nil {
+		for _, mapping := range test.TrafficProfile.Mappings {
+			profiled[normalizeEffectiveGroupName(mapping.GroupName)] = true
+		}
+	}
+	if !goalScaled && len(profiled) == 0 {
+		return nil
+	}
+	var warnings []LaunchConflict
+	for index, group := range test.Groups {
+		name := group.Name
+		if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("group %d", index+1)
+		}
+		mapped := profiled[normalizeEffectiveGroupName(group.Name)]
+		if isObserverTestGroup(group) {
+			// Goal-based scaling leaves observers alone, but a traffic profile
+			// resizes every group it maps, observers too.
+			if mapped {
+				warnings = append(warnings, LaunchConflict{
+					Code:       "observer_group_profile_mapped",
+					Severity:   "warning",
+					Source:     "device_observer",
+					ResourceID: name,
+					Message: fmt.Sprintf("Observer group %q is mapped by the traffic profile, which resizes it to the profile's targets; an observer above %d VUsers is refused mid-run. Remove its mapping to keep it at the size you set.",
+						name, observerMaxVUsers),
+				})
+			}
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(group.Protocol), "appium") || !goalScaled && !mapped {
+			continue
+		}
+		warnings = append(warnings, LaunchConflict{
+			Code:       "appium_load_group_resizable",
+			Severity:   "warning",
+			Source:     "device_observer",
+			ResourceID: name,
+			Message: fmt.Sprintf("Group %q runs an Appium script as a load group, so goal-based scaling or the traffic profile may change its VUser count, and each VUser drives one device. Set the group's role to observer to keep it at the size you set.",
+				name),
+		})
+	}
+	return warnings
 }
 
 func isObserverTestGroup(g TestGroup) bool {

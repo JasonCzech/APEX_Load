@@ -12,8 +12,9 @@ import (
 )
 
 // Group roles. Load groups generate protocol traffic and participate in
-// goal-based scaling; observer groups are small browser experience canaries
-// that continuously report Web Vitals and are pinned during scaling.
+// goal-based scaling; observer groups are small experience canaries — real
+// browsers reporting Web Vitals, or real devices driven through Appium — that
+// are pinned during scaling.
 const (
 	GroupRoleLoad     = "load"
 	GroupRoleObserver = "observer"
@@ -29,13 +30,25 @@ const (
 	observerMaxVUsers = 5
 )
 
+// observerProtocol reports whether a script of this protocol can be an
+// observer: a real browser, or a real device driven through Appium. Either
+// measures what a person sees while the load groups make the load.
+func observerProtocol(protocol string) bool {
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "browser", "appium":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeGroupRole(role string, protocol string, index int) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "", GroupRoleLoad:
 		return GroupRoleLoad, nil
 	case GroupRoleObserver, "canary":
-		if protocol != "browser" {
-			return "", fmt.Errorf("group[%d]: observer groups require a browser-protocol script (got %s); experience canaries observe through a real browser", index, protocol)
+		if !observerProtocol(protocol) {
+			return "", fmt.Errorf("group[%d]: observer groups require a browser or appium script (got %s); experience canaries observe through a real browser or device", index, protocol)
 		}
 		return GroupRoleObserver, nil
 	default:

@@ -28,6 +28,7 @@ import {
   upgradeRuntimeDraftToPartial,
 } from './runtimeSettingsModel'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
+import { observerShapeSize, observerWithinShape } from './observerGroupModel'
 import { withoutRedactionMasks } from './draftCredentialGuard'
 
 export function cloneAssignment(
@@ -230,6 +231,10 @@ export function reseedScenarioGroups(
   const groups = seedGroups && seedGroups.length > 0 ? seedGroups : [{ name: '', vusers: DEFAULT_GROUP_VUSERS }]
   const seededGroups = groups.map((group, index) => {
     const previous = previousGroups[index]
+    // An observer keeps its own size: a shape's seed sizes the load. It
+    // follows the seed's timeline, capped at that size.
+    const observerSize = previous?.role === 'observer' ? observerShapeSize(previous.vusers) : 0
+    const observer = observerSize && group.stages?.length ? observerWithinShape(structuredClone(group.stages), observerSize) : undefined
     return {
       name: group.name || previous?.name || (index === 0 ? '' : `Group ${index + 1}`),
       // A newly introduced shape group has no safe script mapping. Reusing the
@@ -237,11 +242,11 @@ export function reseedScenarioGroups(
       // executable duplicate workload.
       script_id: previous?.script_id || '',
       role: previous?.role,
-      vusers: group.vusers || previous?.vusers || DEFAULT_GROUP_VUSERS,
+      vusers: observer?.vusers || observerSize || group.vusers || previous?.vusers || DEFAULT_GROUP_VUSERS,
       ramp_up: group.ramp_up || '',
 			ramp_down: group.ramp_down || '',
 			start_offset: previous?.start_offset || '',
-      stages: group.stages ? structuredClone(group.stages) : [],
+      stages: observer?.stages ?? (group.stages ? structuredClone(group.stages) : []),
       iterations: group.iterations ?? previous?.iterations,
       initialization: previous?.initialization || 'at_runtime',
       runtimeSettings: previous?.runtimeSettings ? structuredClone(previous.runtimeSettings) : undefined,

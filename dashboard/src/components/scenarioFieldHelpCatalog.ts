@@ -1,3 +1,4 @@
+import { OBSERVER_MAX_VUSERS } from './observerGroupModel'
 import type { SelectedSettingTarget } from './settingsHelpCatalog'
 
 export type ParsedSelectedScenarioField =
@@ -170,7 +171,7 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     label: 'VUsers',
     scopeLabel: 'Per script group',
     whatItDoes: 'Sets the peak concurrent virtual users executing this group in fixed or simple-ramp load models.',
-    bounds: 'Load groups: ≥ 1 · Observer canary groups: 1–10 VUsers',
+    bounds: `Load groups: ≥ 1 · Observer canary groups: 1–${OBSERVER_MAX_VUSERS} VUsers`,
     defaultValue: '1 VUser',
   },
   'group.role': {
@@ -178,11 +179,11 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     label: 'Group role',
     scopeLabel: 'Per script group',
     whatItDoes: 'Controls whether the group drives bulk workload scaling or acts as a bounded diagnostic canary alongside main traffic.',
-    implications: 'Observer canary groups require a browser-protocol script and clamp concurrency between 1 and 10 VUsers.',
+    implications: `Observer canary groups require a browser or Appium script and clamp concurrency between 1 and ${OBSERVER_MAX_VUSERS} VUsers.`,
     defaultValue: 'Load',
     options: [
       { value: 'load', label: 'Load', description: 'Scales with the scenario load curve and generator sizing.' },
-      { value: 'observer', label: 'Observer canary', description: 'Browser-only diagnostic group fixed at 1–10 VUsers capturing telemetry alongside bulk load.' },
+      { value: 'observer', label: 'Observer canary', description: `Browser or Appium diagnostic group fixed at 1–${OBSERVER_MAX_VUSERS} VUsers (one real browser or device each) capturing what a person sees alongside bulk load.` },
     ],
   },
   'group.initialization': {
@@ -456,7 +457,7 @@ export const SCENARIO_FIELD_HELP: Readonly<Record<string, ScenarioFieldHelpEntry
     key: 'run.stage_target',
     label: 'Stage target (VUsers / TPS)',
     scopeLabel: 'Ramp pattern stage',
-    whatItDoes: 'Sets the VUser ceiling and/or target TPS rate reached by this stage (Observer groups remain capped at 10 VUsers).',
+    whatItDoes: `Sets the VUser ceiling and/or target TPS rate reached by this stage (Observer groups remain capped at ${OBSERVER_MAX_VUSERS} VUsers).`,
   },
   'run.goal_target_tps': {
     key: 'run.goal_target_tps',

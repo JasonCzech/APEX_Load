@@ -47,7 +47,7 @@ func TestAppiumWaitsForTextWithinOneDeadline(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"value": value})
 			}))
 			defer server.Close()
-			driver, err := newWebDriver(server.URL)
+			driver, err := newWebDriver(server.URL, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +78,7 @@ func TestAppiumWaitTextHonorsCallerCancellation(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"value": value})
 	}))
 	defer server.Close()
-	driver, err := newWebDriver(server.URL)
+	driver, err := newWebDriver(server.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
