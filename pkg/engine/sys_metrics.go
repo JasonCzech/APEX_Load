@@ -331,7 +331,9 @@ func pctDelta(current float64, previous float64, totalDelta float64) float64 {
 	if current < previous || totalDelta <= 0 {
 		return 0
 	}
-	return (current - previous) / totalDelta * 100
+	// Subtracting cumulative totals can round the interval slightly below
+	// a single component's delta, especially on an idle CPU.
+	return min(100, (current-previous)/totalDelta*100)
 }
 
 func collectCgroupResources(root string) cgroupResourceSnapshot {

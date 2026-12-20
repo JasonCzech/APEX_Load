@@ -1,1 +1,0 @@
-import{t as e}from"./SectionTimelineStageBody-BS-xXpsp.js";import{ut as t}from"./vendor-DCFb6_jh.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`errors`})}export{r as default};
