@@ -1178,3 +1178,58 @@ func TestSlowAbsenceRestsTheSource(t *testing.T) {
 		t.Fatalf("an answer without the app was judged: %q", note)
 	}
 }
+
+// Samples taken after the last step ride on no step's result: the engine
+// takes them with FlushDeviceSamples before Teardown, and a second flush
+// finds nothing left.
+func TestFlushHandsOverSamplesAfterTheLastStep(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	sampleOnce(device)
+	sampleOnce(device)
+	flushed := device.FlushDeviceSamples()
+	if flushed == nil || len(flushed.Samples) != 2 || flushed.SampleCount < 2 {
+		t.Fatalf("flushed = %+v", flushed)
+	}
+	if flushed.Samples[1].Values[protocol.DeviceMetricMemPSSMB] <= 0 {
+		t.Fatalf("flushed sample has no memory: %+v", flushed.Samples[1])
+	}
+	if again := device.FlushDeviceSamples(); again != nil {
+		t.Fatalf("a second flush carried %+v", again)
+	}
+	var none Appium
+	if none.FlushDeviceSamples() != nil {
+		t.Fatal("a session without a sampler flushed samples")
+	}
+}
+
+// A record that changes after the last step (here: the app has not been
+// found for three samples) rides the flush, since no step will carry it;
+// a flush with nothing new carries no record.
+func TestFlushCarriesARecordThatChangedAfterTheLastStep(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	fake.metrics["mobile: getPerformanceData memoryinfo"] = &fakeMetric{answer: func(int) (int, any) {
+		return 500, map[string]any{"error": "unknown error", "message": labMemoryNoProcess}
+	}}
+	device := startSampled(t, fake, androidSettings, nil)
+	first := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	if _, carried := first.ProtocolEvidence[deviceprovider.EvidenceKey]; !carried {
+		t.Fatal("the first step did not carry the record")
+	}
+	for range 2 {
+		sampleAll(device)
+	}
+	flushed := device.FlushDeviceSamples()
+	if flushed == nil || flushed.SessionRecord == nil {
+		t.Fatalf("flushed = %+v", flushed)
+	}
+	record, ok := deviceprovider.RecordFromEvidence(flushed.SessionRecord)
+	if !ok || !strings.Contains(record.MetricSources[protocol.DeviceMetricMemPSSMB].AppNote, "not found in 3 samples") {
+		t.Fatalf("flushed record = %+v", record.MetricSources[protocol.DeviceMetricMemPSSMB])
+	}
+	sampleAll(device)
+	if again := device.FlushDeviceSamples(); again != nil && again.SessionRecord != nil {
+		t.Fatalf("an unchanged record rode a second flush: %+v", again.SessionRecord)
+	}
+}

@@ -1,9 +1,13 @@
 package api
 
 import (
+	"encoding/json"
+	"maps"
 	"sort"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // A device observer's first step, and its first after a renewal that
@@ -28,6 +32,15 @@ type DeviceSession struct {
 	Model           string `json:"model,omitempty"`
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	Screen          string `json:"screen,omitempty"`
+	// AppPackage is the app the device metrics describe, and AppPackageFrom
+	// where it came from ("capabilities" or "current_package").
+	AppPackage     string `json:"app_package,omitempty"`
+	AppPackageFrom string `json:"app_package_from,omitempty"`
+	// MetricSources says, per device metric, which source the sampler kept
+	// (and whether the value is the app's or the device's, with any note
+	// and app note), or why the metric is unavailable; nil when metrics
+	// were off.
+	MetricSources map[string]deviceprovider.MetricSource `json:"metric_sources,omitempty"`
 }
 
 type deviceSessionKey struct {
@@ -35,35 +48,77 @@ type deviceSessionKey struct {
 	vuser int
 }
 
+type deviceSessionRow struct {
+	record deviceprovider.SessionRecord
+	at     time.Time
+}
+
 type archiveDeviceSessionAccumulator struct {
-	rows map[deviceSessionKey]deviceprovider.SessionRecord
+	rows map[deviceSessionKey]deviceSessionRow
 	// omitted counts the VUsers past maxDeviceSessions.
 	omitted map[deviceSessionKey]struct{}
 }
 
 func newArchiveDeviceSessionAccumulator() *archiveDeviceSessionAccumulator {
-	return &archiveDeviceSessionAccumulator{rows: map[deviceSessionKey]deviceprovider.SessionRecord{}, omitted: map[deviceSessionKey]struct{}{}}
+	return &archiveDeviceSessionAccumulator{rows: map[deviceSessionKey]deviceSessionRow{}, omitted: map[deviceSessionKey]struct{}{}}
 }
 
 // merge keeps the record a transaction carries; a later one for the same
-// VUser replaces it (events arrive in time order).
+// VUser replaces it.
 func (a *archiveDeviceSessionAccumulator) merge(tx TransactionEvent) {
 	raw, present := tx.ProtocolEvidence[deviceprovider.EvidenceKey]
 	if !present {
 		return
 	}
+	a.keep(tx.Group, tx.VUserID, tx.Timestamp, raw)
+}
+
+// mergeFlushed keeps the records a window's device summary carries: those
+// that changed after a VUser's last step, flushed when it ended, which no
+// transaction carries.
+func (a *archiveDeviceSessionAccumulator) mergeFlushed(summary *protocol.DeviceSummary) {
+	if summary == nil {
+		return
+	}
+	for _, session := range summary.Sessions {
+		var evidence map[string]any
+		if json.Unmarshal(session.Record, &evidence) != nil {
+			continue
+		}
+		a.keep(session.Group, session.VUserID, session.At, evidence)
+	}
+}
+
+// mergeReportDeviceMetrics adds a window's device summary to the report's
+// run-level one, without the flushed session records: the report lists
+// those as device sessions.
+func mergeReportDeviceMetrics(dst **protocol.DeviceSummary, window *protocol.DeviceSummary) {
+	protocol.MergeDeviceSummaries(dst, window)
+	if *dst != nil {
+		(*dst).Sessions = nil
+		if (*dst).Empty() {
+			*dst = nil
+		}
+	}
+}
+
+func (a *archiveDeviceSessionAccumulator) keep(group string, vuser int, at time.Time, raw any) {
 	record, ok := deviceprovider.RecordFromEvidence(raw)
 	if !ok {
 		return
 	}
-	key := deviceSessionKey{group: tx.Group, vuser: tx.VUserID}
-	if _, seen := a.rows[key]; !seen && len(a.rows) >= maxDeviceSessions {
+	key := deviceSessionKey{group: group, vuser: vuser}
+	existing, seen := a.rows[key]
+	if !seen && len(a.rows) >= maxDeviceSessions {
 		if len(a.omitted) < 1<<16 {
 			a.omitted[key] = struct{}{}
 		}
 		return
 	}
-	a.rows[key] = record
+	if seen && at.Before(existing.at) {
+		return
+	}
+	a.rows[key] = deviceSessionRow{record: record, at: at}
 }
 
 // omittedCount is how many VUsers' sessions the report leaves out.
@@ -77,12 +132,15 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 		return nil
 	}
 	out := make([]DeviceSession, 0, len(a.rows))
-	for key, record := range a.rows {
+	for key, row := range a.rows {
+		record := row.record
 		out = append(out, DeviceSession{
 			Group: key.group, VUserID: key.vuser,
 			Provider: record.Provider, ProviderRef: record.ProviderRef, DashboardURL: record.DashboardURL,
 			DeviceLabel: record.DeviceLabel, Platform: record.Platform, PlatformVersion: record.PlatformVersion,
 			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen,
+			AppPackage: record.AppPackage, AppPackageFrom: record.AppPackageFrom,
+			MetricSources: maps.Clone(record.MetricSources),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

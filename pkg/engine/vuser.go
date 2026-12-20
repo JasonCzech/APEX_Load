@@ -141,6 +141,10 @@ type VUser struct {
 	abandoning bool
 	// lifetime identifies this VUser's lifetime (see protocol.Result).
 	lifetime uint64
+	// deviceSampler names this VUser's protocol instance within its
+	// lifetime for device sampler counts (protocol.DeviceMetrics.Sampler):
+	// 0 for the VUser, a fresh value for each parallel branch run.
+	deviceSampler uint64
 	// transactionSpanStart, while set, is the real start of the transaction
 	// being recorded (see recordTransactionSpan).
 	transactionSpanStart time.Time

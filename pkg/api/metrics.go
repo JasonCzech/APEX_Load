@@ -115,6 +115,7 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 		SampleWindowSeconds:        snap.Window.Seconds(),
 	}
 	applyLivePhaseSplit(live, snap.Transactions+snap.Errors)
+	live.Device = snap.Device.Clone()
 	if snap.Browser != nil {
 		live.Browser = &BrowserLiveMetrics{
 			Samples:              snap.Browser.Samples,
@@ -1182,7 +1183,12 @@ func (tr *TestRunner) broadcastMetrics(test *ManagedTest, mge *engine.MultiGroup
 	// on an unrelated ticker the published snapshot was as old as the two
 	// tickers' phase offset, which was reported as generator processing.
 	engine.PublishOnCollectionEvery(done, interval, mge.CollectionTicked, func() {
-		snap, ok := mge.LatestSnapshot()
+		// The device series is the one window series whose samples are
+		// taken, not sampled: a publication spanning several collection
+		// windows carries all their device samples (and the final
+		// publication takes what is left), so history, the archive and the
+		// report count each sample once.
+		snap, ok := mge.LatestSnapshotTakingDevice()
 		if !ok || (!lastPublishedSnapshot.IsZero() && !snap.Timestamp.After(lastPublishedSnapshot)) {
 			return
 		}

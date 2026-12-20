@@ -2284,7 +2284,8 @@ func isWindowlessTerminalMetricsBatch(batch, prior generatorrpc.MetricsBatch) bo
 		batch.JointInfo != nil ||
 		len(batch.RegionMetrics) > 0 ||
 		batch.Browser != nil ||
-		len(batch.BrowserByDevice) > 0 {
+		len(batch.BrowserByDevice) > 0 ||
+		!batch.Device.Empty() {
 		return false
 	}
 	for _, group := range batch.Groups {
@@ -2415,6 +2416,9 @@ func mergeTerminalRemoteMetricsBatchWithPrior(batch, prior generatorrpc.MetricsB
 		}
 		if len(batch.BrowserByDevice) == 0 {
 			batch.BrowserByDevice = prior.BrowserByDevice
+		}
+		if batch.Device == nil {
+			batch.Device = prior.Device.Clone()
 		}
 		if batch.SLAEligible == nil && batch.SLAMissed == nil && batch.TransactionSLACountsVersion == prior.TransactionSLACountsVersion {
 			batch.SLAEligible = cloneInt64Ptr(prior.SLAEligible)

@@ -3509,6 +3509,10 @@ func insertHistoryWithExecutor(executor testSaveExecutor, testID string, timesta
 		if err != nil {
 			return "", err
 		}
+		deviceJSON, err := marshalNullableJSON(record.Device)
+		if err != nil {
+			return "", err
+		}
 		latencyJSON, err := marshalNullableJSON(record.Latency)
 		if err != nil {
 			return "", err
@@ -3540,11 +3544,11 @@ func insertHistoryWithExecutor(executor testSaveExecutor, testID string, timesta
 		_, err = executor.Exec(`INSERT INTO test_interval_summaries (
 			test_id, schema_version, timestamp, active_vusers, tps, avg_response_ms, error_pct,
 			total_transactions, total_errors, p50_ms, p90_ms, p95_ms, p99_ms,
-			native_evidence_json, llm_json, java_http_json, messaging_json, messaging_progress_json, transactions_json, by_region_json, browser_json, browser_by_device_json, latency_json, network_phases_json,
+			native_evidence_json, llm_json, java_http_json, messaging_json, messaging_progress_json, transactions_json, by_region_json, browser_json, browser_by_device_json, device_json, latency_json, network_phases_json,
 			dropped_results_available, dropped_results, websocket_clients, websocket_dropped_messages, websocket_dropped_events,
 			generator_published_at, controller_received_at, collected_at, published_at,
 			generator_processing_lag_ms, transport_lag_ms, controller_fanout_lag_ms, sample_age_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			testID,
 			record.SchemaVersion,
 			record.Timestamp,
@@ -3567,6 +3571,7 @@ func insertHistoryWithExecutor(executor testSaveExecutor, testID string, timesta
 			byRegionJSON,
 			browserJSON,
 			browserByDeviceJSON,
+			deviceJSON,
 			latencyJSON,
 			networkPhasesJSON,
 			record.DroppedResultsAvailable,
@@ -3843,6 +3848,7 @@ var typedHistoryColumns = []string{
 	"by_region_json",
 	"browser_json",
 	"browser_by_device_json",
+	"device_json",
 	"latency_json",
 	"network_phases_json",
 	"dropped_results_available",
@@ -3902,6 +3908,7 @@ func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryReco
 	var byRegionJSON sql.NullString
 	var browserJSON sql.NullString
 	var browserByDeviceJSON sql.NullString
+	var deviceJSON sql.NullString
 	var latencyJSON sql.NullString
 	var networkPhasesJSON sql.NullString
 	var droppedResultsAvailable sql.NullBool
@@ -3941,6 +3948,7 @@ func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryReco
 		&byRegionJSON,
 		&browserJSON,
 		&browserByDeviceJSON,
+		&deviceJSON,
 		&latencyJSON,
 		&networkPhasesJSON,
 		&droppedResultsAvailable,
@@ -3991,6 +3999,13 @@ func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryReco
 		if err := json.Unmarshal([]byte(browserByDeviceJSON.String), &record.BrowserByDevice); err != nil {
 			return IntervalSummaryRecord{}, err
 		}
+	}
+	if deviceJSON.Valid && strings.TrimSpace(deviceJSON.String) != "" {
+		var device protocol.DeviceSummary
+		if err := json.Unmarshal([]byte(deviceJSON.String), &device); err != nil {
+			return IntervalSummaryRecord{}, err
+		}
+		record.Device = device.Sanitized()
 	}
 	if latencyJSON.Valid && strings.TrimSpace(latencyJSON.String) != "" {
 		if err := json.Unmarshal([]byte(latencyJSON.String), &record.Latency); err != nil {
@@ -4049,6 +4064,7 @@ func scanTypedHistoryRecord(rows *sql.Rows, leading ...any) (IntervalSummaryReco
 func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (IntervalSummaryRecord, error) {
 	type browserEnvelope struct {
 		Samples              int64   `json:"samples"`
+		DocumentLoads        int64   `json:"document_loads,omitempty"`
 		AvgFCPMs             float64 `json:"avg_fcp_ms,omitempty"`
 		AvgLCPMs             float64 `json:"avg_lcp_ms,omitempty"`
 		AvgCLSScore          float64 `json:"avg_cls_score,omitempty"`
@@ -4066,6 +4082,7 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 		DeviceTier           string  `json:"device_tier,omitempty"`
 		BrowserEngine        string  `json:"browser_engine,omitempty"`
 		Samples              int64   `json:"samples"`
+		DocumentLoads        int64   `json:"document_loads,omitempty"`
 		AvgFCPMs             float64 `json:"avg_fcp_ms,omitempty"`
 		AvgLCPMs             float64 `json:"avg_lcp_ms,omitempty"`
 		AvgCLSScore          float64 `json:"avg_cls_score,omitempty"`
@@ -4116,6 +4133,7 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 		ByRegion            map[string]*IntervalTransactionRecord `json:"by_region,omitempty"`
 		Browser             *browserEnvelope                      `json:"browser,omitempty"`
 		BrowserByDevice     map[string]*browserDeviceEnvelope     `json:"browser_by_device,omitempty"`
+		Device              *protocol.DeviceSummary               `json:"device,omitempty"`
 		Latency             *NetworkLatencySummaryRecord          `json:"latency,omitempty"`
 		Telemetry           *telemetryEnvelope                    `json:"telemetry,omitempty"`
 		// The fleet phase fields are pointers so a sample that carries none
@@ -4168,6 +4186,7 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 	if summary.Browser != nil {
 		record.Browser = &BrowserMetricsSummaryRecord{
 			Samples:              summary.Browser.Samples,
+			DocumentLoads:        summary.Browser.DocumentLoads,
 			AvgFCPMs:             summary.Browser.AvgFCPMs,
 			AvgLCPMs:             summary.Browser.AvgLCPMs,
 			AvgCLSScore:          summary.Browser.AvgCLSScore,
@@ -4192,6 +4211,7 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 				DeviceTier:           metrics.DeviceTier,
 				BrowserEngine:        metrics.BrowserEngine,
 				Samples:              metrics.Samples,
+				DocumentLoads:        metrics.DocumentLoads,
 				AvgFCPMs:             metrics.AvgFCPMs,
 				AvgLCPMs:             metrics.AvgLCPMs,
 				AvgCLSScore:          metrics.AvgCLSScore,
@@ -4205,6 +4225,7 @@ func intervalSummaryRecordFromMetrics(timestamp time.Time, metrics any) (Interva
 			}
 		}
 	}
+	record.Device = summary.Device.Sanitized()
 	if summary.Latency != nil {
 		record.Latency = &NetworkLatencySummaryRecord{
 			Targets: append([]NetworkLatencyTargetRecord(nil), summary.Latency.Targets...),

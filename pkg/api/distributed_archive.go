@@ -2832,6 +2832,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			aggregate.Browser = mergeRemoteArchiveSummaryBrowser(aggregate.Browser, record.Browser)
 			protocol.MergeBrowserDocumentSummaries(&aggregate.BrowserDocuments, browserDocumentsForLive(record.BrowserDocuments, record.Browser != nil || len(record.BrowserByDevice) > 0))
 			aggregate.BrowserByDevice = mergeRemoteArchiveSummaryBrowserByDevice(aggregate.BrowserByDevice, record.BrowserByDevice)
+			protocol.MergeDeviceSummaries(&aggregate.Device, record.Device)
 			aggregate.Telemetry = mergeRemoteArchiveSummaryTelemetry(aggregate.Telemetry, record.Telemetry)
 			aggregate.TelemetryStatus = mergeRemoteArchiveSummaryTelemetryStatus(aggregate.TelemetryStatus, record.TelemetryStatus)
 			// No latency probe is merged: generators do not probe today (their

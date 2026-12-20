@@ -74,6 +74,17 @@ type DeviceMetrics struct {
 	// StepWaitMs is how long this step waited for a sample round already
 	// running when it was ready; it is not part of the step's time.
 	StepWaitMs float64 `json:"step_wait_ms,omitempty"`
+	// SessionRecord is the device session record (its protocol evidence)
+	// when it changed after the last step: only a flush at the end of the
+	// virtual user carries it (DeviceSampleFlusher), since no step result
+	// will. The engine passes it to the window's DeviceSummary.Sessions.
+	SessionRecord map[string]any `json:"session_record,omitempty"`
+	// Sampler names, within the virtual user's lifetime, the protocol
+	// instance whose observer took the samples: 0 for the virtual user's
+	// own, another value for each parallel branch's (which opens its own
+	// session with its own running counts). The engine sets it; it never
+	// leaves the process.
+	Sampler uint64 `json:"-"`
 }
 
 // DeviceSample is one sample round: the values its sources supplied, the
@@ -100,6 +111,7 @@ func (d *DeviceMetrics) Clone() *DeviceMetrics {
 			out.Samples[i].Sources = maps.Clone(sample.Sources)
 		}
 	}
+	out.SessionRecord = cloneEvidenceMap(d.SessionRecord)
 	return &out
 }
 

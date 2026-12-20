@@ -3345,6 +3345,7 @@ func intervalSummaryRecordToLiveMetrics(record storage.IntervalSummaryRecord) *L
 		ByRegion:            intervalTransactionRecordsToLiveMetrics(record.ByRegion),
 		Browser:             browserSummaryRecordToLiveMetrics(record.Browser),
 		BrowserByDevice:     browserDeviceSummaryRecordToLiveMetrics(record.BrowserByDevice),
+		Device:              record.Device.Clone(),
 		Latency:             networkLatencyRecordToLiveMetrics(record.Latency),
 	}
 	applyIntervalNetworkPhases(live, record.NetworkPhases)

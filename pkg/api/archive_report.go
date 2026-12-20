@@ -591,6 +591,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		if summary.MessagingProgress != nil {
 			protocol.MergeMessagingProgress(&report.MessagingProgress, summary.MessagingProgress)
 		}
+		mergeReportDeviceMetrics(&report.DeviceMetrics, summary.Device)
+		deviceSessions.mergeFlushed(summary.Device)
 		mergeRunArchiveTelemetrySummary(&telemetrySummary, summary)
 		var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
 		var summarySLAEligible, summarySLAMissed *int64

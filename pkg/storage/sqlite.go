@@ -197,7 +197,7 @@ type storeTx struct {
 
 const (
 	intervalSummarySchemaVersionV1 = "apexload.interval-summary.v1"
-	intervalSummarySchemaVersion   = "apexload.interval-summary.v8"
+	intervalSummarySchemaVersion   = "apexload.interval-summary.v9"
 	archiveRecordSchemaVersion     = "apexload.archive.v1"
 	scriptRecordingSchemaVersion   = "apexload.recording.v2"
 )
@@ -263,45 +263,48 @@ type NetworkLatencyTargetRecord struct {
 }
 
 type IntervalSummaryRecord struct {
-	LLM                      json.RawMessage                        `json:"llm,omitempty"`
-	JavaHTTP                 *protocol.JavaHTTPActions              `json:"java_http,omitempty"`
-	MessagingProgress        *protocol.MessagingProgressSnapshot    `json:"messaging_progress,omitempty"`
-	Messaging                map[string]*protocol.MessagingSummary  `json:"messaging,omitempty"`
-	NativeEvidence           *NativeIntervalEvidence                `json:"native_evidence,omitempty"`
-	CompletedIterations      int64                                  `json:"completed_iterations,omitempty"`
-	SchemaVersion            string                                 `json:"schema_version,omitempty"`
-	Timestamp                time.Time                              `json:"timestamp"`
-	ActiveVUsers             int64                                  `json:"active_vusers"`
-	TPS                      float64                                `json:"tps"`
-	AvgResponseMs            float64                                `json:"avg_response_ms"`
-	ErrorPct                 float64                                `json:"error_pct"`
-	TotalTx                  int64                                  `json:"total_transactions"`
-	TotalErrors              int64                                  `json:"total_errors"`
-	SLAEligible              *int64                                 `json:"sla_eligible,omitempty"`
-	SLAMissed                *int64                                 `json:"sla_missed,omitempty"`
-	P50Ms                    float64                                `json:"p50_ms"`
-	P90Ms                    float64                                `json:"p90_ms"`
-	P95Ms                    float64                                `json:"p95_ms"`
-	P99Ms                    float64                                `json:"p99_ms"`
-	Transactions             map[string]*IntervalTransactionRecord  `json:"transactions,omitempty"`
-	ByRegion                 map[string]*IntervalTransactionRecord  `json:"by_region,omitempty"`
-	Browser                  *BrowserMetricsSummaryRecord           `json:"browser,omitempty"`
-	BrowserByDevice          map[string]*BrowserDeviceMetricsRecord `json:"browser_by_device,omitempty"`
-	Latency                  *NetworkLatencySummaryRecord           `json:"latency,omitempty"`
-	NetworkPhases            *IntervalNetworkPhasesRecord           `json:"network_phases,omitempty"`
-	DroppedResultsAvailable  bool                                   `json:"dropped_results_available,omitempty"`
-	DroppedResults           int64                                  `json:"dropped_results,omitempty"`
-	WebsocketClients         int                                    `json:"websocket_clients,omitempty"`
-	WebsocketDroppedMessages int64                                  `json:"websocket_dropped_messages,omitempty"`
-	WebsocketDroppedEvents   int64                                  `json:"websocket_dropped_events,omitempty"`
-	GeneratorPublishedAt     time.Time                              `json:"generator_published_at,omitempty"`
-	ControllerReceivedAt     time.Time                              `json:"controller_received_at,omitempty"`
-	CollectedAt              time.Time                              `json:"collected_at,omitempty"`
-	PublishedAt              time.Time                              `json:"published_at,omitempty"`
-	GeneratorProcessingLagMs float64                                `json:"generator_processing_lag_ms,omitempty"`
-	TransportLagMs           float64                                `json:"transport_lag_ms,omitempty"`
-	ControllerFanoutLagMs    float64                                `json:"controller_fanout_lag_ms,omitempty"`
-	SampleAgeMs              float64                                `json:"sample_age_ms,omitempty"`
+	LLM                 json.RawMessage                        `json:"llm,omitempty"`
+	JavaHTTP            *protocol.JavaHTTPActions              `json:"java_http,omitempty"`
+	MessagingProgress   *protocol.MessagingProgressSnapshot    `json:"messaging_progress,omitempty"`
+	Messaging           map[string]*protocol.MessagingSummary  `json:"messaging,omitempty"`
+	NativeEvidence      *NativeIntervalEvidence                `json:"native_evidence,omitempty"`
+	CompletedIterations int64                                  `json:"completed_iterations,omitempty"`
+	SchemaVersion       string                                 `json:"schema_version,omitempty"`
+	Timestamp           time.Time                              `json:"timestamp"`
+	ActiveVUsers        int64                                  `json:"active_vusers"`
+	TPS                 float64                                `json:"tps"`
+	AvgResponseMs       float64                                `json:"avg_response_ms"`
+	ErrorPct            float64                                `json:"error_pct"`
+	TotalTx             int64                                  `json:"total_transactions"`
+	TotalErrors         int64                                  `json:"total_errors"`
+	SLAEligible         *int64                                 `json:"sla_eligible,omitempty"`
+	SLAMissed           *int64                                 `json:"sla_missed,omitempty"`
+	P50Ms               float64                                `json:"p50_ms"`
+	P90Ms               float64                                `json:"p90_ms"`
+	P95Ms               float64                                `json:"p95_ms"`
+	P99Ms               float64                                `json:"p99_ms"`
+	Transactions        map[string]*IntervalTransactionRecord  `json:"transactions,omitempty"`
+	ByRegion            map[string]*IntervalTransactionRecord  `json:"by_region,omitempty"`
+	Browser             *BrowserMetricsSummaryRecord           `json:"browser,omitempty"`
+	BrowserByDevice     map[string]*BrowserDeviceMetricsRecord `json:"browser_by_device,omitempty"`
+	// Device is the interval's device observer summary (device_json,
+	// migration 123); nil on rows written before it, read as unknown.
+	Device                   *protocol.DeviceSummary      `json:"device,omitempty"`
+	Latency                  *NetworkLatencySummaryRecord `json:"latency,omitempty"`
+	NetworkPhases            *IntervalNetworkPhasesRecord `json:"network_phases,omitempty"`
+	DroppedResultsAvailable  bool                         `json:"dropped_results_available,omitempty"`
+	DroppedResults           int64                        `json:"dropped_results,omitempty"`
+	WebsocketClients         int                          `json:"websocket_clients,omitempty"`
+	WebsocketDroppedMessages int64                        `json:"websocket_dropped_messages,omitempty"`
+	WebsocketDroppedEvents   int64                        `json:"websocket_dropped_events,omitempty"`
+	GeneratorPublishedAt     time.Time                    `json:"generator_published_at,omitempty"`
+	ControllerReceivedAt     time.Time                    `json:"controller_received_at,omitempty"`
+	CollectedAt              time.Time                    `json:"collected_at,omitempty"`
+	PublishedAt              time.Time                    `json:"published_at,omitempty"`
+	GeneratorProcessingLagMs float64                      `json:"generator_processing_lag_ms,omitempty"`
+	TransportLagMs           float64                      `json:"transport_lag_ms,omitempty"`
+	ControllerFanoutLagMs    float64                      `json:"controller_fanout_lag_ms,omitempty"`
+	SampleAgeMs              float64                      `json:"sample_age_ms,omitempty"`
 }
 
 // IntervalNetworkPhasesRecord is the fleet network-phase breakdown of one

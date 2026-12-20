@@ -61,6 +61,15 @@ type MetricsCollector struct {
 	// snapshot (if any) is stored, and replaced lazily: every waiter wakes.
 	collectionTickMu sync.Mutex
 	collectionTick   chan struct{}
+	// deviceCounters holds each device session's running skipped and
+	// dropped counts as its results last carried them, so a window counts
+	// only its own; only the aggregation goroutine touches it.
+	deviceCounters map[deviceCounterKey]deviceCounterReading
+	// unpublishedDevice merges the device summaries of the snapshots stored
+	// since a publisher last took them (LatestSnapshotTakingDevice), so a
+	// publisher slower than the collection tick still publishes every
+	// device sample exactly once. Guarded by snapshotsMu.
+	unpublishedDevice *protocol.DeviceSummary
 }
 
 // CollectionTicked returns a channel closed after the next collection tick,
@@ -172,15 +181,18 @@ type MetricsSnapshot struct {
 	ByNetworkProfile   map[string]*ActionMetrics `json:"by_network_profile,omitempty"`
 	ByDimensions       map[string]*ActionMetrics `json:"by_dimensions,omitempty"`
 	// Joint is the window's joint evidence v4 under the run's projection.
-	Joint                      *JointMetricsSnapshot     `json:"joint,omitempty"`
-	ByActionProperty           map[string]*ActionMetrics `json:"by_action_property,omitempty"`
-	ByProperty                 map[string]*ActionMetrics `json:"by_property,omitempty"`
-	ByRegion                   map[string]*ActionMetrics `json:"by_region,omitempty"`
-	ByGroup                    map[string]*GroupMetrics
-	ByGroupTransaction         map[string]map[string]*ActionMetrics   `json:"by_group_transaction,omitempty"` // each group's share of its business transactions (count, errors, average and percentiles), named as in ByTransaction
-	BrowserDocuments           *protocol.BrowserDocumentSummary       `json:"browser_documents,omitempty"`
-	Browser                    *BrowserMetricsSummary                 `json:"browser,omitempty"`
-	BrowserByDevice            map[string]*BrowserDeviceMetrics       `json:"browser_by_device,omitempty"`
+	Joint              *JointMetricsSnapshot     `json:"joint,omitempty"`
+	ByActionProperty   map[string]*ActionMetrics `json:"by_action_property,omitempty"`
+	ByProperty         map[string]*ActionMetrics `json:"by_property,omitempty"`
+	ByRegion           map[string]*ActionMetrics `json:"by_region,omitempty"`
+	ByGroup            map[string]*GroupMetrics
+	ByGroupTransaction map[string]map[string]*ActionMetrics `json:"by_group_transaction,omitempty"` // each group's share of its business transactions (count, errors, average and percentiles), named as in ByTransaction
+	BrowserDocuments   *protocol.BrowserDocumentSummary     `json:"browser_documents,omitempty"`
+	Browser            *BrowserMetricsSummary               `json:"browser,omitempty"`
+	BrowserByDevice    map[string]*BrowserDeviceMetrics     `json:"browser_by_device,omitempty"`
+	// Device is the window's device observer samples per device label (nil
+	// when the window had none).
+	Device                     *protocol.DeviceSummary                `json:"device,omitempty"`
 	MessagingProgress          *protocol.MessagingProgressSnapshot    `json:"messaging_progress,omitempty"`
 	Telemetry                  *TelemetryMetrics                      `json:"telemetry,omitempty"`
 	Resources                  *SystemResources                       `json:"resources,omitempty"`
@@ -677,7 +689,39 @@ func (mc *MetricsCollector) LatestSnapshot() (MetricsSnapshot, bool) {
 	snapshot := mc.snapshots[len(mc.snapshots)-1]
 	snapshot.BrowserDocuments = snapshot.BrowserDocuments.Clone()
 	snapshot.MessagingProgress = snapshot.MessagingProgress.Clone()
+	snapshot.Device = snapshot.Device.Clone()
 	return snapshot, true
+}
+
+// LatestSnapshotTakingDevice is LatestSnapshot for the one publisher of the
+// run's device series (the local broadcaster, or a generator's metrics
+// publisher): its Device covers every snapshot stored since the previous
+// call, not only the latest window, and the call takes it, so each device
+// sample is published exactly once however many collection windows one
+// publication spans.
+func (mc *MetricsCollector) LatestSnapshotTakingDevice() (MetricsSnapshot, bool) {
+	mc.snapshotsMu.Lock()
+	defer mc.snapshotsMu.Unlock()
+	if len(mc.snapshots) == 0 {
+		return MetricsSnapshot{}, false
+	}
+	snapshot := mc.snapshots[len(mc.snapshots)-1]
+	snapshot.BrowserDocuments = snapshot.BrowserDocuments.Clone()
+	snapshot.MessagingProgress = snapshot.MessagingProgress.Clone()
+	snapshot.Device = mc.unpublishedDevice
+	mc.unpublishedDevice = nil
+	return snapshot, true
+}
+
+// TakeUnpublishedDevice takes the device samples no
+// LatestSnapshotTakingDevice call has published yet (nil when none), for a
+// final publication built from another snapshot.
+func (mc *MetricsCollector) TakeUnpublishedDevice() *protocol.DeviceSummary {
+	mc.snapshotsMu.Lock()
+	defer mc.snapshotsMu.Unlock()
+	device := mc.unpublishedDevice
+	mc.unpublishedDevice = nil
+	return device
 }
 
 func (mc *MetricsCollector) TotalTransactions() int64 {
@@ -839,6 +883,9 @@ func (mc *MetricsCollector) aggregate(interval time.Duration) {
 func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window time.Duration) {
 	if mc.timingObserver != nil {
 		for _, result := range batch {
+			if result.SampleKind == protocol.SampleKindDeviceSamples {
+				continue
+			}
 			mc.timingObserver(ResultTiming{StartTime: result.StartTime, Duration: result.Duration,
 				Success: result.Success, BusinessTransaction: result.BusinessTransaction})
 		}
@@ -859,6 +906,7 @@ func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window tim
 		limit = 3600
 	}
 	mc.snapshots = append(mc.snapshots, snap)
+	protocol.MergeDeviceSummaries(&mc.unpublishedDevice, snap.Device)
 	mc.snapshotSizes = append(mc.snapshotSizes, snapshotSize)
 	mc.snapshotBytes += snapshotSize
 	for (len(mc.snapshots) > limit || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
@@ -969,7 +1017,15 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	jointProjection, groupProtocols := mc.jointProjection, mc.groupProtocols
 	mc.targetsMu.RUnlock()
 	joint := newJointAccumulator(jointProjection)
+	var device *protocol.DeviceSummary
 	for _, r := range results {
+		if r.ClientMetrics != nil && r.ClientMetrics.Device != nil {
+			mc.addDeviceSamples(&device, r)
+		}
+		if r.SampleKind == protocol.SampleKindDeviceSamples {
+			// Samples flushed at the end of a device session: no request.
+			continue
+		}
 		joint.add(jointProjection, r, groupProtocols)
 		if facts, ok := protocol.HTTPVersionFactsFromResult(r); ok {
 			mc.httpVersions.Add(facts)
@@ -1495,6 +1551,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	}
 	if len(snap.BrowserByDevice) == 0 {
 		snap.BrowserByDevice = nil
+	}
+	if !device.Empty() {
+		snap.Device = device
 	}
 	snap.Joint = joint.finish()
 

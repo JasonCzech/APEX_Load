@@ -25,15 +25,21 @@ func deviceSampleResult() *protocol.Result {
 }
 
 // A device observer's samples are not page samples: they never enter the
-// browser summary nor the collector's copy (no window aggregate reads them
-// yet), and every copy of the result's evidence keeps them, deep.
+// browser summary; the collector's copy keeps only their values (for the
+// window's device summary), and every copy of the result's evidence keeps
+// them, deep.
 func TestDeviceSamplesStayOutOfBrowserSummaryAndSurviveCopies(t *testing.T) {
 	snap := NewMetricsCollector(100).computeSnapshot([]*protocol.Result{deviceSampleResult()}, time.Second)
 	if snap.Browser != nil || len(snap.BrowserByDevice) != 0 {
 		t.Fatalf("device samples counted as browser metrics: %+v", snap.Browser)
 	}
-	if compacted := compactMetricsResult(deviceSampleResult()); compacted.ClientMetrics != nil {
-		t.Fatalf("the collector's copy keeps device samples: %+v", compacted.ClientMetrics)
+	if snap.Device == nil || snap.Device.SampleCount != 1 {
+		t.Fatalf("device summary = %+v", snap.Device)
+	}
+	compacted := compactMetricsResult(deviceSampleResult())
+	if compacted.ClientMetrics == nil || compacted.ClientMetrics.Device == nil || len(compacted.ClientMetrics.Device.Samples) != 1 ||
+		compacted.ClientMetrics.Device.Samples[0].Values[protocol.DeviceMetricMemPSSMB] != 58 || compacted.ClientMetrics.HasBrowserMetrics() {
+		t.Fatalf("the collector's copy = %+v", compacted.ClientMetrics)
 	}
 
 	input := deviceSampleResult()

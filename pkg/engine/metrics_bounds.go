@@ -67,9 +67,9 @@ func compactMetricsResult(input *protocol.Result) *protocol.Result {
 		client := *input.ClientMetrics
 		client.DocumentEvidence = nil
 		client.RuntimeAvailability = input.ClientMetrics.RuntimeAvailability.Clone()
-		// Device samples are a step's evidence (result sinks, archive), not
-		// a window aggregate yet: the collector neither reads nor keeps them.
-		client.Device = nil
+		// The collector keeps the device samples' values and times (bounded)
+		// for the window's device summary; the rest is the step's evidence.
+		client.Device = protocol.CompactDeviceMetrics(input.ClientMetrics.Device)
 		client.DeviceProfile = boundedMetricString(client.DeviceProfile, maxMetricLabelBytes)
 		client.DevicePlatform = boundedMetricString(client.DevicePlatform, maxMetricLabelBytes)
 		client.DeviceTier = boundedMetricString(client.DeviceTier, maxMetricLabelBytes)
@@ -258,6 +258,15 @@ func estimateMetricsSnapshotBytes(snapshot MetricsSnapshot) int {
 	}
 	for key := range snapshot.BrowserByDevice {
 		bytes += len(key) + 256
+	}
+	if device := snapshot.Device; device != nil {
+		bytes += 128
+		for key, value := range device.Devices {
+			bytes += len(key) + 256
+			if value != nil {
+				bytes += len(value.Metrics) * 160
+			}
+		}
 	}
 	for _, row := range snapshot.TransactionResponseTimeSLA {
 		bytes += len(row.Group) + len(row.Transaction) + 96

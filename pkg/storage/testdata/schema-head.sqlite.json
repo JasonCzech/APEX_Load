@@ -1,7 +1,7 @@
 {
   "dialect": "sqlite",
-  "version": 122,
-  "fingerprint": "4b5aae7af9c2a8fe9c242750dd0e80649c7832f36792f25616dd4087b9dd5c83",
+  "version": 123,
+  "fingerprint": "d95ba2375d28a3f9029cbbbee91967ffffb882a651e8e0eb35234bb8f9a4ea94",
   "tables": [
     {
       "name": "admin_support_requests",
@@ -4489,6 +4489,7 @@
         {"name":"collected_at","type":"DATETIME"},
         {"name":"controller_fanout_lag_ms","type":"REAL"},
         {"name":"controller_received_at","type":"DATETIME"},
+        {"name":"device_json","type":"TEXT"},
         {"name":"dropped_results","type":"INTEGER"},
         {"name":"dropped_results_available","type":"BOOLEAN"},
         {"name":"error_pct","type":"REAL"},

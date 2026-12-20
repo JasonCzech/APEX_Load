@@ -4218,6 +4218,20 @@ func (mge *MultiGroupEngine) LatestSnapshot() (MetricsSnapshot, bool) {
 	return mge.metrics.LatestSnapshot()
 }
 
+// LatestSnapshotTakingDevice is the latest snapshot with the device samples
+// of every window since the previous call (see
+// MetricsCollector.LatestSnapshotTakingDevice); only the run's metrics
+// publisher calls it.
+func (mge *MultiGroupEngine) LatestSnapshotTakingDevice() (MetricsSnapshot, bool) {
+	return mge.metrics.LatestSnapshotTakingDevice()
+}
+
+// TakeUnpublishedDevice takes the device samples the publisher has not
+// published yet (see MetricsCollector.TakeUnpublishedDevice).
+func (mge *MultiGroupEngine) TakeUnpublishedDevice() *protocol.DeviceSummary {
+	return mge.metrics.TakeUnpublishedDevice()
+}
+
 // CollectionTicked returns a channel closed after the engine's next metrics
 // collection tick (see MetricsCollector.CollectionTicked).
 func (mge *MultiGroupEngine) CollectionTicked() <-chan struct{} {

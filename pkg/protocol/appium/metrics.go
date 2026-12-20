@@ -829,6 +829,36 @@ func (a *Appium) attachDeviceSamples(result *protocol.Result, waited time.Durati
 	result.ClientMetrics.Device = device
 }
 
+var _ protocol.DeviceSampleFlusher = (*Appium)(nil)
+
+// FlushDeviceSamples hands over the samples taken since the last step's
+// result (protocol.DeviceSampleFlusher). The engine calls it when the
+// virtual user ends, before Teardown, so the samples after its last step
+// reach the window's device summary instead of being dropped. It waits for
+// a sample round in flight, and leaves the sampler running. The device
+// session record rides along when it changed after the last step.
+func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
+	if a.sampler == nil {
+		return nil
+	}
+	a.busy.Lock()
+	defer a.busy.Unlock()
+	var carrier protocol.Result
+	a.attachDeviceSamples(&carrier, 0, false)
+	// A record that changed since the last step (a source dropped, the app
+	// found) rides the flush: no step will carry it.
+	a.attachSessionRecord(&carrier)
+	record, _ := carrier.ProtocolEvidence[deviceprovider.EvidenceKey].(map[string]any)
+	if carrier.ClientMetrics == nil || carrier.ClientMetrics.Device == nil {
+		if record == nil {
+			return nil
+		}
+		return &protocol.DeviceMetrics{DeviceLabel: a.record.DeviceLabel, AppPackage: a.record.AppPackage, SessionRecord: record}
+	}
+	carrier.ClientMetrics.Device.SessionRecord = record
+	return carrier.ClientMetrics.Device
+}
+
 // platform is the session's platform name, lower case.
 func (a *Appium) platform() string {
 	for _, capabilities := range []map[string]any{a.sessionCapabilities, a.capabilities} {

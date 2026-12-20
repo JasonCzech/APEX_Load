@@ -1939,6 +1939,7 @@ export interface IntervalSummaryRecord {
   transactions?: Record<string, IntervalTransactionMetrics>
   browser?: BrowserLiveMetrics
   browser_by_device?: Record<string, BrowserDeviceLiveMetrics>
+  device?: DeviceSummary
   latency?: NetworkLatency
 	load_levels?: ActiveLoadLevel[]
 }
@@ -2560,6 +2561,9 @@ export interface RunArchiveReport {
   browser_by_engine?: Record<string, BrowserEngineLiveMetrics>
   browser_by_platform?: Record<string, BrowserPlatformLiveMetrics>
   browser_by_device?: Record<string, BrowserDeviceLiveMetrics>
+  // The run's device observer samples per device label (archived intervals
+  // in scope merged).
+  device_metrics?: DeviceSummary
   browser_resources?: BrowserResourceTiming[]
   // The Salesforce Aura actions each transaction's steps sent, most time first.
   aura_actions?: AuraActionRollup[]
@@ -3081,6 +3085,65 @@ export interface DeviceSession {
   model?: string
   manufacturer?: string
   screen?: string
+  app_package?: string
+  app_package_from?: 'capabilities' | 'current_package' | string
+  metric_sources?: Record<string, DeviceMetricSource>
+}
+
+// How one device metric is read: the kept source and its scope, or why the
+// metric is unavailable.
+export interface DeviceMetricSource {
+  source?: string
+  scope?: 'app' | 'device' | string
+  unavailable?: string
+  note?: string
+  app_note?: string
+}
+
+// Device observer samples (Appium) per device label over an interval (live,
+// stored history, archived summaries) or a run (report device_metrics).
+// Counts are the window's own; labels past 64 count under "__other__".
+export interface DeviceSummary {
+  sample_count: number
+  skipped_ticks?: number
+  dropped_samples?: number
+  devices?: Record<string, DeviceLabelSummary>
+  // Session records that changed after a VUser's last step (flushed when it
+  // ended); interval summaries only — the report lists them as
+  // device_sessions.
+  sessions?: DeviceSessionRecordEntry[]
+  // Session records left out (over the cap or the wire budget).
+  sessions_dropped?: number
+}
+
+export interface DeviceSessionRecordEntry {
+  group: string
+  vuser_id: number
+  at: string
+  record: Record<string, unknown>
+}
+
+export interface DeviceLabelSummary {
+  device_label: string
+  app_package?: string
+  sample_count: number
+  skipped_ticks?: number
+  dropped_samples?: number
+  last_at?: string
+  // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
+  // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,
+  // frame_p90_ms.
+  metrics?: Record<string, DeviceMetricSummary>
+}
+
+export interface DeviceMetricSummary {
+  count: number
+  avg: number
+  max: number
+  last: number
+  // Absent when no sample carried a time.
+  last_at?: string
+  source?: string
 }
 
 export interface BrowserResourceTiming {
@@ -3349,6 +3412,7 @@ export interface LiveMetrics {
   groups?: Record<string, GroupLiveMetrics>
   browser?: BrowserLiveMetrics
   browser_by_device?: Record<string, BrowserDeviceLiveMetrics>
+  device?: DeviceSummary
   capacity_status?: LiveCapacityStatus
   goal_status?: GoalStatus
   telemetry_status?: TelemetryRunHealth

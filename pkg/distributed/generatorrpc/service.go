@@ -315,7 +315,10 @@ type transactionBuffer struct {
 }
 
 type metricsAggregateSet struct {
-	BrowserDocuments  *protocol.BrowserDocumentSummary
+	BrowserDocuments *protocol.BrowserDocumentSummary
+	// Device is the window's device observer summary (engine
+	// MetricsSnapshot.Device), merged across the generator's groups.
+	Device            *protocol.DeviceSummary
 	MessagingProgress *protocol.MessagingProgressSnapshot
 	NativeVersion     uint32
 	Fleet             *MetricAggregate
@@ -2415,6 +2418,7 @@ func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, bat
 		JavaHTTP:            archiveJavaHTTPFromBatch(batch),
 		Messaging:           archiveMessagingFromBatch(batch),
 		BrowserDocuments:    browserDocumentsFromJSON(batch.GetBrowserDocumentSummaryJson(), batch.GetBrowserDocumentSummaryVersion()),
+		Device:              protocol.DecodeDeviceSummary(batch.GetDeviceSummaryJson(), batch.GetDeviceSummaryVersion()),
 		MessagingProgress:   messagingProgressFromJSON(batch.GetMessagingProgressJson(), batch.GetMessagingProgressVersion()),
 		CompletedIterations: batch.GetStats().GetCompletedIterations(),
 		Timestamp:           time.UnixMilli(batch.TimestampUnixMs),
@@ -3022,7 +3026,10 @@ func (s *Service) metricsBatchForMetrics(testID string, executionGeneration uint
 		testDropped := s.metricsBroker.droppedCountForTest(testID)
 		protoTelemetry.TestDroppedSubscriberBatches = &testDropped
 	}
+	deviceSummaryJSON, deviceSummaryVersion := protocol.EncodeDeviceSummary(aggregates.Device)
 	return &pb.MetricsBatch{
+		DeviceSummaryJson:             deviceSummaryJSON,
+		DeviceSummaryVersion:          deviceSummaryVersion,
 		BrowserDocumentSummaryJson:    browserDocumentsJSON(aggregates.BrowserDocuments),
 		BrowserDocumentSummaryVersion: browserDocumentsVersion(aggregates.BrowserDocuments),
 		MessagingProgressJson:         messagingProgressJSON(aggregates.MessagingProgress),
@@ -3354,7 +3361,16 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 	var snapshot engine.MetricsSnapshot
 	snapshotOK := false
 	if exec.engine != nil {
-		snapshot, snapshotOK = exec.engine.LatestSnapshot()
+		if exec.owner == nil {
+			// This collection is the execution's one metrics publisher: its
+			// snapshot's Device covers every collection window since the
+			// previous one (a publish interval spans several), so each
+			// device sample reaches exactly one batch. A shared source-plan
+			// engine's group snapshots carry no device series.
+			snapshot, snapshotOK = exec.engine.LatestSnapshotTakingDevice()
+		} else {
+			snapshot, snapshotOK = exec.engine.LatestSnapshot()
+		}
 		if exec.owner != nil && snapshotOK {
 			snapshot = exec.owner.groupSnapshot(snapshot, exec.groupName)
 		}
@@ -3538,6 +3554,7 @@ func storeExecutionMetrics(exec *groupExecution, metrics executionMetricsSnapsho
 	exec.metricsMu.Lock()
 	stored := metrics
 	stored.aggregates.BrowserDocuments = metrics.aggregates.BrowserDocuments.Clone()
+	stored.aggregates.Device = metrics.aggregates.Device.Clone()
 	stored.aggregates.MessagingProgress = metrics.aggregates.MessagingProgress.Clone()
 	stored.aggregates.LiveBrowserDocumentsJSON = append([]string(nil), metrics.aggregates.LiveBrowserDocumentsJSON...)
 	stored.aggregates.LiveBrowserInteractionsJSON = append([]string(nil), metrics.aggregates.LiveBrowserInteractionsJSON...)
@@ -3554,7 +3571,7 @@ func storeExecutionMetrics(exec *groupExecution, metrics executionMetricsSnapsho
 }
 
 func metricsAggregateSetHasEvidence(aggregates metricsAggregateSet) bool {
-	return aggregates.BrowserDocuments != nil || aggregates.MessagingProgress != nil || aggregates.Fleet != nil || aggregates.Requests > 0 || len(aggregates.Transactions) > 0 || len(aggregates.Dependencies) > 0 || len(aggregates.SOAP) > 0 || len(aggregates.NetworkProfiles) > 0 || len(aggregates.Actions) > 0 || len(aggregates.ActionDimensions) > 0 || len(aggregates.ActionProperties) > 0 || len(aggregates.Properties) > 0 || len(aggregates.Regions) > 0 || aggregates.Browser != nil || len(aggregates.BrowserByDevice) > 0 || len(aggregates.Groups) > 0 || len(aggregates.LiveBrowserDocumentsJSON) > 0 || len(aggregates.LiveBrowserInteractionsJSON) > 0 || len(aggregates.LiveJourneyEvents) > 0 || aggregates.LiveBrowserTruncation != nil
+	return aggregates.BrowserDocuments != nil || !aggregates.Device.Empty() || aggregates.MessagingProgress != nil || aggregates.Fleet != nil || aggregates.Requests > 0 || len(aggregates.Transactions) > 0 || len(aggregates.Dependencies) > 0 || len(aggregates.SOAP) > 0 || len(aggregates.NetworkProfiles) > 0 || len(aggregates.Actions) > 0 || len(aggregates.ActionDimensions) > 0 || len(aggregates.ActionProperties) > 0 || len(aggregates.Properties) > 0 || len(aggregates.Regions) > 0 || aggregates.Browser != nil || len(aggregates.BrowserByDevice) > 0 || len(aggregates.Groups) > 0 || len(aggregates.LiveBrowserDocumentsJSON) > 0 || len(aggregates.LiveBrowserInteractionsJSON) > 0 || len(aggregates.LiveJourneyEvents) > 0 || aggregates.LiveBrowserTruncation != nil
 }
 
 func applyExecutionMetricsToAssignment(assignment *assignedTest, groupName string, metrics executionMetricsSnapshot) {
@@ -3908,6 +3925,7 @@ func mergeSnapshotSideChannelAggregates(out *metricsAggregateSet, snapshot engin
 		return
 	}
 	out.BrowserDocuments = snapshot.BrowserDocuments.Clone()
+	out.Device = snapshot.Device.Clone()
 	out.MessagingProgress = snapshot.MessagingProgress.Clone()
 	out.NetworkProfiles = engineActionMetricsToAggregates(snapshot.ByNetworkProfile)
 	if snapshot.ByAction != nil {
@@ -4114,6 +4132,7 @@ func mergeMetricsAggregateSets(values map[string]metricsAggregateSet) metricsAgg
 		jointParts = append(jointParts, value.Joint)
 		jointInfos = append(jointInfos, value.JointInfo)
 		protocol.MergeBrowserDocumentSummaries(&out.BrowserDocuments, value.BrowserDocuments)
+		protocol.MergeDeviceSummaries(&out.Device, value.Device)
 		if value.MessagingProgress != nil {
 			protocol.MergeMessagingProgress(&out.MessagingProgress, value.MessagingProgress)
 		}

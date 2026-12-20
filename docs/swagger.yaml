@@ -16757,11 +16757,74 @@ paths:
                               title:
                                 type: string
                       nullable: true
+                    device_metrics:
+                      type: object
+                      properties:
+                        devices:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            properties:
+                              app_package:
+                                type: string
+                              device_label:
+                                type: string
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              last_at:
+                                type: string
+                                format: date-time
+                              metrics:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceMetricSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              sample_count:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            nullable: true
+                        dropped_samples:
+                          type: integer
+                          format: int64
+                        sample_count:
+                          type: integer
+                          format: int64
+                        sessions:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              at:
+                                type: string
+                                format: date-time
+                              group:
+                                type: string
+                              record: {}
+                              vuser_id:
+                                type: integer
+                                format: int64
+                        sessions_dropped:
+                          type: integer
+                          format: int64
+                        skipped_ticks:
+                          type: integer
+                          format: int64
+                      nullable: true
                     device_sessions:
                       type: array
                       items:
                         type: object
                         properties:
+                          app_package:
+                            type: string
+                          app_package_from:
+                            type: string
                           dashboard_url:
                             type: string
                           device_label:
@@ -16770,6 +16833,12 @@ paths:
                             type: string
                           manufacturer:
                             type: string
+                          metric_sources:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              description: 'Go type: deviceprovider.MetricSource'
+                              additionalProperties: true
                           model:
                             type: string
                           platform:
@@ -118704,6 +118773,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -121342,6 +121442,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -128150,6 +128281,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -130788,6 +130950,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -137591,6 +137784,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -140229,6 +140453,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -147044,6 +147299,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -149682,6 +149968,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -156497,6 +156814,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -159135,6 +159483,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -165950,6 +166329,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -168588,6 +168998,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -175403,6 +175844,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -178041,6 +178513,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object
@@ -494060,6 +494563,35 @@ paths:
                             - edges
                             - nodes
                           nullable: true
+                        device:
+                          type: object
+                          properties:
+                            devices:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            sample_count:
+                              type: integer
+                              format: int64
+                            sessions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sessions_dropped:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - sample_count
+                          nullable: true
                         dynatrace:
                           type: object
                           properties:
@@ -500647,6 +501179,75 @@ paths:
                         required:
                           - edges
                           - nodes
+                        nullable: true
+                      device:
+                        type: object
+                        properties:
+                          devices:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                app_package:
+                                  type: string
+                                device_label:
+                                  type: string
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                last_at:
+                                  type: string
+                                  format: date-time
+                                metrics:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceMetricSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - device_label
+                                - sample_count
+                              nullable: true
+                          dropped_samples:
+                            type: integer
+                            format: int64
+                          sample_count:
+                            type: integer
+                            format: int64
+                          sessions:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                group:
+                                  type: string
+                                record: {}
+                                vuser_id:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - group
+                                - record
+                                - vuser_id
+                          sessions_dropped:
+                            type: integer
+                            format: int64
+                          skipped_ticks:
+                            type: integer
+                            format: int64
+                        required:
+                          - sample_count
                         nullable: true
                       dynatrace:
                         type: object
@@ -518323,6 +518924,35 @@ paths:
                             - edges
                             - nodes
                           nullable: true
+                        device:
+                          type: object
+                          properties:
+                            devices:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            sample_count:
+                              type: integer
+                              format: int64
+                            sessions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sessions_dropped:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - sample_count
+                          nullable: true
                         dynatrace:
                           type: object
                           properties:
@@ -524910,6 +525540,75 @@ paths:
                         required:
                           - edges
                           - nodes
+                        nullable: true
+                      device:
+                        type: object
+                        properties:
+                          devices:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                app_package:
+                                  type: string
+                                device_label:
+                                  type: string
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                last_at:
+                                  type: string
+                                  format: date-time
+                                metrics:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceMetricSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - device_label
+                                - sample_count
+                              nullable: true
+                          dropped_samples:
+                            type: integer
+                            format: int64
+                          sample_count:
+                            type: integer
+                            format: int64
+                          sessions:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                group:
+                                  type: string
+                                record: {}
+                                vuser_id:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - group
+                                - record
+                                - vuser_id
+                          sessions_dropped:
+                            type: integer
+                            format: int64
+                          skipped_ticks:
+                            type: integer
+                            format: int64
+                        required:
+                          - sample_count
                         nullable: true
                       dynatrace:
                         type: object
@@ -568462,11 +569161,83 @@ paths:
                     required:
                       - dashboards
                     nullable: true
+                  device_metrics:
+                    type: object
+                    properties:
+                      devices:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            app_package:
+                              type: string
+                            device_label:
+                              type: string
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            last_at:
+                              type: string
+                              format: date-time
+                            metrics:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            sample_count:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - device_label
+                            - sample_count
+                          nullable: true
+                      dropped_samples:
+                        type: integer
+                        format: int64
+                      sample_count:
+                        type: integer
+                        format: int64
+                      sessions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            at:
+                              type: string
+                              format: date-time
+                            group:
+                              type: string
+                            record: {}
+                            vuser_id:
+                              type: integer
+                              format: int64
+                          required:
+                            - at
+                            - group
+                            - record
+                            - vuser_id
+                      sessions_dropped:
+                        type: integer
+                        format: int64
+                      skipped_ticks:
+                        type: integer
+                        format: int64
+                    required:
+                      - sample_count
+                    nullable: true
                   device_sessions:
                     type: array
                     items:
                       type: object
                       properties:
+                        app_package:
+                          type: string
+                        app_package_from:
+                          type: string
                         dashboard_url:
                           type: string
                         device_label:
@@ -568475,6 +569246,12 @@ paths:
                           type: string
                         manufacturer:
                           type: string
+                        metric_sources:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            description: 'Go type: deviceprovider.MetricSource'
+                            additionalProperties: true
                         model:
                           type: string
                         platform:
@@ -604187,6 +604964,35 @@ paths:
                             - edges
                             - nodes
                           nullable: true
+                        device:
+                          type: object
+                          properties:
+                            devices:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            sample_count:
+                              type: integer
+                              format: int64
+                            sessions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sessions_dropped:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - sample_count
+                          nullable: true
                         dynatrace:
                           type: object
                           properties:
@@ -610774,6 +611580,75 @@ paths:
                         required:
                           - edges
                           - nodes
+                        nullable: true
+                      device:
+                        type: object
+                        properties:
+                          devices:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                app_package:
+                                  type: string
+                                device_label:
+                                  type: string
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                last_at:
+                                  type: string
+                                  format: date-time
+                                metrics:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceMetricSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - device_label
+                                - sample_count
+                              nullable: true
+                          dropped_samples:
+                            type: integer
+                            format: int64
+                          sample_count:
+                            type: integer
+                            format: int64
+                          sessions:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                group:
+                                  type: string
+                                record: {}
+                                vuser_id:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - group
+                                - record
+                                - vuser_id
+                          sessions_dropped:
+                            type: integer
+                            format: int64
+                          skipped_ticks:
+                            type: integer
+                            format: int64
+                        required:
+                          - sample_count
                         nullable: true
                       dynatrace:
                         type: object
@@ -628289,6 +629164,35 @@ paths:
                             - edges
                             - nodes
                           nullable: true
+                        device:
+                          type: object
+                          properties:
+                            devices:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            sample_count:
+                              type: integer
+                              format: int64
+                            sessions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sessions_dropped:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - sample_count
+                          nullable: true
                         dynatrace:
                           type: object
                           properties:
@@ -634876,6 +635780,75 @@ paths:
                         required:
                           - edges
                           - nodes
+                        nullable: true
+                      device:
+                        type: object
+                        properties:
+                          devices:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                app_package:
+                                  type: string
+                                device_label:
+                                  type: string
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                last_at:
+                                  type: string
+                                  format: date-time
+                                metrics:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceMetricSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - device_label
+                                - sample_count
+                              nullable: true
+                          dropped_samples:
+                            type: integer
+                            format: int64
+                          sample_count:
+                            type: integer
+                            format: int64
+                          sessions:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                group:
+                                  type: string
+                                record: {}
+                                vuser_id:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - group
+                                - record
+                                - vuser_id
+                          sessions_dropped:
+                            type: integer
+                            format: int64
+                          skipped_ticks:
+                            type: integer
+                            format: int64
+                        required:
+                          - sample_count
                         nullable: true
                       dynatrace:
                         type: object
@@ -661933,6 +662906,35 @@ paths:
                             - edges
                             - nodes
                           nullable: true
+                        device:
+                          type: object
+                          properties:
+                            devices:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            sample_count:
+                              type: integer
+                              format: int64
+                            sessions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sessions_dropped:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - sample_count
+                          nullable: true
                         dynatrace:
                           type: object
                           properties:
@@ -668520,6 +669522,75 @@ paths:
                         required:
                           - edges
                           - nodes
+                        nullable: true
+                      device:
+                        type: object
+                        properties:
+                          devices:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                app_package:
+                                  type: string
+                                device_label:
+                                  type: string
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                last_at:
+                                  type: string
+                                  format: date-time
+                                metrics:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceMetricSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - device_label
+                                - sample_count
+                              nullable: true
+                          dropped_samples:
+                            type: integer
+                            format: int64
+                          sample_count:
+                            type: integer
+                            format: int64
+                          sessions:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                group:
+                                  type: string
+                                record: {}
+                                vuser_id:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - group
+                                - record
+                                - vuser_id
+                          sessions_dropped:
+                            type: integer
+                            format: int64
+                          skipped_ticks:
+                            type: integer
+                            format: int64
+                        required:
+                          - sample_count
                         nullable: true
                       dynatrace:
                         type: object
@@ -688798,6 +689869,35 @@ paths:
                             - edges
                             - nodes
                           nullable: true
+                        device:
+                          type: object
+                          properties:
+                            devices:
+                              type: object
+                              additionalProperties:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
+                            dropped_samples:
+                              type: integer
+                              format: int64
+                            sample_count:
+                              type: integer
+                              format: int64
+                            sessions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            sessions_dropped:
+                              type: integer
+                              format: int64
+                            skipped_ticks:
+                              type: integer
+                              format: int64
+                          required:
+                            - sample_count
+                          nullable: true
                         dynatrace:
                           type: object
                           properties:
@@ -695333,6 +696433,75 @@ paths:
                         required:
                           - edges
                           - nodes
+                        nullable: true
+                      device:
+                        type: object
+                        properties:
+                          devices:
+                            type: object
+                            additionalProperties:
+                              type: object
+                              properties:
+                                app_package:
+                                  type: string
+                                device_label:
+                                  type: string
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                last_at:
+                                  type: string
+                                  format: date-time
+                                metrics:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceMetricSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - device_label
+                                - sample_count
+                              nullable: true
+                          dropped_samples:
+                            type: integer
+                            format: int64
+                          sample_count:
+                            type: integer
+                            format: int64
+                          sessions:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                group:
+                                  type: string
+                                record: {}
+                                vuser_id:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - group
+                                - record
+                                - vuser_id
+                          sessions_dropped:
+                            type: integer
+                            format: int64
+                          skipped_ticks:
+                            type: integer
+                            format: int64
+                        required:
+                          - sample_count
                         nullable: true
                       dynatrace:
                         type: object
@@ -721815,6 +722984,37 @@ paths:
                                 - edges
                                 - nodes
                               nullable: true
+                            device:
+                              type: object
+                              properties:
+                                devices:
+                                  type: object
+                                  additionalProperties:
+                                    type: object
+                                    description: 'Go type: DeviceLabelSummary'
+                                    additionalProperties: true
+                                    nullable: true
+                                dropped_samples:
+                                  type: integer
+                                  format: int64
+                                sample_count:
+                                  type: integer
+                                  format: int64
+                                sessions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceSessionRecord'
+                                    additionalProperties: true
+                                sessions_dropped:
+                                  type: integer
+                                  format: int64
+                                skipped_ticks:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - sample_count
+                              nullable: true
                             dynatrace:
                               type: object
                               properties:
@@ -724453,6 +725653,37 @@ paths:
                             required:
                               - edges
                               - nodes
+                            nullable: true
+                          device:
+                            type: object
+                            properties:
+                              devices:
+                                type: object
+                                additionalProperties:
+                                  type: object
+                                  description: 'Go type: DeviceLabelSummary'
+                                  additionalProperties: true
+                                  nullable: true
+                              dropped_samples:
+                                type: integer
+                                format: int64
+                              sample_count:
+                                type: integer
+                                format: int64
+                              sessions:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceSessionRecord'
+                                  additionalProperties: true
+                              sessions_dropped:
+                                type: integer
+                                format: int64
+                              skipped_ticks:
+                                type: integer
+                                format: int64
+                            required:
+                              - sample_count
                             nullable: true
                           dynatrace:
                             type: object

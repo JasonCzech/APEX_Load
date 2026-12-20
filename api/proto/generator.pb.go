@@ -4200,8 +4200,14 @@ type MetricsBatch struct {
 	SlaEligible                 *int64 `protobuf:"varint,47,opt,name=sla_eligible,json=slaEligible,proto3,oneof" json:"sla_eligible,omitempty"`
 	SlaMissed                   *int64 `protobuf:"varint,48,opt,name=sla_missed,json=slaMissed,proto3,oneof" json:"sla_missed,omitempty"`
 	TransactionSlaCountsVersion uint32 `protobuf:"varint,49,opt,name=transaction_sla_counts_version,json=transactionSlaCountsVersion,proto3" json:"transaction_sla_counts_version,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// The window's device observer samples per device label
+	// (protocol.DeviceSummary JSON) and its version
+	// (protocol.DeviceSummaryVersion). Older generators send neither; an
+	// older controller ignores both. A summary of another version is unknown.
+	DeviceSummaryJson    string `protobuf:"bytes,50,opt,name=device_summary_json,json=deviceSummaryJson,proto3" json:"device_summary_json,omitempty"`
+	DeviceSummaryVersion uint32 `protobuf:"varint,51,opt,name=device_summary_version,json=deviceSummaryVersion,proto3" json:"device_summary_version,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *MetricsBatch) Reset() {
@@ -4573,6 +4579,20 @@ func (x *MetricsBatch) GetSlaMissed() int64 {
 func (x *MetricsBatch) GetTransactionSlaCountsVersion() uint32 {
 	if x != nil {
 		return x.TransactionSlaCountsVersion
+	}
+	return 0
+}
+
+func (x *MetricsBatch) GetDeviceSummaryJson() string {
+	if x != nil {
+		return x.DeviceSummaryJson
+	}
+	return ""
+}
+
+func (x *MetricsBatch) GetDeviceSummaryVersion() uint32 {
+	if x != nil {
+		return x.DeviceSummaryVersion
 	}
 	return 0
 }
@@ -11280,7 +11300,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x15run_supervision_token\x18\x04 \x01(\fR\x13runSupervisionToken\"T\n" +
 	"\aStopAck\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x12%\n" +
-	"\x0epending_vusers\x18\x02 \x01(\x05R\rpendingVusers\"\xb5\x18\n" +
+	"\x0epending_vusers\x18\x02 \x01(\x05R\rpendingVusers\"\x9b\x19\n" +
 	"\fMetricsBatch\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12!\n" +
 	"\fgenerator_id\x18\x02 \x01(\tR\vgeneratorId\x12*\n" +
@@ -11332,7 +11352,9 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\fsla_eligible\x18/ \x01(\x03H\x00R\vslaEligible\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"sla_missed\x180 \x01(\x03H\x01R\tslaMissed\x88\x01\x01\x12C\n" +
-	"\x1etransaction_sla_counts_version\x181 \x01(\rR\x1btransactionSlaCountsVersionB\x0f\n" +
+	"\x1etransaction_sla_counts_version\x181 \x01(\rR\x1btransactionSlaCountsVersion\x12.\n" +
+	"\x13device_summary_json\x182 \x01(\tR\x11deviceSummaryJson\x124\n" +
+	"\x16device_summary_version\x183 \x01(\rR\x14deviceSummaryVersionB\x0f\n" +
 	"\r_sla_eligibleB\r\n" +
 	"\v_sla_missed\"\xc2\x01\n" +
 	"\x13BrowserAuthoredStep\x12\x18\n" +

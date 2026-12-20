@@ -581,9 +581,8 @@ func isAutomationServerGone(err error) bool {
 
 // Teardown closes the session, so a device cloud frees the device.
 func (a *Appium) Teardown(ctx context.Context) error {
-	// Samples taken after the virtual user's last step ride on no result
-	// and are dropped here; MP2.2 flushes them with the session's device
-	// metrics.
+	// The engine took the samples after the virtual user's last step
+	// (FlushDeviceSamples) just before; any taken since are dropped.
 	a.stopSampler()
 	if a.driver == nil {
 		return nil

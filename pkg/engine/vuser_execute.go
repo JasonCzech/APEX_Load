@@ -105,6 +105,9 @@ func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.E
 	result.AuthoredStep = result.AuthoredStep.Clone()
 	result.Group = vu.Group
 	result.VUserID, result.Iteration, result.VUserLifetime = vu.ID, vu.currentIteration.Load(), vu.lifetime
+	if result.ClientMetrics != nil && result.ClientMetrics.Device != nil {
+		result.ClientMetrics.Device.Sampler = vu.deviceSampler
+	}
 	if result.Region == "" {
 		result.Region = vu.Region
 	}

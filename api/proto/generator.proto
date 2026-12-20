@@ -757,6 +757,12 @@ message MetricsBatch {
   optional int64 sla_eligible = 47;
   optional int64 sla_missed = 48;
   uint32 transaction_sla_counts_version = 49;
+  // The window's device observer samples per device label
+  // (protocol.DeviceSummary JSON) and its version
+  // (protocol.DeviceSummaryVersion). Older generators send neither; an
+  // older controller ignores both. A summary of another version is unknown.
+  string device_summary_json = 50;
+  uint32 device_summary_version = 51;
 }
 
 message BrowserAuthoredStep {

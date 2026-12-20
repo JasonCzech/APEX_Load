@@ -216,6 +216,10 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	if latest, ok := mge.LatestSnapshot(); ok && (finalSnapshot.Timestamp.IsZero() || latest.Timestamp.After(finalSnapshot.Timestamp)) {
 		finalSnapshot = latest
 	}
+	// The final window carries the device samples the broadcaster has not
+	// published (its own window's alone would drop the windows between the
+	// last publication and the end, and repeat a published one).
+	finalSnapshot.Device = mge.TakeUnpublishedDevice()
 	tr.mu.RLock()
 	groupVUsers := make(map[string]int, len(test.Groups))
 	for _, group := range test.Groups {

@@ -6056,11 +6056,35 @@ export interface operations {
                 "title"?: string;
               }>;
             }) | null;
+            "device_metrics"?: ({
+              "devices"?: Record<string, ({
+                "app_package"?: string;
+                "device_label"?: string;
+                "dropped_samples"?: number;
+                "last_at"?: string;
+                "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "sample_count"?: number;
+                "skipped_ticks"?: number;
+              }) | null>;
+              "dropped_samples"?: number;
+              "sample_count"?: number;
+              "sessions"?: Array<{
+                "at"?: string;
+                "group"?: string;
+                "record"?: unknown;
+                "vuser_id"?: number;
+              }>;
+              "sessions_dropped"?: number;
+              "skipped_ticks"?: number;
+            }) | null;
             "device_sessions"?: Array<{
+              "app_package"?: string;
+              "app_package_from"?: string;
               "dashboard_url"?: string;
               "device_label"?: string;
               "group"?: string;
               "manufacturer"?: string;
+              "metric_sources"?: Record<string, Record<string, unknown>>;
               "model"?: string;
               "platform"?: string;
               "platform_version"?: string;
@@ -49696,6 +49720,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -50489,6 +50521,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -61202,6 +61242,14 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -63152,6 +63200,27 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "devices"?: Record<string, ({
+                  "app_package"?: string;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -88531,6 +88600,14 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -90461,6 +90538,27 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "devices"?: Record<string, ({
+                  "app_package"?: string;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -96515,6 +96613,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -97308,6 +97414,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -108135,11 +108249,35 @@ export interface operations {
                 "title": string;
               }>;
             }) | null;
+            "device_metrics"?: ({
+              "devices"?: Record<string, ({
+                "app_package"?: string;
+                "device_label": string;
+                "dropped_samples"?: number;
+                "last_at"?: string;
+                "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "sample_count": number;
+                "skipped_ticks"?: number;
+              }) | null>;
+              "dropped_samples"?: number;
+              "sample_count": number;
+              "sessions"?: Array<{
+                "at": string;
+                "group": string;
+                "record": unknown;
+                "vuser_id": number;
+              }>;
+              "sessions_dropped"?: number;
+              "skipped_ticks"?: number;
+            }) | null;
             "device_sessions"?: Array<{
+              "app_package"?: string;
+              "app_package_from"?: string;
               "dashboard_url"?: string;
               "device_label"?: string;
               "group": string;
               "manufacturer"?: string;
+              "metric_sources"?: Record<string, Record<string, unknown>>;
               "model"?: string;
               "platform"?: string;
               "platform_version"?: string;
@@ -121916,6 +122054,14 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -123866,6 +124012,27 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "devices"?: Record<string, ({
+                  "app_package"?: string;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -135276,6 +135443,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -136069,6 +136244,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -155574,6 +155757,14 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -157524,6 +157715,27 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "devices"?: Record<string, ({
+                  "app_package"?: string;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -178140,6 +178352,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -178933,6 +179153,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -181148,6 +181376,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -181941,6 +182177,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -184156,6 +184400,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -184949,6 +185201,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -187164,6 +187424,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -187957,6 +188225,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -190172,6 +190448,14 @@ export interface operations {
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
                 }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
+                }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
                   "connection_id": string;
@@ -190965,6 +191249,14 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -197485,6 +197777,14 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -199435,6 +199735,27 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "devices"?: Record<string, ({
+                  "app_package"?: string;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -239523,6 +239844,14 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -241473,6 +241802,27 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "devices"?: Record<string, ({
+                  "app_package"?: string;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
