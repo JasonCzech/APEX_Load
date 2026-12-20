@@ -100,7 +100,7 @@ func (vu *VUser) flushDeviceSamples() {
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				slog.Warn("device sample flush panicked", "vuser", vu.ID, "group", vu.Group, "panic", recoveredPanicLogTextWithConfig(recovered, vu.RedactionConfig))
+				slog.Warn("device sample flush panicked", "vuser", vu.ID, "panic", recoveredPanicLogTextWithConfig(recovered, vu.RedactionConfig))
 				device = nil
 			}
 		}()
