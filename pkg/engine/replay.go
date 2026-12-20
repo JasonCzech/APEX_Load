@@ -2083,6 +2083,9 @@ func runReplayAction(
 		}
 		return nil
 	})
+	// The step's excluded time (a device step's settle overhead) leaves open
+	// transactions as in a load run, and does not pile up across the replay.
+	vu.takeLLMQuotaWait()
 	vu.acceptWebSocketCallback(action, result, err)
 	completedAt := time.Now()
 	debugEvidence, debugError := vu.debugRetryEvidence, vu.debugRetryError

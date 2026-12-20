@@ -483,6 +483,19 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if appiumCfg.Provider.Name != "" {
 		cfg["appium_provider"] = appiumCfg.Provider.Name
 	}
+	timing := appiumCfg.Timing
+	if timing.Settle != "" {
+		cfg["appium_timing_settle"] = timing.Settle
+	}
+	if timing.StableMs > 0 {
+		cfg["appium_timing_stable_ms"] = float64(timing.StableMs)
+	}
+	if timing.Probe != "" {
+		cfg["appium_timing_probe"] = timing.Probe
+	}
+	if timing.HubCorrection != nil {
+		cfg["appium_timing_hub_correction"] = *timing.HubCorrection
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {

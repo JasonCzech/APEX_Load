@@ -27,6 +27,7 @@ describe('jointEvidenceModel', () => {
     expect(promotedPropertyCategories({ groups: [group('a', { property_analytics: [] })] }, scripts)).toEqual([])
     // A browser group adds the engine's own cold/warm category.
     expect(promotedPropertyCategories({ groups: [group('web')] }, [{ id: 'web', protocol: 'browser' }] as never)).toEqual(['browser_iteration'])
+    expect(promotedPropertyCategories({ groups: [group('phone')] }, [{ id: 'phone', protocol: 'appium' }] as never)).toEqual(['device_transition'])
   })
 
   it('keeps the script\'s promoted categories when a partial group row lists only message detail', () => {
@@ -59,10 +60,12 @@ describe('jointEvidenceModel', () => {
     expect(jointEvidenceIssue({ population: 'transaction', dimensions: ['group', 'property:operation'] }, ['operation'])).toBe('')
     // The controller always admits the browser iteration category.
     expect(jointEvidenceIssue({ population: 'transaction', dimensions: ['name', 'property:browser_iteration'] }, [])).toBe('')
+    expect(jointEvidenceIssue({ population: 'transaction', dimensions: ['name', 'property:device_transition'] }, [])).toBe('')
   })
 
   it('describes a projection, naming the browser iteration category for what it splits', () => {
     expect(describeJointEvidence({ population: 'action', dimensions: ['name', 'group', 'property:tier'] })).toBe('Actions by Name, Group and Property: tier')
     expect(describeJointEvidence({ population: 'transaction', dimensions: ['property:browser_iteration'] })).toBe('Business transactions by Browser iteration (cold/warm)')
+    expect(describeJointEvidence({ population: 'transaction', dimensions: ['property:device_transition'] })).toBe('Business transactions by Device screen transition')
   })
 })

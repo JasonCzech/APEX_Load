@@ -2582,6 +2582,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -4994,6 +4997,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -23805,6 +23811,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -25710,6 +25729,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                           nullable: true
                         auto_transactions:
                           type: string
@@ -27039,6 +27061,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -29356,6 +29381,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -31473,6 +31501,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -73405,6 +73436,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                       base_url:
                         type: string
                       browser:
@@ -113307,6 +113351,9 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          additionalProperties: true
                       nullable: true
                     auto_transactions:
                       type: string
@@ -114950,6 +114997,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                           nullable: true
                         auto_transactions:
                           type: string
@@ -124017,6 +124067,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -133455,6 +133508,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -142888,6 +142944,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -152333,6 +152392,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -161778,6 +161840,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -171223,6 +171288,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -180668,6 +180736,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -205065,6 +205136,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -206878,6 +206953,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -207860,6 +207939,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -210698,6 +210790,19 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                properties:
+                                  hub_correction:
+                                    type: boolean
+                                    nullable: true
+                                  probe:
+                                    type: string
+                                  settle:
+                                    type: string
+                                  stable_ms:
+                                    type: integer
+                                    format: int64
                             nullable: true
                           auto_transactions:
                             type: string
@@ -212434,6 +212539,10 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      description: 'Go type: AppiumTimingConfig'
+                                      additionalProperties: true
                                   nullable: true
                                 auto_transactions:
                                   type: string
@@ -215266,6 +215375,19 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                properties:
+                                  hub_correction:
+                                    type: boolean
+                                    nullable: true
+                                  probe:
+                                    type: string
+                                  settle:
+                                    type: string
+                                  stable_ms:
+                                    type: integer
+                                    format: int64
                             nullable: true
                           auto_transactions:
                             type: string
@@ -217002,6 +217124,10 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      description: 'Go type: AppiumTimingConfig'
+                                      additionalProperties: true
                                   nullable: true
                                 auto_transactions:
                                   type: string
@@ -218980,6 +219106,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                                 nullable: true
                               auto_transactions:
                                 type: string
@@ -220844,6 +220973,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -221826,6 +221959,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -224663,6 +224809,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -226399,6 +226558,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -229106,6 +229269,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -230842,6 +231018,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -234420,6 +234600,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -236156,6 +236349,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -238404,6 +238601,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -242777,6 +242977,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                           nullable: true
                         auto_transactions:
                           type: string
@@ -245285,6 +245488,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -248744,6 +248950,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -251016,6 +251225,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                           nullable: true
                         auto_transactions:
                           type: string
@@ -253524,6 +253736,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -255747,6 +255962,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -256729,6 +256948,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -281833,6 +282065,9 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      additionalProperties: true
                                 base_url:
                                   type: string
                                 browser:
@@ -284062,6 +284297,19 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              properties:
+                                hub_correction:
+                                  type: boolean
+                                  nullable: true
+                                probe:
+                                  type: string
+                                settle:
+                                  type: string
+                                stable_ms:
+                                  type: integer
+                                  format: int64
                         base_url:
                           type: string
                         browser:
@@ -287518,6 +287766,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -290860,6 +291111,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -292986,6 +293240,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -295183,6 +295440,19 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              properties:
+                                hub_correction:
+                                  type: boolean
+                                  nullable: true
+                                probe:
+                                  type: string
+                                settle:
+                                  type: string
+                                stable_ms:
+                                  type: integer
+                                  format: int64
                         base_url:
                           type: string
                         browser:
@@ -298636,6 +298906,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -301883,6 +302156,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -304047,6 +304323,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -305585,6 +305874,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -310252,6 +310544,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -311834,6 +312139,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -314692,6 +315000,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -316274,6 +316595,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -322710,6 +323034,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -324819,6 +325146,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -328652,6 +328982,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -330761,6 +331094,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -334219,6 +334555,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -335757,6 +336106,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -337919,6 +338271,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -339501,6 +339866,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -345739,6 +346107,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -349880,6 +350251,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -352022,6 +352396,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -354263,6 +354640,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -356419,6 +356799,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -358495,6 +358878,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -362738,6 +363124,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -365090,6 +365479,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -366628,6 +367030,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -371265,6 +371670,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -373353,6 +373761,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -375693,6 +376104,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -377912,6 +378326,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -379494,6 +379921,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -381843,6 +382273,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -383425,6 +383868,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -388627,6 +389073,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -391962,6 +392411,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -394444,6 +394897,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -396875,6 +397331,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -399331,6 +399791,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -401934,6 +402398,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -404097,6 +404564,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -406901,6 +407371,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -409423,6 +409896,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -412975,6 +413451,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -415587,6 +416066,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -419429,6 +419911,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -421542,6 +422027,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -423576,6 +424064,10 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      description: 'Go type: AppiumTimingConfig'
+                                      additionalProperties: true
                                 base_url:
                                   type: string
                                 browser:
@@ -425366,6 +425858,10 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      description: 'Go type: AppiumTimingConfig'
+                                      additionalProperties: true
                                 base_url:
                                   type: string
                                 browser:
@@ -427553,6 +428049,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -429666,6 +430165,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -431700,6 +432202,10 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      description: 'Go type: AppiumTimingConfig'
+                                      additionalProperties: true
                                 base_url:
                                   type: string
                                 browser:
@@ -433490,6 +433996,10 @@ paths:
                                     session_timeout_ms:
                                       type: integer
                                       format: int64
+                                    timing:
+                                      type: object
+                                      description: 'Go type: AppiumTimingConfig'
+                                      additionalProperties: true
                                 base_url:
                                   type: string
                                 browser:
@@ -436164,6 +436674,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -438236,6 +438749,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -440568,6 +441084,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -442467,6 +442986,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                           base_url:
                             type: string
                           browser:
@@ -444254,6 +444777,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -446247,6 +446773,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -447785,6 +448324,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -449942,6 +450484,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -451524,6 +452079,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -456730,6 +457288,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -458824,6 +459385,9 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              additionalProperties: true
                         base_url:
                           type: string
                         browser:
@@ -460881,6 +461445,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -462986,6 +463553,9 @@ paths:
                                   session_timeout_ms:
                                     type: integer
                                     format: int64
+                                  timing:
+                                    type: object
+                                    additionalProperties: true
                               base_url:
                                 type: string
                               browser:
@@ -465218,6 +465788,19 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              properties:
+                                hub_correction:
+                                  type: boolean
+                                  nullable: true
+                                probe:
+                                  type: string
+                                settle:
+                                  type: string
+                                stable_ms:
+                                  type: integer
+                                  format: int64
                         base_url:
                           type: string
                         browser:
@@ -468028,6 +468611,19 @@ paths:
                             session_timeout_ms:
                               type: integer
                               format: int64
+                            timing:
+                              type: object
+                              properties:
+                                hub_correction:
+                                  type: boolean
+                                  nullable: true
+                                probe:
+                                  type: string
+                                settle:
+                                  type: string
+                                stable_ms:
+                                  type: integer
+                                  format: int64
                         base_url:
                           type: string
                         browser:
@@ -484105,6 +484701,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -485107,6 +485707,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -491098,6 +491711,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -508486,6 +509103,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -515329,6 +515959,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -532717,6 +533351,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -543384,6 +544031,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -547341,6 +547991,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -601145,6 +601798,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -618533,6 +619190,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -625215,6 +625885,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -642603,6 +643277,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -645967,6 +646654,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -647332,6 +648032,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -648651,6 +649364,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -649970,6 +650696,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -651356,6 +652095,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -652680,6 +653432,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -658695,6 +659460,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -676083,6 +676852,19 @@ paths:
                           session_timeout_ms:
                             type: integer
                             format: int64
+                          timing:
+                            type: object
+                            properties:
+                              hub_correction:
+                                type: boolean
+                                nullable: true
+                              probe:
+                                type: string
+                              settle:
+                                type: string
+                              stable_ms:
+                                type: integer
+                                format: int64
                         nullable: true
                       auto_transactions:
                         type: string
@@ -679801,6 +680583,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -681942,6 +682727,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -683993,6 +684781,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -684932,6 +685724,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                             base_url:
                               type: string
                             browser:
@@ -713253,6 +714049,10 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                description: 'Go type: AppiumTimingConfig'
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -714255,6 +715055,19 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          properties:
+                            hub_correction:
+                              type: boolean
+                              nullable: true
+                            probe:
+                              type: string
+                            settle:
+                              type: string
+                            stable_ms:
+                              type: integer
+                              format: int64
                       nullable: true
                     auto_transactions:
                       type: string
@@ -716396,6 +717209,10 @@ paths:
                                 session_timeout_ms:
                                   type: integer
                                   format: int64
+                                timing:
+                                  type: object
+                                  description: 'Go type: AppiumTimingConfig'
+                                  additionalProperties: true
                               nullable: true
                             auto_transactions:
                               type: string
@@ -725520,6 +726337,9 @@ paths:
                               session_timeout_ms:
                                 type: integer
                                 format: int64
+                              timing:
+                                type: object
+                                additionalProperties: true
                             nullable: true
                           auto_transactions:
                             type: string
@@ -727826,6 +728646,9 @@ paths:
                         session_timeout_ms:
                           type: integer
                           format: int64
+                        timing:
+                          type: object
+                          additionalProperties: true
                       nullable: true
                     auto_transactions:
                       type: string

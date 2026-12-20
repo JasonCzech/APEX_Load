@@ -169,7 +169,7 @@ func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.E
 	scrubSensitiveStructuredResult(result, publicationConfig)
 	scrubSensitiveResultWithOptions(result, publicationConfig, retainResponseBody)
 	boundResultEvidence(result)
-	result.PropertyDimensions = vu.resultPropertyDimensions(result.Extractions)
+	result.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(result.Extractions), result.DeviceTransition)
 	// A failure the target did not cause is interrupted: one recorded once the
 	// VUser was stopping, or the generator's own resource limit closing or
 	// refusing a browser context to protect itself.
@@ -381,6 +381,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 			telemetry.JavaHTTP = nil // Keep versioned action diagnostics out of the wrapper population.
 			tx.ServerTelemetry = &telemetry
 		}
+		tx.DeviceTransition = source.DeviceTransition
 		tx.SourceStepID = source.SourceStepID
 		tx.SourceStepIndex = source.SourceStepIndex
 		tx.SourceAction = source.SourceAction
@@ -436,7 +437,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 	scrubSensitiveStructuredResult(tx, publicationConfig)
 	scrubSensitiveResultWithOptions(tx, publicationConfig, false)
 	boundResultEvidence(tx)
-	tx.PropertyDimensions = vu.resultPropertyDimensions(tx.Extractions)
+	tx.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(tx.Extractions), tx.DeviceTransition)
 	tx.Interrupted = !tx.Success && vu.interruptedFailure()
 	tx.EndsIteration = vu.endingIteration && !tx.Interrupted
 	if vu.Metrics != nil {
@@ -1174,6 +1175,7 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		}
 		result, err := vu.safeProtoExecuteStream(ctx, action, childEmitter)
 		vu.observeLLMQuota(action, reservedQuotaTokens, result)
+		vu.noteProtocolTiming(result)
 		if err != nil {
 			if vu.unredactedDebug && result != nil {
 				vu.captureFailedRetryDebug(result)
@@ -1248,8 +1250,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 			return result, nil
 		}
 
-		// If no retries configured, return immediately
-		if errCfg.MaxRetries == 0 {
+		// If no retries configured, return immediately; a step whose action
+		// already took effect is never repeated, whatever the policy.
+		if errCfg.MaxRetries == 0 || result.NotRetryable {
 			return result, nil
 		}
 		if len(errCfg.RetryOn) > 0 && !shouldRetryResultOn(result, errCfg.RetryOn) {
@@ -1261,7 +1264,7 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 }
 
 func shouldRetryResultOn(result *protocol.Result, retryOn []string) bool {
-	if result == nil {
+	if result == nil || result.NotRetryable {
 		return false
 	}
 	lowerErr := strings.ToLower(result.ErrorMessage)

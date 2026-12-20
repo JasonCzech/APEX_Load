@@ -441,8 +441,11 @@ type sourceTransactionRuntimeState struct {
 	// iteration is the last iteration it was open in (the one that opened
 	// it, carried forward while it stays open): a transaction left open is
 	// recorded in that iteration even when it is closed after teardown.
-	iteration        int64
-	thinkTime        time.Duration
+	iteration int64
+	thinkTime time.Duration
+	// deviceTransition latches a device step timed until its screen was
+	// ready (protocol.Result.DeviceTransition) while the transaction was open.
+	deviceTransition bool
 	status           string
 	stoppedAt        time.Time
 	stoppedThinkTime time.Duration
@@ -836,6 +839,8 @@ func (vu *VUser) finalizeSourceTransaction(key, reason string) *protocol.Result 
 		Success:      false,
 		ErrorMessage: reason,
 		AuthoredStep: state.authoredStep.Clone(),
+		// A transition the lost session cut off is still a transition.
+		DeviceTransition: state.deviceTransition,
 	}
 	source = applySourceTransactionRollups(source, state, duration, nil)
 	// The wall-clock span keeps think time inside the transaction in its
@@ -1319,6 +1324,13 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 				Success:    success,
 			}
 		})
+		if state.deviceTransition {
+			if txSource == nil {
+				// As applySourceTransactionRollups synthesizes one.
+				txSource = &protocol.Result{ActionName: nameWithoutSpaces(endName), StartTime: state.startedAt, Success: success}
+			}
+			txSource.DeviceTransition = true
+		}
 		restoreEpoch := vu.recordingSourceTransaction(state)
 		vu.recordTransactionSpan(endName, duration, success, txSource, state.startedAt)
 		restoreEpoch()

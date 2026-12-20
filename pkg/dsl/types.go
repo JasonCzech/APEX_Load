@@ -595,6 +595,35 @@ type AppiumConfig struct {
 	// emulator next to the generator. omitzero keeps the digest of a script
 	// that names none.
 	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// Timing is how a step's time is measured: until the next screen is
+	// ready (settled), with the automation overhead left out.
+	Timing AppiumTimingConfig `json:"timing,omitzero"`
+}
+
+// AppiumTimingConfig sets how device steps are timed.
+type AppiumTimingConfig struct {
+	// Settle is the default for steps that move to a new screen (taps and
+	// app launches): "auto" or empty (a tap waits for a stable screen, or
+	// for params.ready when it names one), "stable" (the same), or "none"
+	// (the whole step, finding the element included, as before settle
+	// timing). A step's
+	// params.settle overrides it.
+	Settle string `json:"settle,omitempty"`
+	// StableMs is how far apart two identical screen reads must be for the
+	// screen to count as stable; defaults to 500.
+	StableMs int `json:"stable_ms,omitempty"`
+	// Probe is what a stable settle compares: "source" (the default, the
+	// page source) or "screenshot" (for apps whose page source does not
+	// reflect what is drawn).
+	Probe string `json:"probe,omitempty"`
+	// HubCorrection subtracts the measured server round trip from a step's
+	// perceived time; on unless false.
+	HubCorrection *bool `json:"hub_correction,omitempty"`
+}
+
+// IsZero reports a timing block the script did not set.
+func (t AppiumTimingConfig) IsZero() bool {
+	return t.Settle == "" && t.StableMs == 0 && t.Probe == "" && t.HubCorrection == nil
 }
 
 // AppiumProviderConfig names a device provider. The device cloud adapters
