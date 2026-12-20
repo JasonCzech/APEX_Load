@@ -1388,7 +1388,8 @@ The steps wait for an element and act on it: **appium_tap**, **appium_type** and
 **appium_wait** (optionally for some text), each finding its element by accessibility
 id unless `params.using` names another locator (`-ios predicate string`, `xpath`, and
 others). **appium_activate_app** and **appium_terminate_app** start and close the
-app, **appium_execute** runs an Appium mobile command such as `mobile: swipe`, and
+app, **appium_launch_app** measures a cold or warm app launch (see **App launch
+timing** below), **appium_execute** runs an Appium mobile command such as `mobile: swipe`, and
 **appium_screenshot** keeps a screenshot. Mark each journey step with **Start
 transaction** and **End transaction** steps, as in any script. Each virtual user
 opens its Appium session at init (a device cloud may take minutes to allocate the
@@ -1584,6 +1585,82 @@ samples alike; one with metrics turned off does not.
   warning of its earlier attempts too. Each result's `skipped_ticks`
   counts the ticks that fell inside a step or while sampling was paused. Samples taken after the virtual user's last step are not kept yet.
   Charts and the run report do not show them yet.
+
+**App launch timing.** One **appium_launch_app** step measures a cold or a warm launch
+of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that
+when it is not running, and confirms it stopped) or `warm` (it sends the app to the
+background first and confirms it left the front), and name in `target` (with
+`params.using` for its locator, accessibility id by default) an element that proves the
+app is usable, such as its main list or toolbar. The app is `params.bundle_id`, or the
+session's `appium:appPackage` (Android) or `appium:bundleId` (iOS), also inside
+`appium:options`. A script whose capabilities only install an app file or cloud upload
+(`appium:app`) passes validation and launches the app the session opened with (the app in
+front as the session opened, never the launcher or a system dialog; looked for again as
+each later session opens until found, then kept for that virtual user); name
+`params.bundle_id` if the step says it cannot tell which app to launch. Validation asks
+for `params.bundle_id` when such a session sets `appium:autoLaunch` false. On Android with
+UiAutomator2 the step starts the app's activity (`params.activity`, which must belong to
+the launched app, else the session's `appium:appActivity` when the app is the session's)
+and reads Android's own launch report; with no usable activity (none known, an
+`appium:appActivity` such as an inner class the step may not start, or another driver)
+it activates the app, and the evidence's `activity_note` says why. Android's own errors
+(an activity that does not exist, or an `Error:` line in Android's answer) fail the step
+at once.
+
+The step's time, `launch_ms`, is the time until the ready element is usable: from the
+start command to the first look that finds it, less the Appium server's round trip.
+Preparing the app is left out, also when the launch fails after its start command. It
+is the step's duration, so it reaches transaction rows, SLAs and baselines like any
+step's time.
+
+- **The OS's figure.** When Android reports a launch time (`TotalTime`, to the app's
+  first frame) the step keeps it as `os_launch_ms` beside `launch_ms`
+  (`protocol_evidence.device_launch`, with `os_state` cold, warm or hot and `os_wait_ms`).
+  A hot launch (Android brought the app's task back without starting an activity)
+  usually reports none, an app started with `mobile: activateApp` and every iOS launch
+  report none: `os_launch_ms` is then absent, never 0. `launch_ms` is always later than
+  the OS's figure: the first frame is not yet a usable app. On the lab emulator Contacts
+  showed its search bar 101-498 ms after its first frame (typically 220-285 ms), most of
+  it the app's UI thread still busy after that frame; an app idle after its first frame
+  (the camera) came within 89-200 ms.
+- **Preparation that fails.** If the app is still in front after it was closed (cold)
+  or sent to the background (warm), the step fails with
+  `appium_launch_precondition_unmet`, naming the app state it saw (or saying the app is
+  not installed), and measures nothing.
+  An app the OS starts again in the background right after it was closed (an alarm
+  clock) is launched anyway and counted warm, with the mismatch warning below.
+- **Mode check.** A launch the OS reports as the other mode (a cold launch of an app the
+  OS restarts by itself comes out warm; a warm launch of an app the OS killed in the
+  background, or of an app that was not running, comes out cold) still succeeds, with
+  the warning `appium_launch_mode_mismatch`, and is counted under the mode that
+  happened. Android's hot launch counts as warm. Without an OS report, the app's state
+  just before the start decides (not running: cold). Apps the OS keeps alive (alarms,
+  services) cannot be cold-launched reliably; Android Settings reports itself not running
+  even in front and is unsuitable for launch timing.
+- **Android gave up its own wait.** When Android's launch report times out
+  (`Status: timeout`), the step still succeeds if the ready element appears, with the
+  warning `appium_launch_os_status`, but its time includes Android's whole wait, so it
+  is not counted as a launch time (`launch_cold_ms`, `launch_warm_ms`). Its row still
+  carries its `device_launch` tag and that duration into transaction rows, percentiles
+  and SLAs: exclude rows that carry `appium_launch_os_status` from launch figures. The ready element's wait (`params.timeout_ms`) runs
+  from the start command; if the start command answers after it has run out, the step
+  still looks once before it fails.
+- **First launch after install.** The first cold launch after an install includes the
+  app's first-run work: run a warm-up iteration first, or leave the first iteration out
+  of the comparison.
+- **A ready element that never shows** fails the step as a timeout; its evidence and
+  error keep the launch state the OS reported.
+- **Where the times go.** Each launch is tagged `device_launch: cold` or `warm` (a
+  transaction holding a launch and another settled step: `multiple`); a retried launch
+  is counted once, under the mode of its last attempt. A launch is not a screen
+  transition, so the built-in 2-second target never judges it; give it a target of its
+  own. Because a launch is counted under the mode that happened, the step's transaction
+  rows, and an SLA on its name, can mix cold and warm samples: filter them by
+  `device_launch`, or read the device metrics `launch_cold_ms` and `launch_warm_ms`,
+  kept per device with the other device metrics (count, average, maximum and latest).
+  Percentiles come from the step's transaction rows. A script with a launch step needs
+  generators that advertise `device_launch_v1`. The editor's **Insert action** dialog
+  starts an app launch step as a cold launch.
 
 When a step fails, its error class says why:
 

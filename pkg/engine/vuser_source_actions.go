@@ -446,10 +446,14 @@ type sourceTransactionRuntimeState struct {
 	// deviceTransitions counts the device steps timed until their screen was
 	// ready (protocol.Result.DeviceTransition) while the transaction was open.
 	deviceTransitions int
-	status            string
-	stoppedAt         time.Time
-	stoppedThinkTime  time.Duration
-	parent            string
+	// coldLaunches and warmLaunches count the device app launch steps
+	// (protocol.Result.DeviceLaunch) by mode while the transaction was open.
+	coldLaunches     int
+	warmLaunches     int
+	status           string
+	stoppedAt        time.Time
+	stoppedThinkTime time.Duration
+	parent           string
 	// goalClaimed distinguishes a transaction started in the main action phase,
 	// where its MaxTransactions slot is claimed at start, from one opened in
 	// init and recorded by a later main/teardown end marker.
@@ -839,10 +843,9 @@ func (vu *VUser) finalizeSourceTransaction(key, reason string) *protocol.Result 
 		Success:      false,
 		ErrorMessage: reason,
 		AuthoredStep: state.authoredStep.Clone(),
-		// A transition the lost session cut off is still a transition.
-		DeviceTransition:  state.deviceTransitions > 0,
-		DeviceTransitions: state.deviceTransitions,
 	}
+	// A transition (or launch) the lost session cut off is still one.
+	applyTransactionDeviceSteps(source, state)
 	source = applySourceTransactionRollups(source, state, duration, nil)
 	// The wall-clock span keeps think time inside the transaction in its
 	// interval (journey accounting reads it).
@@ -1325,13 +1328,12 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 				Success:    success,
 			}
 		})
-		if state.deviceTransitions > 0 {
+		if launches, _ := state.launchTag(); state.deviceTransitions > 0 || launches > 0 {
 			if txSource == nil {
 				// As applySourceTransactionRollups synthesizes one.
 				txSource = &protocol.Result{ActionName: nameWithoutSpaces(endName), StartTime: state.startedAt, Success: success}
 			}
-			txSource.DeviceTransition = true
-			txSource.DeviceTransitions = state.deviceTransitions
+			applyTransactionDeviceSteps(txSource, state)
 		}
 		restoreEpoch := vu.recordingSourceTransaction(state)
 		vu.recordTransactionSpan(endName, duration, success, txSource, state.startedAt)

@@ -199,6 +199,30 @@ func (s *DeviceSummary) AddSamples(label, appPackage string, samples []DeviceSam
 	}
 }
 
+// AddMeasures counts a device's step measures (DeviceMetrics.Measures) into
+// its metrics, as AddSamples counts sampled values, without counting them
+// as sample rounds.
+func (s *DeviceSummary) AddMeasures(label, appPackage string, measures []DeviceSample) {
+	if s == nil || len(measures) == 0 {
+		return
+	}
+	device := s.device(label)
+	if app := boundDeviceSummaryText(appPackage); app != "" && device.AppPackage == "" {
+		device.AppPackage = app
+	}
+	for _, measure := range measures {
+		for name, value := range measure.Values {
+			name = boundDeviceSummaryText(name)
+			if name == "" || !validDeviceValue(value) {
+				continue
+			}
+			if metric := device.metric(name); metric != nil {
+				metric.add(&DeviceMetricSummary{Count: 1, Avg: value, Max: value, Last: value, LastAt: measure.At, Source: boundDeviceSummaryText(measure.Sources[name])})
+			}
+		}
+	}
+}
+
 // AddCounters adds a device's skipped ticks and lost rounds.
 func (s *DeviceSummary) AddCounters(label string, skipped, dropped int64) {
 	if s == nil || (skipped <= 0 && dropped <= 0) {
@@ -489,14 +513,22 @@ func CompactDeviceMetrics(d *DeviceMetrics) *DeviceMetrics {
 			out.TrimmedSamples += len(samples) - MaxCarriedDeviceSamples
 			samples = samples[len(samples)-MaxCarriedDeviceSamples:]
 		}
-		out.Samples = make([]DeviceSample, len(samples))
-		for i, sample := range samples {
-			out.Samples[i] = DeviceSample{At: sample.At, Values: maps.Clone(sample.Values)}
-			if len(sample.Sources) > 0 {
-				out.Samples[i].Sources = make(map[string]string, len(sample.Sources))
-				for name, source := range sample.Sources {
-					out.Samples[i].Sources[name] = boundDeviceSummaryText(source)
-				}
+		out.Samples = compactDeviceSamples(samples)
+	}
+	if len(d.Measures) > 0 {
+		out.Measures = compactDeviceSamples(d.Measures[max(0, len(d.Measures)-MaxCarriedDeviceMeasures):])
+	}
+	return out
+}
+
+func compactDeviceSamples(samples []DeviceSample) []DeviceSample {
+	out := make([]DeviceSample, len(samples))
+	for i, sample := range samples {
+		out[i] = DeviceSample{At: sample.At, Values: maps.Clone(sample.Values)}
+		if len(sample.Sources) > 0 {
+			out[i].Sources = make(map[string]string, len(sample.Sources))
+			for name, source := range sample.Sources {
+				out[i].Sources[name] = boundDeviceSummaryText(source)
 			}
 		}
 	}

@@ -122,3 +122,20 @@ describe('AuthorInsertDialog shared data', () => {
     }
   })
 })
+
+describe('AuthorInsertDialog action type templates', () => {
+  it('starts an app launch step as a cold launch', async () => {
+    setCachedDslActionCatalog({ protocols: ['appium'], common_fields: [], actions: [
+      { type: 'appium_tap', protocols: ['appium'], summary: 'Taps', fields: [{ name: 'target', kind: 'string', required: true }] },
+      { type: 'appium_launch_app', protocols: ['appium'], summary: 'Measures a launch', fields: [{ name: 'target', kind: 'string', required: true }, { name: 'params.mode', kind: 'enum', required: true, enum: ['cold', 'warm'] }] },
+    ] })
+    const onInsert = vi.fn()
+    await act(async () => root.render(<AuthorInsertDialog protocol="appium" seed={{ name: 'Action_1', type: 'appium_tap', target: '', params: {} }} phase="action" position="end" canInsertInside={false}
+      onPlan={() => undefined} onInsert={onInsert} onInsertMany={vi.fn()} onClose={() => undefined} library={null} />))
+    await select('appium_launch_app')
+    await type(field('Action name'), 'Cold start')
+    await type(dialog().querySelector<HTMLInputElement>('[name="target"]')!, 'Contacts')
+    await click('Insert action')
+    expect(onInsert).toHaveBeenCalledWith({ name: 'Cold start', type: 'appium_launch_app', target: 'Contacts', params: { mode: 'cold' } })
+  })
+})

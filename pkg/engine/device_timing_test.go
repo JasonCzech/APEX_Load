@@ -34,12 +34,14 @@ func (deviceTimingProtocol) Execute(_ context.Context, action *protocol.Action) 
 		return &protocol.Result{ActionName: action.Name, StartTime: started, Duration: time.Since(started), Success: true}, nil
 	}
 	transition, _ := action.Params["transition"].(bool)
+	launch, _ := action.Params["launch"].(string)
 	return &protocol.Result{
 		ActionName:       action.Name,
 		StartTime:        started,
 		Duration:         deviceStepUI,
 		ExcludedTime:     time.Since(started) - deviceStepUI,
 		DeviceTransition: transition,
+		DeviceLaunch:     launch,
 		Success:          true,
 	}, nil
 }
@@ -223,7 +225,7 @@ func TestLostSessionTransactionKeepsTransition(t *testing.T) {
 	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_start_transaction", "Search")); err != nil {
 		t.Fatal(err)
 	}
-	vu.noteProtocolTiming(&protocol.Result{DeviceTransition: true}, true)
+	vu.noteProtocolTiming(&protocol.Result{DeviceTransition: true}, nil)
 	vu.finalizeOpenSourceTransactions(lostSessionTransactionReason)
 	search := transactionNamed(t, sink, "Search")
 	if search.Success || search.PropertyDimensions[protocol.DeviceTransitionDimension] != "true" {
@@ -337,5 +339,113 @@ func TestRetriedDeviceStepIsOneTransition(t *testing.T) {
 	}
 	if got := dsl.NewTransactionSLAJudgeForScript(&dsl.Script{Name: "observer", Protocol: "appium"}, 0).JudgeResult(openCart); got.Judgement != dsl.TransactionSLAMet {
 		t.Fatalf("built-in on the retried transition: %+v", got)
+	}
+}
+
+func launchStep(name, mode string) dsl.Action {
+	return dsl.Action{Name: name, Type: "appium_launch_app", Target: name, Params: map[string]any{"launch": mode}}
+}
+
+// A launch step is tagged with its launch mode and never as a screen
+// transition, so the built-in transition target leaves it alone; a
+// transaction holding only a launch carries the mode, and one holding a
+// launch and a transition is multiple on both.
+func TestAppiumLaunchRowsCarryLaunchDimension(t *testing.T) {
+	sink := runDeviceTimingVUser(t, "",
+		launchStep("Cold start", protocol.DeviceLaunchCold),
+		sourceTransaction("lr_start_transaction", "Warm start"),
+		launchStep("Warm", protocol.DeviceLaunchWarm),
+		sourceTransaction("lr_end_transaction", "Warm start"),
+		sourceTransaction("lr_start_transaction", "Launch and search"),
+		launchStep("Launch", protocol.DeviceLaunchCold),
+		deviceStep("Go", true),
+		sourceTransaction("lr_end_transaction", "Launch and search"),
+	)
+	var row *protocol.Result
+	for _, result := range sink.results {
+		if result.ActionName == "Cold start" {
+			row = result
+		}
+	}
+	if row == nil || row.PropertyDimensions[protocol.DeviceLaunchDimension] != protocol.DeviceLaunchCold || row.PropertyDimensions[protocol.DeviceTransitionDimension] != "" {
+		t.Fatalf("launch step row = %+v", row)
+	}
+	warm := transactionNamed(t, sink, "Warm start")
+	if warm.PropertyDimensions[protocol.DeviceLaunchDimension] != protocol.DeviceLaunchWarm || warm.PropertyDimensions[protocol.DeviceTransitionDimension] != "" {
+		t.Fatalf("Warm start dimensions = %v", warm.PropertyDimensions)
+	}
+	if !near(warm.Duration, deviceStepUI) {
+		t.Fatalf("Warm start %s, want about %s", warm.Duration, deviceStepUI)
+	}
+	mixed := transactionNamed(t, sink, "Launch and search")
+	if mixed.PropertyDimensions[protocol.DeviceLaunchDimension] != protocol.DeviceLaunchMultiple || mixed.PropertyDimensions[protocol.DeviceTransitionDimension] != protocol.DeviceTransitionMultiple {
+		t.Fatalf("Launch and search dimensions = %v", mixed.PropertyDimensions)
+	}
+}
+
+// retriedLaunchProtocol fails its first launch attempt as a cold launch and
+// succeeds on the next as a warm one (the OS restarted the app).
+type retriedLaunchProtocol struct {
+	deviceTimingProtocol
+	calls int
+	// failAll fails every attempt before it launches (a lost session),
+	// carrying only the requested mode.
+	failAll bool
+}
+
+func (p *retriedLaunchProtocol) Execute(_ context.Context, action *protocol.Action) (*protocol.Result, error) {
+	p.calls++
+	if p.failAll {
+		return &protocol.Result{ActionName: action.Name, ErrorMessage: protocol.SessionLostPrefix + " synthetic", DeviceLaunch: protocol.DeviceLaunchWarm}, nil
+	}
+	if p.calls == 1 {
+		return &protocol.Result{ActionName: action.Name, ErrorMessage: "start failed", DeviceLaunch: protocol.DeviceLaunchCold}, nil
+	}
+	return &protocol.Result{ActionName: action.Name, Success: true, Duration: deviceStepUI, DeviceLaunch: protocol.DeviceLaunchWarm}, nil
+}
+
+// A launch whose every attempt failed before it launched is one launch of
+// the mode it asked for, on its row and on its transaction alike.
+func TestRetriedLaunchFailedBeforeLaunchKeepsRequestedMode(t *testing.T) {
+	proto := &retriedLaunchProtocol{failAll: true}
+	vu := newControlFlowVUser(proto, nil, nil)
+	sink := &sequenceCaptureSink{}
+	vu.ResultSink = sink
+	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_start_transaction", "Start")); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := vu.executeWithRetry(context.Background(), &protocol.Action{Name: "Launch", Type: "appium_launch_app"}, dsl.ErrorHandlingConfig{MaxRetries: 2, RetryDelayMs: 1})
+	if result == nil || result.Success || result.DeviceLaunch != protocol.DeviceLaunchWarm {
+		t.Fatalf("calls %d, result %+v", proto.calls, result)
+	}
+	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_end_transaction", "Start")); err != nil {
+		t.Fatal(err)
+	}
+	start := transactionNamed(t, sink, "Start")
+	if start.PropertyDimensions[protocol.DeviceLaunchDimension] != protocol.DeviceLaunchWarm || start.DeviceLaunches != 1 {
+		t.Fatalf("Start: dimensions %v, launches %d", start.PropertyDimensions, start.DeviceLaunches)
+	}
+}
+
+// A retried launch is one launch, counted under the mode of the attempt
+// that is published, as its step row is.
+func TestRetriedLaunchIsCountedOnceUnderItsLastMode(t *testing.T) {
+	proto := &retriedLaunchProtocol{}
+	vu := newControlFlowVUser(proto, nil, nil)
+	sink := &sequenceCaptureSink{}
+	vu.ResultSink = sink
+	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_start_transaction", "Start")); err != nil {
+		t.Fatal(err)
+	}
+	result, err := vu.executeWithRetry(context.Background(), &protocol.Action{Name: "Launch", Type: "appium_launch_app"}, dsl.ErrorHandlingConfig{MaxRetries: 2, RetryDelayMs: 1})
+	if err != nil || !result.Success || proto.calls != 2 || result.DeviceLaunch != protocol.DeviceLaunchWarm {
+		t.Fatalf("calls %d, result %+v, %v", proto.calls, result, err)
+	}
+	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_end_transaction", "Start")); err != nil {
+		t.Fatal(err)
+	}
+	start := transactionNamed(t, sink, "Start")
+	if start.PropertyDimensions[protocol.DeviceLaunchDimension] != protocol.DeviceLaunchWarm || start.DeviceLaunches != 1 {
+		t.Fatalf("Start: dimensions %v, launches %d", start.PropertyDimensions, start.DeviceLaunches)
 	}
 }

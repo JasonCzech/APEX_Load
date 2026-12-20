@@ -114,6 +114,14 @@ func TestAppiumMetricsConfigReachesTheProtocol(t *testing.T) {
 	if _, set := cfg["appium_metrics_enabled"]; set {
 		t.Fatalf("an unset switch reached the protocol: %v", cfg)
 	}
+	if _, set := cfg["appium_launch_steps"]; set {
+		t.Fatalf("a script with no launch step set appium_launch_steps: %v", cfg)
+	}
+	cfg = map[string]any{}
+	appendAppiumConfig(cfg, &dsl.Script{Actions: []dsl.Action{{Name: "Launch", Type: "appium_launch_app"}}})
+	if cfg["appium_launch_steps"] != true {
+		t.Fatalf("a launch script's config = %v", cfg)
+	}
 }
 
 // scriptedResultProtocol answers each step with the next result next gives.

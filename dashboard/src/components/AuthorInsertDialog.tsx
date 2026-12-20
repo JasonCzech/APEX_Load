@@ -6,6 +6,7 @@ import { dslActionTypesForProtocol, type DslCatalogVariant } from './dslActionCa
 import { humanActionType, type InsertPosition } from './authorExperience'
 import { LINKED_TEMPLATES, linkedTemplateActions, sharedDataAction, suggestedResultPrefix, templateStepNames, type SharedDataContext, type TemplateSpot } from './sharedDataTemplates'
 import { LIVE_TABLE_KIND_LABELS, LIVE_TABLE_OPERATIONS, type DataAliasUsage, type LiveTableKind } from './scriptDataUsageModel'
+import { ACTION_TYPE_TEMPLATES } from './scriptActionTemplates'
 import type { ScriptActionDefinition as Action } from '../types/scripts'
 
 // What an LRE engineer scans for first. Imported source markers record what a
@@ -95,7 +96,8 @@ export function AuthorInsertDialog({ protocol, seed, phase, position, anchorLabe
       return
     }
     const control = type === 'control_loop' ? { count: 1, steps: [] } : type === 'control_if' ? { condition: { op: 'exists', left: '' }, steps: [] } : type === 'control_switch' ? { cases: [], default: [] } : type === 'control_parallel' ? { branches: [{ name: 'Branch 1', steps: [] }, { name: 'Branch 2', steps: [] }], concurrency: 2 } : undefined
-    setDraft({ name: edited.name ? draft.name : '', target: '', type, ...(type === seed.type ? { ...seed, name: edited.name ? draft.name : '' } : {}), ...(control ? { control } : {}) } as Action)
+    const typed = type === seed.type ? undefined : ACTION_TYPE_TEMPLATES[type]
+    setDraft({ name: edited.name ? draft.name : '', target: '', type, ...(typed?.params ? { params: structuredClone(typed.params) } : {}), ...(type === seed.type ? { ...seed, name: edited.name ? draft.name : '' } : {}), ...(control ? { control } : {}) } as Action)
   }
   const changeAlias = (value: string) => {
     setAlias(value)

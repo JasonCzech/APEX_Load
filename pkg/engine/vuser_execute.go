@@ -386,6 +386,8 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 		}
 		tx.DeviceTransition = source.DeviceTransition
 		tx.DeviceTransitions = source.DeviceTransitions
+		tx.DeviceLaunch = source.DeviceLaunch
+		tx.DeviceLaunches = source.DeviceLaunches
 		tx.SourceStepID = source.SourceStepID
 		tx.SourceStepIndex = source.SourceStepIndex
 		tx.SourceAction = source.SourceAction
@@ -1102,8 +1104,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 	var lastResult *protocol.Result
 	throttledAttempts := 0
 	var totalRetryWaitMs float64
-	// One step is one screen transition, however many attempts it took.
-	transitionCounted := false
+	// One step is one screen transition (or app launch), however many
+	// attempts it took.
+	var deviceCounted stepDeviceCount
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		attemptCount = attempt + 1
 		if invocation != 0 {
@@ -1181,9 +1184,7 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		}
 		result, err := vu.safeProtoExecuteStream(ctx, action, childEmitter)
 		vu.observeLLMQuota(action, reservedQuotaTokens, result)
-		if vu.noteProtocolTiming(result, !transitionCounted) {
-			transitionCounted = true
-		}
+		vu.noteProtocolTiming(result, &deviceCounted)
 		if err != nil {
 			if vu.unredactedDebug && result != nil {
 				vu.captureFailedRetryDebug(result)

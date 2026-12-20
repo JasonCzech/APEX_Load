@@ -33,6 +33,8 @@ export interface ClientMetrics {
 /** The device samples a device observer step's result carries. */
 export interface DeviceMetrics {
   samples?: DeviceSample[]
+  /** Values the step itself measured (launch_cold_ms, launch_warm_ms), not sample rounds. */
+  measures?: DeviceSample[]
   sample_count: number
   skipped_ticks?: number
   dropped_samples?: number

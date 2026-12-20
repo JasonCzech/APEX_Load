@@ -496,6 +496,11 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if timing.HubCorrection != nil {
 		cfg["appium_timing_hub_correction"] = *timing.HubCorrection
 	}
+	if dsl.AppiumScriptLaunchesApp(script) {
+		// An app-only session (appium:app) finds the app it opened with
+		// only for a script that launches it.
+		cfg["appium_launch_steps"] = true
+	}
 	metrics := appiumCfg.Metrics
 	if metrics.Enabled != nil {
 		cfg["appium_metrics_enabled"] = *metrics.Enabled

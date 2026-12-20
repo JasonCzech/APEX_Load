@@ -79,6 +79,20 @@ func appiumActionSpecs() []ActionSpec {
 			Validate:  validateAppiumAppAction,
 		},
 		{
+			Type:      "appium_launch_app",
+			Protocols: []string{appiumprotocol.ProtocolName},
+			Summary:   "Measures a cold or warm app launch: closes the app (cold) or sends it to the background (warm), starts it, and is timed until its target element shows.",
+			Fields: []FieldSpec{
+				{Name: "params.mode", Required: true, Kind: FieldKindEnum, Enum: appiumprotocol.LaunchModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, Doc: "cold (close the app first, so the launch starts its process) or warm (send it to the background first, so the launch brings it back)."},
+				{Name: "target", Required: true, Kind: FieldKindString, Doc: "The element that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless params.using names another locator."},
+				{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy for the target; defaults to accessibility id."},
+				{Name: "params.bundle_id", Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options). Required when the capabilities name none of appium:appPackage, appium:bundleId or appium:app, and when appium:app comes with appium:autoLaunch false; with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found."},
+				{Name: "params.activity", Kind: FieldKindString, Doc: "Android only: the activity to start (\".Main\", a full class name, or package/class, the package being the launched app's); defaults to the session's appium:appActivity when the app is the session's (one a launch may not start leaves the app activated, with a note). On a UiAutomator2 session the activity is started with am start -W and the launch reports the OS's launch time (os_launch_ms); otherwise the app is activated and the OS reports none."},
+				{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long to wait for the target after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds)."},
+			},
+			Validate: validateAppiumLaunchAction,
+		},
+		{
 			Type:      "appium_terminate_app",
 			Protocols: []string{appiumprotocol.ProtocolName},
 			Summary:   "Closes an app, so the next iteration starts it fresh.",
@@ -171,6 +185,116 @@ func validateAppiumSettle(index int, action Action) []string {
 	return issues
 }
 
+// validateAppiumLaunchAction checks an app launch: its mode, the ready
+// element it is timed to, and an Android activity's shape. A launch is
+// always timed until its target, so the settle parameters do not apply.
+func validateAppiumLaunchAction(index int, action Action) []string {
+	label := fmt.Sprintf("actions[%d] %q", index, action.Name)
+	var issues []string
+	mode, _ := actionParamStringValue(action.Params, "mode")
+	if !slices.Contains(appiumprotocol.LaunchModes, strings.ToLower(strings.TrimSpace(mode))) {
+		issues = append(issues, fmt.Sprintf("%s: appium_launch_app requires params.mode, one of %s", label, strings.Join(appiumprotocol.LaunchModes, ", ")))
+	}
+	if strings.TrimSpace(action.Target) == "" {
+		issues = append(issues, fmt.Sprintf("%s: appium_launch_app requires a target, the element that shows the app is ready", label))
+	}
+	if using, ok := actionParamStringValue(action.Params, "using"); ok && strings.TrimSpace(using) != "" &&
+		!isAllowedValue(strings.ToLower(strings.TrimSpace(using)), appiumprotocol.Locators...) {
+		issues = append(issues, fmt.Sprintf("%s: params.using must be one of %s", label, strings.Join(appiumprotocol.Locators, ", ")))
+	}
+	for _, key := range []string{"settle", "ready", "ready_using"} {
+		if _, set := action.Params[key]; set {
+			issues = append(issues, fmt.Sprintf("%s: appium_launch_app is always timed until its target shows; params.%s does not apply", label, key))
+		}
+	}
+	for _, key := range []string{"bundle_id", "activity"} {
+		if raw, set := action.Params[key]; set {
+			if _, isString := raw.(string); !isString {
+				issues = append(issues, fmt.Sprintf("%s: params.%s must be a string", label, key))
+			}
+		}
+	}
+	if activity, _ := action.Params["activity"].(string); strings.TrimSpace(activity) != "" && !strings.Contains(activity, "{{") && !appiumprotocol.ValidAndroidActivity(activity) {
+		issues = append(issues, fmt.Sprintf("%s: params.activity must be an Android activity name (\".Main\", com.example.Main or com.example/.Main)", label))
+	}
+	return append(issues, appiumTimeoutIssue(label, "params.timeout_ms", action.Params["timeout_ms"])...)
+}
+
+// appiumCapability is a capability's string value: the key as written, or,
+// for an appium:-prefixed key, unprefixed inside appium:options.
+func appiumCapability(capabilities map[string]any, keys ...string) string {
+	options, _ := capabilities["appium:options"].(map[string]any)
+	for _, key := range keys {
+		if value, _ := capabilities[key].(string); strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+		if bare, prefixed := strings.CutPrefix(key, "appium:"); prefixed {
+			if value, _ := options[bare].(string); strings.TrimSpace(value) != "" {
+				return strings.TrimSpace(value)
+			}
+		}
+	}
+	return ""
+}
+
+// appiumAutoLaunchOff reports appium:autoLaunch false (also inside
+// appium:options).
+func appiumAutoLaunchOff(capabilities map[string]any) bool {
+	options, _ := capabilities["appium:options"].(map[string]any)
+	for _, value := range []any{capabilities["appium:autoLaunch"], capabilities["autoLaunch"], options["autoLaunch"]} {
+		if on, ok := value.(bool); ok && !on {
+			return true
+		}
+	}
+	return false
+}
+
+// appiumLaunchAppIssues checks each app launch against the session's
+// capabilities: the launch names its app, or the capabilities do
+// (appPackage, bundleId or app, also inside appium:options); an activity
+// is the launched app's own, and only on Android.
+func appiumLaunchAppIssues(script *Script) []string {
+	capabilities := script.Config.Appium.Capabilities
+	named := appiumCapability(capabilities, "appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != ""
+	// An app-only session (appium:app) launches the app it opened with,
+	// found in front as it opens: not with appium:autoLaunch false, which
+	// opens it without starting the app.
+	installed := appiumCapability(capabilities, "appium:app", "app") != "" && !appiumAutoLaunchOff(capabilities)
+	sessionApp := named || installed
+	appPackage := appiumCapability(capabilities, "appium:appPackage", "appPackage")
+	platform := strings.ToLower(appiumCapability(capabilities, "platformName", "appium:platformName"))
+	ios := platform == "ios" || (platform == "" && appPackage == "" && appiumCapability(capabilities, "appium:bundleId", "bundleId") != "")
+	var issues []string
+	visitScriptActions(script, func(path string, action Action) {
+		if !strings.EqualFold(strings.TrimSpace(action.Type), "appium_launch_app") {
+			return
+		}
+		label := fmt.Sprintf("%s %q", path, action.Name)
+		bundle, _ := action.Params["bundle_id"].(string)
+		bundle = strings.TrimSpace(bundle)
+		if bundle == "" && !sessionApp {
+			issues = append(issues, label+": appium_launch_app needs params.bundle_id, or config.appium.capabilities naming the app (appium:appPackage, appium:bundleId, or appium:app without appium:autoLaunch false)")
+		}
+		activity, _ := action.Params["activity"].(string)
+		if activity = strings.TrimSpace(activity); activity == "" {
+			return
+		}
+		if ios {
+			issues = append(issues, label+": params.activity applies to Android only")
+			return
+		}
+		launched := bundle
+		if launched == "" {
+			launched = appPackage
+		}
+		pkg := appiumprotocol.ActivityPackage(activity)
+		if pkg != "" && launched != "" && !strings.Contains(activity+launched, "{{") && pkg != launched {
+			issues = append(issues, fmt.Sprintf("%s: params.activity %q belongs to %s, not to the launched app %s", label, activity, pkg, launched))
+		}
+	})
+	return issues
+}
+
 func validateAppiumAppAction(index int, action Action) []string {
 	if issues := append(validateAppiumSettle(index, action), appiumTimeoutIssue(fmt.Sprintf("actions[%d] %q", index, action.Name), "params.timeout_ms", action.Params["timeout_ms"])...); len(issues) > 0 {
 		return issues
@@ -230,7 +354,7 @@ func validateAppiumScriptIssues(script *Script) []string {
 	if timing.StableMs < 0 || timing.StableMs > maxAppiumStableMs {
 		issues = append(issues, fmt.Sprintf("config.appium.timing.stable_ms must be from 0 to %d", maxAppiumStableMs))
 	}
-	return issues
+	return append(issues, appiumLaunchAppIssues(script)...)
 }
 
 func appiumIntValue(value int) any {

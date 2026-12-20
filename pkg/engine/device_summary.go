@@ -48,6 +48,7 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 		*summary = &protocol.DeviceSummary{}
 	}
 	(*summary).AddSamples(device.DeviceLabel, device.AppPackage, device.Samples)
+	(*summary).AddMeasures(device.DeviceLabel, device.AppPackage, device.Measures)
 	(*summary).AddSession(r.Group, r.VUserID, r.StartTime, device.SessionRecord)
 	key := deviceCounterKey{lifetime: r.VUserLifetime, sampler: device.Sampler}
 	if r.VUserLifetime == 0 {

@@ -79,3 +79,34 @@ func TestDeviceSessionRecordsYieldToTheSeries(t *testing.T) {
 		t.Fatalf("an over-budget series was sent (%d bytes)", len(raw))
 	}
 }
+
+// A step's measures (an app launch's time) count in the device's metrics,
+// not as sample rounds, and survive the collector's copy and a retry.
+func TestDeviceSummaryCountsStepMeasures(t *testing.T) {
+	at := time.Unix(1_700_000_000, 0)
+	measure := func(ms float64) DeviceSample {
+		return DeviceSample{At: at, Values: map[string]float64{DeviceMetricLaunchColdMs: ms}, Sources: map[string]string{DeviceMetricLaunchColdMs: "appium_launch_app"}}
+	}
+	var summary DeviceSummary
+	summary.AddMeasures("Pixel", "com.example", []DeviceSample{measure(500), measure(700)})
+	metric := summary.Devices["Pixel"].Metrics[DeviceMetricLaunchColdMs]
+	if summary.SampleCount != 0 || summary.Devices["Pixel"].SampleCount != 0 || metric == nil || metric.Count != 2 || metric.Avg != 600 || metric.Max != 700 || metric.Source != "appium_launch_app" {
+		t.Fatalf("summary %+v, metric %+v", summary, metric)
+	}
+	if summary.Empty() {
+		t.Fatal("a summary with a launch time is empty")
+	}
+	compact := CompactDeviceMetrics(&DeviceMetrics{DeviceLabel: "Pixel", Measures: []DeviceSample{measure(500)}})
+	if len(compact.Measures) != 1 || compact.Measures[0].Values[DeviceMetricLaunchColdMs] != 500 {
+		t.Fatalf("compact %+v", compact)
+	}
+	earlier := &Result{ClientMetrics: &ClientMetrics{Device: &DeviceMetrics{Measures: []DeviceSample{measure(400)}}}}
+	later := &Result{ClientMetrics: &ClientMetrics{Device: &DeviceMetrics{Measures: []DeviceSample{measure(450)}}}}
+	CarryDeviceSamples(earlier, later)
+	if got := later.ClientMetrics.Device.Measures; len(got) != 2 || got[0].Values[DeviceMetricLaunchColdMs] != 400 {
+		t.Fatalf("carried %+v", got)
+	}
+	if clone := later.ClientMetrics.Device.Clone(); &clone.Measures[0] == &later.ClientMetrics.Device.Measures[0] {
+		t.Fatal("the clone shares its measures")
+	}
+}

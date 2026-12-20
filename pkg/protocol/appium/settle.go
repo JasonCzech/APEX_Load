@@ -102,6 +102,10 @@ func parseTimingConfig(config map[string]any) timingConfig {
 // names params.ready, else the script's default for a tap, else none.
 func (a *Appium) settleMode(action *protocol.Action) string {
 	kind := strings.ToLower(strings.TrimSpace(action.Type))
+	if kind == launchStep {
+		// A launch is always timed until its ready element (its target).
+		return SettleReady
+	}
 	if !slices.Contains(SettleSteps, kind) {
 		return SettleNone
 	}
@@ -136,6 +140,8 @@ type stepTiming struct {
 	hasBaseline bool
 	// restore puts back what prepare switched off (the idle wait).
 	restore func(attempts int)
+	// launch is what a launch step did (launch.go); nil for other steps.
+	launch *launchOutcome
 }
 
 // prepare readies a settled step just before each attempt of its command,
@@ -227,14 +233,29 @@ func (a *Appium) settle(ctx context.Context, action *protocol.Action, mode strin
 	return settled{}, fmt.Errorf("unknown settle mode %q", mode)
 }
 
-func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadline time.Time, timeout time.Duration, timing stepTiming) (settled, error) {
-	target, _ := action.Params["ready"].(string)
-	if strings.TrimSpace(target) == "" {
-		return settled{}, fmt.Errorf("%s with params.settle ready needs params.ready", action.Type)
+// readyElement is the element a ready settle waits for: a launch's target
+// (located by params.using), else the step's params.ready (located by
+// params.ready_using); accessibility id unless the step names another.
+func readyElement(action *protocol.Action) (using, target string) {
+	targetKey, usingKey := "ready", "ready_using"
+	target, _ = action.Params[targetKey].(string)
+	if strings.EqualFold(strings.TrimSpace(action.Type), launchStep) {
+		target, usingKey = action.Target, "using"
 	}
-	using := defaultLocator
-	if named, _ := action.Params["ready_using"].(string); strings.TrimSpace(named) != "" {
+	using = defaultLocator
+	if named, _ := action.Params[usingKey].(string); strings.TrimSpace(named) != "" {
 		using = strings.ToLower(strings.TrimSpace(named))
+	}
+	return using, target
+}
+
+func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadline time.Time, timeout time.Duration, timing stepTiming) (settled, error) {
+	using, target := readyElement(action)
+	if strings.TrimSpace(target) == "" {
+		if strings.EqualFold(strings.TrimSpace(action.Type), launchStep) {
+			return settled{}, fmt.Errorf("%s needs a target, the element that shows the app is ready", action.Type)
+		}
+		return settled{}, fmt.Errorf("%s with params.settle ready needs params.ready", action.Type)
 	}
 	pending := timing.answered
 	var lastErr error

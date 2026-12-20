@@ -47,12 +47,33 @@ var DeviceMetricNames = []string{
 	DeviceMetricNetRxBytes, DeviceMetricNetTxBytes, DeviceMetricJankyFramesPct, DeviceMetricFrameP90Ms,
 }
 
+// Device step measures: values a step measured (DeviceMetrics.Measures),
+// not a sample round. They are summarized per device label like the
+// sampled metrics (count, average, maximum, last), but are never sampled.
+const (
+	// DeviceMetricLaunchColdMs and DeviceMetricLaunchWarmMs are the launch
+	// times of appium_launch_app steps, in milliseconds, under the mode the
+	// launch was counted as (the OS-reported one when it differs).
+	DeviceMetricLaunchColdMs = "launch_cold_ms"
+	DeviceMetricLaunchWarmMs = "launch_warm_ms"
+)
+
+// DeviceMeasureNames lists the device step measures in display order.
+var DeviceMeasureNames = []string{DeviceMetricLaunchColdMs, DeviceMetricLaunchWarmMs}
+
+// MaxCarriedDeviceMeasures bounds the step measures one result carries.
+const MaxCarriedDeviceMeasures = 16
+
 // DeviceMetrics are the device samples a step's result carries: those the
 // observer took in the gap before the step (never inside a timed step).
 type DeviceMetrics struct {
 	// Samples are the rounds taken since the previous result that carried
 	// samples, oldest first.
 	Samples []DeviceSample `json:"samples,omitempty"`
+	// Measures are values the step itself measured (an app launch's time,
+	// DeviceMeasureNames), one entry per measurement. They count in the
+	// device summary's metrics but not as sample rounds.
+	Measures []DeviceSample `json:"measures,omitempty"`
 	// SampleCount is how many rounds the virtual user's device sessions
 	// have taken so far, and SkippedTicks how many sampling ticks took no
 	// sample: they fell inside a step, or sampling was paused after a round
@@ -103,16 +124,23 @@ func (d *DeviceMetrics) Clone() *DeviceMetrics {
 		return nil
 	}
 	out := *d
-	if d.Samples != nil {
-		out.Samples = make([]DeviceSample, len(d.Samples))
-		for i, sample := range d.Samples {
-			out.Samples[i] = sample
-			out.Samples[i].Values = maps.Clone(sample.Values)
-			out.Samples[i].Sources = maps.Clone(sample.Sources)
-		}
-	}
+	out.Samples = cloneDeviceSamples(d.Samples)
+	out.Measures = cloneDeviceSamples(d.Measures)
 	out.SessionRecord = cloneEvidenceMap(d.SessionRecord)
 	return &out
+}
+
+func cloneDeviceSamples(samples []DeviceSample) []DeviceSample {
+	if samples == nil {
+		return nil
+	}
+	out := make([]DeviceSample, len(samples))
+	for i, sample := range samples {
+		out[i] = sample
+		out[i].Values = maps.Clone(sample.Values)
+		out[i].Sources = maps.Clone(sample.Sources)
+	}
+	return out
 }
 
 // MaxCarriedDeviceSamples bounds the samples one result carries.
@@ -160,6 +188,9 @@ func CarryDeviceSamples(earlier, later *Result) {
 	}
 	to.Samples = samples
 	to.TrimmedSamples = trimmed
+	if measures := append(append([]DeviceSample{}, from.Measures...), to.Measures...); len(measures) > 0 {
+		to.Measures = measures[max(0, len(measures)-MaxCarriedDeviceMeasures):]
+	}
 	to.StepWaitMs += from.StepWaitMs
 	to.SampleCount = max(to.SampleCount, from.SampleCount)
 	to.SkippedTicks = max(to.SkippedTicks, from.SkippedTicks)

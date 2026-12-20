@@ -11,11 +11,12 @@ import (
 func TestArchivedTransactionKeepsEngineTagsBesideFourPromotedDimensions(t *testing.T) {
 	item := &TransactionEvent{ActionName: "Search", PropertyDimensions: map[string]string{
 		"tier": "gold", "region": "east", "plan": "pro", "channel": "app",
-		protocol.DeviceTransitionDimension: "true",
+		protocol.DeviceTransitionDimension: protocol.DeviceTransitionMultiple,
+		protocol.DeviceLaunchDimension:     protocol.DeviceLaunchMultiple,
 		protocol.BrowserIterationDimension: protocol.IterationWarm,
 	}}
 	sanitizeArchivedTransaction(item)
-	if len(item.PropertyDimensions) != 6 || item.PropertyDimensions[protocol.DeviceTransitionDimension] != "true" {
+	if len(item.PropertyDimensions) != 7 || item.PropertyDimensions[protocol.DeviceLaunchDimension] != protocol.DeviceLaunchMultiple {
 		t.Fatalf("dimensions = %v", item.PropertyDimensions)
 	}
 	item.PropertyDimensions["fifth"] = "x"

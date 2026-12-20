@@ -1052,6 +1052,17 @@ type Result struct {
 	// DeviceTransition set (a step's own row), is a single transition
 	// (DeviceTransitionSingle); two or more is DeviceTransitionMultiple.
 	DeviceTransitions int `json:"-"`
+	// DeviceLaunch marks a device app launch step (appium_launch_app) with
+	// the launch it was counted as: DeviceLaunchCold or DeviceLaunchWarm.
+	// The engine tags it, and a transaction holding it, with
+	// DeviceLaunchDimension. A launch is no screen transition: the built-in
+	// transition SLA never judges it.
+	DeviceLaunch string `json:"-"`
+	// DeviceLaunches counts the launch steps a transaction holds (set by the
+	// engine on transaction rows). A transaction holding one launch and no
+	// settled step is tagged with that launch's mode; one holding more is
+	// DeviceLaunchMultiple.
+	DeviceLaunches int `json:"-"`
 	// NotRetryable marks a failure a step retry must not repeat: the step's
 	// action already took effect (a device tap carried out whose next screen
 	// never settled). The error class is unchanged.
@@ -1064,6 +1075,24 @@ type Result struct {
 // settled step, DeviceTransitionMultiple for a transaction holding several.
 // The built-in transition SLA judges only DeviceTransitionSingle rows.
 const DeviceTransitionDimension = "device_transition"
+
+// DeviceLaunchDimension is the result property the engine sets on a device
+// app launch step and on a transaction containing one: the launch's mode
+// (DeviceLaunchCold or DeviceLaunchWarm, as the OS reported it when it did),
+// or DeviceLaunchMultiple for a transaction holding a launch and any other
+// settled device step.
+const DeviceLaunchDimension = "device_launch"
+
+const (
+	// DeviceLaunchCold marks a launch that started the app's process.
+	DeviceLaunchCold = "cold"
+	// DeviceLaunchWarm marks a launch of an app whose process was running
+	// in the background (Android's warm and hot launches both).
+	DeviceLaunchWarm = "warm"
+	// DeviceLaunchMultiple marks a transaction holding a launch and any
+	// other settled device step.
+	DeviceLaunchMultiple = "multiple"
+)
 
 const (
 	// DeviceTransitionSingle marks a row that is one screen transition.

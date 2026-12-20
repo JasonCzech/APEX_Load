@@ -36,10 +36,12 @@ const PROPERTY_PREFIX = 'property:'
 export const BROWSER_ITERATION_CATEGORY = 'browser_iteration'
 // The engine's category for device steps timed to the next screen (Appium).
 export const DEVICE_TRANSITION_CATEGORY = 'device_transition'
+// The engine's category for device app launches (appium_launch_app): cold or warm.
+export const DEVICE_LAUNCH_CATEGORY = 'device_launch'
 
 /** Whether the controller admits the category without a script promoting it. */
 export function isEngineCategory(category: string): boolean {
-  return category === BROWSER_ITERATION_CATEGORY || category === DEVICE_TRANSITION_CATEGORY
+  return category === BROWSER_ITERATION_CATEGORY || category === DEVICE_TRANSITION_CATEGORY || category === DEVICE_LAUNCH_CATEGORY
 }
 
 export function jointPropertyCategory(dimension: string): string | null {
@@ -50,6 +52,7 @@ export function jointPropertyCategory(dimension: string): string | null {
 export function jointPropertyCategoryLabel(category: string): string {
   if (category === BROWSER_ITERATION_CATEGORY) return 'Browser iteration (cold/warm)'
   if (category === DEVICE_TRANSITION_CATEGORY) return 'Device screen transition'
+  if (category === DEVICE_LAUNCH_CATEGORY) return 'Device app launch (cold/warm)'
   return `Property: ${category}`
 }
 
@@ -75,7 +78,10 @@ export function promotedPropertyCategories(form: PromotionSource, scripts: Reado
       if (rule.name) names.add(rule.name)
     }
     if (script?.protocol === 'browser') names.add(BROWSER_ITERATION_CATEGORY)
-    if (script?.protocol === 'appium') names.add(DEVICE_TRANSITION_CATEGORY)
+    if (script?.protocol === 'appium') {
+      names.add(DEVICE_TRANSITION_CATEGORY)
+      names.add(DEVICE_LAUNCH_CATEGORY)
+    }
   }
   return [...names].sort()
 }

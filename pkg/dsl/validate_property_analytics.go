@@ -27,6 +27,9 @@ func ValidatePropertyAnalytics(items []PropertyAnalytics) []string {
 		if item.Name == protocol.DeviceTransitionDimension {
 			issues = append(issues, fmt.Sprintf("property_analytics name %q is reserved: device steps that change the screen are tagged under it", item.Name))
 		}
+		if item.Name == protocol.DeviceLaunchDimension {
+			issues = append(issues, fmt.Sprintf("property_analytics name %q is reserved: device app launches are tagged cold or warm under it", item.Name))
+		}
 		lower := strings.ToLower(item.Extraction)
 		for _, sensitive := range []string{"email", "phone", "address", "user", "customer", "account", "session"} {
 			if strings.Contains(lower, sensitive) {

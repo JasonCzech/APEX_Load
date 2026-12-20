@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,15 @@ type Appium struct {
 	// when it is free. sampler is nil when config.appium.metrics is off.
 	busy    sync.Mutex
 	sampler *deviceSampler
+	// launchStateLimit, when set, replaces launchStateWait (tests).
+	launchStateLimit time.Duration
+	// launchSteps is set (appium_launch_steps) for a script with an
+	// appium_launch_app step: only then is openedApp looked for.
+	launchSteps bool
+	// openedApp is the app a session that installs one (appium:app) opened
+	// with, looked for as each session opens until found (launch.go); it
+	// stays for the virtual user's later sessions, renewals included.
+	openedApp string
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -114,7 +124,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1}}
 }
 
 // Init opens the Appium session the script's capabilities describe; a device
@@ -150,6 +160,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	}
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
+	a.launchSteps, _ = config["appium_launch_steps"].(bool)
 	a.timing = parseTimingConfig(config)
 	if metrics := parseMetricsConfig(config, provider.Name()); metrics.enabled {
 		a.sampler = newDeviceSampler(metrics, provider.Name())
@@ -185,6 +196,7 @@ func (a *Appium) openSession(ctx context.Context) error {
 			a.recordPending = true
 		}
 	}
+	a.resolveOpenedApp(ctx)
 	return nil
 }
 
@@ -289,32 +301,75 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	a.step = &timing
 	err := a.execute(ctx, action, result)
 	a.step = nil
-	result.Duration = time.Since(start)
+	// ended is when the step's own work stopped: the command's answer, or
+	// the settle giving up; a failed launch is timed to it.
+	ended := time.Now()
+	result.Duration = ended.Sub(start)
 	if err == nil && mode != SettleNone && !timing.sent.IsZero() {
 		var outcome settled
 		outcome, err = a.settle(ctx, action, mode, timing)
+		ended = time.Now()
 		// Put the idle wait back before the step's wall time is taken, so
 		// that round trip is overhead like the rest.
 		timing.finish(err)
 		if err == nil {
 			a.applySettledTiming(result, mode, timing, outcome, time.Since(start))
+			if timing.launch != nil {
+				timing.launch.readyAt = outcome.at
+			}
 		} else {
 			result.Duration = time.Since(start)
 			// The command was carried out; only the screen did not settle.
 			// Sending it again would act on the screen it led to.
 			result.NotRetryable = true
+			if timing.launch != nil {
+				// An app found as the session opened that never showed the
+				// ready element may not have been the session's app.
+				a.forgetOpenedApp(action, timing.launch.bundle)
+			}
 		}
 	} else if err == nil {
 		a.applyCommandTiming(result, timing)
 	}
 	timing.finish(err)
+	if timing.launch != nil {
+		err = a.finishLaunch(result, timing.launch, err)
+		if err != nil && !timing.sent.IsZero() {
+			// A failed launch is timed as a measured one is: from its start
+			// command to when the step stopped (the settle giving up), less
+			// the server round trip; the preparation before it and the idle
+			// wait's restore after it are overhead. One that failed in
+			// preparation launched nothing and keeps the whole step, as
+			// other failed steps do.
+			wall := time.Since(start)
+			launched := max(0, ended.Sub(timing.sent))
+			if a.timing.hubCorrection {
+				launched -= a.hubRTT
+				if launched < 0 {
+					launched = 0
+					result.WarningCodes = append(result.WarningCodes, WarningHubRTTExceedsUI)
+				}
+			}
+			result.Duration = min(launched, wall)
+			result.ExcludedTime = wall - result.Duration
+		}
+	} else if strings.EqualFold(strings.TrimSpace(action.Type), launchStep) {
+		// A launch step that failed before it launched (the session was
+		// lost, the mode was missing) still counts as an attempt of the
+		// mode it asked for, so its row and its transaction agree.
+		if requested := strings.ToLower(strings.TrimSpace(stringParam(action, "mode"))); slices.Contains(LaunchModes, requested) {
+			result.DeviceLaunch = requested
+		}
+	}
 	// A step meant to move to a new screen is a transition whether or not
-	// the screen came: a failed one is a missed transition.
-	result.DeviceTransition = mode != SettleNone
+	// the screen came: a failed one is a missed transition. An app launch
+	// is not one: it is counted as a launch (result.DeviceLaunch).
+	result.DeviceTransition = mode != SettleNone && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep)
 	// The wait for a sample round left the step's own time out already;
 	// it leaves the transactions and the iteration around the step too.
 	result.ExcludedTime += waited
 	a.attachDeviceSamples(result, waited, a.driver != nil && a.driver.answered.Load() > answeredBefore)
+	a.attachLaunchMeasure(result, timing.launch)
 	a.attachSessionRecord(result)
 	if err != nil {
 		// A device step has no HTTP status: the error class comes from the
@@ -398,6 +453,8 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 		return a.command(func() error {
 			return a.driver.execute(commandCtx, a.session, script, []any{map[string]any{"bundleId": bundle, "appId": bundle}}, nil)
 		})
+	case launchStep:
+		return a.launchApp(commandCtx, action, result)
 	case "appium_execute":
 		script, _ := action.Params["script"].(string)
 		if strings.TrimSpace(script) == "" {

@@ -77,6 +77,9 @@ type fakeAppium struct {
 	// running (0: none).
 	step   int
 	events []fakeEvent
+	// launch answers the app lifecycle commands of a launch step
+	// (launch_test.go); nil leaves them ordinary mobile commands.
+	launch *fakeLaunch
 }
 
 // fakeEvent is one command the fake answered: a device metric command or
@@ -213,6 +216,13 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				return
 			}
 			reply(200, "3 results")
+		case f.launch != nil && r.Method == http.MethodPost && path == "/session/s1/execute/sync" && f.launch.handles(body):
+			status, value := f.launch.answer(body)
+			if script := body["script"]; status == http.StatusOK && (script == "mobile: startActivity" || script == "mobile: activateApp") {
+				// A launch moves the screen too.
+				f.taps++
+			}
+			reply(status, value)
 		case metric != "":
 			answer := f.metrics[metric]
 			answer.calls++

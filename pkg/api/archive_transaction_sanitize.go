@@ -556,10 +556,11 @@ func sanitizeArchivedSnapshot(snapshot *protocol.ErrorSnapshot, policy scrub.Pol
 
 // promotedPropertyDimensionCount counts a row's dimensions from promoted
 // extractions (at most four): the engine's own tags (a browser iteration's
-// cold or warm, a device transition) come on top of them.
+// cold or warm, a device transition, a device app launch) come on top of
+// them.
 func promotedPropertyDimensionCount(dimensions map[string]string) int {
 	count := len(dimensions)
-	for _, owned := range []string{protocol.BrowserIterationDimension, protocol.DeviceTransitionDimension} {
+	for _, owned := range []string{protocol.BrowserIterationDimension, protocol.DeviceTransitionDimension, protocol.DeviceLaunchDimension} {
 		if _, ok := dimensions[owned]; ok {
 			count--
 		}

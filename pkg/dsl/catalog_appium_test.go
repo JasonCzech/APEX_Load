@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -227,5 +228,135 @@ func TestAppiumMetricsConfigValidatesAndRequiresFeature(t *testing.T) {
 		if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, "config.appium.metrics.interval_ms must be from 1000 to 600000") {
 			t.Errorf("interval %d: issues = %q", ms, issues)
 		}
+	}
+}
+
+func appiumLaunchScript(params map[string]any, target string) *Script {
+	return &Script{
+		Name:     "Contacts launch",
+		Protocol: "appium",
+		Config: ScriptConfig{Appium: AppiumConfig{
+			ServerURL:    "http://127.0.0.1:4723",
+			Capabilities: map[string]any{"platformName": "Android", "appium:appPackage": "com.google.android.contacts"},
+		}},
+		Actions: []Action{{Name: "Launch", Type: "appium_launch_app", Target: target, Params: params}},
+	}
+}
+
+// A launch names its mode and the element that proves the app usable; its
+// activity is checked before it reaches the device's am command, and the
+// settle parameters, which a launch does not take, are refused.
+func TestLaunchAppValidatesModeAndReadyTarget(t *testing.T) {
+	valid := appiumLaunchScript(map[string]any{"mode": "cold", "using": "id", "activity": "com.android.contacts.activities.PeopleActivity", "timeout_ms": float64(20000)}, "com.google.android.contacts:id/open_search_bar")
+	if issues := ValidateScriptIssues(valid); len(issues) != 0 {
+		t.Fatalf("a valid launch: %v", issues)
+	}
+	for _, tc := range []struct {
+		name   string
+		params map[string]any
+		target string
+		want   string
+	}{
+		{"no mode", map[string]any{}, "ready", "params.mode"},
+		{"bad mode", map[string]any{"mode": "hot"}, "ready", "params.mode"},
+		{"no ready target", map[string]any{"mode": "warm"}, " ", "requires a target, the element that shows the app is ready"},
+		{"bad locator", map[string]any{"mode": "warm", "using": "css"}, "ready", "params.using must be one of"},
+		{"settle", map[string]any{"mode": "cold", "settle": "stable"}, "ready", "params.settle does not apply"},
+		{"ready", map[string]any{"mode": "cold", "ready": "x"}, "ready", "params.ready does not apply"},
+		{"shell in activity", map[string]any{"mode": "cold", "activity": ".Main; reboot"}, "ready", "params.activity must be an Android activity name"},
+		{"activity not a string", map[string]any{"mode": "cold", "activity": float64(1)}, "ready", "params.activity must be a string"},
+		{"bad timeout", map[string]any{"mode": "cold", "timeout_ms": float64(-5)}, "ready", "params.timeout_ms must be a whole number"},
+	} {
+		issues := strings.Join(ValidateScriptIssues(appiumLaunchScript(tc.params, tc.target)), "\n")
+		if !strings.Contains(issues, tc.want) {
+			t.Errorf("%s: issues = %q, want %q", tc.name, issues, tc.want)
+		}
+	}
+	// With no app capability, the launch must name its app.
+	noApp := appiumLaunchScript(map[string]any{"mode": "cold"}, "ready")
+	delete(noApp.Config.Appium.Capabilities, "appium:appPackage")
+	if issues := strings.Join(ValidateScriptIssues(noApp), "\n"); !strings.Contains(issues, "appium_launch_app needs params.bundle_id") {
+		t.Fatalf("a launch with no app: %q", issues)
+	}
+	noApp.Actions[0].Params["bundle_id"] = "com.google.android.contacts"
+	if issues := ValidateScriptIssues(noApp); len(issues) != 0 {
+		t.Fatalf("a launch naming its app: %v", issues)
+	}
+	// The session's app may also be an app file or a cloud upload, or sit
+	// inside appium:options.
+	for name, capabilities := range map[string]map[string]any{
+		"app file":       {"platformName": "Android", "appium:app": "/apps/contacts.apk"},
+		"cloud upload":   {"platformName": "iOS", "appium:app": "bs://c700ce60cf13ae8ed97705a55b8e022f13c5827c"},
+		"options":        {"platformName": "Android", "appium:options": map[string]any{"appPackage": "com.example"}},
+		"options bundle": {"platformName": "iOS", "appium:options": map[string]any{"bundleId": "com.example"}},
+	} {
+		script := appiumLaunchScript(map[string]any{"mode": "warm"}, "ready")
+		script.Config.Appium.Capabilities = capabilities
+		if issues := ValidateScriptIssues(script); len(issues) != 0 {
+			t.Errorf("%s: %v", name, issues)
+		}
+	}
+	// An app-only session opened with appium:autoLaunch false does not start
+	// its app, so the launch must name it.
+	for name, capabilities := range map[string]map[string]any{
+		"autoLaunch false":         {"platformName": "Android", "appium:app": "/apps/contacts.apk", "appium:autoLaunch": false},
+		"autoLaunch false options": {"platformName": "Android", "appium:app": "/apps/contacts.apk", "appium:options": map[string]any{"autoLaunch": false}},
+	} {
+		script := appiumLaunchScript(map[string]any{"mode": "cold"}, "ready")
+		script.Config.Appium.Capabilities = capabilities
+		if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, "appium_launch_app needs params.bundle_id") {
+			t.Errorf("%s: issues = %q", name, issues)
+		}
+		script.Actions[0].Params["bundle_id"] = "com.google.android.contacts"
+		if issues := ValidateScriptIssues(script); len(issues) != 0 {
+			t.Errorf("%s naming its app: %v", name, issues)
+		}
+	}
+	// An activity is the launched app's own, and only on Android.
+	for name, tc := range map[string]struct {
+		capabilities map[string]any
+		params       map[string]any
+		want         string
+	}{
+		"other app's activity": {map[string]any{"platformName": "Android", "appium:appPackage": "com.example"}, map[string]any{"activity": "com.other/.Main"}, "belongs to com.other, not to the launched app com.example"},
+		"other than bundle_id": {map[string]any{"platformName": "Android"}, map[string]any{"bundle_id": "com.example", "activity": "com.other/.Main"}, "not to the launched app com.example"},
+		"iOS":                  {map[string]any{"platformName": "iOS", "appium:bundleId": "com.example"}, map[string]any{"activity": ".Main"}, "params.activity applies to Android only"},
+	} {
+		script := appiumLaunchScript(map[string]any{"mode": "cold"}, "ready")
+		script.Config.Appium.Capabilities = tc.capabilities
+		maps.Copy(script.Actions[0].Params, tc.params)
+		if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, tc.want) {
+			t.Errorf("%s: issues = %q, want %q", name, issues, tc.want)
+		}
+	}
+	same := appiumLaunchScript(map[string]any{"mode": "cold", "activity": "com.google.android.contacts/.People"}, "ready")
+	if issues := ValidateScriptIssues(same); len(issues) != 0 {
+		t.Fatalf("the app's own activity: %v", issues)
+	}
+	for _, activity := range []string{".Main", "com.example.Main", "com.google.android.contacts/.Main", "com.google.android.contacts/com.example.ui.Main"} {
+		if !appiumLaunchScriptValid(activity) {
+			t.Errorf("activity %q refused", activity)
+		}
+	}
+	for _, activity := range []string{"$(id)", "com.example/", "a b", ".Main`x`", "com.example/.Main\nreboot"} {
+		if appiumLaunchScriptValid(activity) {
+			t.Errorf("activity %q accepted", activity)
+		}
+	}
+}
+
+func appiumLaunchScriptValid(activity string) bool {
+	return len(ValidateScriptIssues(appiumLaunchScript(map[string]any{"mode": "warm", "activity": activity}, "ready"))) == 0
+}
+
+// A launch step needs a generator that measures launches, and one that
+// times steps to their ready element.
+func TestLaunchAppRequiresDeviceLaunchFeature(t *testing.T) {
+	features := RequiredAppiumRuntimeFeatures(appiumLaunchScript(map[string]any{"mode": "cold"}, "ready"))
+	if !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceLaunchV1}) {
+		t.Fatalf("features = %v", features)
+	}
+	if features := RequiredAppiumRuntimeFeatures(appiumObserverScript()); slices.Contains(features, FeatureDeviceLaunchV1) {
+		t.Fatalf("a script with no launch requires %v", features)
 	}
 }

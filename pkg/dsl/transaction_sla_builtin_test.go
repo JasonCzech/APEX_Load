@@ -148,6 +148,9 @@ func TestBuiltinJudgeIgnoresRowsWithoutTransitionDimension(t *testing.T) {
 		{protocol.DeviceTransitionDimension: "false"},
 		{protocol.DeviceTransitionDimension: protocol.DeviceTransitionMultiple},
 		{protocol.BrowserIterationDimension: protocol.IterationWarm},
+		// An app launch is no screen transition: the 2 s target leaves it.
+		{protocol.DeviceLaunchDimension: protocol.DeviceLaunchCold},
+		{protocol.DeviceLaunchDimension: protocol.DeviceLaunchMultiple, protocol.DeviceTransitionDimension: protocol.DeviceTransitionMultiple},
 	} {
 		if got := judge.JudgeSample(true, "Go", true, 9000, dims); got.Judgement != TransactionSLAIgnored {
 			t.Fatalf("row %v = %+v, want ignored", dims, got)
