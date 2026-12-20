@@ -84,7 +84,7 @@ func ciRequireSLAOnlyByShadowedMetricSLAs(goals ciRunGoalsRequest, defaults []an
 	if !goals.RequireSLA || goals.loadGoalsEvaluated() || len(goals.MonitorRules) > 0 || !goals.MetricSLAs.HasEnabledAdditional() {
 		return false
 	}
-	if script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA) {
+	if dsl.ScriptHasTransactionSLATarget(script) {
 		return false
 	}
 	for _, sla := range analysis.ResolveMetricSLAs(defaults, goals.MetricSLAs).SLAs {
@@ -1104,7 +1104,7 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 			return fmt.Errorf("execution.variables[%q] is invalid or too large", key)
 		}
 	}
-	hasScriptSLA := dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.ScriptHasTransactionSLATarget(script)
 	if req.Goals.RequireSLA && !req.Goals.evaluated() && !hasScriptSLA {
 		return fmt.Errorf("goals.require_sla is true but no SLA threshold was supplied")
 	}

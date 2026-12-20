@@ -1453,8 +1453,10 @@ each step its own transaction (**Auto transactions: per action**), so each step'
 is reported on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
 the default: **The whole step, as before** restores the earlier timing. Each settled
 step's evidence (`device_step`) shows the perceived time, the server's command time,
-the round trip subtracted and the timing's resolution. Transactions that contain a
-screen change carry the dimension `device_transition: true`. On Android, the driver's
+the round trip subtracted and the timing's resolution. A step's transaction, and a
+transaction block containing one screen change, carry the dimension
+`device_transition: true`; a block containing two or more carries
+`device_transition: multiple`. On Android, the driver's
 wait for the app to go idle is switched off while the screen is watched (it would add
 its quiet time to every step) and put back afterwards. iOS has not been checked yet;
 its driver also waits for the app to be idle and may add the same delay. With the
@@ -1464,7 +1466,45 @@ settling: prefer the page source, or name the ready element. Device steps inside
 parallel block keep their overhead in the transaction around the block, and that
 transaction is not marked a transition. Every Appium
 script with a tap, or any timing setting, needs generators that advertise
-`device_timing_v1`, so one run never mixes the two timings.
+`device_timing_v1`, so one run never mixes the two timings. A script judged by the
+built-in 2-second target below also needs generators that advertise
+`device_transition_sla_v1`, so every generator judges its transitions the same way.
+
+**The built-in 2-second target.** With no response-time SLA of your own, every screen
+change of an Appium script is judged against 2 seconds: each transaction marked
+`device_transition: true` meets the target when its perceived time is 2,000 ms or
+less, and the transaction passes when at least 95% of its successful samples do. The
+results appear with your other transaction SLAs (live, in the run's SLA table and in
+the report) with the source **builtin**, and the run setup lists the rule as **Each
+device transition / Built-in (Appium)**. Only transitions are judged: the iteration
+transaction, a step that did not settle on a screen (a wait, a screenshot, a launch
+without `params.ready`) is never counted, nor is a transaction block spanning several
+screen changes (`device_transition: multiple`): its time is several screens, not one,
+so give the block a target of its own to judge it, and a failed transition is left out of the
+share as with any transaction SLA, so the target needs nothing written in the script. It judges one transaction per step only when the script has
+per-step transactions (**Auto transactions: per action**, the default for new Appium
+scripts) or transaction blocks around its steps; an older script with neither has only
+its iteration transaction, and the built-in judges nothing: no SLA row appears, the
+charts show no SLA line, and the run's verdict is **Not assessed** rather than
+inconclusive. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
+
+- **Turn it off or replace it** by setting a default target of your own
+  (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group
+  runtime-settings override, or the scenario's transaction SLA): an authored default
+  replaces the built-in everywhere and judges every named transaction, as for any other
+  protocol. To leave one step out, disable it:
+  `config.transaction_sla.transactions["Open cart"].disabled: true`. Clearing the
+  default target in a scenario or group override (the field listed with no value)
+  does not turn the built-in off: it removes an authored default, so the built-in
+  applies again. Authoring a default or disabling a transaction are the ways to stop it.
+- **A slow launch.** Launching an app commonly takes longer than 2 seconds. Give launch
+  transactions an explicit target (`config.transaction_sla.transactions["Launch"].threshold_ms: 8000`);
+  a transaction with its own target is judged on every sample, settled or not, while
+  every other transition keeps the built-in 2 seconds.
+- **Short observer runs.** A one-device observer run gives each step few samples, so a
+  single slow screen can drop a step below 95%. Set a lower required share for such runs
+  (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
+  transaction); that keeps the built-in target.
 
 When a step fails, its error class says why:
 

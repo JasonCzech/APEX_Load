@@ -1043,16 +1043,31 @@ type Result struct {
 	// ready. The engine tags it, and a transaction that contains it, with
 	// DeviceTransitionDimension.
 	DeviceTransition bool `json:"-"`
+	// DeviceTransitions counts the settled device steps a transaction
+	// contains (set by the engine on transaction rows). One, or zero with
+	// DeviceTransition set (a step's own row), is a single transition
+	// (DeviceTransitionSingle); two or more is DeviceTransitionMultiple.
+	DeviceTransitions int `json:"-"`
 	// NotRetryable marks a failure a step retry must not repeat: the step's
 	// action already took effect (a device tap carried out whose next screen
 	// never settled). The error class is unchanged.
 	NotRetryable bool `json:"-"`
 }
 
-// DeviceTransitionDimension is the result property the engine sets ("true")
-// on a device step timed until its screen was ready and on any transaction
-// containing one; transition SLAs judge only those rows.
+// DeviceTransitionDimension is the result property the engine sets on a
+// device step timed until its screen was ready and on any transaction
+// containing one: DeviceTransitionSingle for a row holding exactly one
+// settled step, DeviceTransitionMultiple for a transaction holding several.
+// The built-in transition SLA judges only DeviceTransitionSingle rows.
 const DeviceTransitionDimension = "device_transition"
+
+const (
+	// DeviceTransitionSingle marks a row that is one screen transition.
+	DeviceTransitionSingle = "true"
+	// DeviceTransitionMultiple marks a transaction spanning two or more
+	// screen transitions.
+	DeviceTransitionMultiple = "multiple"
+)
 
 const (
 	// CorrelationEvidenceCaptureConfigKey is an internal runtime capability flag.

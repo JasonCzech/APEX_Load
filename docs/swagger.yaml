@@ -118116,6 +118116,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -127557,6 +127559,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -136993,6 +136997,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -146441,6 +146447,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -155889,6 +155897,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -165337,6 +165347,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -174785,6 +174797,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -491675,6 +491689,8 @@ paths:
                               additionalProperties:
                                 type: object
                                 additionalProperties: true
+                            transitions_only:
+                              type: boolean
                           required:
                             - default_required_met_pct
                           nullable: true
@@ -515923,6 +515939,8 @@ paths:
                               additionalProperties:
                                 type: object
                                 additionalProperties: true
+                            transitions_only:
+                              type: boolean
                           required:
                             - default_required_met_pct
                           nullable: true
@@ -543394,6 +543412,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -547354,6 +547374,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -601762,6 +601784,8 @@ paths:
                               additionalProperties:
                                 type: object
                                 additionalProperties: true
+                            transitions_only:
+                              type: boolean
                           required:
                             - default_required_met_pct
                           nullable: true
@@ -625849,6 +625873,8 @@ paths:
                               additionalProperties:
                                 type: object
                                 additionalProperties: true
+                            transitions_only:
+                              type: boolean
                           required:
                             - default_required_met_pct
                           nullable: true
@@ -659424,6 +659450,8 @@ paths:
                               additionalProperties:
                                 type: object
                                 additionalProperties: true
+                            transitions_only:
+                              type: boolean
                           required:
                             - default_required_met_pct
                           nullable: true
@@ -680348,6 +680376,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -682492,6 +682522,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true
@@ -717173,6 +717205,8 @@ paths:
                               additionalProperties:
                                 type: object
                                 additionalProperties: true
+                            transitions_only:
+                              type: boolean
                           required:
                             - default_required_met_pct
                           nullable: true
@@ -720386,6 +720420,8 @@ paths:
                                     type: object
                                     description: 'Go type: ResolvedTransactionSLAEntry'
                                     additionalProperties: true
+                                transitions_only:
+                                  type: boolean
                               required:
                                 - default_required_met_pct
                               nullable: true

@@ -443,13 +443,13 @@ type sourceTransactionRuntimeState struct {
 	// recorded in that iteration even when it is closed after teardown.
 	iteration int64
 	thinkTime time.Duration
-	// deviceTransition latches a device step timed until its screen was
+	// deviceTransitions counts the device steps timed until their screen was
 	// ready (protocol.Result.DeviceTransition) while the transaction was open.
-	deviceTransition bool
-	status           string
-	stoppedAt        time.Time
-	stoppedThinkTime time.Duration
-	parent           string
+	deviceTransitions int
+	status            string
+	stoppedAt         time.Time
+	stoppedThinkTime  time.Duration
+	parent            string
 	// goalClaimed distinguishes a transaction started in the main action phase,
 	// where its MaxTransactions slot is claimed at start, from one opened in
 	// init and recorded by a later main/teardown end marker.
@@ -840,7 +840,8 @@ func (vu *VUser) finalizeSourceTransaction(key, reason string) *protocol.Result 
 		ErrorMessage: reason,
 		AuthoredStep: state.authoredStep.Clone(),
 		// A transition the lost session cut off is still a transition.
-		DeviceTransition: state.deviceTransition,
+		DeviceTransition:  state.deviceTransitions > 0,
+		DeviceTransitions: state.deviceTransitions,
 	}
 	source = applySourceTransactionRollups(source, state, duration, nil)
 	// The wall-clock span keeps think time inside the transaction in its
@@ -1324,12 +1325,13 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 				Success:    success,
 			}
 		})
-		if state.deviceTransition {
+		if state.deviceTransitions > 0 {
 			if txSource == nil {
 				// As applySourceTransactionRollups synthesizes one.
 				txSource = &protocol.Result{ActionName: nameWithoutSpaces(endName), StartTime: state.startedAt, Success: success}
 			}
 			txSource.DeviceTransition = true
+			txSource.DeviceTransitions = state.deviceTransitions
 		}
 		restoreEpoch := vu.recordingSourceTransaction(state)
 		vu.recordTransactionSpan(endName, duration, success, txSource, state.startedAt)

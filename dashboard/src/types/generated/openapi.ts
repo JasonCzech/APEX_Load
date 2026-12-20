@@ -49509,6 +49509,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -60586,6 +60587,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -76192,6 +76194,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -96283,6 +96286,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -100848,6 +100852,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -102172,6 +102177,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -121259,6 +121265,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -129940,6 +129947,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -130678,6 +130686,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -134998,6 +135007,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -154878,6 +154888,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -177831,6 +177842,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -180837,6 +180849,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -183843,6 +183856,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -186849,6 +186863,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -189855,6 +189870,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -196749,6 +196765,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -238707,6 +238724,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({

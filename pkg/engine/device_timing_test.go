@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -222,10 +223,119 @@ func TestLostSessionTransactionKeepsTransition(t *testing.T) {
 	if err := vu.handleSourceTransactionActionContext(context.Background(), sourceTransaction("lr_start_transaction", "Search")); err != nil {
 		t.Fatal(err)
 	}
-	vu.noteProtocolTiming(&protocol.Result{DeviceTransition: true})
+	vu.noteProtocolTiming(&protocol.Result{DeviceTransition: true}, true)
 	vu.finalizeOpenSourceTransactions(lostSessionTransactionReason)
 	search := transactionNamed(t, sink, "Search")
 	if search.Success || search.PropertyDimensions[protocol.DeviceTransitionDimension] != "true" {
 		t.Fatalf("lost-session transaction success %v, dimensions %v", search.Success, search.PropertyDimensions)
+	}
+}
+
+// A transaction holding one settled step is a single transition; one holding
+// two or more is tagged multiple, which the built-in transition SLA does
+// not judge. Per-action rows each hold one step.
+func TestTransactionWithSeveralTransitionsIsTaggedMultiple(t *testing.T) {
+	sink := runDeviceTimingVUser(t, "per_action",
+		sourceTransaction("lr_start_transaction", "Checkout"),
+		deviceStep("Cart", true),
+		deviceStep("Type", false),
+		deviceStep("Pay", true),
+		sourceTransaction("lr_end_transaction", "Checkout"),
+		sourceTransaction("lr_start_transaction", "Confirm"),
+		deviceStep("Done", true),
+		sourceTransaction("lr_end_transaction", "Confirm"),
+	)
+	if got := transactionNamed(t, sink, "Checkout").PropertyDimensions[protocol.DeviceTransitionDimension]; got != protocol.DeviceTransitionMultiple {
+		t.Fatalf("Checkout (two screens) = %q, want %q", got, protocol.DeviceTransitionMultiple)
+	}
+	if got := transactionNamed(t, sink, "Confirm").PropertyDimensions[protocol.DeviceTransitionDimension]; got != protocol.DeviceTransitionSingle {
+		t.Fatalf("Confirm (one screen) = %q", got)
+	}
+	for _, name := range []string{"Cart", "Pay", "Done"} {
+		if got := transactionNamed(t, sink, name).PropertyDimensions[protocol.DeviceTransitionDimension]; got != protocol.DeviceTransitionSingle {
+			t.Fatalf("per-action %s = %q", name, got)
+		}
+	}
+	if got := transactionNamed(t, sink, "Type").PropertyDimensions[protocol.DeviceTransitionDimension]; got != "" {
+		t.Fatalf("per-action Type = %q", got)
+	}
+	for _, row := range sink.results {
+		if got := row.PropertyDimensions[protocol.DeviceTransitionDimension]; row.DeviceTransition && got != protocol.DeviceTransitionSingle {
+			t.Fatalf("action row %s = %q", row.ActionName, got)
+		}
+	}
+
+	script := &dsl.Script{Name: "observer", Protocol: "appium"}
+	judge := dsl.NewTransactionSLAJudgeForScript(script, 0)
+	checkout := transactionNamed(t, sink, "Checkout")
+	if got := judge.JudgeResult(checkout); got.Judgement != dsl.TransactionSLAIgnored {
+		t.Fatalf("built-in judged a multi-screen transaction: %+v", got)
+	}
+	if got := judge.JudgeResult(transactionNamed(t, sink, "Confirm")); got.Judgement != dsl.TransactionSLAMet {
+		t.Fatalf("built-in on a one-screen transaction: %+v", got)
+	}
+	// An authored target judges the block whatever it holds.
+	authored := dsl.NewTransactionSLAJudgeFromScriptConfig(&dsl.TransactionSLAConfig{Transactions: map[string]dsl.TransactionSLATarget{"Checkout": {ThresholdMs: float64Ptr(5000)}}}, 0)
+	if got := authored.JudgeResult(checkout); got.Judgement != dsl.TransactionSLAMet {
+		t.Fatalf("authored target on a multi-screen transaction: %+v", got)
+	}
+}
+
+// flakyDeviceProtocol fails a step's first attempt (an element not found
+// yet) and settles its second, marking both attempts a transition as the
+// Appium protocol does.
+type flakyDeviceProtocol struct {
+	deviceTimingProtocol
+	mu       sync.Mutex
+	attempts map[string]int
+}
+
+func (p *flakyDeviceProtocol) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
+	result, err := p.deviceTimingProtocol.Execute(ctx, action)
+	if err != nil || result == nil {
+		return result, err
+	}
+	p.mu.Lock()
+	p.attempts[action.Name]++
+	first := p.attempts[action.Name] == 1
+	p.mu.Unlock()
+	if first {
+		result.Success = false
+		result.ErrorMessage = "element not found"
+	}
+	return result, nil
+}
+
+// A retried step is still one screen change: its one-step transaction stays
+// a single transition, and each attempt's overhead stays out of its time.
+func TestRetriedDeviceStepIsOneTransition(t *testing.T) {
+	proto := &flakyDeviceProtocol{attempts: map[string]int{}}
+	vu := newControlFlowVUser(proto, nil, []dsl.Action{
+		sourceTransaction("lr_start_transaction", "Open cart"),
+		deviceStep("Cart", true),
+		sourceTransaction("lr_end_transaction", "Open cart"),
+	})
+	vu.Script.Protocol = "appium"
+	vu.Script.Config.ErrorHandling.MaxRetries = 1
+	vu.Script.Config.ErrorHandling.RetryDelayMs = 1
+	sink := &sequenceCaptureSink{}
+	vu.ResultSink = sink
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	vu.HardStopCtx = context.Background()
+	vu.ActionBoundaryCtx = ctx
+	vu.Run(ctx)
+	if proto.attempts["Cart"] != 2 {
+		t.Fatalf("Cart attempts = %d, want 2", proto.attempts["Cart"])
+	}
+	openCart := transactionNamed(t, sink, "Open cart")
+	if got := openCart.PropertyDimensions[protocol.DeviceTransitionDimension]; got != protocol.DeviceTransitionSingle {
+		t.Fatalf("Open cart (one retried step) = %q, want %q", got, protocol.DeviceTransitionSingle)
+	}
+	if openCart.Duration >= 2*deviceStepUI+timingSlack {
+		t.Fatalf("Open cart duration %s includes attempt overhead (two attempts of %s UI)", openCart.Duration, deviceStepUI)
+	}
+	if got := dsl.NewTransactionSLAJudgeForScript(&dsl.Script{Name: "observer", Protocol: "appium"}, 0).JudgeResult(openCart); got.Judgement != dsl.TransactionSLAMet {
+		t.Fatalf("built-in on the retried transition: %+v", got)
 	}
 }

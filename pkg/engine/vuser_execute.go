@@ -169,7 +169,7 @@ func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.E
 	scrubSensitiveStructuredResult(result, publicationConfig)
 	scrubSensitiveResultWithOptions(result, publicationConfig, retainResponseBody)
 	boundResultEvidence(result)
-	result.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(result.Extractions), result.DeviceTransition)
+	result.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(result.Extractions), result)
 	// A failure the target did not cause is interrupted: one recorded once the
 	// VUser was stopping, or the generator's own resource limit closing or
 	// refusing a browser context to protect itself.
@@ -382,6 +382,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 			tx.ServerTelemetry = &telemetry
 		}
 		tx.DeviceTransition = source.DeviceTransition
+		tx.DeviceTransitions = source.DeviceTransitions
 		tx.SourceStepID = source.SourceStepID
 		tx.SourceStepIndex = source.SourceStepIndex
 		tx.SourceAction = source.SourceAction
@@ -437,7 +438,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 	scrubSensitiveStructuredResult(tx, publicationConfig)
 	scrubSensitiveResultWithOptions(tx, publicationConfig, false)
 	boundResultEvidence(tx)
-	tx.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(tx.Extractions), tx.DeviceTransition)
+	tx.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(tx.Extractions), tx)
 	tx.Interrupted = !tx.Success && vu.interruptedFailure()
 	tx.EndsIteration = vu.endingIteration && !tx.Interrupted
 	if vu.Metrics != nil {
@@ -1098,6 +1099,8 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 	var lastResult *protocol.Result
 	throttledAttempts := 0
 	var totalRetryWaitMs float64
+	// One step is one screen transition, however many attempts it took.
+	transitionCounted := false
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		attemptCount = attempt + 1
 		if invocation != 0 {
@@ -1175,7 +1178,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		}
 		result, err := vu.safeProtoExecuteStream(ctx, action, childEmitter)
 		vu.observeLLMQuota(action, reservedQuotaTokens, result)
-		vu.noteProtocolTiming(result)
+		if vu.noteProtocolTiming(result, !transitionCounted) {
+			transitionCounted = true
+		}
 		if err != nil {
 			if vu.unredactedDebug && result != nil {
 				vu.captureFailedRetryDebug(result)

@@ -692,11 +692,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	mge.metrics.setGroupThroughputCapWaitProvider(mge.throughputCapWaitReadings)
 	slaJudges := make(map[string]*dsl.TransactionSLAJudge)
 	for _, group := range cfg.Groups {
-		var slaCfg *dsl.TransactionSLAConfig
-		if group.Script != nil {
-			slaCfg = group.Script.Config.TransactionSLA
-		}
-		if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(slaCfg, group.TransactionResponseTimeSLAMs); judge != nil {
+		if judge := dsl.NewTransactionSLAJudgeForScript(group.Script, group.TransactionResponseTimeSLAMs); judge != nil {
 			trimmedGroupName := strings.TrimSpace(group.Name)
 			if trimmedGroupName != "" {
 				slaJudges[trimmedGroupName] = judge

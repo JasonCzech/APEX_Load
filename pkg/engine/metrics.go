@@ -980,7 +980,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			var decision dsl.TransactionSLADecision
 			var hasSampleSLATarget bool
 			if judge != nil {
-				hasSampleSLATarget = judge.HasTargetFor(r.ActionName)
+				hasSampleSLATarget = judge.HasTargetForSample(r.ActionName, r.PropertyDimensions)
 				decision = judge.JudgeResult(r)
 				switch decision.Judgement {
 				case dsl.TransactionSLAMet:
@@ -1316,7 +1316,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					})
 				}
 			}
-			if !observedGroups[group] {
+			// The Appium built-in adds no unobserved default row: a script with no
+			// per-step transactions gives it nothing to judge, which is no gap.
+			if !observedGroups[group] && !judge.DefaultTransitionsOnly() {
 				if thr, pct, ok := judge.DefaultTarget(); ok {
 					snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{
 						Group:          group,

@@ -782,6 +782,15 @@ func groupRequiredRuntimeFeature(group TestGroup) string {
 		}
 		base += dsl.FeatureTransactionSLAV1
 	}
+	// The Appium built-in is judged live only by generators that derive it;
+	// an older one in the pool would leave its shards' transitions unjudged
+	// while the archive judges them all.
+	if group.ResolvedTransactionSLA != nil && group.ResolvedTransactionSLA.RequiresFeatureDeviceTransitionSLAV1() {
+		if base != "" {
+			base += "+"
+		}
+		base += dsl.FeatureDeviceTransitionSLAV1
+	}
 	if dsl.RequiresJMeterMessaging(group.script) {
 		if base != "" {
 			base += "+"

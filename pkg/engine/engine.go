@@ -260,7 +260,7 @@ func New(cfg Config) (*Engine, error) {
 	metrics := NewMetricsCollector(10000)
 	metrics.timingObserver = cfg.TimingObserver
 	metrics.initializationObserver = cfg.InitializationObserver
-	if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(cfg.Script.Config.TransactionSLA, 0); judge != nil {
+	if judge := dsl.NewTransactionSLAJudgeForScript(cfg.Script, 0); judge != nil {
 		metrics.SetTransactionResponseTimeSLAJudges(map[string]*dsl.TransactionSLAJudge{"": judge})
 	}
 	return &Engine{

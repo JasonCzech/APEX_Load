@@ -3637,7 +3637,7 @@ func remoteArchiveFleetIntervalMetricsWithManifest(bundles []remoteArchiveBundle
 					transactionMetric.sourceTPS += 1 / windows[sourceIndex].seconds
 				}
 				transactionMetric.totalDurationMs += transaction.DurationMs
-				if transaction.BusinessTransaction && txJudge != nil && txJudge.HasTargetFor(transaction.ActionName) {
+				if transaction.BusinessTransaction && txJudge != nil && txJudge.HasTargetForSample(transaction.ActionName, transaction.PropertyDimensions) {
 					transactionMetric.slaActive = true
 					decision := txJudge.JudgeSample(transaction.BusinessTransaction, transaction.ActionName, transaction.Success, transaction.DurationMs, transaction.PropertyDimensions)
 					switch decision.Judgement {

@@ -1971,7 +1971,9 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 			continue
 		}
 		if test.Groups[index].ResolvedTransactionSLA != nil {
-			if test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+			// The Appium built-in is derived again by the generator from the
+			// shipped script; a scalar would judge every row against it.
+			if !test.Groups[index].ResolvedTransactionSLA.TransitionsOnly && test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
 				return *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs, true
 			}
 			return 0, false
@@ -1997,7 +1999,7 @@ func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.
 			continue
 		}
 		g := test.Groups[index]
-		if g.ResolvedTransactionSLA != nil && g.ResolvedTransactionSLA.ToScriptConfig() != nil {
+		if g.ResolvedTransactionSLA != nil && (g.ResolvedTransactionSLA.TransitionsOnly || g.ResolvedTransactionSLA.ToScriptConfig() != nil) {
 			return *g.ResolvedTransactionSLA, true
 		}
 		threshold := g.TransactionResponseTimeSLAMs
@@ -2124,7 +2126,7 @@ func remoteTransactionResponseTimeSLAResults(test *ManagedTest) []TransactionRes
 			}
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
 		}
-		if !observedGroups[name] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+		if !observedGroups[name] && !policy.TransitionsOnly && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
 	}

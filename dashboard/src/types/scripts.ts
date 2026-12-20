@@ -1005,6 +1005,8 @@ export interface ResolvedTransactionSLAPolicy {
   default_required_met_pct: number
   default_required_met_pct_source?: string
   transactions?: Record<string, ResolvedTransactionSLAEntry>
+  /** The Appium built-in: the default target judges device transitions only. */
+  transitions_only?: boolean
 }
 
 export interface ScriptConfig {

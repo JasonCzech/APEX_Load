@@ -1311,7 +1311,7 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 	for _, warning := range preflight.Warnings {
 		slog.Warn("assignment runtime preflight warning", "protocol", script.Protocol, "code", normalizedRuntimeWarningCode(warning))
 	}
-	slaJudge := dsl.NewTransactionSLAJudgeFromScriptConfig(script.Config.TransactionSLA, request.GetTransactionResponseTimeSlaMs())
+	slaJudge := dsl.NewTransactionSLAJudgeForScript(&script, request.GetTransactionResponseTimeSlaMs())
 	results := &transactionBuffer{
 		slaJudge:    slaJudge,
 		lastDrainAt: time.Now(),

@@ -219,9 +219,16 @@ func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest)
 			}
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(group, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
 		}
-		if !observedGroups[group] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+		// The Appium built-in adds no unobserved default row (see
+		// dsl.TransactionSLAJudge.DefaultTransitionsOnly).
+		if !observedGroups[group] && !policy.TransitionsOnly && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(group, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
+	}
+	if len(results) == 0 {
+		// Only the Appium built-in judges and nothing was a device
+		// transition: no criterion was set, so the verdict is left as is.
+		return nil
 	}
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Group == results[j].Group {

@@ -568,6 +568,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.SummaryTimeline = make([]RunArchiveSummaryPoint, 0, len(summaries))
 	}
 	telemetrySummary := RunArchiveTelemetrySummary{}
+	// The Appium built-in that judged nothing gave the run no SLA: its
+	// windows' 0/0 counts are no SLA line (as the interval API reports).
+	stripWindowSLA := archiveSLAOnlyUnjudgedBuiltin(manifest)
 	for _, summary := range summaries {
 		if summary.TPS > report.Overview.PeakTPS {
 			report.Overview.PeakTPS = summary.TPS
@@ -590,7 +593,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		mergeRunArchiveTelemetrySummary(&telemetrySummary, summary)
 		var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
 		var summarySLAEligible, summarySLAMissed *int64
-		if summary.SLAEligible != nil && summary.SLAMissed != nil {
+		if !stripWindowSLA && summary.SLAEligible != nil && summary.SLAMissed != nil {
 			summarySLAEligible = cloneInt64Ptr(summary.SLAEligible)
 			summarySLAMissed = cloneInt64Ptr(summary.SLAMissed)
 			for key, tx := range summary.Transactions {
