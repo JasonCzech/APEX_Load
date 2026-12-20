@@ -572,6 +572,15 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "Mobile clouds and iOS WDA cold starts commonly need 60–180 seconds.",
 	},
 	{
+		Path:         "config.appium.provider.name",
+		WhatItDoes:   "Names where the device lives. `generic` opens the session with the server URL and capabilities exactly as written; `local` does the same for a lab device, emulator or simulator the lab owner runs next to the generator, and marks the session local.",
+		Implications: "The run report lists each device VUser's provider, device model and OS version, read from what the Appium server answered. The generator starts no Appium server or emulator itself. A script that sets a provider needs a generator that advertises device_observer_v1.",
+		OptionNotes: map[string]string{
+			"generic": "The default: the session opens as the script writes it.",
+			"local":   "A lab device or emulator beside the generator; device sources that need local access may be tried.",
+		},
+	},
+	{
 		Path:         "config.appium.element_timeout_ms",
 		WhatItDoes:   "Implicit wait timeout in milliseconds for locating mobile UI elements during Appium actions (default 15000 ms).",
 		Implications: "Balance against step responsiveness: too small flakes slow renders; too large slows failure detection.",

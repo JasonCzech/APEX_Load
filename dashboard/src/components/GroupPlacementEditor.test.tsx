@@ -164,21 +164,40 @@ describe('GroupPlacementEditor', () => {
     expect(container.textContent).toContain('8 selected VUser capacity')
   })
 
-  it('rejects an advertised runtime whose maximum VUser capacity is zero', () => {
-    const generator = runtimeCapacityGenerator([
-      { protocol: 'bruno', available: true, max_vusers: 0, available_vusers: 8 },
-    ])
+  it('rejects a java_vuser runner whose maximum VUser capacity is zero', () => {
+    const generator = {
+      ...runtimeCapacityGenerator([{ protocol: 'java_vuser', available: true, max_vusers: 0, available_vusers: 8 }]),
+      supported_protocols: ['http', 'java_vuser'],
+    }
     act(() => root.render(
       <AssignmentHarness
         initialAssignment={{ mode: 'specific_hosts', selected_targets: [] }}
         generatorInventory={[generator]}
-        protocol="bruno"
+        protocol="java_vuser"
       />,
     ))
 
     const option = container.querySelector('.new-test-generator-option')
     expect(option?.querySelector<HTMLInputElement>('input[type=checkbox]')?.disabled).toBe(true)
-    expect(option?.textContent).toContain('No available bruno runtime capacity')
+    expect(option?.textContent).toContain('No available java_vuser runtime capacity')
+  })
+
+  it('takes a zero maximum from other runtimes as no VUser limit, as the server does', () => {
+    const generator = {
+      ...runtimeCapacityGenerator([{ protocol: 'appium', available: true, max_vusers: 0, available_vusers: 0 }]),
+      supported_protocols: ['http', 'appium'],
+    }
+    act(() => root.render(
+      <AssignmentHarness
+        initialAssignment={{ mode: 'specific_hosts', selected_targets: [] }}
+        generatorInventory={[generator]}
+        protocol="appium"
+      />,
+    ))
+
+    const option = container.querySelector('.new-test-generator-option')
+    expect(option?.querySelector<HTMLInputElement>('input[type=checkbox]')?.disabled).toBe(false)
+    expect(option?.textContent).not.toContain('No available appium runtime capacity')
   })
 
   it('caps advertised available runtime VUsers at the runtime maximum', () => {

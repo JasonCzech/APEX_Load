@@ -480,6 +480,9 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if appiumCfg.ElementTimeoutMs > 0 {
 		cfg["appium_element_timeout_ms"] = float64(appiumCfg.ElementTimeoutMs)
 	}
+	if appiumCfg.Provider.Name != "" {
+		cfg["appium_provider"] = appiumCfg.Provider.Name
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {

@@ -4,6 +4,7 @@ import type { AppiumConfig } from '../types/scripts'
 import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
+import { appiumProviderFor } from './appiumRuntimeModel'
 
 function formatCapabilities(capabilities?: Record<string, unknown>): string {
   return JSON.stringify(capabilities || {}, null, 2)
@@ -64,6 +65,8 @@ export default function AppiumRuntimeFields({
   // {{secret.NAME}} as written and name the project secrets they resolve.
   const serverReferences = secretReferenceNames(current.server_url)
   const capabilityReferences = [...new Set(secretReferenceNames(committed))]
+  // The server takes the name in any case and spacing.
+  const providerName = (current.provider?.name || '').trim().toLowerCase()
 
   // Laid out in the canonical groups the catalog assigns each field.
   return (
@@ -84,6 +87,23 @@ export default function AppiumRuntimeFields({
                 References project secret {serverReferences.join(', ')}, resolved at run time and never shown here.
               </span>
             )}
+          </label>
+          <label data-catalog-path="config.appium.provider.name">
+            <span>Device provider</span>
+            <select
+              value={providerName}
+              onChange={e => onChange({ ...current, provider: appiumProviderFor(e.target.value) })}
+            >
+              <option value="">Generic: the session as written (default)</option>
+              {providerName === 'generic' && <option value="generic">Generic</option>}
+              <option value="local">Local lab device or emulator</option>
+              {providerName && !['generic', 'local'].includes(providerName) && (
+                <option value={providerName}>{providerName} (not supported)</option>
+              )}
+            </select>
+            <span className="field-hint">
+              Local is a device or emulator the lab runs next to the generator; APEX does not start Appium or the emulator.
+            </span>
           </label>
         </div>
       </CanonicalSubGroup>

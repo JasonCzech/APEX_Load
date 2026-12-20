@@ -73,6 +73,7 @@ pkg/
                    registered external clusters; see docs/CLUSTERS_AND_CLOUD.md.
   recordagent/   — Local recording-agent runtime (Playwright/Chromium provisioning + bridge)
   recordbridge/  — Standalone recording bridge and shared recording/replay session services
+  deviceprovider/ — Device observer providers (generic, local): plan the Appium session, read back the device session record; depends on neither engine nor API
   collectoragent/ — Monitoring collector with signed jobs, sealed credentials, Linux/Prometheus, SSH, OTLP and restricted Java packs
   compute/       — Provider-neutral async capacity backends (Kubernetes, Azure Container Apps/Jobs, Azure Container Instances, ECS Fargate)
   telemetry/     — Opt-in OpenTelemetry tracing setup + HTTP instrumentation (off unless APEXLOAD_OTEL_ENABLED)

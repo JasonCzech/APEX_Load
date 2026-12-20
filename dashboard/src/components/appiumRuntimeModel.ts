@@ -1,4 +1,12 @@
-import type { AppiumConfig } from '../types/scripts'
+import type { AppiumConfig, AppiumProviderConfig } from '../types/scripts'
+
+/**
+ * The provider block for a chosen provider name: none for the default
+ * (generic, so the script's digest does not change).
+ */
+export function appiumProviderFor(name: string): AppiumProviderConfig | undefined {
+  return name ? { name } : undefined
+}
 
 /** One line naming the device an Appium script drives. */
 export function appiumDeviceSummary(config?: AppiumConfig): string {

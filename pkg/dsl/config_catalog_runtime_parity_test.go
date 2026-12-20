@@ -220,6 +220,7 @@ func catalogCrossFieldIssue(issue string) bool {
 // "pac") or offering a rejected one fails. TestConfigCatalogClosedSelects-
 // HaveVocabulary requires a row here for every closed select.
 var catalogClosedSelectVocabulary = map[string][]string{
+	"config.appium.provider.name":                          {"generic", "local"},
 	"config.think_time.type":                               {"none", "fixed", "recorded", "random_percentage", "gaussian", "normal", "uniform", "exponential"},
 	"config.think_time.distribution":                       {"uniform", "exponential"},
 	"config.pacing.type":                                   {"none", "fixed_delay", "random_delay", "fixed_interval", "random_interval", "tps", "quota"},
@@ -719,6 +720,7 @@ func TestConfigCatalogBrowserEmulationOptionsMatchEmulationCatalog(t *testing.T)
 // Adding, removing or changing a Default fails until this table is updated,
 // so a catalog default cannot drift from the runtime without review.
 var reviewedCatalogDefaults = map[string]string{
+	"config.appium.provider.name":                             "\"generic\"", // deviceprovider.Lookup("")
 	"config.appium.element_timeout_ms":                        "15000",
 	"config.appium.session_timeout_ms":                        "180000",
 	"config.browser.available_screen_height":                  "0",

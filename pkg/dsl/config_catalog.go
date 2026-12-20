@@ -2840,6 +2840,18 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Protocols:   protoAppium,
 		Scopes:      allScopes,
 	},
+	{
+		Path:        "config.appium.provider.name",
+		Group:       ConfigGroupTargetIdentity,
+		Subgroup:    "Appium",
+		Label:       "Device provider",
+		Description: "Where the device lives: generic (the default) opens the session as written; local marks a lab device or emulator next to the generator.",
+		Type:        ConfigFieldTypeSelect,
+		Options:     []string{"generic", "local"},
+		Default:     "generic",
+		Protocols:   protoAppium,
+		Scopes:      allScopes,
+	},
 
 	// Browser (Playwright)
 	{

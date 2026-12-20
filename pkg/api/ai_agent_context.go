@@ -930,6 +930,7 @@ func sanitizeConfigForAIAgent(cfg dsl.ScriptConfig) dsl.ScriptConfig {
 		}
 		out.Appium.Capabilities = caps
 	}
+
 	out.SAPGUI.ConnectionString = maskSetSecret(out.SAPGUI.ConnectionString)
 	out.SAPGUI.Username = maskSetSecret(out.SAPGUI.Username)
 	out.SAPGUI.Password = maskSetSecret(out.SAPGUI.Password)

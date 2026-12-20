@@ -2566,6 +2566,11 @@ export interface RunArchiveReport {
   // Browser sessions whose browser major version differs from the driver's
   // tested build or from the recording's.
   browser_version_skews?: BrowserVersionSkew[]
+  // The devices the run's device observers drove: each VUser's latest
+  // session record.
+  device_sessions?: DeviceSession[]
+  // VUsers past the report's 256 device sessions, left out.
+  device_sessions_omitted?: number
   browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
@@ -3060,6 +3065,22 @@ export interface BrowserVersionSkew {
   actual: string
   expected: string
   sessions: number
+}
+
+// One device observer VUser's latest device session record: the provider
+// that ran it and the device its Appium server reported.
+export interface DeviceSession {
+  group: string
+  vuser_id: number
+  provider: 'generic' | 'local' | string
+  provider_ref?: string
+  dashboard_url?: string
+  device_label?: string
+  platform?: string
+  platform_version?: string
+  model?: string
+  manufacturer?: string
+  screen?: string
 }
 
 export interface BrowserResourceTiming {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -67,6 +68,13 @@ type Appium struct {
 	// sessionCapabilities are the capabilities the server answered with: the
 	// device, OS and provider session it actually allocated.
 	sessionCapabilities map[string]any
+	// provider plans the session (pkg/deviceprovider); record is the device
+	// session record it read back, which the next step's result carries
+	// while recordPending (the first step of a session, and the first after
+	// a renewal that changed it).
+	provider      deviceprovider.Provider
+	record        deviceprovider.SessionRecord
+	recordPending bool
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
 	// said, which the steps that follow in the same iteration repeat.
@@ -86,10 +94,29 @@ type Appium struct {
 
 func (a *Appium) Name() string { return ProtocolName }
 
+// RuntimeCapabilities advertises the device observer program's keys;
+// discovery does no I/O.
+func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1}}
+}
+
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
 func (a *Appium) Init(ctx context.Context, config map[string]any) error {
-	serverURL := protocol.ConfigString(config, "appium_server_url")
+	provider, err := deviceprovider.Lookup(protocol.ConfigString(config, "appium_provider"))
+	if err != nil {
+		return err
+	}
+	capabilities, _ := config["appium_capabilities"].(map[string]any)
+	plan, err := provider.Plan(deviceprovider.SessionRequest{
+		ServerURL:    protocol.ConfigString(config, "appium_server_url"),
+		Capabilities: capabilities,
+	})
+	if err != nil {
+		return err
+	}
+	a.provider = provider
+	serverURL := plan.ServerURL
 	policyHosts := protocol.TargetPolicyHosts(config)
 	driver, err := newWebDriver(serverURL, policyHosts)
 	if err != nil {
@@ -100,7 +127,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 		return err
 	}
 	a.driver = driver
-	a.capabilities, _ = config["appium_capabilities"].(map[string]any)
+	a.capabilities = plan.Capabilities
 	if len(a.capabilities) == 0 {
 		return fmt.Errorf("appium capabilities are required (platformName and the app at least)")
 	}
@@ -121,7 +148,32 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.sessionCapabilities = capabilities
 	a.lost = false
 	a.lostReason = ""
+	if a.provider != nil {
+		record := a.provider.Describe(session, capabilities)
+		if a.record.Provider == "" || !record.Equal(a.record) {
+			a.recordPending = true
+		}
+		a.record = record
+	}
 	return nil
+}
+
+// SessionRecord returns the device session record of the current session.
+func (a *Appium) SessionRecord() deviceprovider.SessionRecord {
+	return a.record
+}
+
+// attachSessionRecord puts the device session record on a step's result
+// when it is new or changed since a step last carried it.
+func (a *Appium) attachSessionRecord(result *protocol.Result) {
+	if !a.recordPending || a.record.Provider == "" {
+		return
+	}
+	if result.ProtocolEvidence == nil {
+		result.ProtocolEvidence = map[string]any{}
+	}
+	result.ProtocolEvidence[deviceprovider.EvidenceKey] = a.record.Evidence()
+	a.recordPending = false
 }
 
 // SessionCapabilities returns the capabilities the server answered with when
@@ -194,6 +246,7 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	}
 	err := a.execute(ctx, action, result)
 	result.Duration = time.Since(start)
+	a.attachSessionRecord(result)
 	if err != nil {
 		// A device step has no HTTP status: the error class comes from the
 		// message (timeout, connection, session_lost or other), not from a

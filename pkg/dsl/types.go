@@ -590,6 +590,22 @@ type AppiumConfig struct {
 	// ElementTimeoutMs is how long a step waits for its element unless it
 	// says otherwise; defaults to 15 seconds.
 	ElementTimeoutMs int `json:"element_timeout_ms,omitempty"`
+	// Provider is where the device lives (pkg/deviceprovider): generic, the
+	// default, opens the session as written; local marks a lab device or
+	// emulator next to the generator. omitzero keeps the digest of a script
+	// that names none.
+	Provider AppiumProviderConfig `json:"provider,omitzero"`
+}
+
+// AppiumProviderConfig names a device provider. The device cloud adapters
+// add their options here.
+type AppiumProviderConfig struct {
+	Name string `json:"name,omitempty"`
+}
+
+// IsZero reports a provider block the script did not set.
+func (p AppiumProviderConfig) IsZero() bool {
+	return p.Name == ""
 }
 
 type SAPGUIConfig struct {

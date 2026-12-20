@@ -1,5 +1,6 @@
 config.appium.capabilities	appium
 config.appium.element_timeout_ms	appium
+config.appium.provider.name	appium
 config.appium.server_url	appium
 config.appium.session_timeout_ms	appium
 config.base_url	browser,grpc,http,java_http,soap,websocket

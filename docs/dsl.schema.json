@@ -8070,11 +8070,23 @@
         "element_timeout_ms": {
           "type": "integer"
         },
+        "provider": {
+          "$ref": "#/$defs/AppiumProviderConfig"
+        },
         "server_url": {
           "type": "string"
         },
         "session_timeout_ms": {
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumProviderConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
         }
       },
       "type": "object"
