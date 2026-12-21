@@ -393,6 +393,12 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 		}
 		replacementTarget := ""
 		bestCapacity := int32(-1)
+		// The replacement must advertise every runtime feature placement
+		// required of the group, so a survivor that already runs the newer
+		// generator is chosen over a larger one that would fail the feature
+		// checks when the group is staged on it.
+		requiredFeature := groupRequiredRuntimeFeature(group)
+		lackingFeatures := false
 		for _, candidate := range survivors {
 			if recoverySpareVUsers(test) > 0 && standbys[candidate].RecoveryPlacement == nil {
 				continue
@@ -419,6 +425,10 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 			if !runtimeCapacityAllowsGroup(group, snapshot, evacuated) {
 				continue
 			}
+			if !protocol.RuntimeFeaturesSatisfy(snapshot.CompatibleFeatures, requiredFeature) {
+				lackingFeatures = true
+				continue
+			}
 			if replacementTarget == "" || snapshot.AvailableCapacity > bestCapacity {
 				replacementTarget = candidate
 				bestCapacity = snapshot.AvailableCapacity
@@ -427,6 +437,9 @@ func (b *distributedExecutionBackend) evacuateGeneratorFor(tr *TestRunner, test 
 		if replacementTarget == "" {
 			impact.Refused = true
 			impact.RefusalReason = "no healthy generator with sufficient capacity is available that does not already participate in this run"
+			if lackingFeatures {
+				impact.RefusalReason = fmt.Sprintf("no healthy generator with sufficient capacity that does not already participate in this run advertises the runtime features the group requires (%s)", requiredFeature)
+			}
 			if restart != nil && restartTarget != "" {
 				impact.RefusalReason = fmt.Sprintf("the restart's replacement %s cannot also take this group, and a restart moves every moved group to one generator", restartTarget)
 			}
@@ -1561,8 +1574,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				jointProjection := runJointProjection(managedTest)
 				requireNativeHAR := dsl.BrowserHARCaptureRequested(group.script)
 				requireTransactionSLAV1 := group.script != nil && dsl.TransactionSLAConfigHasExtendedRules(group.script.Config.TransactionSLA)
+				requireNetworkLinksV1 := len(dsl.RequiredNetworkRuntimeFeatures(group.script)) > 0
 				shardAcceptsCap := false
-				if hasCap || len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 {
+				if hasCap || len(correlation.Origins) > 0 || messagingCarrier || jointProjection != nil || len(tr.liveBindings(testID)) > 0 || requireNativeHAR || requireTransactionSLAV1 || requireNetworkLinksV1 {
 					// One probe answers every feature the replacement must support.
 					ctx, cancel := context.WithTimeout(parent, b.timeout)
 					snapshot := b.probeGeneratorLoad(ctx, shard.Target, client)
@@ -1573,6 +1587,9 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 					}
 					if requireTransactionSLAV1 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, dsl.FeatureTransactionSLAV1) {
 						return fail(fmt.Errorf("generator %q lacks %s for evacuation", shard.Target, dsl.FeatureTransactionSLAV1))
+					}
+					if requireNetworkLinksV1 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, dsl.FeatureNetworkLinksV1) {
+						return fail(fmt.Errorf("generator %q lacks %s for evacuation", shard.Target, dsl.FeatureNetworkLinksV1))
 					}
 					if len(tr.liveBindings(testID)) > 0 && !stringSliceContainsEqualFold(snapshot.CompatibleFeatures, generatorrpc.FeatureLiveTablesV1) {
 						return fail(fmt.Errorf("generator %q lacks live_tables_v1 for evacuation", shard.Target))

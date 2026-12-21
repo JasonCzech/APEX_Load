@@ -222,7 +222,7 @@ const ADDITIONAL_SETTING_EFFECTS: Record<string, string> = {
  'config.web_runtime.network_simulation.bandwidth_kbps': 'Throttles each connection to this rate in each direction; a download or upload rate wins for its own direction.',
  'config.web_runtime.network_simulation.download_kbps': 'Throttles each connection\'s downloads (responses) to this rate.',
  'config.web_runtime.network_simulation.upload_kbps': 'Throttles each connection\'s uploads (requests) to this rate.',
- 'config.web_runtime.network_simulation.latency_ms': 'Adds artificial network round-trip latency to every HTTP connection.',
+ 'config.web_runtime.network_simulation.latency_ms': 'Adds artificial network latency: HTTP adds it in each direction, so a request waits about twice the value; a browser adds it once per request.',
  'config.web_runtime.network_simulation.jitter_ms': 'Adds randomized latency jitter in milliseconds to simulated network delays.',
  'config.web_runtime.network_simulation.packet_loss_pct': 'Simulates network packet loss at this percentage rate.',
  'config.web_runtime.streaming.mode': 'Selects how media streaming playback buffering and bitrate selection are emulated.',

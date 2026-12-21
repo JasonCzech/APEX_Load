@@ -140,7 +140,7 @@ var protocolConfigRichHelpEntries = []ConfigFieldRichHelp{
 			"":       "Runs at unthrottled generator network speed.",
 			"max":    "Disables bandwidth throttling and added network delay.",
 			"preset": "Applies a named link profile from `network_simulation.preset`.",
-			"custom": "Applies explicit `bandwidth_kbps`, `latency_ms`, `jitter_ms`, and `packet_loss_pct` values.",
+			"custom": "Applies explicit `bandwidth_kbps`, `download_kbps`, `upload_kbps`, `latency_ms`, `jitter_ms`, and `packet_loss_pct` values.",
 		},
 	},
 	{
@@ -178,7 +178,7 @@ var protocolConfigRichHelpEntries = []ConfigFieldRichHelp{
 	},
 	{
 		Path:         "config.web_runtime.network_simulation.latency_ms",
-		WhatItDoes:   "Injected artificial round-trip delay in milliseconds under custom network simulation.",
+		WhatItDoes:   "Injected artificial network delay in milliseconds under custom network simulation. HTTP adds it once on the request and once on the response, so a request waits about twice the value; a browser adds it once per request (Chromium's minimum request latency).",
 		Implications: "Impacts connection establishment and serial sub-resource waterfalls proportionally.",
 	},
 	{

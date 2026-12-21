@@ -1284,6 +1284,19 @@ A scenario brings together:
   settings dialog changes neither environment variables nor redaction rules. Run logic
   blocks show here read-only; edit them in the script's Run logic
   (see [scope decisions](RUNTIME_SETTINGS_PARITY.md#run-logic-blocks-are-edited-in-the-script)).
+  Network simulation offers the presets `56k`, `dsl`, `t1`, `10mbps`, `3g`, `4g`, `lte`,
+  `5g_sub6`, `5g_mmwave` and `fiber`, or custom values, where **Download (kbps)** and
+  **Upload (kbps)** (`download_kbps`, `upload_kbps`) set each direction's rate (see
+  [network speed simulation](RUNTIME_SETTINGS_PARITY.md#network-speed-simulation)).
+  Rates apply to each connection. HTTP and browser results with the same preset are
+  not directly comparable on latency: HTTP adds the latency once on the request and
+  once on the response, so a request waits about twice the value, while a browser
+  adds it once per request. A group that uses `3g` to `fiber` or a direction rate runs
+  only on generators that advertise `network_links_v1`; placement skips older ones, and
+  evacuation moves the group only to such a generator. In the script's network
+  simulation a value left over from another mode does not count (a preset under custom
+  mode, anything under max mode); a network-profile row naming `3g` to `fiber` counts
+  in any mode.
 - **Placement** — which generators, regions, or load zones run each group, including
   weighted distribution across zones.
 - **Application and release** — the scenario is assigned to the workspace's application

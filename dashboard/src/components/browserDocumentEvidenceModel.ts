@@ -25,11 +25,16 @@ function assert(condition: boolean, message: string): asserts condition { if (!c
 function text(value: unknown, max = 128): value is string { return typeof value === 'string' && value.length <= max && new TextEncoder().encode(value).length <= max && !value.includes('\0') && !value.includes('\r') && !value.includes('\n') && !/[\uD800-\uDFFF]/u.test(value) }
 function finite(value: unknown, max = maxValue): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max }
 function count(value: unknown, max = maxCount): value is number { return finite(value, max) && Number.isSafeInteger(value) }
-/** The upload rate as a producer records it (BrowserRuntimeCohort.networkUploadCanonical): absent for a symmetric link, never equal to the download, -1 (unlimited) only beside a limited download. */
+/** The upload rate as a producer records it (BrowserRuntimeCohort.networkUploadCanonical): absent (or 0, which Go reads the same) for a symmetric link, never equal to the download, -1 (unlimited) only beside a limited download. */
 function canonicalUpload(download: number, upload: unknown): boolean {
-  if (upload === undefined) return true
+  if (upload === undefined || upload === 0) return true
   if (upload === -1) return download > 0
-  return count(upload, 100_000_000) && upload !== 0 && upload !== download
+  return count(upload, 100_000_000) && upload !== download
+}
+/** A cohort field as Go decodes it: an explicit network_upload_kbps of 0 is the same symmetric link as an absent one, so it gets the same identity. */
+function cohortField(value: Record<string, unknown>, key: string): unknown {
+  const field = own(value, key)
+  return key === 'network_upload_kbps' && field === 0 ? undefined : field
 }
 function optionalReason(value: unknown): boolean { return value === undefined || value === '' || typeof value === 'string' && reasons.has(value) }
 
@@ -47,7 +52,7 @@ function cohort(value: unknown): BrowserRuntimeCohort | null {
   for (const key of ['headless', 'mobile', 'touch', 'cache_enabled', 'cache_content_urls', 'check_newer_versions']) {
     assert(own(value, key) === undefined || typeof own(value, key) === 'boolean', 'Malformed observed runtime policy.')
   }
-  return Object.fromEntries(cohortFields.filter(key => own(value, key) !== undefined).map(key => [key, own(value, key)])) as unknown as BrowserRuntimeCohort
+  return Object.fromEntries(cohortFields.filter(key => cohortField(value, key) !== undefined).map(key => [key, cohortField(value, key)])) as unknown as BrowserRuntimeCohort
 }
 export function browserCohortEligible(c: BrowserRuntimeCohort | null): boolean {
   return c !== null && c.browser_version !== '' && c.platform !== '' && c.viewport_width > 0 && c.viewport_height > 0

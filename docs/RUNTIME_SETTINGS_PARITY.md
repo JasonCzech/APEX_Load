@@ -445,6 +445,19 @@ and browser emulation all read:
   `bandwidth_kbps`. To change a direction the script sets, set that direction in
   the row or override. An override row that does not list its fields (an older
   or compact API row) replaces `network_simulation` as a whole.
+- Generators advertise `network_links_v1` when they resolve the `3g` to `fiber`
+  presets and shape each direction. A group whose effective settings (script,
+  network-profile mix rows, scenario or group overrides) name one of those
+  presets or set `download_kbps` or `upload_kbps` is placed only on such
+  generators; an older generator would refuse the preset or silently ignore the
+  direction rates. Values count only where their mode applies them: in preset
+  mode a new preset or a direction rate, in custom mode a direction rate (not a
+  preset left over from preset mode), in max mode nothing. A network-profile
+  row naming a new preset counts in any mode, because an older generator
+  refuses the row. Evacuation moves such a group only to a surviving generator
+  that advertises `network_links_v1` (and every other feature the group
+  needs), and refuses the evacuation when none does. The four older presets and
+  `bandwidth_kbps` alone run on any generator.
 
 ## Streaming And Media Decision
 

@@ -1,6 +1,8 @@
 package dsl
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -116,20 +118,125 @@ func TestHTTP3GuardTreatsModelessShapedNetworkSimulationAsShaped(t *testing.T) {
 	}
 }
 
-func TestScriptDigestStableWithoutDirectionalFields(t *testing.T) {
-	// Scripts saved before download_kbps and upload_kbps existed must keep
-	// their bytes, and so their content digests: zero directions are omitted.
-	stored := `{"mode":"custom","bandwidth_kbps":750,"latency_ms":200}`
-	var sim NetworkSimulationConfig
-	if err := json.Unmarshal([]byte(stored), &sim); err != nil {
+// legacyNetworkSimulationConfig is NetworkSimulationConfig as it was before
+// download_kbps and upload_kbps existed.
+type legacyNetworkSimulationConfig struct {
+	Mode          string  `json:"mode,omitempty"`
+	Preset        string  `json:"preset,omitempty"`
+	BandwidthKbps int     `json:"bandwidth_kbps,omitempty"`
+	LatencyMs     int     `json:"latency_ms,omitempty"`
+	JitterMs      int     `json:"jitter_ms,omitempty"`
+	PacketLossPct float64 `json:"packet_loss_pct,omitempty"`
+}
+
+type legacyNetworkProfileWeight struct {
+	Name   string `json:"name"`
+	Weight int    `json:"weight"`
+	legacyNetworkSimulationConfig
+}
+
+func toLegacyNetworkSimulation(sim NetworkSimulationConfig) legacyNetworkSimulationConfig {
+	return legacyNetworkSimulationConfig{Mode: sim.Mode, Preset: sim.Preset, BandwidthKbps: sim.BandwidthKbps, LatencyMs: sim.LatencyMs, JitterMs: sim.JitterMs, PacketLossPct: sim.PacketLossPct}
+}
+
+// canonicalScriptDigest hashes a stored script's JSON in canonical form
+// (decoded and re-encoded, so key order does not matter), as content digests
+// of stored scripts are taken.
+func canonicalScriptDigest(t *testing.T, stored []byte) string {
+	t.Helper()
+	var canonical any
+	if err := json.Unmarshal(stored, &canonical); err != nil {
 		t.Fatal(err)
 	}
-	again, err := json.Marshal(sim)
+	payload, err := json.Marshal(canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(again) != stored {
-		t.Fatalf("round trip = %s, want %s", again, stored)
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+// legacyStoredScript is the JSON the pre-change types wrote for script: its
+// network_simulation block and network_profiles rows encoded with the legacy
+// shapes, everything else as stored.
+func legacyStoredScript(t *testing.T, script Script) []byte {
+	t.Helper()
+	stored, err := json.Marshal(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree map[string]any
+	if err := json.Unmarshal(stored, &tree); err != nil {
+		t.Fatal(err)
+	}
+	reencode := func(value any) any {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	web := tree["config"].(map[string]any)["web_runtime"].(map[string]any)
+	web["network_simulation"] = reencode(toLegacyNetworkSimulation(script.Config.WebRuntime.NetworkSimulation))
+	rows := make([]legacyNetworkProfileWeight, 0, len(script.Config.WebRuntime.NetworkProfiles))
+	for _, row := range script.Config.WebRuntime.NetworkProfiles {
+		rows = append(rows, legacyNetworkProfileWeight{Name: row.Name, Weight: row.Weight, legacyNetworkSimulationConfig: toLegacyNetworkSimulation(row.NetworkSimulationConfig)})
+	}
+	web["network_profiles"] = reencode(rows)
+	legacy, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+func TestScriptDigestStableWithoutDirectionalFields(t *testing.T) {
+	// A script saved before download_kbps and upload_kbps existed must keep
+	// its stored bytes, and so its content digest: zero directions are
+	// omitted from the script block and from every profile row.
+	script := Script{
+		Name:     "legacy-network",
+		Protocol: "http",
+		Config: ScriptConfig{
+			BaseURL: "https://app.example.test",
+			WebRuntime: WebRuntimeConfig{
+				NetworkSimulation: NetworkSimulationConfig{Mode: "custom", BandwidthKbps: 750, LatencyMs: 200, JitterMs: 5},
+				NetworkProfiles: []NetworkProfileWeight{
+					{Name: "office", Weight: 70, NetworkSimulationConfig: NetworkSimulationConfig{Mode: "preset", Preset: "dsl"}},
+					{Name: "dialup", Weight: 30, NetworkSimulationConfig: NetworkSimulationConfig{BandwidthKbps: 56, LatencyMs: 120, PacketLossPct: 0.5}},
+				},
+			},
+		},
+		Actions: []Action{{Name: "home", Type: "GET", Target: "/"}},
+	}
+	stored, err := json.Marshal(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := canonicalScriptDigest(t, legacyStoredScript(t, script))
+	if got := canonicalScriptDigest(t, stored); got != want {
+		t.Fatalf("stored script digest = %s, want the pre-change digest %s\n%s", got, want, stored)
+	}
+	// Loading the stored script and saving it again keeps the digest.
+	var loaded Script
+	if err := json.Unmarshal(stored, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	again, err := json.Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := canonicalScriptDigest(t, again); got != want {
+		t.Fatalf("reloaded script digest = %s, want %s", got, want)
+	}
+	// The comparison can tell: a set direction changes the digest.
+	script.Config.WebRuntime.NetworkProfiles[1].UploadKbps = 33
+	if changed, err := json.Marshal(script); err != nil || canonicalScriptDigest(t, changed) == want {
+		t.Fatalf("an upload rate left the digest unchanged (err %v)", err)
 	}
 }
 

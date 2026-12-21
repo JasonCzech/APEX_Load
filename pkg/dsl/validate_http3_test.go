@@ -136,6 +136,13 @@ func TestValidateHTTP3ShapingFollowsRuntimeActivity(t *testing.T) {
 		{"preset", NetworkSimulationConfig{Mode: "preset", Preset: "56k"}, true},
 		{"custom latency", NetworkSimulationConfig{Mode: "custom", LatencyMs: 40}, true},
 		{"max with loss", NetworkSimulationConfig{Mode: "max", PacketLossPct: 1}, true},
+		{"mobile preset", NetworkSimulationConfig{Mode: "preset", Preset: "3g"}, true},
+		{"5g preset", NetworkSimulationConfig{Mode: "preset", Preset: "5g_mmwave"}, true},
+		{"fiber preset", NetworkSimulationConfig{Mode: "preset", Preset: "fiber"}, true},
+		{"custom upload only", NetworkSimulationConfig{Mode: "custom", UploadKbps: 768}, true},
+		{"custom download only", NetworkSimulationConfig{Mode: "custom", DownloadKbps: 1600}, true},
+		{"modeless upload only", NetworkSimulationConfig{UploadKbps: 768}, true},
+		{"max ignores direction rates", NetworkSimulationConfig{Mode: "max", DownloadKbps: 1600, UploadKbps: 768}, false},
 	} {
 		script := http3Script("auto+h3")
 		script.Config.WebRuntime.NetworkSimulation = tc.network
@@ -147,6 +154,12 @@ func TestValidateHTTP3ShapingFollowsRuntimeActivity(t *testing.T) {
 	script.Config.WebRuntime.NetworkProfiles = []NetworkProfileWeight{{Name: "slow", Weight: 1, NetworkSimulationConfig: NetworkSimulationConfig{Mode: "preset", Preset: "dsl"}}}
 	if issues := http3Issues(script); len(issues) != 1 || !strings.Contains(issues[0], "network_profiles[0]") {
 		t.Fatalf("profile issues = %v", issues)
+	}
+	for _, row := range []NetworkSimulationConfig{{Preset: "lte"}, {DownloadKbps: 1600}, {Mode: "custom", UploadKbps: 768}} {
+		script.Config.WebRuntime.NetworkProfiles = []NetworkProfileWeight{{Name: "mobile", Weight: 1, NetworkSimulationConfig: row}}
+		if issues := http3Issues(script); len(issues) != 1 || !strings.Contains(issues[0], "network_profiles[0]") {
+			t.Fatalf("profile %+v issues = %v", row, issues)
+		}
 	}
 }
 

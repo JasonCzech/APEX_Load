@@ -754,7 +754,7 @@ func groupRequiredRuntimeFeature(group TestGroup) string {
 		}
 		base += feature
 	}
-	for _, feature := range append(append(append(requiredMessagingFeaturesForGroup(group), dsl.RequiredCompositionRuntimeFeatures(group.script)...), requiredBrowserFeaturesForGroup(group)...), dsl.RequiredHTTPRuntimeFeatures(group.script)...) {
+	for _, feature := range append(append(append(append(requiredMessagingFeaturesForGroup(group), dsl.RequiredCompositionRuntimeFeatures(group.script)...), requiredBrowserFeaturesForGroup(group)...), dsl.RequiredHTTPRuntimeFeatures(group.script)...), dsl.RequiredNetworkRuntimeFeatures(group.script)...) {
 		if base != "" {
 			base += "+"
 		}
