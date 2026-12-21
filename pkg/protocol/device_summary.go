@@ -33,6 +33,12 @@ const MaxDeviceSummaryBytes = 256 * 1024
 
 const maxDeviceSummaryTextBytes = 256
 
+// maxDeviceSummaryLabelBytes bounds a device label: room for the 96 runes a
+// session record's label may hold (deviceprovider's maxLabelRunes) at four
+// bytes each, so a multibyte label keeps its trailing device tag instead of
+// two devices merging under one cut label.
+const maxDeviceSummaryLabelBytes = 96 * utf8.UTFMax
+
 // MaxDeviceSummarySessions bounds the flushed session records a summary
 // keeps, and maxDeviceSessionRecordBytes the JSON of one.
 const (
@@ -112,11 +118,19 @@ type DeviceMetricSummary struct {
 }
 
 func boundDeviceSummaryText(text string) string {
+	return boundDeviceSummaryBytes(text, maxDeviceSummaryTextBytes)
+}
+
+func boundDeviceSummaryLabel(label string) string {
+	return boundDeviceSummaryBytes(label, maxDeviceSummaryLabelBytes)
+}
+
+func boundDeviceSummaryBytes(text string, limit int) string {
 	text = strings.TrimSpace(text)
-	if len(text) <= maxDeviceSummaryTextBytes {
+	if len(text) <= limit {
 		return text
 	}
-	cut := maxDeviceSummaryTextBytes
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
@@ -126,7 +140,7 @@ func boundDeviceSummaryText(text string) string {
 // device returns the label's entry, creating it (or the overflow entry
 // once MaxDeviceSummaryLabels labels exist).
 func (s *DeviceSummary) device(label string) *DeviceLabelSummary {
-	label = boundDeviceSummaryText(label)
+	label = boundDeviceSummaryLabel(label)
 	if label == "" {
 		label = DeviceSummaryUnknownLabel
 	}
@@ -502,7 +516,7 @@ func CompactDeviceMetrics(d *DeviceMetrics) *DeviceMetrics {
 		SkippedTicks:   d.SkippedTicks,
 		DroppedSamples: d.DroppedSamples,
 		TrimmedSamples: d.TrimmedSamples,
-		DeviceLabel:    boundDeviceSummaryText(d.DeviceLabel),
+		DeviceLabel:    boundDeviceSummaryLabel(d.DeviceLabel),
 		AppPackage:     boundDeviceSummaryText(d.AppPackage),
 		SessionRecord:  cloneEvidenceMap(d.SessionRecord),
 		Sampler:        d.Sampler,

@@ -33,6 +33,9 @@ type DeviceSession struct {
 	Model           string `json:"model,omitempty"`
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	Screen          string `json:"screen,omitempty"`
+	// DeviceTag names the device without its serial: 6 hex characters of
+	// a SHA-256 over a fixed prefix and the udid the server reported.
+	DeviceTag string `json:"device_tag,omitempty"`
 	// AppPackage is the app the device metrics describe, and AppPackageFrom
 	// where it came from ("capabilities" or "current_package").
 	AppPackage     string `json:"app_package,omitempty"`
@@ -158,7 +161,7 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 			Group: key.group, VUserID: key.vuser,
 			Provider: record.Provider, ProviderRef: record.ProviderRef, DashboardURL: record.DashboardURL,
 			DeviceLabel: record.DeviceLabel, Platform: record.Platform, PlatformVersion: record.PlatformVersion,
-			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen,
+			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen, DeviceTag: record.DeviceTag,
 			AppPackage: record.AppPackage, AppPackageFrom: record.AppPackageFrom,
 			MetricSources: maps.Clone(record.MetricSources),
 		})

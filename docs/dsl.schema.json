@@ -1229,7 +1229,7 @@
                     "type": "string"
                   },
                   "timeout_ms": {
-                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen.",
+                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds).",
                     "type": "integer"
                   },
                   "using": {
@@ -8163,6 +8163,8 @@
           "type": "boolean"
         },
         "interval_ms": {
+          "maximum": 600000,
+          "minimum": 1000,
           "type": "integer"
         }
       },
@@ -8172,6 +8174,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[gG][eE][nN][eE][rR][iI][cC]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
           "type": "string"
         }
       },
@@ -8184,12 +8187,16 @@
           "type": "boolean"
         },
         "probe": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[sS][oO][uU][rR][cC][eE]|[sS][cC][rR][eE][eE][nN][sS][hH][oO][tT])[ \\t\\n\\f\\r]*$",
           "type": "string"
         },
         "settle": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[aA][uU][tT][oO]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE])[ \\t\\n\\f\\r]*$",
           "type": "string"
         },
         "stable_ms": {
+          "maximum": 60000,
+          "minimum": 0,
           "type": "integer"
         }
       },

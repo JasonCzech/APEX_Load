@@ -1705,6 +1705,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 						threshold, _ := effectiveTransactionResponseTimeSLAForTestGroup(managedTest, groupName)
 						return threshold
 					}(),
+					DeviceTransitionSLABuiltin: transactionSLADeviceTransitionBuiltinForTestGroup(managedTest, groupName),
 				})
 				cancel()
 				if assignErr != nil || !assignment.Accepted {

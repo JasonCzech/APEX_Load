@@ -387,6 +387,55 @@ describe('runSetupDetailsModel and RunSetup tabs', () => {
     expect(rows.some(row => row.includes('Each device transition') && row.includes('2,000 ms') && row.includes('Built-in (Appium)'))).toBe(true)
     expect(rows.some(row => row.includes('Scroll'))).toBe(false)
     expect(rows.some(row => row.includes('builtin'))).toBe(false)
+    expect(container.querySelector('[data-testid="run-setup-builtin-transition-hint"]')).toBeNull()
+  })
+
+  it('hints at per-action transactions instead of a built-in row when the Appium script has no per-step transactions', async () => {
+    const iterationOnlyTest: TestSummary = {
+      ...BASE_TEST,
+      groups: [{
+        ...BASE_TEST.groups![0],
+        protocol: 'appium',
+        no_device_transition_transactions: true,
+        resolved_transaction_sla: {
+          default_threshold_ms: 2000,
+          default_threshold_source: 'builtin',
+          default_required_met_pct: 95,
+          default_required_met_pct_source: 'builtin',
+          transitions_only: true,
+          transactions: {
+            Launch: { name: 'Launch', threshold_ms: 8000, threshold_source: 'script', required_met_pct: 95 },
+            Results: { name: 'Results', threshold_ms: 2000, threshold_source: 'builtin', required_met_pct: 80, required_met_pct_source: 'script' },
+          },
+        },
+      }],
+    }
+    await act(async () => root.render(
+      <RunSetupScenarioTab
+        test={iterationOnlyTest}
+        manifest={BASE_MANIFEST}
+        manifestError=""
+        manifestLoading={false}
+        onReloadManifest={vi.fn(async () => undefined)}
+        canManageTests
+        queuedScenarioPreview={PREVIEW}
+        snapshotSource="summary"
+        groupColors={['#2563eb']}
+      />,
+    ))
+    const goalsCard = container.querySelector('[aria-label="Configured goals and SLA rules"]')
+    const goalsCardText = goalsCard?.textContent || ''
+    expect(goalsCardText).not.toContain('Each device transition')
+    expect(goalsCardText).not.toContain('Built-in (Appium)')
+    // An entry inheriting the built-in judges nothing here either; an
+    // authored target still judges the iteration-only group's rows.
+    const rows = Array.from(goalsCard?.querySelectorAll('tbody tr') || []).map(row => row.textContent || '')
+    expect(rows.some(row => row.includes('Results'))).toBe(false)
+    expect(rows.some(row => row.includes('Launch') && row.includes('8,000 ms'))).toBe(true)
+    const hint = goalsCard?.querySelector('[data-testid="run-setup-builtin-transition-hint"]')?.textContent || ''
+    expect(hint).toContain(BASE_TEST.groups![0].name)
+    expect(hint).toContain('no per-step transactions')
+    expect(hint).toContain('Set Auto transactions to Per action')
   })
 
   it('shows a goal run\'s planned VUsers and peak target, or its starting VUsers when it has no calibration', async () => {

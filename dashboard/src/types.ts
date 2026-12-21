@@ -3089,6 +3089,9 @@ export interface DeviceSession {
   model?: string
   manufacturer?: string
   screen?: string
+  // Names the device without its serial: 6 hex characters of a SHA-256 over
+  // a fixed prefix and the udid the server reported.
+  device_tag?: string
   app_package?: string
   app_package_from?: 'capabilities' | 'current_package' | string
   metric_sources?: Record<string, DeviceMetricSource>

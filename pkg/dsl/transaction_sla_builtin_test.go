@@ -248,3 +248,33 @@ func TestAppiumBuiltinCriterionRules(t *testing.T) {
 		t.Fatalf("authored default: %+v", authored)
 	}
 }
+
+// A judge with only the built-in has no criterion before it judges a
+// transition, as its resolved policy has none; an authored target is one.
+// Without the controller's request the assigned judge has no built-in.
+func TestBuiltinJudgeHasNoCriterionBeforeJudging(t *testing.T) {
+	script := builtinAppiumScript()
+	builtin := NewTransactionSLAJudgeForScript(script, 0)
+	if !builtin.HasActiveTarget() || builtin.HasCriterionBeforeJudging() || resolveScriptOnly(script).HasCriterionBeforeJudging() {
+		t.Fatalf("built-in judge: active=%t criterion=%t", builtin.HasActiveTarget(), builtin.HasCriterionBeforeJudging())
+	}
+	threshold := 500.0
+	authored := builtinAppiumScript()
+	authored.Config.TransactionSLA = &TransactionSLAConfig{Transactions: map[string]TransactionSLATarget{"Login": {ThresholdMs: &threshold}}}
+	if judge := NewTransactionSLAJudgeForScript(authored, 0); !judge.HasCriterionBeforeJudging() || !resolveScriptOnly(authored).HasCriterionBeforeJudging() {
+		t.Fatal("authored transaction target beside the built-in is no criterion")
+	}
+	if NewTransactionSLAJudgeForAssignedScript(script, 0, false) != nil {
+		t.Fatal("judge for an assignment without the built-in still has it")
+	}
+	if judge := NewTransactionSLAJudgeForAssignedScript(authored, 0, false); judge == nil || !judge.HasCriterionBeforeJudging() || judge.HasDefault() {
+		t.Fatal("judge for an assignment without the built-in lost the authored target or kept the built-in default")
+	}
+	if judge := NewTransactionSLAJudgeForAssignedScript(script, 0, true); !judge.DefaultTransitionsOnly() {
+		t.Fatal("judge for an assignment with the built-in has no built-in default")
+	}
+	var nilJudge *TransactionSLAJudge
+	if nilJudge.HasCriterionBeforeJudging() {
+		t.Fatal("nil judge has a criterion")
+	}
+}

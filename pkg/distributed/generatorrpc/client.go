@@ -100,6 +100,9 @@ type Assignment struct {
 	MessageDetailMaxItemBytes    int64
 	MessageDetailMaxTotalBytes   int64
 	TransactionResponseTimeSLAMs float64
+	// DeviceTransitionSLABuiltin: the group's stored SLA policy has the
+	// Appium device-transition built-in, which the generator then derives.
+	DeviceTransitionSLABuiltin bool
 }
 
 type AssignmentResult struct {
@@ -2353,6 +2356,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		MessageDetailMaxItemBytes:    assignment.MessageDetailMaxItemBytes,
 		MessageDetailMaxTotalBytes:   partitionAssignmentInt64(assignment.MessageDetailMaxTotalBytes, assignment.ShardCount, assignment.ShardOrdinal),
 		TransactionResponseTimeSlaMs: assignment.TransactionResponseTimeSLAMs,
+		DeviceTransitionSlaBuiltin:   assignment.DeviceTransitionSLABuiltin,
 	}
 }
 

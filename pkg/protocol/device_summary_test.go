@@ -79,3 +79,17 @@ func TestDeviceSessionRecordsYieldToTheSeries(t *testing.T) {
 		t.Fatalf("an over-budget series was sent (%d bytes)", len(raw))
 	}
 }
+
+// A 96-rune label of 4-byte runes, as a session record may hold, keeps its
+// trailing device tag in the summary, so two such devices stay apart.
+func TestDeviceSummaryKeepsTheTagOfALongMultibyteLabel(t *testing.T) {
+	stem := strings.Repeat("\U0001F4F1", 86)
+	first, second := stem+" · 0a1b2c", stem+" · 3d4e5f"
+	summary := &DeviceSummary{}
+	at := time.Unix(1_700_000_000, 0).UTC()
+	summary.AddSamples(first, "", []DeviceSample{{At: at, Values: map[string]float64{DeviceMetricMemPSSMB: 1}}})
+	summary.AddSamples(second, "", []DeviceSample{{At: at, Values: map[string]float64{DeviceMetricMemPSSMB: 2}}})
+	if len(summary.Devices) != 2 || summary.Devices[first] == nil || summary.Devices[second] == nil {
+		t.Fatalf("labels = %v; want both tagged labels kept whole", DeviceSummaryLabels(summary))
+	}
+}

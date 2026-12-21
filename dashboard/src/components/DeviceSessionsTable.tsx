@@ -33,7 +33,7 @@ export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: De
       <div className="table-viewport-wrap">
         <table className="data-table" data-table-pagination="off">
           <thead>
-            <tr><th>Group</th><th className="num">VUser</th><th>Provider</th><th>Model</th><th>OS</th><th>Screen</th></tr>
+            <tr><th>Group</th><th className="num">VUser</th><th>Provider</th><th>Model</th><th>OS</th><th>Screen</th><th title="A short hash of the device's udid; the udid itself is never kept">Device tag</th></tr>
           </thead>
           <tbody>
             {rows.map(row => (
@@ -44,6 +44,7 @@ export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: De
                 <td>{[row.manufacturer, row.model].filter(Boolean).join(' ') || '—'}</td>
                 <td>{[row.platform, row.platform_version].filter(Boolean).join(' ') || '—'}</td>
                 <td className="cell-mono">{row.screen || '—'}</td>
+                <td className="cell-mono">{row.device_tag || '—'}</td>
               </tr>
             ))}
           </tbody>

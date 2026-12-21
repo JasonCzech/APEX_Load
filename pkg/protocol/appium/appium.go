@@ -306,11 +306,21 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		}
 	} else if err == nil {
 		a.applyCommandTiming(result, timing)
+	} else if timing.reached {
+		// The command failed without an answer after it was sent (the
+		// connection dropped, or no answer came in time): the device may
+		// have carried it out, and a retry would tap or type again.
+		result.NotRetryable = true
 	}
 	timing.finish(err)
-	// A step meant to move to a new screen is a transition whether or not
-	// the screen came: a failed one is a missed transition.
-	result.DeviceTransition = mode != SettleNone
+	// A step meant to move to a new screen is a transition once its command
+	// reached the device, whether or not the screen came: a sent command
+	// whose screen never came is a missed transition. A step that failed
+	// before its command was sent (its element never found, or the
+	// connection never made) or whose command the server refused moved
+	// nothing, and is not one; nor is one the run stopped (its command or
+	// its settle cut short), which says nothing about the screen.
+	result.DeviceTransition = mode != SettleNone && timing.reached && (err == nil || ctx.Err() == nil)
 	// The wait for a sample round left the step's own time out already;
 	// it leaves the transactions and the iteration around the step too.
 	result.ExcludedTime += waited

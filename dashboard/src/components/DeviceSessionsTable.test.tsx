@@ -23,15 +23,16 @@ describe('DeviceSessionsTable', () => {
     container.remove()
   })
 
-  it('lists each device VUser with its provider, model and OS', () => {
+  it('lists each device VUser with its provider, model, OS and device tag', () => {
     act(() => root.render(<DeviceSessionsTable rows={[
-      { group: 'pixel', vuser_id: 1, provider: 'local', model: 'sdk_gphone64_arm64', manufacturer: 'Google', platform: 'Android', platform_version: '16', screen: '1080x2400' },
+      { group: 'pixel', vuser_id: 1, provider: 'local', model: 'sdk_gphone64_arm64', manufacturer: 'Google', platform: 'Android', platform_version: '16', screen: '1080x2400', device_tag: '0a1b2c' },
       { group: 'ipad', vuser_id: 2, provider: 'generic', platform: 'iOS' },
     ]} />))
+    expect([...container.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Group', 'VUser', 'Provider', 'Model', 'OS', 'Screen', 'Device tag'])
     const cells = [...container.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent))
     expect(cells).toEqual([
-      ['pixel', '1', 'Local', 'Google sdk_gphone64_arm64', 'Android 16', '1080x2400'],
-      ['ipad', '2', 'Generic', '—', 'iOS', '—'],
+      ['pixel', '1', 'Local', 'Google sdk_gphone64_arm64', 'Android 16', '1080x2400', '0a1b2c'],
+      ['ipad', '2', 'Generic', '—', 'iOS', '—', '—'],
     ])
   })
 

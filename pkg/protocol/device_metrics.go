@@ -19,10 +19,13 @@ const WarningDeviceSampleTimedOut = "appium_device_sample_timed_out"
 // Device metric names: what a device observer samples between steps
 // (pkg/protocol/appium). A sample carries the ones its sources supplied.
 const (
-	// DeviceMetricCPUPct is the app's share of the whole device's CPU, 0 to
-	// 100 (top's per-core figure divided by the core count).
+	// DeviceMetricCPUPct is the app's share of the whole device's CPU, in
+	// percent: 100 means every core is busy, not one (top counts 100 per
+	// core; its figure is divided by the core count). On a 4-core device an
+	// app that keeps one core busy reads 25.
 	DeviceMetricCPUPct = "cpu_pct"
-	// DeviceMetricMemPSSMB is the app's proportional set size, in MiB.
+	// DeviceMetricMemPSSMB is the app's proportional set size, in MiB
+	// (1 MiB = 1024 KiB; dumpsys reports KiB).
 	DeviceMetricMemPSSMB = "mem_pss_mb"
 	// DeviceMetricBatteryPct is the device's battery level, 0 to 100.
 	DeviceMetricBatteryPct = "battery_pct"
@@ -34,10 +37,13 @@ const (
 	DeviceMetricNetRxBytes = "net_rx_bytes"
 	DeviceMetricNetTxBytes = "net_tx_bytes"
 	// DeviceMetricJankyFramesPct is the share of the app's frames rendered
-	// since the previous sample that missed their deadline.
+	// since the previous sample that missed their deadline. The session's
+	// probe only starts the count, so the first value covers the frames
+	// since the probe, not since the app started.
 	DeviceMetricJankyFramesPct = "janky_frames_pct"
 	// DeviceMetricFrameP90Ms is the 90th percentile frame time of the app's
-	// frames rendered since the previous sample.
+	// frames rendered since the previous sample (counted as for
+	// DeviceMetricJankyFramesPct).
 	DeviceMetricFrameP90Ms = "frame_p90_ms"
 )
 
@@ -88,13 +94,21 @@ type DeviceMetrics struct {
 }
 
 // DeviceSample is one sample round: the values its sources supplied, the
-// source of each, and when the generator took it.
+// source of each, when the generator took it, and the interval it covers.
 type DeviceSample struct {
 	At      time.Time          `json:"at"`
 	Values  map[string]float64 `json:"values,omitempty"`
 	Sources map[string]string  `json:"sources,omitempty"`
 	// RoundMs is how long the round's commands took.
 	RoundMs float64 `json:"round_ms"`
+	// IntervalMs is the time from the session's previous round (its probe
+	// included, whether or not the probe kept a sample) to this one, in
+	// milliseconds: the span the counter deltas and frame values cover. A
+	// counter or frame source that did not answer in the previous round (cut
+	// off, failed, resting, or new) gives no value in this sample: its read
+	// only starts a new span. The session's first round (the probe at
+	// session open, or after a renewal) has none.
+	IntervalMs float64 `json:"interval_ms,omitempty"`
 }
 
 // Clone copies the device metrics, samples included.
