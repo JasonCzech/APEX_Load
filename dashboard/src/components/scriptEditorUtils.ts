@@ -83,6 +83,12 @@ export {
   EMPTY_NETWORK_ACTION,
   EMPTY_APPIUM_ACTION,
   EMPTY_SOAP_ACTION,
+  EMPTY_JAVA_HTTP_ACTION,
+  EMPTY_KAFKA_ACTION,
+  EMPTY_EVENTHUBS_ACTION,
+  EMPTY_JAVA_VUSER_ACTION,
+  EMPTY_SAPGUI_ACTION,
+  emptyActionForProtocol,
 } from './scriptActionTemplates'
 
 export function attachImportCorrelationSuggestions(

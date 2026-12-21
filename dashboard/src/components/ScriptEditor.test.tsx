@@ -3123,7 +3123,7 @@ describe('ScriptEditor', () => {
   })
 
   it('inserts a linked table template with the step the user’s own go before selected, and gives a saved block’s table steps free result names', async () => {
-    setCachedDslActionCatalog({ protocols: ['http'], common_fields: [], actions: [{ type: 'GET', protocols: ['http'], summary: 'GET', fields: [] }, { type: 'control_if', protocols: ['*'], summary: 'If', fields: [] }, LIVE_TABLE_SPEC] })
+    setCachedDslActionCatalog({ protocols: ['http'], common_fields: [], actions: [{ type: 'GET', protocols: ['http'], summary: 'GET', fields: [{ name: 'target', kind: 'string', required: true }] }, { type: 'control_if', protocols: ['*'], summary: 'If', fields: [] }, LIVE_TABLE_SPEC] })
     apiMock.listAuthoringComponents.mockResolvedValue({ count: 1, components: [{ id: 'block-1', kind: 'request_group', name: 'Take one job', protocols: ['http'], summary: 'Saved', actions: [
       { name: 'Take a job', type: 'live_table', target: '', params: { alias: 'jobs', operation: 'pop', result_prefix: 'leased' } },
       { name: 'Run the job', type: 'GET', target: '/jobs/{{var.leased.values.id}}' },
