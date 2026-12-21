@@ -3132,7 +3132,9 @@ export interface DeviceLabelSummary {
   last_at?: string
   // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
   // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,
-  // frame_p90_ms.
+  // frame_p90_ms; and the launch step measures launch_cold_ms and
+  // launch_warm_ms (one entry per successful appium_launch_app, not sample
+  // rounds).
   metrics?: Record<string, DeviceMetricSummary>
 }
 

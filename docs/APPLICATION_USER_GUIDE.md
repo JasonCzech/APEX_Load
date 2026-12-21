@@ -1619,10 +1619,13 @@ step's time.
   A hot launch (Android brought the app's task back without starting an activity)
   usually reports none, an app started with `mobile: activateApp` and every iOS launch
   report none: `os_launch_ms` is then absent, never 0. `launch_ms` is always later than
-  the OS's figure: the first frame is not yet a usable app. On the lab emulator Contacts
-  showed its search bar 101-498 ms after its first frame (typically 220-285 ms), most of
-  it the app's UI thread still busy after that frame; an app idle after its first frame
-  (the camera) came within 89-200 ms.
+  the OS's figure: the first frame is not yet a usable app. On the lab's Android 16
+  emulator (not a real device), cold launches of Contacts measured `launch_ms` 604-848 ms
+  against an OS figure of 327-463 ms: the search bar showed a median 395 ms after the
+  first frame in one run and 450 ms in another, most of it the app's UI thread still busy
+  after that frame. That misses the 150 ms target for `launch_ms` against the OS's figure.
+  In an earlier run an app idle after its first frame (the camera) came within
+  89-200 ms. Warm launches of Contacts on the same emulator took 186-363 ms.
 - **Preparation that fails.** If the app is still in front after it was closed (cold)
   or sent to the background (warm), the step fails with
   `appium_launch_precondition_unmet`, naming the app state it saw (or saying the app is
