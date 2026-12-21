@@ -2489,6 +2489,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteMetricsStream = streams[first]
 	test.remoteMetricsStreamsByTarget = cloneMetricsStreamMap(streams)
 	test.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
+	test.remoteDevicePendingByTarget = nil
 	installAdoptedRunTotalsLocked(test, runTotals)
 	stopping := test.Status == "STOPPING"
 	stopAtTriggeredAtResume := test.stopAtTriggered

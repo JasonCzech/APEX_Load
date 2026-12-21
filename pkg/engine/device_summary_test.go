@@ -291,3 +291,25 @@ func TestFlushedSessionRecordIsPublishedLikeStepEvidence(t *testing.T) {
 		t.Fatalf("published while credentials cannot be redacted: %v", got)
 	}
 }
+
+// The snapshot ring's size estimate counts a window's flushed session
+// records (up to 32 of 8 KiB), not only its labels and metrics.
+func TestMetricsSnapshotEstimateCountsDeviceSessions(t *testing.T) {
+	plain := &protocol.DeviceSummary{}
+	plain.AddSamples("Pixel 8", "com.example.app", []protocol.DeviceSample{{At: time.Unix(1, 0), Values: map[string]float64{protocol.DeviceMetricCPUPct: 5}}})
+	withSessions := plain.Clone()
+	recordBytes := 0
+	for vuser := range protocol.MaxDeviceSummarySessions {
+		withSessions.AddSession("pixel", vuser, time.Unix(2, 0), map[string]any{"provider": "local", "note": strings.Repeat("x", 7*1024)})
+	}
+	if len(withSessions.Sessions) != protocol.MaxDeviceSummarySessions {
+		t.Fatalf("kept %d session records", len(withSessions.Sessions))
+	}
+	for _, session := range withSessions.Sessions {
+		recordBytes += len(session.Record)
+	}
+	added := estimateMetricsSnapshotBytes(MetricsSnapshot{Device: withSessions}) - estimateMetricsSnapshotBytes(MetricsSnapshot{Device: plain})
+	if added < recordBytes {
+		t.Fatalf("32 session records of %d bytes added %d to the estimate", recordBytes, added)
+	}
+}

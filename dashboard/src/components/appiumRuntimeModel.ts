@@ -26,9 +26,10 @@ export function appiumTimingWith(timing: AppiumTimingConfig | undefined, change:
   return Object.keys(next).length > 0 ? next : undefined
 }
 
-/** The device metrics interval the generator uses when none is set, and its floor. */
+/** The device metrics interval the generator uses when none is set, and its bounds. */
 export const APPIUM_DEFAULT_METRICS_INTERVAL_MS = 5000
 export const APPIUM_MIN_METRICS_INTERVAL_MS = 1000
+export const APPIUM_MAX_METRICS_INTERVAL_MS = 600000
 
 /**
  * The metrics block after one change: an unset switch follows the provider

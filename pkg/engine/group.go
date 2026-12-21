@@ -45,6 +45,11 @@ type GroupConfig struct {
 	// TransactionResponseTimeSLAMs is the already-resolved response-time SLA
 	// for every named business transaction in this group. Zero disables it.
 	TransactionResponseTimeSLAMs float64
+	// WithoutDeviceTransitionSLABuiltin builds the group's response-time SLA
+	// judge from its script's config alone, without the Appium device
+	// transition built-in: set by a generator whose controller did not ask
+	// for the built-in (an older controller, which archives none).
+	WithoutDeviceTransitionSLABuiltin bool
 	// StartOffset delays group activation from the common load epoch. It is
 	// measured in active test time, so Pause/Resume never consumes the delay.
 	StartOffset time.Duration
@@ -692,7 +697,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	mge.metrics.setGroupThroughputCapWaitProvider(mge.throughputCapWaitReadings)
 	slaJudges := make(map[string]*dsl.TransactionSLAJudge)
 	for _, group := range cfg.Groups {
-		if judge := dsl.NewTransactionSLAJudgeForScript(group.Script, group.TransactionResponseTimeSLAMs); judge != nil {
+		if judge := dsl.NewTransactionSLAJudgeForAssignedScript(group.Script, group.TransactionResponseTimeSLAMs, !group.WithoutDeviceTransitionSLABuiltin); judge != nil {
 			trimmedGroupName := strings.TrimSpace(group.Name)
 			if trimmedGroupName != "" {
 				slaJudges[trimmedGroupName] = judge

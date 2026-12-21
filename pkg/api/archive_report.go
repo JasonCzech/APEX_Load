@@ -648,6 +648,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.BrowserVersionSkews = browserVersionSkews.result()
 	report.DeviceSessions = deviceSessions.result()
 	report.DeviceSessionsOmitted = deviceSessions.omittedCount()
+	report.DeviceSessionsStale = deviceSessions.staleCount()
 	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()

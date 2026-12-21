@@ -1654,7 +1654,7 @@ export default function TestExecutionArchive({
             {archiveReport.aura_parity && archiveReport.aura_parity.length > 0 && <AuraParityTable rows={archiveReport.aura_parity} />}
             {archiveReport.browser_evidence_withheld && archiveReport.browser_evidence_withheld.length > 0 && <BrowserEvidenceWithheldTable rows={archiveReport.browser_evidence_withheld} />}
             {archiveReport.browser_version_skews && archiveReport.browser_version_skews.length > 0 && <BrowserVersionSkewTable rows={archiveReport.browser_version_skews} />}
-            {archiveReport.device_sessions && archiveReport.device_sessions.length > 0 && <DeviceSessionsTable rows={archiveReport.device_sessions} omitted={archiveReport.device_sessions_omitted} />}
+            {archiveReport.device_sessions && archiveReport.device_sessions.length > 0 && <DeviceSessionsTable rows={archiveReport.device_sessions} omitted={archiveReport.device_sessions_omitted} stale={archiveReport.device_sessions_stale} />}
             {archiveReport.aura_actions && archiveReport.aura_actions.length > 0 && <AuraActionRollupTable rows={archiveReport.aura_actions} />}
             </>
           )}
