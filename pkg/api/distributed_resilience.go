@@ -82,7 +82,10 @@ func groupAllowsGeneratorLossReshard(group TestGroup) (bool, string) {
 	}
 	protocol := strings.ToLower(strings.TrimSpace(group.Protocol))
 	switch protocol {
-	case "browser", "java_vuser", "sap_gui":
+	// An Appium VUser holds a device session: a replacement generator would
+	// open a second session on the same device while the hub may still hold
+	// the lost generator's one.
+	case "browser", "java_vuser", "sap_gui", "appium":
 		return false, fmt.Sprintf("%s VUsers are stateful and are not eligible for live generator-loss resharding", firstNonEmpty(protocol, "stateful"))
 	default:
 		// Continue with script-state checks below.

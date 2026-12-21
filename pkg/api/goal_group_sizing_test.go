@@ -89,6 +89,36 @@ func TestPlanGoalGroupScaleUpSizesEachGroupByItsOwnRate(t *testing.T) {
 	}
 }
 
+// Per-group goal sizing skips a device observer as goal scaling does: even
+// one a goal target names and that is short of it is never sized from its own
+// rate, and its device does not count against max_vusers.
+func TestObserverDeviceGroupIsNotSized(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	test := newGoalSizingTest(map[string]float64{"buyers": 50, "ipad": 10}, map[string]int{"buyers": 10, "ipad": 1})
+	for i := range test.Groups {
+		if test.Groups[i].Name == "ipad" {
+			test.Groups[i].Protocol, test.Groups[i].Role = "appium", GroupRoleObserver
+		} else {
+			test.Groups[i].Protocol, test.Groups[i].Role = "http", GroupRoleLoad
+		}
+	}
+	live := recordGoalSizingWindow(test, now, 5, map[string]goalGroupSample{
+		"buyers": {tps: 20, transactions: 20, vusers: 10},
+		"ipad":   {tps: 1, transactions: 1, vusers: 1},
+	})
+	plan := planGoalGroupScaleUp(test, now, live)
+	if _, sized := plan.targets["ipad"]; sized || plan.targets["buyers"] != 28 {
+		t.Fatalf("targets = %#v, want buyers=28 and the device observer left alone", plan.targets)
+	}
+	// Room under max_vusers 20 is the 10 the load group does not use: the
+	// observer's device is not part of it.
+	maxVUsers := 20
+	test.GoalConfig.MaxVUsers = &maxVUsers
+	if fitted := fitGoalGroupTargetsToMaxVUsers(test, plan.targets, test.GoalTargets); len(fitted) != 1 || fitted["buyers"] != 20 {
+		t.Fatalf("fitted = %#v, want buyers=20 only", fitted)
+	}
+}
+
 func TestPlanGoalGroupScaleUpHoldsAFailingTargetAtItsAttemptedRate(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	test := newGoalSizingTest(map[string]float64{"checkout": 100}, map[string]int{"checkout": 40})

@@ -43,6 +43,9 @@ type fakeAppium struct {
 	// deletes counts session deletes; deleteFails is how many answer 500.
 	deletes     int
 	deleteFails int
+	// refusal, when set, is the W3C error every command on session s1
+	// answers with status 500 (its "error" and "message").
+	refusal map[string]any
 }
 
 func (f *fakeAppium) handler(t *testing.T) http.Handler {
@@ -87,6 +90,8 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			f.deleted = true
 			f.crashed = false
 			reply(200, nil)
+		case f.refusal != nil && strings.HasPrefix(path, "/session/s1") && r.Method != http.MethodDelete:
+			reply(500, f.refusal)
 		case f.crashed && strings.HasPrefix(path, "/session/s1"):
 			reply(500, map[string]any{"error": "unknown error", "message": "'GET /screenshot' cannot be proxied to UiAutomator2 server because the instrumentation process is not running (probably crashed). Check the server log and/or the logcat output for more details"})
 		case f.ended && strings.HasPrefix(path, "/session/s1"):

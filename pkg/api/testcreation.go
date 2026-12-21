@@ -3467,7 +3467,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if vusers <= 0 {
 		vusers = 10
 		if role == GroupRoleObserver {
-			vusers = observerDefaultVUsers
+			vusers = observerDefaultVUsersFor(script.Protocol)
 		}
 	}
 	if vusers > maxManagedTestVUsers {

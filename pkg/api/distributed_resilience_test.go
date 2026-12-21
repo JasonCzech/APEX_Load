@@ -498,6 +498,26 @@ func TestDistributedEvacuationRefusesUncheckpointedBoundedAndParameterState(t *t
 	}
 }
 
+// A device observer (or an Appium load group) holds a session on its device,
+// which a replacement generator cannot take over, so generator loss never
+// reshards it.
+func TestAppiumGroupsAreNotReshardedAfterGeneratorLoss(t *testing.T) {
+	script := &dsl.Script{
+		ID: "ipad-script", Name: "iPad search", Protocol: "appium",
+		Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{
+			ServerURL:    "https://hub.example.test/wd/hub",
+			Capabilities: map[string]any{"platformName": "iOS"},
+		}},
+		Actions: []dsl.Action{{Name: "Search", Type: "appium_tap", Target: "Search"}},
+	}
+	for _, role := range []string{GroupRoleObserver, GroupRoleLoad} {
+		group := TestGroup{Name: "ipad", Protocol: "appium", Role: role, VUsers: 1, script: script}
+		if allowed, reason := groupAllowsGeneratorLossReshard(group); allowed || !strings.Contains(reason, "appium VUsers are stateful") {
+			t.Fatalf("%s group: groupAllowsGeneratorLossReshard = (%v, %q), want a stateful refusal", role, allowed, reason)
+		}
+	}
+}
+
 func TestAllocatedParameterGroupsAreRefusedOnEveryEvacuationPath(t *testing.T) {
 	script := &dsl.Script{
 		ID:       "buyers-script",

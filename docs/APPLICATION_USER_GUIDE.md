@@ -1396,7 +1396,9 @@ device; the session timeout allows three by default) and closes it at teardown.
 Appium does not generate load: give the group one virtual user per device.
 
 Set the group's **Role** to **Observer canary**. A new group that uses an Appium
-script starts that way, with one virtual user. A stepped ramp or closed-VUser model
+script starts that way, with one virtual user. A group sent through the API or
+apexctl with `role: observer`, an Appium script and no `vusers` gets one virtual user
+too. A stepped ramp or closed-VUser model
 runs an observer group at its own size along the model's timing, winding down with any
 ramp-down: the model's load numbers size only the load groups. Under such a model an
 observer keeps the size it had when it became an observer. An observer group keeps its size while goal-based scaling resizes the load groups, so the
@@ -1431,6 +1433,10 @@ When a step fails, its error class says why:
 - **assertion**: the server's message reads like a failed check (it mentions an
   expected value or a validation);
 - **other**: anything else the server refused.
+
+Appium failures used to be recorded with status 500 and showed under `http_5xx` in the
+run's error breakdown; they now have their own classes above, so a chart, filter or
+SLA that counted Appium failures under `http_5xx` no longer sees them.
 
 Appium steps carry no HTTP status, so a step retry limited to `5xx` responses never
 retries them; use `timeout` or `network` (a server that could not be reached) instead.
