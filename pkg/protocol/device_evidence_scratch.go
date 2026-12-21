@@ -14,18 +14,19 @@ import (
 const DeviceEvidenceScratchPattern = "apexload-device-evidence-*"
 
 // DeviceEvidenceScratchStaleAfter is how long a scratch directory may go
-// untouched before a starting generator takes it for one a process that
-// ended left behind. A live session touches its own more often
+// untouched before a starting generator or controller takes it for one a
+// process that ended left behind. A live session touches its own more often
 // (DeviceEvidenceScratchTouchEvery).
 const DeviceEvidenceScratchStaleAfter = time.Hour
 
 // DeviceEvidenceScratchTouchEvery is how often a live session refreshes its
-// scratch directory's time, so another generator's sweep never takes it.
+// scratch directory's time, so another process's sweep never takes it.
 const DeviceEvidenceScratchTouchEvery = 10 * time.Minute
 
 // ReclaimStaleDeviceEvidenceScratch removes device evidence scratch
 // directories under dir (the system temp directory when empty) untouched
-// for olderThan: a generator that stopped mid-session left them. Links and
+// for olderThan: a generator or controller that stopped mid-session left
+// them. Links and
 // files are never followed or removed. It returns how many it removed.
 func ReclaimStaleDeviceEvidenceScratch(ctx context.Context, dir string, olderThan time.Duration) (int, error) {
 	if dir == "" {

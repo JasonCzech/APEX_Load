@@ -8230,6 +8230,14 @@
           "type": "boolean"
         },
         "video_segment_seconds": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "minimum": 10
+            }
+          ],
           "maximum": 170,
           "minimum": 0,
           "type": "integer"

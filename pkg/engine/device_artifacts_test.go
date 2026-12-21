@@ -340,6 +340,32 @@ func TestDroppedHandoffRefundsAndCounts(t *testing.T) {
 	}
 }
 
+// An artifact whose session record cannot be published still tells the
+// archive that pixels were kept under the opt-in after a secret: the
+// reason code, never the record's text, rides on the omission.
+func TestStrippedHandoffKeepsThePixelOptInUse(t *testing.T) {
+	recording := strings.Repeat("c", 32)
+	kept := &deviceArtifactSink{}
+	blocked := &VUser{ID: 13, Group: "Mobile", Proto: &deviceArtifactProtocol{}, ResultSink: kept, RedactionConfig: &RedactionConfig{}}
+	blocked.runtimeRedaction.Store(unavailableRuntimePublicationConfig)
+	blocked.deviceArtifactHandoff(kept)([]protocol.DeviceArtifact{
+		{Kind: protocol.ArtifactDeviceScreenshot, Recording: recording, OmittedReason: protocol.DeviceEvidenceOmittedTooLarge,
+			Session: map[string]any{"provider": "generic", "device_label": "Pixel customer-42", "pixels_opt_in": true, "pixels_kept_despite": protocol.DevicePixelsWithheldSecret}},
+		{Kind: protocol.ArtifactDeviceScreenshot, Recording: recording, OmittedReason: protocol.DeviceEvidenceOmittedTooLarge,
+			Session: map[string]any{"provider": "generic", "pixels_opt_in": true, "pixels_kept_despite": "customer-42"}},
+		{Kind: protocol.ArtifactDeviceScreenshot, Recording: recording, OmittedReason: protocol.DeviceEvidenceOmittedTooLarge,
+			Session: map[string]any{"provider": "generic", "pixels_opt_in": true}},
+	})
+	if len(kept.artifacts) != 3 || kept.artifacts[0].Session != nil {
+		t.Fatalf("recorded %+v", kept.artifacts)
+	}
+	for i, want := range []string{protocol.DevicePixelsWithheldSecret, "", ""} {
+		if got := kept.artifacts[i].PixelsKeptAfterSecret; got != want {
+			t.Errorf("artifact %d carried %q, want %q", i, got, want)
+		}
+	}
+}
+
 // refusingDeviceSink refuses each artifact with the archive's typed
 // omission error for reason.
 type refusingDeviceSink struct {
@@ -351,9 +377,12 @@ func (s *refusingDeviceSink) RecordDeviceArtifact(artifact protocol.DeviceArtifa
 	return &protocol.DeviceEvidenceOmissionError{Reason: s.reason}
 }
 
-// A per-artifact refusal (too large, a duplicate) gives the bytes back; a
-// run-wide one (the run's artifact or byte limit, the archive's room)
-// spends the virtual user's budget, so it stops recording.
+// A per-artifact refusal (too large, a duplicate, the archive's room for
+// optional evidence) gives the bytes back; a run-wide one (the run's
+// artifact or byte limit, no archive) or a session_limit one (the archive
+// lists no more sessions, so none of the virtual user's renewals could be
+// listed either) spends the virtual user's budget, so it stops recording
+// video and screenshots.
 func TestRunWideRefusalStopsTheVUsersRecording(t *testing.T) {
 	cases := []struct {
 		reason  string
@@ -361,9 +390,11 @@ func TestRunWideRefusalStopsTheVUsersRecording(t *testing.T) {
 	}{
 		{protocol.DeviceEvidenceOmittedTooLarge, false},
 		{protocol.DeviceEvidenceOmittedDuplicate, false},
+		{protocol.DeviceEvidenceOmittedArchiveQuota, false},
 		{protocol.DeviceEvidenceOmittedRunBytes, true},
 		{protocol.DeviceEvidenceOmittedArtifactLimit, true},
-		{protocol.DeviceEvidenceOmittedArchiveQuota, true},
+		{protocol.DeviceEvidenceOmittedNoArchive, true},
+		{protocol.DeviceEvidenceOmittedSessionLimit, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reason, func(t *testing.T) {
@@ -377,13 +408,84 @@ func TestRunWideRefusalStopsTheVUsersRecording(t *testing.T) {
 			share := vu.deviceEvidenceShare()
 			share.Use(12)
 			vu.deviceArtifactHandoff(sink)([]protocol.DeviceArtifact{{Kind: protocol.ArtifactDeviceVideo, Path: path, Recording: strings.Repeat("b", 32), Sequence: 1, Bytes: 12}})
-			if tc.runWide && share.Remaining() != 0 {
+			if tc.runWide && (share.Remaining() != 0 || share.Use(1)) {
 				t.Fatalf("a run-wide refusal left %d bytes to record", share.Remaining())
 			}
 			if !tc.runWide && share.Remaining() != protocol.MaxDeviceEvidenceRunBytes {
 				t.Fatalf("a per-artifact refusal kept its bytes: %d left", share.Remaining())
 			}
 		})
+	}
+}
+
+// roomDeviceSink keeps an artifact only when the archive's room for
+// optional evidence still holds it, refusing it archive_quota otherwise.
+type roomDeviceSink struct {
+	deviceArtifactSink
+	room int64
+}
+
+func (s *roomDeviceSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	if artifact.OmittedReason == "" && artifact.Bytes > s.room {
+		return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedArchiveQuota}
+	}
+	s.room -= artifact.Bytes
+	return s.deviceArtifactSink.RecordDeviceArtifact(artifact)
+}
+
+// A segment the archive's optional room cannot hold gives its bytes back,
+// and stops the virtual user's video for good (every later segment would
+// be refused too); its screenshots go on, and a later, smaller one is
+// still kept (card edge case E3).
+func TestArchiveQuotaRefusalKeepsLaterSmallerArtifacts(t *testing.T) {
+	scratch := func(size int) string {
+		path := filepath.Join(t.TempDir(), "artifact")
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	sink := &roomDeviceSink{room: 20}
+	vu := &VUser{ID: 12, Group: "Mobile", Proto: &deviceArtifactProtocol{}, ResultSink: sink, RedactionConfig: &RedactionConfig{}}
+	vu.bindRuntimeTextRedactor()
+	share := vu.deviceEvidenceShare()
+	recording := strings.Repeat("d", 32)
+	handoff := vu.deviceArtifactHandoff(sink)
+	share.Use(30)
+	handoff([]protocol.DeviceArtifact{{Kind: protocol.ArtifactDeviceVideo, Path: scratch(30), Recording: recording, Sequence: 1, Bytes: 30}})
+	if share.Remaining() != protocol.MaxDeviceEvidenceRunBytes {
+		t.Fatalf("an archive_quota refusal did not give its bytes back: %d left", share.Remaining())
+	}
+	if !share.VideoStopped() {
+		t.Fatal("the virtual user's video went on after the archive's room refused a segment")
+	}
+	if !share.Use(10) {
+		t.Fatal("the virtual user stopped taking screenshots after an archive_quota refusal of a segment")
+	}
+	handoff([]protocol.DeviceArtifact{{Kind: protocol.ArtifactDeviceScreenshot, Path: scratch(10), Recording: recording, Sequence: 1, Bytes: 10}})
+	if len(sink.artifacts) != 1 || sink.artifacts[0].Kind != protocol.ArtifactDeviceScreenshot {
+		t.Fatalf("the later, smaller artifact was not kept: %+v", sink.artifacts)
+	}
+	if share.Remaining() != protocol.MaxDeviceEvidenceRunBytes-10 {
+		t.Fatalf("the kept artifact's bytes were not spent: %d left", share.Remaining())
+	}
+}
+
+// A screenshot the archive's optional room refused stops nothing: the
+// virtual user's video goes on, and its bytes come back.
+func TestArchiveQuotaScreenshotRefusalKeepsTheVideo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shot")
+	if err := os.WriteFile(path, make([]byte, 30), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sink := &roomDeviceSink{room: 20}
+	vu := &VUser{ID: 14, Group: "Mobile", Proto: &deviceArtifactProtocol{}, ResultSink: sink, RedactionConfig: &RedactionConfig{}}
+	vu.bindRuntimeTextRedactor()
+	share := vu.deviceEvidenceShare()
+	share.Use(30)
+	vu.deviceArtifactHandoff(sink)([]protocol.DeviceArtifact{{Kind: protocol.ArtifactDeviceScreenshot, Path: path, Recording: strings.Repeat("e", 32), Sequence: 1, Bytes: 30}})
+	if share.VideoStopped() || share.Remaining() != protocol.MaxDeviceEvidenceRunBytes {
+		t.Fatalf("a refused screenshot stopped the video (%t) or kept its bytes (%d left)", share.VideoStopped(), share.Remaining())
 	}
 }
 

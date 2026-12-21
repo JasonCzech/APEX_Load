@@ -69,10 +69,15 @@ func (vu *VUser) bindDeviceEvidence() {
 // omitted (handoff_failed), which marks the run's device evidence
 // incomplete; omissions the protocol already counted are passed on under
 // their own reason. An artifact the sink refused for itself (too large, a
-// duplicate) gives its bytes back to the virtual user's budget; a run-wide
-// refusal (the run's artifact or byte limit, the archive's room) spends
-// the rest of it, so the virtual user stops recording. Every scratch file is removed, and its scratch
-// space given back, once the sink returns. It runs on the protocol's
+// duplicate, more than the archive's room for optional evidence has left)
+// gives its bytes back to the virtual user's budget, so later artifacts
+// are still tried; but a video segment the archive's room refused stops
+// the virtual user's video for good (every later segment would be refused
+// too), while its screenshots go on. A run-wide refusal (the run's
+// artifact or byte limit, no archive) or a session_limit one (the archive
+// lists no more sessions) spends the rest of the budget, so the virtual
+// user stops recording. Every scratch file is removed, and its scratch space given
+// back, once the sink returns. It runs on the protocol's
 // goroutines, so it reads only the published redaction snapshot and the
 // virtual user's fixed identity.
 func (vu *VUser) deviceArtifactHandoff(sink DeviceArtifactSink) protocol.DeviceArtifactHandoff {
@@ -93,8 +98,9 @@ func (vu *VUser) deviceArtifactHandoff(sink DeviceArtifactSink) protocol.DeviceA
 					share.Refund(artifact.Bytes)
 				}
 				// The omission carries no text: neither the session record
-				// nor the index can be scrubbed now.
-				omitted := protocol.DeviceArtifact{Kind: artifact.Kind, Recording: artifact.Recording, Group: group, VUserID: id, OmittedReason: reason}
+				// nor the index can be scrubbed now. Only the pixel rule's
+				// outcome, a fixed reason code, still marks the run.
+				omitted := protocol.DeviceArtifact{Kind: artifact.Kind, Recording: artifact.Recording, Group: group, VUserID: id, OmittedReason: reason, PixelsKeptAfterSecret: devicePixelsKeptAfterSecret(artifact)}
 				if err := sink.RecordDeviceArtifact(omitted); err != nil {
 					slog.Warn("a dropped device artifact could not be counted", "vuser", id, "err", err)
 				}
@@ -103,6 +109,7 @@ func (vu *VUser) deviceArtifactHandoff(sink DeviceArtifactSink) protocol.DeviceA
 		}
 		for _, artifact := range artifacts {
 			artifact.Group, artifact.VUserID = group, id
+			artifact.PixelsKeptAfterSecret = devicePixelsKeptAfterSecret(artifact)
 			artifact.Session = publishableDeviceSessionRecordWith(artifact.Session, config)
 			if len(artifact.Index) > 0 {
 				index := make([]protocol.DeviceVideoIndexEntry, len(artifact.Index))
@@ -113,18 +120,40 @@ func (vu *VUser) deviceArtifactHandoff(sink DeviceArtifactSink) protocol.DeviceA
 				artifact.Index = index
 			}
 			if err := sink.RecordDeviceArtifact(artifact); err != nil {
-				// The sink counted why (or is gone). A run-wide refusal
-				// stops the virtual user's recording; otherwise the bytes
-				// are free for its next artifact.
-				if protocol.DeviceEvidenceRunFull(err) {
+				// The sink counted why (or is gone). A run-wide or
+				// session_limit refusal stops the virtual user's recording;
+				// otherwise the bytes are free for its next artifact, and a
+				// video segment the archive's room refused stops its video.
+				stopAll, stopVideo := protocol.DeviceEvidenceRefusal(err, artifact.Kind)
+				switch {
+				case stopAll:
 					share.Exhaust()
-				} else if artifact.OmittedReason == "" {
+				case artifact.OmittedReason == "":
 					share.Refund(artifact.Bytes)
+					if stopVideo {
+						share.StopVideo()
+					}
 				}
 				slog.Warn("device evidence was not retained in the run archive", "vuser", id, "kind", artifact.Kind, "err", err)
 			}
 		}
 	}
+}
+
+// devicePixelsKeptAfterSecret is the reason an artifact's session kept
+// pixels under the opt-in although a secret reached the device, or "".
+// Only the pixel rule's reason codes pass, so it carries no text.
+func devicePixelsKeptAfterSecret(artifact protocol.DeviceArtifact) string {
+	reason := artifact.PixelsKeptAfterSecret
+	if reason == "" {
+		if optIn, _ := artifact.Session["pixels_opt_in"].(bool); optIn {
+			reason, _ = artifact.Session["pixels_kept_despite"].(string)
+		}
+	}
+	if !protocol.DevicePixelsKeptReason(reason) {
+		return ""
+	}
+	return reason
 }
 
 // deviceEvidenceContext bounds finishing the virtual user's device

@@ -1676,16 +1676,25 @@ video of each device session in the run archive.
   each one is downloaded and checked the first time someone opens it.
   Because of that, checking such an archive's integrity reports
   **partially verified**: videos and screenshots nobody has opened yet
-  are listed as not checked until they are downloaded. Safe exports of
-  the archive never include the files or the session list.
+  are listed as not checked until they are downloaded, and a CI run's
+  evidence counts them the same way. A downloaded copy that no longer
+  matches the archive is removed, counted as not checked, and downloaded
+  again the next time it is opened. Safe exports of the archive never
+  include the files or the session list.
 - **Limits.** 64 MiB per segment, 256 MiB of video per session, 1 GiB of
   device evidence per run, 2 MiB per screenshot and 200 screenshots per
   session. A generator also holds at most 1 GiB of evidence waiting for the
   archive. Anything past a limit is left out and counted with the reason.
   Once the run as a whole is full, a virtual user stops recording rather
-  than recording video that cannot be kept.
+  than recording video that cannot be kept. When the run archive has no
+  room left for a virtual user's video segment, that virtual user records
+  no more video but still keeps the screenshots that fit. An archive lists
+  at most 1,024 device sessions; a virtual user whose session cannot be
+  listed stops recording video and screenshots.
   In a distributed run the session list is collected before the videos, so
-  a run near its limit still lists every session.
+  a run near its limit still lists every session. When the generators
+  together have more than 1,024 sessions, they are listed in generator
+  order, so collecting the archive again lists the same ones.
 - **How long they are kept.** Videos and screenshots can be downloaded for
   **Device evidence retention days** (Settings › Archive & HAR retention, 7
   by default) after the run. After that the download answers that the
@@ -1701,8 +1710,9 @@ video of each device session in the run archive.
   **Keep screenshots and video after a secret is sent to the device**
   (`keep_pixels_after_sensitive_input`) in the script's Appium settings; it
   cannot be set by an import or a runtime override (a run or scenario that
-  tries lists it under `ignored_runtime_fields`). The session and the run
-  archive record that the option was used.
+  tries lists it under `ignored_runtime_fields`). The session records the
+  option; once a secret does reach the device under it, the session and the
+  run archive record that the option was used.
 - **Device clouds.** For now video is recorded through Appium with the
   generic and local providers. Fetching a cloud provider's own recording
   (after each session ends) arrives with the Kobiton and BrowserStack

@@ -30,8 +30,11 @@ type ciValidatedArchiveEvidence struct {
 	TelemetryVerdict *TelemetryAcceptanceVerdict
 	// DeviceEvidenceNotChecked counts device evidence files (screen
 	// recordings and screenshots) whose content this validation did not
-	// hash: each is checked against its manifest entry, and its content
-	// when it is first downloaded.
+	// check: each is checked against its manifest entry, and its content
+	// when it is downloaded. A file already downloaded is hashed once (or
+	// was, when it was downloaded) and not counted; a downloaded copy that
+	// no longer matches is removed from the reader cache, to be downloaded
+	// again, and counted.
 	DeviceEvidenceNotChecked int
 }
 
@@ -128,9 +131,16 @@ func (s *Server) validatedCIRunArchiveEvidence(ctx context.Context, test *Manage
 	validity, validityErr := s.archiveReadCaches().cachedRunArchiveValidity(record)
 	evidence := newCIValidatedArchiveEvidence(manifest, finalSummary, validity, validityErr != nil)
 	// An object-store archive's device evidence files are checked against
-	// their manifest entries only; their content is checked when they are
-	// first downloaded. A filesystem archive's were hashed above.
-	evidence.DeviceEvidenceNotChecked = len(archiveLazyArtifactsFor(record, manifest))
+	// their manifest entries above; the content of the ones already
+	// downloaded is checked here (hashed once per copy), and those not
+	// downloaded, or whose copy no longer matches, go unchecked (their
+	// content is checked when they are downloaded). A filesystem archive's
+	// were hashed above.
+	notChecked, err := uncheckedLazyArchiveArtifacts(ctx, record.ArchivePath, archiveLazyArtifactsFor(record, manifest))
+	if err != nil {
+		return nil, fmt.Errorf("verify durable archive integrity: %w", err)
+	}
+	evidence.DeviceEvidenceNotChecked = notChecked
 	return evidence, nil
 }
 

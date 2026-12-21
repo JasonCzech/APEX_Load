@@ -616,8 +616,10 @@ type AppiumEvidenceConfig struct {
 	// Video records the device screen into the run archive, cut into
 	// segments between steps; off by default.
 	Video *bool `json:"video,omitempty"`
-	// VideoSegmentSeconds is a segment's length (default 120, at most 170:
-	// Android's recorder stops by itself at 180 s).
+	// VideoSegmentSeconds is a segment's length (default 120, 10 to 170:
+	// Android's recorder stops by itself at 180 s). 0 is the default, so
+	// the catalog's minimum stays 0; the published schema states the
+	// validator's bounds (0, or 10 to 170), set by pkg/dsl/schemagen.
 	VideoSegmentSeconds int `json:"video_segment_seconds,omitempty" jsonschema:"minimum=0,maximum=170"`
 	// KeepPixelsAfterSecret keeps screenshots and video after a step sends
 	// a secret-store value to the device; off by default (they stop being

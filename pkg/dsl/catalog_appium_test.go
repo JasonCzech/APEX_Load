@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
+	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
 
 func appiumObserverScript() *Script {
@@ -401,6 +403,35 @@ func TestAppiumDeviceEvidenceKeys(t *testing.T) {
 		script := appiumObserverScript()
 		script.Config.Appium.Evidence.VideoSegmentSeconds = seconds
 		if issues := ValidateScriptIssues(script); len(issues) != 1 || !strings.Contains(issues[0], "video_segment_seconds") {
+			t.Errorf("segment %d: issues = %v", seconds, issues)
+		}
+	}
+}
+
+// The validator's bounds for video_segment_seconds are the protocol's
+// (pkg/dsl/schemagen publishes them in the schema); the catalog keeps 0,
+// the default, as its minimum and the validator's maximum.
+func TestVideoSegmentSecondsBoundsAreTheProtocols(t *testing.T) {
+	if minAppiumVideoSegmentSeconds != int(appiumprotocol.MinVideoSegment/time.Second) || maxAppiumVideoSegmentSeconds != int(appiumprotocol.MaxVideoSegment/time.Second) {
+		t.Fatalf("validator bounds %d..%d differ from the protocol's", minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds)
+	}
+	found := false
+	for _, entry := range ConfigCatalog() {
+		if entry.Path != "config.appium.evidence.video_segment_seconds" {
+			continue
+		}
+		found = true
+		if entry.Min == nil || entry.Max == nil || *entry.Min != 0 || int(*entry.Max) != maxAppiumVideoSegmentSeconds {
+			t.Fatalf("catalog bounds %v..%v", entry.Min, entry.Max)
+		}
+	}
+	if !found {
+		t.Fatal("video_segment_seconds is not in the config catalog")
+	}
+	for _, seconds := range []int{0, minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds} {
+		script := appiumObserverScript()
+		script.Config.Appium.Evidence.VideoSegmentSeconds = seconds
+		if issues := ValidateScriptIssues(script); len(issues) != 0 {
 			t.Errorf("segment %d: issues = %v", seconds, issues)
 		}
 	}

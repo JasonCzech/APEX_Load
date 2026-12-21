@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,5 +144,61 @@ func TestArchiveRecorderDeviceRunByteLimit(t *testing.T) {
 	}
 	if writer.manifest.DeviceEvidenceOmitted[protocol.DeviceEvidenceOmittedRunBytes] != 1 || len(writer.manifest.DeviceArtifacts) != 0 {
 		t.Fatalf("manifest %+v", writer.manifest.DeviceEvidenceOmitted)
+	}
+}
+
+// Past the run's session limit no session lists an artifact, so it is
+// refused (counted session_limit) instead of copied unlisted; a session
+// already listed still keeps its files.
+func TestArchiveRecorderRefusesDeviceFilesPastSessionLimit(t *testing.T) {
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	writer, err := newArchiveRecorder("device-sessions", "device-sessions-run", "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Discard()
+	first := fmt.Sprintf("%032x", 0)
+	for i := range protocol.MaxDeviceEvidenceSessionsPerRun {
+		if err := writer.RecordDeviceArtifact(protocol.DeviceArtifact{Kind: protocol.ArtifactDeviceScreenshot, Recording: fmt.Sprintf("%032x", i), OmittedReason: protocol.DeviceEvidenceOmittedSecretWithheld}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shot := []byte("\x89PNG\r\n\x1a\nsynthetic")
+	extra := scratchDeviceArtifact(t, protocol.ArtifactDeviceScreenshot, strings.Repeat("f", 32), 1, shot)
+	err = writer.RecordDeviceArtifact(extra)
+	var omitted *protocol.DeviceEvidenceOmissionError
+	if !errors.As(err, &omitted) || omitted.Reason != protocol.DeviceEvidenceOmittedSessionLimit || omitted.RunWide() {
+		t.Fatalf("an artifact past the session limit: %v", err)
+	}
+	// Not run-wide (a listed session's files are still kept), but the
+	// virtual user whose session it was records nothing more.
+	if stopAll, _ := protocol.DeviceEvidenceRefusal(err, extra.Kind); !stopAll {
+		t.Fatal("a session_limit refusal left the virtual user recording")
+	}
+	name, _ := protocol.DeviceArtifactName(extra.Kind, extra.Recording, extra.Sequence)
+	if _, err := writer.runRoot.Stat(name); !os.IsNotExist(err) {
+		t.Fatalf("an unlisted artifact was copied: %v", err)
+	}
+	if err := writer.RecordDeviceArtifact(scratchDeviceArtifact(t, protocol.ArtifactDeviceScreenshot, first, 1, shot)); err != nil {
+		t.Fatalf("a listed session's artifact was refused: %v", err)
+	}
+	if len(writer.manifest.DeviceArtifacts) != 1 || writer.manifest.DeviceEvidenceOmitted[protocol.DeviceEvidenceOmittedSessionLimit] != 1 || !writer.manifest.DeviceEvidenceIncomplete {
+		t.Fatalf("manifest %+v %v", writer.manifest.DeviceArtifacts, writer.manifest.DeviceEvidenceOmitted)
+	}
+}
+
+// With no archive to keep device evidence the refusal is no_archive, a
+// run-wide one: the virtual user stops recording.
+func TestDeviceArtifactWithoutArchiveIsNoArchive(t *testing.T) {
+	artifact := protocol.DeviceArtifact{Kind: protocol.ArtifactDeviceScreenshot, Recording: strings.Repeat("a", 32), Sequence: 1}
+	var recorder *archiveRecorder
+	for name, err := range map[string]error{
+		"nil recorder":   recorder.RecordDeviceArtifact(artifact),
+		"no device sink": (&combinedSink{}).RecordDeviceArtifact(artifact),
+	} {
+		var omitted *protocol.DeviceEvidenceOmissionError
+		if !errors.As(err, &omitted) || omitted.Reason != protocol.DeviceEvidenceOmittedNoArchive || !protocol.DeviceEvidenceRunFull(err) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

@@ -2,12 +2,14 @@ package api
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -54,6 +56,29 @@ const (
 	// maxDeviceSessionGroupRunes bounds a declared session's group name.
 	maxDeviceSessionGroupRunes = 256
 )
+
+// ReclaimStaleDeviceEvidenceScratch removes the device evidence scratch
+// directories (screen recording segments, screenshots) that a controller
+// which stopped mid-session left in the system temp directory, untouched
+// for protocol.DeviceEvidenceScratchStaleAfter; a live session refreshes
+// its own, so another process on the host never takes it. A controller
+// executes local runs, so it calls this once as it starts, as a generator
+// does.
+func ReclaimStaleDeviceEvidenceScratch() {
+	reclaimStaleDeviceEvidenceScratchIn("")
+}
+
+func reclaimStaleDeviceEvidenceScratchIn(dir string) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reclaimed, err := protocol.ReclaimStaleDeviceEvidenceScratch(ctx, dir, protocol.DeviceEvidenceScratchStaleAfter)
+	if err != nil {
+		slog.Warn("device evidence scratch cleanup incomplete", "reclaimed", reclaimed, "err", err)
+	} else if reclaimed > 0 {
+		slog.Info("reclaimed device evidence scratch directories", "reclaimed", reclaimed)
+	}
+	return reclaimed
+}
 
 // validDeclaredDeviceArtifact checks a manifest's device artifact entry.
 func validDeclaredDeviceArtifact(a RunArchiveEvidenceArtifact) bool {
@@ -214,7 +239,7 @@ func fetchRemoteDeviceSessions(ctx context.Context, source *optionalEvidenceSour
 // engine removes the scratch file afterwards. The copy runs outside w.mu.
 func (w *runArchiveWriter) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
 	if w == nil {
-		return errors.New("run archive is unavailable")
+		return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 	}
 	w.harMu.Lock()
 	defer w.harMu.Unlock()
@@ -238,6 +263,9 @@ func (w *runArchiveWriter) RecordDeviceArtifact(artifact protocol.DeviceArtifact
 	for _, existing := range w.manifest.DeviceArtifacts {
 		duplicate = duplicate || existing.Name == name
 	}
+	// harMu keeps the ledger's sessions from growing until this artifact
+	// is listed or refused.
+	listable := w.deviceLedger.CanList(artifact.Recording)
 	w.mu.Unlock()
 	switch {
 	case closed:
@@ -246,6 +274,8 @@ func (w *runArchiveWriter) RecordDeviceArtifact(artifact protocol.DeviceArtifact
 		return omit(protocol.DeviceEvidenceOmittedInvalid)
 	case duplicate:
 		return omit(protocol.DeviceEvidenceOmittedDuplicate)
+	case !listable:
+		return omit(protocol.DeviceEvidenceOmittedSessionLimit)
 	case count >= protocol.MaxDeviceArtifactsPerRun:
 		return omit(protocol.DeviceEvidenceOmittedArtifactLimit)
 	case artifact.Bytes < 0 || artifact.Bytes > protocol.MaxDeviceArtifactBytes(artifact.Kind):
@@ -311,14 +341,112 @@ func (w *runArchiveWriter) copyDeviceScratch(artifact protocol.DeviceArtifact, r
 	return hex.EncodeToString(digest.Sum(nil)), "", nil
 }
 
+// remoteDeviceSessionSlots hands out the merged archive's device session
+// slots (MaxDeviceEvidenceSessionsPerRun) to the sources as their sessions
+// sidecars are read, so a source's files whose session got no slot are
+// never fetched: the merge could not list them. A share counts the slots
+// it took, so a dropped replaced source hands them back.
+type remoteDeviceSessionSlots struct {
+	mu   sync.Mutex
+	free int
+	// parent, when set, holds the slots: this share only counts what it
+	// claimed there (claimed).
+	parent  *remoteDeviceSessionSlots
+	claimed int
+}
+
+func newRemoteDeviceSessionSlots() *remoteDeviceSessionSlots {
+	return &remoteDeviceSessionSlots{free: protocol.MaxDeviceEvidenceSessionsPerRun}
+}
+
+// share returns slots that claim from s and count their own claims.
+func (s *remoteDeviceSessionSlots) share() *remoteDeviceSessionSlots {
+	return &remoteDeviceSessionSlots{parent: s}
+}
+
+// claim takes up to n slots and returns how many it got.
+func (s *remoteDeviceSessionSlots) claim(n int) int {
+	if s == nil || n <= 0 {
+		return 0
+	}
+	if s.parent != nil {
+		got := s.parent.claim(n)
+		s.mu.Lock()
+		s.claimed += got
+		s.mu.Unlock()
+		return got
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	got := min(n, s.free)
+	s.free -= got
+	return got
+}
+
+// refund hands every slot this share claimed back to its parent.
+func (s *remoteDeviceSessionSlots) refund() {
+	if s == nil || s.parent == nil {
+		return
+	}
+	s.mu.Lock()
+	n := s.claimed
+	s.claimed = 0
+	s.mu.Unlock()
+	if n > 0 {
+		s.parent.mu.Lock()
+		s.parent.free += n
+		s.parent.mu.Unlock()
+	}
+}
+
+// unlistedDeviceSessions claims slots for a source's sessions, in its
+// sidecar's order, and returns the recordings that got none: the merged
+// archive will not list them.
+func unlistedDeviceSessions(sessions *remoteDeviceSessions, slots *remoteDeviceSessionSlots) map[string]bool {
+	if sessions == nil || len(sessions.sessions) == 0 {
+		return nil
+	}
+	granted := slots.claim(len(sessions.sessions))
+	if granted >= len(sessions.sessions) {
+		return nil
+	}
+	unlisted := make(map[string]bool, len(sessions.sessions)-granted)
+	for _, session := range sessions.sessions[granted:] {
+		unlisted[session.Recording] = true
+	}
+	return unlisted
+}
+
 // fetchRemoteDeviceArtifacts fetches a source's declared device artifacts
-// and remembers, per artifact, why one was left out.
-func fetchRemoteDeviceArtifacts(ctx context.Context, source *optionalEvidenceSource, testID, sourceIdentity, dir string, declared []RunArchiveEvidenceArtifact, budget *remoteHARBudget, transfer *remoteArchiveTransferBudget) ([]stagedRemoteHAR, map[string]int64, map[string]string) {
+// and remembers, per artifact, why one was left out. The files of an
+// unlisted session (one the merged archive has no slot to list) are not
+// fetched: each is counted session_limit and, like every file the archive
+// does not keep, is not receipted, so it stays on its generator.
+func fetchRemoteDeviceArtifacts(ctx context.Context, source *optionalEvidenceSource, testID, sourceIdentity, dir string, declared []RunArchiveEvidenceArtifact, unlisted map[string]bool, budget *remoteHARBudget, transfer *remoteArchiveTransferBudget) ([]stagedRemoteHAR, map[string]int64, map[string]string) {
 	reasons := map[string]string{}
 	if len(declared) > protocol.MaxDeviceArtifactsPerRun {
 		declared = declared[:protocol.MaxDeviceArtifactsPerRun]
 	}
+	skipped := int64(0)
+	if len(unlisted) > 0 {
+		listed := make([]RunArchiveEvidenceArtifact, 0, len(declared))
+		for _, entry := range declared {
+			if _, recording, _, ok := protocol.ParseDeviceArtifactName(entry.Name); ok && unlisted[recording] {
+				reasons[entry.Name] = protocol.DeviceEvidenceOmittedSessionLimit
+				skipped++
+				continue
+			}
+			listed = append(listed, entry)
+		}
+		declared = listed
+	}
 	staged, omitted := fetchRemoteEvidenceArtifacts(ctx, source, testID, sourceIdentity, dir, declared, validDeclaredDeviceArtifact, func(name, reason string) { reasons[name] = reason }, budget, transfer)
+	if skipped > 0 {
+		if omitted == nil {
+			omitted = map[string]int64{}
+		}
+		omitted[protocol.DeviceEvidenceOmittedSessionLimit] += skipped
+	}
 	return staged, omitted, reasons
 }
 
@@ -359,6 +487,24 @@ func mergeRemoteDeviceArtifacts(workingDir string, manifest *RunArchiveManifest,
 		if reasons == nil {
 			reasons = map[string]string{}
 		}
+		var declaredSessions []protocol.DeviceEvidenceSession
+		if bundle.deviceSessions != nil {
+			// A session that got no slot when its sidecar was read is not
+			// listed; its files were not fetched (counted session_limit).
+			for _, declared := range bundle.deviceSessions.sessions {
+				if !bundle.deviceUnlisted[declared.Recording] {
+					declaredSessions = append(declaredSessions, declared)
+				}
+			}
+		}
+		// Sessions past the run's limit are not listed, so their files are
+		// not copied unlisted: they are counted session_limit.
+		unlisted := map[string]bool{}
+		for i, declared := range declaredSessions {
+			if len(sessions)+i >= protocol.MaxDeviceEvidenceSessionsPerRun {
+				unlisted[declared.Recording] = true
+			}
+		}
 		kept := map[string]bool{}
 		for _, staged := range bundle.deviceArtifacts {
 			name := staged.entry.Name
@@ -368,6 +514,11 @@ func mergeRemoteDeviceArtifacts(workingDir string, manifest *RunArchiveManifest,
 				continue
 			}
 			seen[name] = true
+			if _, recording, _, ok := protocol.ParseDeviceArtifactName(name); ok && unlisted[recording] {
+				omitted[protocol.DeviceEvidenceOmittedSessionLimit]++
+				reasons[name] = protocol.DeviceEvidenceOmittedSessionLimit
+				continue
+			}
 			if err := copyStagedHAR(staged, workingDir, budget, bundle.transferLease); err != nil {
 				reason := protocol.DeviceEvidenceOmittedTransfer
 				if errors.Is(err, errHARArchiveQuota) {
@@ -395,10 +546,6 @@ func mergeRemoteDeviceArtifacts(workingDir string, manifest *RunArchiveManifest,
 			manifest.DeviceArtifacts = append(manifest.DeviceArtifacts, staged.entry)
 		}
 		incomplete = incomplete || bundle.deviceSessionsUnavailable
-		var declaredSessions []protocol.DeviceEvidenceSession
-		if bundle.deviceSessions != nil {
-			declaredSessions = bundle.deviceSessions.sessions
-		}
 		for _, declared := range declaredSessions {
 			if len(sessions) >= protocol.MaxDeviceEvidenceSessionsPerRun {
 				incomplete = true
@@ -585,16 +732,33 @@ func (s *Server) deviceEvidenceRetentionSettings() ArchiveRetentionSettings {
 // checked, keyed by archive, name, size and modification time and held
 // with the file's identity, so a video served in many range requests is
 // hashed once and a file replaced under the same name, size and time is
-// hashed again. Bounded LRU.
+// hashed again. Bounded LRU, with room for every device file one run can
+// hold (protocol.MaxDeviceArtifactsPerRun), so a CI evidence pass over a
+// full run does not forget the copies it verified before its next pass.
 type deviceArtifactVerifiedCache struct {
-	mu    sync.Mutex
-	order []string
-	known map[string]os.FileInfo
+	mu sync.Mutex
+	// order lists the keys, least recently used first; known maps each
+	// key to its element there.
+	order *list.List
+	known map[string]*list.Element
 }
 
-const maxDeviceArtifactVerified = 512
+type deviceArtifactVerifiedEntry struct {
+	key  string
+	info os.FileInfo
+}
 
-var deviceArtifactVerified = &deviceArtifactVerifiedCache{known: map[string]os.FileInfo{}}
+const maxDeviceArtifactVerified = protocol.MaxDeviceArtifactsPerRun
+
+var deviceArtifactVerified = newDeviceArtifactVerifiedCache()
+
+func newDeviceArtifactVerifiedCache() *deviceArtifactVerifiedCache {
+	return &deviceArtifactVerifiedCache{order: list.New(), known: map[string]*list.Element{}}
+}
+
+// deviceArtifactBeforeOpenTestHook, when set (tests), runs in the device
+// artifact route between fetching the artifact and opening it.
+var deviceArtifactBeforeOpenTestHook func(archivePath, name string)
 
 // onDeviceArtifactHash, when set (tests), is called for each device
 // artifact digest computed to serve it.
@@ -613,14 +777,11 @@ func deviceArtifactVerifiedKey(archivePath, name, sha string, size int64, modifi
 func (c *deviceArtifactVerifiedCache) has(key string, info os.FileInfo) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	known, ok := c.known[key]
-	if !ok || info == nil || !os.SameFile(known, info) {
+	element, ok := c.known[key]
+	if !ok || info == nil || !os.SameFile(element.Value.(*deviceArtifactVerifiedEntry).info, info) {
 		return false
 	}
-	// Most recently used last.
-	if index := slices.Index(c.order, key); index >= 0 {
-		c.order = append(append(c.order[:index:index], c.order[index+1:]...), key)
-	}
+	c.order.MoveToBack(element)
 	return true
 }
 
@@ -630,16 +791,17 @@ func (c *deviceArtifactVerifiedCache) add(key string, info os.FileInfo) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.known[key]; ok {
-		c.known[key] = info
+	if element, ok := c.known[key]; ok {
+		element.Value.(*deviceArtifactVerifiedEntry).info = info
+		c.order.MoveToBack(element)
 		return
 	}
-	if len(c.order) >= maxDeviceArtifactVerified {
-		delete(c.known, c.order[0])
-		c.order = c.order[1:]
+	if c.order.Len() >= maxDeviceArtifactVerified {
+		oldest := c.order.Front()
+		delete(c.known, oldest.Value.(*deviceArtifactVerifiedEntry).key)
+		c.order.Remove(oldest)
 	}
-	c.order = append(c.order, key)
-	c.known[key] = info
+	c.known[key] = c.order.PushBack(&deviceArtifactVerifiedEntry{key: key, info: info})
 }
 
 // DeviceEvidenceList is a run archive's device sessions and their evidence.
@@ -653,7 +815,8 @@ type DeviceEvidenceList struct {
 	Incomplete bool             `json:"incomplete"`
 	Omitted    map[string]int64 `json:"omitted,omitempty"`
 	// PixelsKeptAfterSecret records that a session kept pixels after a
-	// secret reached the device (keep_pixels_after_sensitive_input).
+	// secret reached the device because of keep_pixels_after_sensitive_input
+	// (the opt-in was used, not merely set).
 	PixelsKeptAfterSecret bool `json:"pixels_opt_in_used,omitempty"`
 	// ExpiresAt is when the artifacts stop being served; Expired is set
 	// after it.
@@ -785,15 +948,33 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 		writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
 		return
 	}
-	if err := ensureLazyArchiveArtifact(prepCtx, record, descriptor, lease); err != nil {
+	ensure := func() bool {
+		err := ensureLazyArchiveArtifact(prepCtx, record, descriptor, lease)
+		if err == nil {
+			return true
+		}
 		if errors.Is(err, errRunArchiveUnreadable) {
 			writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-			return
+			return false
 		}
 		writeError(w, http.StatusServiceUnavailable, "the archived device artifact could not be fetched")
+		return false
+	}
+	if !ensure() {
 		return
 	}
+	if deviceArtifactBeforeOpenTestHook != nil {
+		deviceArtifactBeforeOpenTestHook(record.ArchivePath, name)
+	}
 	file, info, err := openArchiveArtifactForRead(record.ArchivePath, name)
+	if errors.Is(err, os.ErrNotExist) {
+		// The copy just fetched was removed before it was opened (a CI
+		// evidence pass removes a damaged copy): it is fetched once more.
+		if !ensure() {
+			return
+		}
+		file, info, err = openArchiveArtifactForRead(record.ArchivePath, name)
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "device artifact not found in this archive")
 		return
@@ -810,6 +991,13 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 		noteDeviceArtifactHash()
 		sum, err := sha256Reader(io.LimitReader(file, declared.Bytes+1))
 		if err != nil || sum != declared.SHA256 {
+			if err == nil && archiveRecordBackend(record) != archiveBackendFilesystem {
+				// An object-store archive's local copy is a cache: the
+				// next request downloads the object again.
+				if path, pathErr := archiveArtifactPath(record.ArchivePath, name); pathErr == nil {
+					discardLazyArchiveArtifact(path, info)
+				}
+			}
 			writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
 			return
 		}

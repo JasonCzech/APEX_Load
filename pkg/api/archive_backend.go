@@ -17,9 +17,9 @@ import (
 
 	cloudstorage "cloud.google.com/go/storage"
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/archivecontract"
 	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/internal/archivequota"
-	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"gocloud.dev/blob"
 	"gocloud.dev/blob/azureblob"
@@ -34,8 +34,9 @@ const (
 	maxArchiveManifestDownloadBytes = 8 << 20
 	// maxArchiveMaterializedArtifacts bounds the artifacts an archive
 	// declares: its own files, its native HARs, and its device evidence
-	// (the segments and screenshots, and the sessions sidecar).
-	maxArchiveMaterializedArtifacts         = 256 + protocol.MaxBrowserHARArtifactsPerRun + protocol.MaxDeviceArtifactsPerRun + 1
+	// (the segments and screenshots, and the sessions sidecar). apexctl
+	// checks integrity reports against the same limit.
+	maxArchiveMaterializedArtifacts         = archivecontract.MaxRunArchiveArtifacts
 	defaultArchiveMaterializedBytes         = int64(64 << 30)
 	defaultArchiveMaterializeTimeout        = 30 * time.Minute
 	defaultArchiveMaterializationCacheBytes = int64(256 << 30)

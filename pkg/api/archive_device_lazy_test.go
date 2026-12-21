@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -323,5 +324,218 @@ func TestDeviceSessionsSidecarRoomReservedBeforePixels(t *testing.T) {
 	}
 	if want := optional - info.Size(); budget.optional != want {
 		t.Fatalf("optional room left %d, want %d", budget.optional, want)
+	}
+}
+
+// newCIObjectStoreDeviceRun archives a terminal CI run with a video
+// segment and a screenshot and moves its archive to a local bucket as an
+// object-store archive; hashes counts device artifact digests computed.
+func newCIObjectStoreDeviceRun(t *testing.T) (*Server, *ManagedTest, *atomic.Int64) {
+	t.Helper()
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	server, store := newCIContractTestServer(t, ciRunSourceTestPolicy())
+	run := createTerminalCIContractTest(t, server, store, "COMPLETE", "")
+	writer, err := newRunArchiveWriter(run, RunArchiveProvenance{ProjectID: run.ProjectID, RequestedAt: run.CreatedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC()
+	for index := range 2 {
+		if err := writer.RecordResult(&protocol.Result{ActionName: "ci-evidence", StartTime: started.Add(time.Duration(index) * time.Millisecond), Duration: time.Millisecond, Success: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, content := range map[string][]byte{protocol.ArtifactDeviceVideo: deviceVideoBytes, protocol.ArtifactDeviceScreenshot: deviceShotBytes} {
+		path := filepath.Join(t.TempDir(), "scratch")
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.RecordDeviceArtifact(protocol.DeviceArtifact{Kind: kind, Path: path, Recording: deviceRecording, Sequence: 1, Bytes: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local, err := writer.Finalize("COMPLETE", started.Add(time.Second), "", true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("APEXLOAD_ARCHIVE_STAGING_DIR", t.TempDir())
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendS3)
+	t.Setenv("APEXLOAD_ARCHIVE_BUCKET", "ci-lazy-device")
+	t.Setenv("APEXLOAD_ARCHIVE_REGION", "us-east-1")
+	t.Setenv(envArchiveReaderCacheDir, t.TempDir())
+	bucketDir := t.TempDir()
+	hashes := &atomic.Int64{}
+	previousOpen, previousHash := openArchiveObjectBucket, onDeviceArtifactHash
+	openArchiveObjectBucket = func(context.Context, archiveBackendRuntime) (*blob.Bucket, error) {
+		return fileblob.OpenBucket(bucketDir, nil)
+	}
+	onDeviceArtifactHash = func() { hashes.Add(1) }
+	t.Cleanup(func() { openArchiveObjectBucket, onDeviceArtifactHash = previousOpen, previousHash })
+	backend := currentArchiveBackend()
+	bucket, err := fileblob.OpenBucket(bucketDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bucket.Close()
+	entries, err := os.ReadDir(local.ArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			t.Fatalf("the fixture archive holds a directory %s", entry.Name())
+		}
+		data, err := os.ReadFile(filepath.Join(local.ArchivePath, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bucket.WriteAll(context.Background(), backend.objectKey(local.TestID, entry.Name()), data, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := &storage.RunArchiveRecord{TestID: local.TestID, SchemaVersion: local.SchemaVersion, ArchiveBackend: archiveBackendS3,
+		ArchiveURI: backend.runURI(local.TestID), ManifestURI: backend.manifestURI(local.TestID), ManifestSHA256: local.ManifestSHA256,
+		CreatedAt: local.CreatedAt, CompletedAt: local.CompletedAt}
+	if err := store.SaveRunArchive(record); err != nil {
+		t.Fatal(err)
+	}
+	server.runner.mu.Lock()
+	server.runner.archives[record.TestID] = record
+	server.runner.mu.Unlock()
+	return server, run, hashes
+}
+
+// CI run evidence (validatedCIRunArchiveEvidence) counts as not checked
+// the device files not downloaded yet; a downloaded one is checked, hashed
+// once per copy (the copy its download verified is not hashed again). A
+// downloaded copy that no longer matches is removed and counted as not
+// checked, never failing the evidence, and the next fetch downloads it
+// again.
+func TestCIDeviceEvidenceNotCheckedCountsOnlyUndownloadedFiles(t *testing.T) {
+	server, run, hashes := newCIObjectStoreDeviceRun(t)
+	check := func(stage string, want int) {
+		t.Helper()
+		evidence, err := server.validatedCIRunArchiveEvidence(context.Background(), run)
+		if err != nil || evidence == nil || evidence.DeviceEvidenceNotChecked != want {
+			t.Fatalf("%s: evidence %+v (%v), want %d not checked", stage, evidence, err, want)
+		}
+	}
+	fetch := func() string {
+		t.Helper()
+		record, err := server.runner.archiveStore.GetRunArchive(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease, err := acquireArchiveMaterialized(context.Background(), record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Release()
+		manifest, err := loadRunArchiveManifestFromRecord(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureLazyArchiveArtifact(context.Background(), record, lazyArchiveArtifacts(manifest)[deviceVideoName], lease); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(record.ArchivePath, deviceVideoName)
+	}
+	check("before any download", 2)
+	if got := hashes.Load(); got != 0 {
+		t.Fatalf("the check hashed %d device files before any download", got)
+	}
+	cached := fetch()
+	if got := hashes.Load(); got != 1 {
+		t.Fatalf("the download hashed the video %d times", got)
+	}
+	check("after the video's download", 1)
+	check("checked again", 1)
+	if got := hashes.Load(); got != 1 {
+		t.Fatalf("the check hashed the verified copy again: %d hashes", got)
+	}
+	changed := bytes.Clone(deviceVideoBytes)
+	changed[len(changed)-1] ^= 1
+	if err := os.WriteFile(cached, changed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(cached, later, later); err != nil {
+		t.Fatal(err)
+	}
+	check("after the copy changed", 2)
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatalf("the copy that no longer matches was kept: %v", err)
+	}
+	if fetch() != cached {
+		t.Fatal("the archive moved")
+	}
+	check("after the video was downloaded again", 1)
+}
+
+// The artifact route removes a downloaded copy that no longer matches (a
+// damaged reader cache), so the next request downloads the object again;
+// a copy of the wrong size is downloaded again before it is served.
+func TestDamagedDeviceArtifactCopyIsDownloadedAgain(t *testing.T) {
+	archive := newObjectStoreDeviceArchive(t, nil)
+	get := func() int {
+		return harDownloadRequest(t, archive.server, deviceBase+"/artifacts/"+deviceVideoName, "device-editor", harEditor).Code
+	}
+	if code := get(); code != http.StatusOK {
+		t.Fatalf("download %d", code)
+	}
+	cached := filepath.Join(archive.materialized(t), deviceVideoName)
+	downloads := archive.opened.Load()
+	changed := bytes.Clone(deviceVideoBytes)
+	changed[len(changed)-1] ^= 1
+	if err := os.WriteFile(cached, changed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(cached, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if code := get(); code != http.StatusConflict {
+		t.Fatalf("a damaged copy was answered %d", code)
+	}
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Fatalf("the damaged copy was kept: %v", err)
+	}
+	if code := get(); code != http.StatusOK || archive.opened.Load() != downloads+1 {
+		t.Fatalf("after the damaged copy: %d, %d downloads", code, archive.opened.Load()-downloads)
+	}
+	if err := os.WriteFile(cached, changed[:100], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := get(); code != http.StatusOK || archive.opened.Load() != downloads+2 {
+		t.Fatalf("a short copy: %d, %d downloads", code, archive.opened.Load()-downloads)
+	}
+}
+
+// A copy removed between its download and the route opening it (a CI
+// evidence pass removes a damaged one) is downloaded once more and served,
+// not answered 404.
+func TestDeviceArtifactRemovedBeforeOpenIsFetchedAgain(t *testing.T) {
+	archive := newObjectStoreDeviceArchive(t, nil)
+	removed := 0
+	previous := deviceArtifactBeforeOpenTestHook
+	deviceArtifactBeforeOpenTestHook = func(archivePath, name string) {
+		if removed == 0 {
+			removed++
+			if err := os.Remove(filepath.Join(archivePath, name)); err != nil {
+				t.Errorf("remove the downloaded copy: %v", err)
+			}
+		}
+	}
+	t.Cleanup(func() { deviceArtifactBeforeOpenTestHook = previous })
+	before := archive.opened.Load()
+	reply := harDownloadRequest(t, archive.server, deviceBase+"/artifacts/"+deviceVideoName, "device-editor", harEditor)
+	if reply.Code != http.StatusOK || !bytes.Equal(reply.Body.Bytes(), deviceVideoBytes) || removed != 1 {
+		t.Fatalf("a copy removed before it was opened: %d, %d bytes, removed %d", reply.Code, reply.Body.Len(), removed)
+	}
+	// The archive's own download, then the video twice.
+	if got := archive.opened.Load() - before; got != 3 {
+		t.Fatalf("%d bucket opens, want the archive and the video twice", got)
 	}
 }

@@ -175,7 +175,7 @@ func archiveEvidenceIntegrity(report *archivecontract.RunArchiveIntegrityReport,
 	whole := report.Status == "verified" && report.Verified && notChecked == 0
 	partial := report.Status == "verified_partial" && !report.Verified && notChecked > 0
 	if report.SchemaVersion != "apexload.archive_integrity.v1" || report.TestID != testID ||
-		!whole && !partial || report.Total < 2 || report.Total > 4097 ||
+		!whole && !partial || report.Total < 2 || report.Total > archivecontract.MaxRunArchiveArtifacts ||
 		report.Matched+notChecked != report.Total || report.Mismatched != 0 || report.Missing != 0 || report.Unverifiable != notChecked ||
 		len(report.Artifacts) != report.Total || report.VerifiedAt.IsZero() {
 		return false

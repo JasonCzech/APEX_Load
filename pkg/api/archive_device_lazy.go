@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"os"
@@ -64,6 +65,74 @@ func lazyArchiveArtifactsForBackend(backend string, manifest *RunArchiveManifest
 	return lazyArchiveArtifacts(manifest)
 }
 
+// uncheckedLazyArchiveArtifacts counts the lazy files whose content is not
+// checked: those not downloaded into root yet, and downloaded copies that
+// no longer match their descriptor. A downloaded copy is hashed once: the
+// verified-file memo the fetch and the artifact route keep remembers it.
+// A copy that no longer matches is removed, so the next fetch downloads it
+// again from the object store (the archive's durable copy), and is counted
+// as not checked: a damaged reader cache is not a damaged archive, so it
+// never fails the caller.
+func uncheckedLazyArchiveArtifacts(ctx context.Context, root string, lazy map[string]RunArchiveArtifact) (int, error) {
+	unchecked := 0
+	for name, descriptor := range lazy {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		path, err := archiveArtifactPath(root, name)
+		if err != nil {
+			return 0, err
+		}
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			unchecked++
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if !info.Mode().IsRegular() || info.Size() != descriptor.SizeBytes {
+			discardLazyArchiveArtifact(path, info)
+			unchecked++
+			continue
+		}
+		verifiedKey := deviceArtifactVerifiedKey(root, name, descriptor.SHA256, info.Size(), info.ModTime())
+		if deviceArtifactVerified.has(verifiedKey, info) {
+			continue
+		}
+		noteDeviceArtifactHash()
+		actual, err := sha256FileContext(ctx, path)
+		if errors.Is(err, os.ErrNotExist) {
+			// Evicted meanwhile: fetched again when it is next served.
+			unchecked++
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if !strings.EqualFold(actual, strings.TrimSpace(descriptor.SHA256)) {
+			discardLazyArchiveArtifact(path, info)
+			unchecked++
+			continue
+		}
+		deviceArtifactVerified.add(verifiedKey, info)
+	}
+	return unchecked, nil
+}
+
+// discardLazyArchiveArtifact removes a downloaded copy of a lazy file that
+// no longer matches its descriptor (info is the copy found), so the next
+// fetch downloads the object again. Only that copy goes: one a concurrent
+// fetch put in its place stays.
+func discardLazyArchiveArtifact(path string, info os.FileInfo) {
+	lock := lazyArchiveFetchLock(path)
+	lock.Lock()
+	defer lock.Unlock()
+	if current, err := os.Lstat(path); err == nil && os.SameFile(current, info) {
+		_ = os.Remove(path)
+	}
+}
+
 // checkLazyArchiveArtifact is the integrity check of a lazy file: its
 // descriptor must be the device artifact the manifest lists.
 func checkLazyArchiveArtifact(manifest *RunArchiveManifest, descriptor RunArchiveArtifact) error {
@@ -93,6 +162,7 @@ func lazyArchiveFetchLock(path string) *sync.Mutex {
 // caller's lease): it downloads that one object, checks its size and
 // SHA-256 against the descriptor, and only then gives it its name. The
 // verified file is remembered, so serving it does not hash it again. A
+// local copy of another size than the descriptor's is fetched again. A
 // filesystem archive's files are already local. A fetch is noted on lease
 // (when given), so its Release bounds the cache.
 func ensureLazyArchiveArtifact(ctx context.Context, record *storage.RunArchiveRecord, descriptor RunArchiveArtifact, lease *archiveMaterializationLease) error {
@@ -103,13 +173,13 @@ func ensureLazyArchiveArtifact(ctx context.Context, record *storage.RunArchiveRe
 	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() == descriptor.SizeBytes {
 		return nil
 	}
 	lock := lazyArchiveFetchLock(path)
 	lock.Lock()
 	defer lock.Unlock()
-	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() == descriptor.SizeBytes {
 		return nil
 	}
 	backend, err := archiveMaterializationRuntime(currentArchiveBackend(), record)

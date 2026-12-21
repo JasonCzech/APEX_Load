@@ -35,6 +35,10 @@ const (
 	// DefaultVideoSegment is config.appium.evidence.video_segment_seconds'
 	// default.
 	DefaultVideoSegment = 120 * time.Second
+	// MinVideoSegment is the shortest segment: the DSL validator's lower
+	// bound, kept here too so a config that skipped validation cannot cut
+	// a run's video into thousands of tiny segments.
+	MinVideoSegment = 10 * time.Second
 	// MaxVideoSegment keeps a segment below Android's screen recorder time
 	// limit (180 s), at which the recorder stops by itself.
 	MaxVideoSegment = 170 * time.Second
@@ -116,6 +120,9 @@ type deviceEvidence struct {
 	share   *protocol.DeviceEvidenceShare
 	handoff protocol.DeviceArtifactHandoff
 	dir     string
+	// dirInfo is dir as it was made: dir is reused only while it is still
+	// that directory (createScratch).
+	dirInfo os.FileInfo
 	// recording names the current session's recording; steps counts the
 	// session's steps; record is its session record as last applied.
 	recording string
@@ -177,7 +184,7 @@ func parseDeviceEvidence(config map[string]any) *deviceEvidence {
 	evidence.video, _ = config["appium_evidence_video"].(bool)
 	evidence.keepPixelsAfterSecret, _ = config["appium_evidence_keep_pixels_after_sensitive_input"].(bool)
 	if seconds := protocol.ConfigInt(config, "appium_evidence_video_segment_seconds"); seconds > 0 {
-		evidence.segment = min(time.Duration(seconds)*time.Second, MaxVideoSegment)
+		evidence.segment = min(max(time.Duration(seconds)*time.Second, MinVideoSegment), MaxVideoSegment)
 	}
 	return evidence
 }
@@ -281,7 +288,7 @@ func (e *deviceEvidence) pixelsKept() bool {
 
 // recordingWanted reports a session whose screen is to be recorded now.
 func (e *deviceEvidence) recordingWanted() bool {
-	return e != nil && e.video && e.handoff != nil && !e.closing && !e.sessionFull && e.videoUnavailable == "" && e.pixelsKept() && e.share.Remaining() > 0
+	return e != nil && e.video && e.handoff != nil && !e.closing && !e.sessionFull && e.videoUnavailable == "" && e.pixelsKept() && !e.share.VideoStopped() && e.share.Remaining() > 0
 }
 
 // newRecordingName returns 32 random lowercase hex characters.
@@ -293,11 +300,16 @@ func newRecordingName() string {
 
 // credentialCapability reports a capability that carries a credential (a
 // device cloud's user name or access key): a secret in it never reaches the
-// screen.
+// screen. The device unlock capabilities (appium:unlockKey with
+// unlockType, unlockStrategy and the rest) are never one: Appium enters
+// the unlock PIN, password or pattern on the device's lock screen.
 func credentialCapability(name string) bool {
 	lower := strings.ToLower(name)
 	if cut := strings.LastIndexByte(lower, ':'); cut >= 0 {
 		lower = lower[cut+1:]
+	}
+	if strings.HasPrefix(lower, "unlock") {
+		return false
 	}
 	for _, word := range []string{"password", "passwd", "secret", "token", "credential", "auth"} {
 		if strings.Contains(lower, word) {
@@ -564,10 +576,16 @@ func (a *Appium) discardRecording(ctx context.Context, reason string) {
 // estimate of the segment (segmentEstimate) and more as it streams; scratch
 // space the run's other evidence holds is no limit of this virtual user's,
 // so running short of it counts the segment (run_byte_limit) without
-// spending the virtual user's budget.
+// spending the virtual user's budget. Once the virtual user's video was
+// stopped (noticeVideoStopped), the recording is discarded unpulled.
 func (a *Appium) stopSegment(ctx context.Context, restart bool, partialReason string) {
 	e := a.evidence
 	if e == nil || e.active == nil {
+		return
+	}
+	if e.share.VideoStopped() {
+		// The archive would refuse the segment: it is not pulled.
+		a.noticeVideoStopped(ctx)
 		return
 	}
 	active := e.active
@@ -758,6 +776,18 @@ func (a *Appium) noticeWithheld(ctx context.Context) {
 	a.applyEvidenceRecord()
 }
 
+// noticeVideoStopped acts on the virtual user's video being stopped (the
+// archive's room refused a segment, DeviceEvidenceShare.StopVideo): the
+// recording in progress is stopped without pulling it, counted
+// archive_quota, and none starts again.
+func (a *Appium) noticeVideoStopped(ctx context.Context) {
+	e := a.evidence
+	if e == nil || e.active == nil || !e.share.VideoStopped() {
+		return
+	}
+	a.discardRecording(ctx, protocol.DeviceEvidenceOmittedArchiveQuota)
+}
+
 // beforeStep runs before a step's clock starts: it withholds pixels before
 // a step that sends a secret to the device, cuts the recording when its
 // segment is due (or starts one not yet running), and places the step in
@@ -790,6 +820,7 @@ func (a *Appium) beforeStep(ctx context.Context, action *protocol.Action) time.D
 		e.steps++
 	}
 	a.noticeWithheld(ctx)
+	a.noticeVideoStopped(ctx)
 	if e.share.KeptDespite() == "" && (e.pixelsKept() || e.keepPixelsAfterSecret) && e.secretInAction(action) {
 		a.withholdPixels(ctx, protocol.DevicePixelsWithheldSecret, true)
 	}
@@ -948,15 +979,7 @@ func (a *Appium) dropTentative() {
 // writeScratch writes one artifact to a new file in the evidence scratch
 // directory. A failed write leaves no file.
 func (a *Appium) writeScratch(kind string, write func(io.Writer) (int64, error)) (string, int64, error) {
-	e := a.evidence
-	if e.dir == "" {
-		dir, err := os.MkdirTemp("", protocol.DeviceEvidenceScratchPattern)
-		if err != nil {
-			return "", 0, err
-		}
-		e.dir = dir
-	}
-	file, err := os.CreateTemp(e.dir, kind+"-*")
+	file, err := a.evidence.createScratch(kind)
 	if err != nil {
 		return "", 0, err
 	}
@@ -973,6 +996,36 @@ func (a *Appium) writeScratch(kind string, write func(io.Writer) (int64, error))
 		return "", 0, err
 	}
 	return path, size, nil
+}
+
+// createScratch creates a new file in the evidence scratch directory. The
+// directory is made when there is none yet, and made anew when it is gone:
+// a sweep took it for stale because its time was not refreshed (an
+// evidence loop that ended early no longer touches it), and every later
+// artifact of the session would otherwise fail. It is also made anew when
+// its path no longer names the directory that was made (os.Lstat finds a
+// symlink or another file there), so evidence is never written through a
+// path someone else put in its place; that path is left alone.
+func (e *deviceEvidence) createScratch(kind string) (*os.File, error) {
+	if e.dir != "" && e.dirInfo != nil {
+		if info, err := os.Lstat(e.dir); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && os.SameFile(info, e.dirInfo) {
+			file, err := os.CreateTemp(e.dir, kind+"-*")
+			if err == nil || !errors.Is(err, os.ErrNotExist) {
+				return file, err
+			}
+		}
+	}
+	dir, err := os.MkdirTemp("", protocol.DeviceEvidenceScratchPattern)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		_ = os.Remove(dir)
+		return nil, err
+	}
+	e.dir, e.dirInfo, e.scratchTouched = dir, info, time.Now()
+	return os.CreateTemp(dir, kind+"-*")
 }
 
 func scratchStartsWith(path string, check func([]byte) bool) bool {
@@ -1151,7 +1204,7 @@ func (a *Appium) AbandonDeviceArtifacts() {
 	dir := ""
 	if e := a.evidence; e != nil {
 		e.closing = true
-		dir, e.dir = e.dir, ""
+		dir, e.dir, e.dirInfo = e.dir, "", nil
 	}
 	a.busy.Unlock()
 	for _, batch := range batches {
@@ -1219,6 +1272,7 @@ func (a *Appium) guardedEvidenceRound(ctx context.Context, e *deviceEvidence) (a
 	e.touchScratch(time.Now())
 	if a.sessionReady() {
 		a.noticeWithheld(ctx)
+		a.noticeVideoStopped(ctx)
 		if e.segmentDue(time.Now()) {
 			a.stopSegment(ctx, true, "")
 		} else if e.active == nil {
@@ -1286,7 +1340,10 @@ func (a *Appium) FinishDeviceArtifacts(ctx context.Context) {
 
 // fetchProviderVideos fetches a device cloud's own recordings of the
 // virtual user's sessions once they ended: the sessions a renewal replaced
-// and the last one. ctx (the teardown's) bounds the whole.
+// and the last one. Each video is handed off as soon as it is fetched, so
+// the archive's refusal of one (DeviceEvidenceShare.StopVideo) is seen
+// before the next is fetched: the rest are then omitted as archive_quota
+// without being downloaded. ctx (the teardown's) bounds the whole.
 func (a *Appium) fetchProviderVideos(ctx context.Context, last endedSession) {
 	e := a.evidence
 	source, ok := a.providerRecords()
@@ -1300,6 +1357,7 @@ func (a *Appium) fetchProviderVideos(ctx context.Context, last endedSession) {
 	}
 	for _, session := range sessions {
 		a.fetchProviderVideo(ctx, source, session)
+		deliver(a.takePending())
 	}
 }
 
@@ -1317,6 +1375,11 @@ func (a *Appium) fetchProviderVideo(ctx context.Context, source deviceprovider.A
 	}
 	if session.withheld {
 		omit(protocol.DeviceEvidenceOmittedSecretWithheld)
+		return
+	}
+	if e.share.VideoStopped() {
+		// The archive's room already refused this virtual user's video.
+		omit(protocol.DeviceEvidenceOmittedArchiveQuota)
 		return
 	}
 	limit := min(segmentByteLimit, e.share.Remaining())
@@ -1420,7 +1483,7 @@ func (a *Appium) finishEvidence(ctx context.Context, last endedSession) {
 	deliver(artifacts, handoff)
 	if e.dir != "" {
 		_ = os.RemoveAll(e.dir)
-		e.dir = ""
+		e.dir, e.dirInfo = "", nil
 	}
 }
 

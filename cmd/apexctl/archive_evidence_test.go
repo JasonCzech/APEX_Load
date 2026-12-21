@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -335,5 +336,38 @@ func TestArchiveEvidenceRejectsUncheckedNonDeviceFiles(t *testing.T) {
 	client, _ := evidenceServer(t, data, nil)
 	if report := collectArchiveEvidence(context.Background(), client, expected); report.Passed || report.IntegrityVerified {
 		t.Fatalf("a not_checked HAR passed: %+v", report)
+	}
+}
+
+// A report as large as the server's artifact limit (its own files, the
+// native HARs, the device files and the sessions sidecar) verifies; one
+// past it does not.
+func TestArchiveEvidenceAcceptsTheServersArtifactLimit(t *testing.T) {
+	build := func(total int) (archiveEvidenceExpectation, map[string]any) {
+		expected, data := archiveEvidenceFixture()
+		r := data["integrity"].(*archivecontract.RunArchiveIntegrityReport)
+		hash := strings.Repeat("a", 64)
+		r.Artifacts = r.Artifacts[:1]
+		devices := 0
+		for i := 1; len(r.Artifacts) < total; i++ {
+			if devices < 4096 {
+				devices++
+				r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: fmt.Sprintf("device_video_%s_%05d.mp4", strings.Repeat("c", 32), devices), Status: "not_checked", ExpectedSHA256: hash, SizeBytes: 10})
+				continue
+			}
+			r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: fmt.Sprintf("file_%05d.jsonl", i), Status: "match", ExpectedSHA256: hash, ActualSHA256: hash, SizeBytes: 1})
+		}
+		r.Status, r.Verified, r.Total, r.Unverifiable, r.Matched, r.Summary = "verified_partial", false, total, devices, total-devices, ""
+		return expected, data
+	}
+	expected, data := build(archivecontract.MaxRunArchiveArtifacts)
+	client, _ := evidenceServer(t, data, nil)
+	if report := collectArchiveEvidence(context.Background(), client, expected); !report.Passed || !report.IntegrityVerified {
+		t.Fatalf("a report at the server's limit failed: %+v", report)
+	}
+	expected, data = build(archivecontract.MaxRunArchiveArtifacts + 1)
+	client, _ = evidenceServer(t, data, nil)
+	if report := collectArchiveEvidence(context.Background(), client, expected); report.Passed || report.IntegrityVerified {
+		t.Fatal("a report past the server's limit passed")
 	}
 }

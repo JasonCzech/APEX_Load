@@ -4702,14 +4702,16 @@ func (s *combinedSink) RecordBrowserHARArtifact(artifact protocol.BrowserHARArti
 }
 
 // RecordDeviceArtifact hands a device artifact to the first sink that
-// keeps device evidence; the artifact is copied once.
+// keeps device evidence; the artifact is copied once. Without one the run
+// has no archive for it: the refusal is no_archive, which stops the
+// virtual user's recording.
 func (s *combinedSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
 	for _, sink := range s.sinks {
 		if target, ok := sink.(engine.DeviceArtifactSink); ok {
 			return target.RecordDeviceArtifact(artifact)
 		}
 	}
-	return fmt.Errorf("device evidence archive sink is unavailable")
+	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 }
 
 // RecordBrowserInteractionEvidence hands interaction evidence to the first

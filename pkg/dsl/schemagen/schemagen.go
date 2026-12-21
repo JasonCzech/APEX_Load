@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/invopop/jsonschema"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
 
 const schemaID = "https://github.com/jasonczech/apexload/docs/dsl.schema.json"
@@ -83,6 +85,25 @@ func GenerateSchema() ([]byte, error) {
 				if prop, ok := properties[name].(map[string]any); ok {
 					prop["enum"] = values
 				}
+			}
+		}
+	}
+	// A struct tag cannot say "0 (the default) or 10 to 170", so the
+	// segment length's bounds are set here: the validator's, from the
+	// protocol constants it checks against.
+	if evidence, ok := defs["AppiumEvidenceConfig"].(map[string]any); ok {
+		if properties, ok := evidence["properties"].(map[string]any); ok {
+			if _, ok := properties["video_segment_seconds"]; !ok {
+				return nil, fmt.Errorf("reflected schema has no video_segment_seconds")
+			}
+			properties["video_segment_seconds"] = map[string]any{
+				"type":    "integer",
+				"minimum": 0,
+				"maximum": int(appiumprotocol.MaxVideoSegment / time.Second),
+				"anyOf": []any{
+					map[string]any{"const": 0},
+					map[string]any{"minimum": int(appiumprotocol.MinVideoSegment / time.Second)},
+				},
 			}
 		}
 	}

@@ -96,7 +96,7 @@ func (w *archiveRecorder) omitDeviceArtifactLocked(artifact protocol.DeviceArtif
 // from closing the run meanwhile.
 func (w *archiveRecorder) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
 	if w == nil {
-		return fmt.Errorf("generator archive recorder is unavailable")
+		return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 	}
 	w.harMu.Lock()
 	defer w.harMu.Unlock()
@@ -117,6 +117,11 @@ func (w *archiveRecorder) RecordDeviceArtifact(artifact protocol.DeviceArtifact)
 		return w.omitDeviceArtifactLocked(artifact, protocol.DeviceEvidenceOmittedInvalid)
 	}
 	switch {
+	case !w.deviceLedger.CanList(artifact.Recording):
+		// No session could list it: it is not kept unlisted. harMu keeps
+		// the ledger's sessions from growing until this one is kept.
+		defer w.mu.Unlock()
+		return w.omitDeviceArtifactLocked(artifact, protocol.DeviceEvidenceOmittedSessionLimit)
 	case len(w.manifest.DeviceArtifacts) >= protocol.MaxDeviceArtifactsPerRun:
 		defer w.mu.Unlock()
 		return w.omitDeviceArtifactLocked(artifact, protocol.DeviceEvidenceOmittedArtifactLimit)

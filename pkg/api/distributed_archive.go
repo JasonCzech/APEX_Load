@@ -275,19 +275,7 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	if err := writeMergedRemoteArchiveFilesWithBudget(workingDir, &manifest, bundles, targetHistory, mergeOutput, test); err != nil {
 		return nil, err
 	}
-	evidenceTargets := map[string]string{}
-	for _, bundle := range bundles {
-		for _, har := range bundle.hars {
-			evidenceTargets[har.entry.SourceIdentity] = bundle.target
-		}
-		if bundle.interactions != nil {
-			evidenceTargets[bundle.interactions.entry.SourceIdentity] = bundle.target
-		}
-		for _, device := range bundle.deviceArtifacts {
-			evidenceTargets[device.entry.SourceIdentity] = bundle.target
-		}
-	}
-	acceptor := fenceReceiptAcceptor(sourceCtx, tr.acceptRemoteHARReceipt(test, evidenceTargets))
+	acceptor := fenceReceiptAcceptor(sourceCtx, tr.acceptRemoteHARReceipt(test, remoteEvidenceTargets(bundles)))
 	if err := mergeRemoteHARArtifacts(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
 		return nil, err
 	}
@@ -544,6 +532,31 @@ func writeDistributedDynatraceEvidence(root string, manifest *RunArchiveManifest
 	return nil
 }
 
+// remoteEvidenceTargets maps each source identity whose evidence the
+// merge may receipt to the generator target holding it, so the published
+// archive's acknowledgement reaches that generator. A source's device
+// sessions sidecar counts too: a generator whose every device file was
+// omitted (pixels withheld after a secret, say) still has its sidecar
+// receipted, and must be told to delete it.
+func remoteEvidenceTargets(bundles []remoteArchiveBundle) map[string]string {
+	targets := map[string]string{}
+	for _, bundle := range bundles {
+		for _, har := range bundle.hars {
+			targets[har.entry.SourceIdentity] = bundle.target
+		}
+		if bundle.interactions != nil {
+			targets[bundle.interactions.entry.SourceIdentity] = bundle.target
+		}
+		for _, device := range bundle.deviceArtifacts {
+			targets[device.entry.SourceIdentity] = bundle.target
+		}
+		if bundle.deviceSessions != nil {
+			targets[bundle.deviceSessions.entry.SourceIdentity] = bundle.target
+		}
+	}
+	return targets
+}
+
 type remoteArchiveBundle struct {
 	// Set only from controller-owned admission provenance, never the remote manifest.
 	processorProgressExpected bool
@@ -577,8 +590,12 @@ type remoteArchiveBundle struct {
 	// fetched or read.
 	deviceSessions            *remoteDeviceSessions
 	deviceSessionsUnavailable bool
-	transferStageRoot         string
-	transferLease             *archiveTransferLease
+	// deviceUnlisted are the recordings of deviceSessions that got no
+	// session slot (remoteDeviceSessionSlots): not listed, their files not
+	// fetched.
+	deviceUnlisted    map[string]bool
+	transferStageRoot string
+	transferLease     *archiveTransferLease
 }
 
 func cleanupRemoteArchiveBundles(bundles []remoteArchiveBundle) {
@@ -649,6 +666,10 @@ type remoteArchiveTransferBudget struct {
 // allowance's lock) each time a replaced share's reservation starts waiting
 // for room.
 var replacedReservationWaitTestHook func()
+
+// remoteDeviceSessionSlotsTestHook, when set, is given each collection
+// attempt's device session slots (tests).
+var remoteDeviceSessionSlotsTestHook func(*remoteDeviceSessionSlots)
 
 // errRemoteArchiveTotalExceeded is the refusal of a transfer allowance.
 var errRemoteArchiveTotalExceeded = fmt.Errorf("remote archive total size limit of %d bytes was exceeded", remoteArchiveTotalMaxBytes)
@@ -1173,6 +1194,20 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	deviceBudget := newRemoteDeviceBudget()
 	deviceTransfer := &remoteArchiveTransferBudget{remaining: protocol.MaxDeviceEvidenceRunBytes, lease: lease}
 	deviceSessionsTransfer := &remoteArchiveTransferBudget{remaining: maxRunDeviceSessionsTransferBytes, lease: lease}
+	deviceSessionSlots := newRemoteDeviceSessionSlots()
+	if remoteDeviceSessionSlotsTestHook != nil {
+		remoteDeviceSessionSlotsTestHook(deviceSessionSlots)
+	}
+	// Required sources claim the session slots in target order, whatever
+	// order their sessions are read in, so which sessions an archive near
+	// the limit lists is the same on every attempt: a source's turn ends
+	// (slotTurns[index] closes) once it claimed, or once it has nothing to
+	// claim. Replaced sources claim after every required one, one at a time
+	// (optionalSlot), in the order they reach that step.
+	slotTurns := make([]chan struct{}, len(targets))
+	for index := range slotTurns {
+		slotTurns[index] = make(chan struct{})
+	}
 	var workers sync.WaitGroup
 	// A replaced source is fetched only once every required source is done,
 	// so its bytes can never take the shared transfer allowance that a
@@ -1201,6 +1236,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		workers.Add(1)
 		go func(index int, target string) {
 			defer workers.Done()
+			var slotTurnOnce sync.Once
+			endSlotTurn := func() { slotTurnOnce.Do(func() { close(slotTurns[index]) }) }
+			defer endSlotTurn()
 			isReplaced := replaced[strings.TrimSpace(target)]
 			send := func(result remoteArchiveFetchResult) { results <- result }
 			fetchCtx := ctx
@@ -1226,7 +1264,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			// A replaced source charges per-source shares of every allowance,
 			// required and optional, so dropping it hands all of them back.
 			sourceBudget, sourceHARs, sourceHARTransfer, sourceInteractions := budget, harBudget, harTransfer, interactionsTransfer
-			sourceDevice, sourceDeviceTransfer, sourceDeviceSessions := deviceBudget, deviceTransfer, deviceSessionsTransfer
+			sourceDevice, sourceDeviceTransfer, sourceDeviceSessions, sourceDeviceSlots := deviceBudget, deviceTransfer, deviceSessionsTransfer, deviceSessionSlots
 			if isReplaced {
 				sourceBudget = budget.replacedSourceShare(fetchCtx)
 				// Whatever ends this fetch, a refusal that doomed the share
@@ -1238,6 +1276,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				sourceDevice = deviceBudget.share()
 				sourceDeviceTransfer = deviceTransfer.sourceShare()
 				sourceDeviceSessions = deviceSessionsTransfer.sourceShare()
+				sourceDeviceSlots = deviceSessionSlots.share()
 			}
 			// dropReplaced decides a replaced source's failure while the
 			// collection itself goes on. The run fenced this generator and
@@ -1260,6 +1299,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					sourceDevice.refund()
 					sourceDeviceTransfer.refund()
 					sourceDeviceSessions.refund()
+					sourceDeviceSlots.refund()
 				} else {
 					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
 				}
@@ -1287,6 +1327,33 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				}
 			}
 			defer releaseTransferSlot()
+			// awaitSlotTurn waits until every earlier required source has
+			// claimed its session slots (or has none to claim). It holds no
+			// transfer slot while it waits, so an earlier source that still
+			// needs one is never kept from finishing; it takes one again
+			// before the source's files are fetched.
+			awaitSlotTurn := func() error {
+				for earlier := 0; earlier < index; earlier++ {
+					if replaced[strings.TrimSpace(targets[earlier])] {
+						continue
+					}
+					select {
+					case <-slotTurns[earlier]:
+						continue
+					default:
+					}
+					releaseTransferSlot()
+					select {
+					case <-slotTurns[earlier]:
+					case <-fetchCtx.Done():
+						return fetchCtx.Err()
+					}
+				}
+				if holdsSlot {
+					return nil
+				}
+				return acquireTransferSlot(fetchCtx)
+			}
 			// A required source holds its transfer slot from its manifest on.
 			// A replaced source asks for its manifest without one and takes a
 			// slot only for its archive transfer (beforeTransfer), so replaced
@@ -1372,10 +1439,14 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				client: clients[target],
 				cached: cached,
 			}
+			hasDeviceEvidence := err == nil && !missing && (len(bundle.manifest.DeviceArtifacts) > 0 || bundle.manifest.DeviceEvidenceArtifact != nil || bundle.manifest.DeviceEvidenceSessionCount > 0)
+			if !hasDeviceEvidence {
+				endSlotTurn()
+			}
 			if err == nil && !missing && len(bundle.manifest.BrowserHARArtifacts) > 0 {
 				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, sourceHARs, sourceHARTransfer)
 			}
-			if err == nil && !missing && (len(bundle.manifest.DeviceArtifacts) > 0 || bundle.manifest.DeviceEvidenceArtifact != nil || bundle.manifest.DeviceEvidenceSessionCount > 0) {
+			if hasDeviceEvidence {
 				bundle.deviceSource = sourceIdentities[target]
 				stage := filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))
 				// The sessions first, on their own allowance: pixels never
@@ -1384,9 +1455,25 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				if bundle.deviceSessionsUnavailable {
 					// Files without their sessions could not be listed:
 					// they are not fetched, and counted.
+					endSlotTurn()
 					bundle.deviceOmitted, bundle.deviceOmittedNames = sessionsUnavailableOmissions(bundle.manifest.DeviceArtifacts)
+				} else if turnErr := func() error {
+					if isReplaced {
+						return nil
+					}
+					return awaitSlotTurn()
+				}(); turnErr != nil {
+					// The attempt ended while an earlier source was still
+					// reading its sessions.
+					err = turnErr
 				} else {
-					bundle.deviceArtifacts, bundle.deviceOmitted, bundle.deviceOmittedNames = fetchRemoteDeviceArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], stage, bundle.manifest.DeviceArtifacts, sourceDevice, sourceDeviceTransfer)
+					// The sessions take the merged archive's session slots
+					// (required sources in target order); the files of one
+					// that got none could not be listed, so they are not
+					// fetched.
+					bundle.deviceUnlisted = unlistedDeviceSessions(bundle.deviceSessions, sourceDeviceSlots)
+					endSlotTurn()
+					bundle.deviceArtifacts, bundle.deviceOmitted, bundle.deviceOmittedNames = fetchRemoteDeviceArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], stage, bundle.manifest.DeviceArtifacts, bundle.deviceUnlisted, sourceDevice, sourceDeviceTransfer)
 				}
 			}
 			if err == nil && !missing && bundle.manifest.BrowserInteractionsArtifact != nil {

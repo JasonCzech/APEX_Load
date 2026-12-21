@@ -22,7 +22,7 @@ const minAppiumMetricsIntervalMs = int(appiumprotocol.MinMetricsInterval / time.
 // config.appium.evidence.video_segment_seconds: the maximum keeps a segment
 // below Android's recorder limit.
 const (
-	minAppiumVideoSegmentSeconds = 10
+	minAppiumVideoSegmentSeconds = int(appiumprotocol.MinVideoSegment / time.Second)
 	// defaultAppiumVideoSegmentSeconds is video_segment_seconds' default.
 	defaultAppiumVideoSegmentSeconds = int(appiumprotocol.DefaultVideoSegment / time.Second)
 	maxAppiumVideoSegmentSeconds     = int(appiumprotocol.MaxVideoSegment / time.Second)

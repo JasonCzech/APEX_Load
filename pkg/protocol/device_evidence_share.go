@@ -21,6 +21,9 @@ type DeviceEvidenceShare struct {
 	// exhausted is sticky: once the budget was spent (Exhaust), no refund
 	// gives any of it back.
 	exhausted bool
+	// videoStopped is sticky: the virtual user records no more video
+	// (StopVideo); screenshots go on within the budget.
+	videoStopped bool
 }
 
 // NewDeviceEvidenceShare returns an empty share.
@@ -79,7 +82,7 @@ func (s *DeviceEvidenceShare) Absorb(other *DeviceEvidenceShare) {
 		return
 	}
 	other.mu.Lock()
-	withheld, kept, bytes, exhausted := other.withheld, other.keptDespite, other.bytes, other.exhausted
+	withheld, kept, bytes, exhausted, videoStopped := other.withheld, other.keptDespite, other.bytes, other.exhausted, other.videoStopped
 	other.mu.Unlock()
 	s.Withhold(withheld)
 	s.NoteKeptDespite(kept)
@@ -88,6 +91,7 @@ func (s *DeviceEvidenceShare) Absorb(other *DeviceEvidenceShare) {
 	if exhausted {
 		s.bytes, s.exhausted = MaxDeviceEvidenceRunBytes, true
 	}
+	s.videoStopped = s.videoStopped || videoStopped
 	s.mu.Unlock()
 }
 
@@ -139,6 +143,31 @@ func (s *DeviceEvidenceShare) Exhaust() {
 	s.mu.Lock()
 	s.bytes, s.exhausted = MaxDeviceEvidenceRunBytes, true
 	s.mu.Unlock()
+}
+
+// StopVideo stops the virtual user's video for good (the archive's room
+// for optional evidence refused a segment, so every later one would be
+// refused too): no further segment is recorded or pulled, and no further
+// device cloud video fetched (the teardown hands each one off as soon as
+// it is fetched, so a refusal stops the rest). Screenshots go on within
+// the budget.
+func (s *DeviceEvidenceShare) StopVideo() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.videoStopped = true
+	s.mu.Unlock()
+}
+
+// VideoStopped reports that StopVideo was called.
+func (s *DeviceEvidenceShare) VideoStopped() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.videoStopped
 }
 
 // deviceScratchInUse is the generator-wide scratch space device evidence

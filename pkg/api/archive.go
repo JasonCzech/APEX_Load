@@ -121,7 +121,9 @@ type RunArchiveManifest struct {
 	// their count. DeviceEvidenceArtifact declares a generator's sidecar for
 	// transfer. DeviceEvidenceOmitted counts omissions by reason.
 	// DevicePixelsKeptAfterSecret is the run's provenance of
-	// config.appium.evidence.keep_pixels_after_sensitive_input.
+	// config.appium.evidence.keep_pixels_after_sensitive_input: set when the
+	// opt-in was used (a secret reached a device and its pixels were kept
+	// because of it), not merely set.
 	DeviceArtifacts             []RunArchiveEvidenceArtifact `json:"device_artifacts,omitempty"`
 	DeviceEvidenceFile          string                       `json:"device_evidence_file,omitempty"`
 	DeviceEvidenceSessionCount  int                          `json:"device_evidence_session_count,omitempty"`

@@ -57,8 +57,10 @@ type archiveManifest struct {
 	// DeviceEvidenceArtifact sidecar (protocol.DeviceEvidenceSessionsFile),
 	// declared at Finalize; the manifest keeps their count.
 	// DeviceEvidenceOmitted counts the omissions by reason.
-	// DevicePixelsKeptAfterSecret records a session that ran with
-	// config.appium.evidence.keep_pixels_after_sensitive_input.
+	// DevicePixelsKeptAfterSecret records that
+	// config.appium.evidence.keep_pixels_after_sensitive_input was used: a
+	// secret reached a session's device and its pixels were kept because
+	// of it. Setting the opt-in alone does not set it.
 	DeviceArtifacts             []archiveEvidenceArtifact `json:"device_artifacts,omitempty"`
 	DeviceEvidenceSessionCount  int                       `json:"device_evidence_session_count,omitempty"`
 	DeviceEvidenceArtifact      *archiveEvidenceArtifact  `json:"device_evidence_artifact,omitempty"`

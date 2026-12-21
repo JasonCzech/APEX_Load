@@ -299,14 +299,21 @@ func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
 func TestRealAppiumRecordsVideo(t *testing.T) {
 	config := realAppiumConfig(t)
 	config["appium_evidence_video"] = true
-	config["appium_evidence_video_segment_seconds"] = float64(4)
 	device := &Appium{}
 	bindCollector(t, device, nil)
 	if err := device.Init(context.Background(), config); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
-	if device.evidence.active == nil {
+	// Segments of 4 s, below the 10 s a config may ask for
+	// (MinVideoSegment), so a short run cuts several. The evidence loop
+	// already runs and reads the recording's state under the session
+	// lock, so the test does too.
+	device.busy.Lock()
+	recording := device.evidence.active != nil
+	device.evidence.segment = 4 * time.Second
+	device.busy.Unlock()
+	if !recording {
 		t.Fatal("the recording did not start")
 	}
 	// Steps that do not depend on the screen they start from, so every

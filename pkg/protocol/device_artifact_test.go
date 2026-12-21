@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -82,5 +83,97 @@ func TestDeviceEvidenceShareExhaustIsSticky(t *testing.T) {
 	bound.Refund(1 << 20)
 	if bound.Remaining() != 0 {
 		t.Fatalf("a share that absorbed an exhausted one has %d bytes", bound.Remaining())
+	}
+}
+
+// The run's opt-in flag means the opt-in was used: a session whose
+// pixels were kept although a secret reached the device. Setting the
+// opt-in alone does not set it; an omission whose record was stripped
+// still carries the reason.
+func TestDeviceEvidenceLedgerNotesPixelsOnlyWhenTheOptInWasUsed(t *testing.T) {
+	recording := strings.Repeat("a", 32)
+	var set DeviceEvidenceLedger
+	set.Keep(DeviceArtifact{Kind: ArtifactDeviceScreenshot, Recording: recording, Sequence: 1, Session: map[string]any{"provider": "generic", "pixels_opt_in": true}}, "shot", 1)
+	set.Omit(DeviceArtifact{Kind: ArtifactDeviceVideo, Recording: recording, Session: map[string]any{"provider": "generic", "pixels_opt_in": true, "pixels_kept_despite": "made-up"}}, DeviceEvidenceOmittedTooLarge)
+	if set.PixelsKeptAfterSecret {
+		t.Fatal("an opt-in no secret reached marked the run")
+	}
+	var used DeviceEvidenceLedger
+	used.Keep(DeviceArtifact{Kind: ArtifactDeviceScreenshot, Recording: recording, Sequence: 1, Session: map[string]any{"provider": "generic", "pixels_opt_in": true, "pixels_kept_despite": DevicePixelsWithheldSecret}}, "shot", 1)
+	if !used.PixelsKeptAfterSecret {
+		t.Fatal("pixels kept after a secret did not mark the run")
+	}
+	var stripped DeviceEvidenceLedger
+	stripped.Omit(DeviceArtifact{Kind: ArtifactDeviceVideo, Recording: recording, PixelsKeptAfterSecret: DevicePixelsWithheldSecretCapability}, DeviceEvidenceOmittedHandoff)
+	if !stripped.PixelsKeptAfterSecret {
+		t.Fatal("an omission without its record lost the opt-in's use")
+	}
+}
+
+// A ledger can list an artifact of a session it lists, or of a new one
+// while it has room for one.
+func TestDeviceEvidenceLedgerCanList(t *testing.T) {
+	var ledger DeviceEvidenceLedger
+	if ledger.CanList("not-a-recording") {
+		t.Fatal("an invalid recording can be listed")
+	}
+	for i := range MaxDeviceEvidenceSessionsPerRun {
+		recording := fmt.Sprintf("%032x", i)
+		if !ledger.CanList(recording) {
+			t.Fatalf("session %d cannot be listed", i)
+		}
+		ledger.Omit(DeviceArtifact{Kind: ArtifactDeviceVideo, Recording: recording}, DeviceEvidenceOmittedSecretWithheld)
+	}
+	if !ledger.CanList(fmt.Sprintf("%032x", 7)) || ledger.CanList(strings.Repeat("f", 32)) {
+		t.Fatal("past the limit, a listed session lost its room or a new one gained it")
+	}
+}
+
+// What a sink's refusal stops for the virtual user: everything after a
+// run-wide or session_limit refusal; only its video after the archive's
+// room refused a segment; nothing after it refused a screenshot or any
+// per-artifact refusal.
+func TestDeviceEvidenceRefusal(t *testing.T) {
+	cases := []struct {
+		reason, kind       string
+		stopAll, stopVideo bool
+	}{
+		{DeviceEvidenceOmittedRunBytes, ArtifactDeviceScreenshot, true, false},
+		{DeviceEvidenceOmittedArtifactLimit, ArtifactDeviceVideo, true, false},
+		{DeviceEvidenceOmittedNoArchive, ArtifactDeviceVideo, true, false},
+		{DeviceEvidenceOmittedSessionLimit, ArtifactDeviceScreenshot, true, false},
+		{DeviceEvidenceOmittedArchiveQuota, ArtifactDeviceVideo, false, true},
+		{DeviceEvidenceOmittedArchiveQuota, ArtifactDeviceScreenshot, false, false},
+		{DeviceEvidenceOmittedTooLarge, ArtifactDeviceVideo, false, false},
+		{DeviceEvidenceOmittedDuplicate, ArtifactDeviceVideo, false, false},
+	}
+	for _, tc := range cases {
+		stopAll, stopVideo := DeviceEvidenceRefusal(fmt.Errorf("wrapped: %w", &DeviceEvidenceOmissionError{Reason: tc.reason}), tc.kind)
+		if stopAll != tc.stopAll || stopVideo != tc.stopVideo {
+			t.Errorf("%s %s: stopAll %t stopVideo %t", tc.reason, tc.kind, stopAll, stopVideo)
+		}
+	}
+	if stopAll, stopVideo := DeviceEvidenceRefusal(fmt.Errorf("closed"), ArtifactDeviceVideo); stopAll || stopVideo {
+		t.Error("an error that is no refusal stopped recording")
+	}
+}
+
+// A stopped video is sticky and joins the share that absorbs it; the
+// budget is untouched.
+func TestDeviceEvidenceShareStopVideo(t *testing.T) {
+	early := NewDeviceEvidenceShare()
+	early.StopVideo()
+	bound := NewDeviceEvidenceShare()
+	if bound.VideoStopped() {
+		t.Fatal("a new share has its video stopped")
+	}
+	bound.Absorb(early)
+	if !bound.VideoStopped() || bound.Remaining() != MaxDeviceEvidenceRunBytes || !bound.Use(1) {
+		t.Fatalf("absorbed: stopped %t, %d left", bound.VideoStopped(), bound.Remaining())
+	}
+	var none *DeviceEvidenceShare
+	none.StopVideo()
+	if none.VideoStopped() {
+		t.Fatal("a nil share reports its video stopped")
 	}
 }

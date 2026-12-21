@@ -101,6 +101,10 @@ const (
 	// DeviceEvidenceOmittedRetention: the archive's device evidence
 	// retention removed it.
 	DeviceEvidenceOmittedRetention = "retention_expired"
+	// DeviceEvidenceOmittedSessionLimit: the run's archive already lists
+	// MaxDeviceEvidenceSessionsPerRun sessions, so no session could list
+	// the artifact; it is not kept unlisted.
+	DeviceEvidenceOmittedSessionLimit = "session_limit"
 )
 
 // Reasons a device session's pixels were withheld
@@ -170,6 +174,12 @@ type DeviceArtifact struct {
 	// Session carries the session record fields the archive lists with the
 	// session's artifacts (deviceprovider.SessionRecord Evidence).
 	Session map[string]any
+	// PixelsKeptAfterSecret is the session record's pixels_kept_despite
+	// (DevicePixelsWithheld*): pixels were kept, under the script's
+	// opt-in, although a secret reached the device. The engine carries it
+	// apart from Session, so an omission whose record had to be stripped
+	// still marks the run.
+	PixelsKeptAfterSecret string
 	// Group and VUserID are set by the engine.
 	Group   string
 	VUserID int
@@ -300,8 +310,10 @@ type DeviceEvidenceLedger struct {
 	// Omitted counts every omission by reason; Incomplete is set by any.
 	Omitted    map[string]int64
 	Incomplete bool
-	// PixelsKeptAfterSecret records that a session ran with
-	// keep_pixels_after_sensitive_input (the run's provenance).
+	// PixelsKeptAfterSecret records that the opt-in
+	// keep_pixels_after_sensitive_input was used: a secret reached a
+	// session's device and its pixels were kept because of the opt-in
+	// (the run's provenance). Setting the opt-in alone does not set it.
 	PixelsKeptAfterSecret bool
 	// SessionsDropped counts sessions past MaxDeviceEvidenceSessionsPerRun.
 	SessionsDropped int64
@@ -331,10 +343,41 @@ func (l *DeviceEvidenceLedger) session(artifact DeviceArtifact) *DeviceEvidenceS
 	return &l.Sessions[len(l.Sessions)-1]
 }
 
+// CanList reports whether the ledger can list an artifact of recording:
+// its session is listed already, or there is room for another. An artifact
+// it cannot list is not kept (DeviceEvidenceOmittedSessionLimit).
+func (l *DeviceEvidenceLedger) CanList(recording string) bool {
+	if !ValidDeviceRecording(recording) {
+		return false
+	}
+	if len(l.Sessions) < MaxDeviceEvidenceSessionsPerRun {
+		return true
+	}
+	for i := range l.Sessions {
+		if l.Sessions[i].Recording == recording {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *DeviceEvidenceLedger) notePixels(artifact DeviceArtifact) {
-	if keep, _ := artifact.Session["pixels_opt_in"].(bool); keep {
+	if DevicePixelsKeptReason(artifact.PixelsKeptAfterSecret) {
+		l.PixelsKeptAfterSecret = true
+		return
+	}
+	optIn, _ := artifact.Session["pixels_opt_in"].(bool)
+	kept, _ := artifact.Session["pixels_kept_despite"].(string)
+	if optIn && DevicePixelsKeptReason(kept) {
 		l.PixelsKeptAfterSecret = true
 	}
+}
+
+// DevicePixelsKeptReason reports one of the reasons pixels are withheld
+// (DevicePixelsWithheld*), which a session record also gives as the
+// reason pixels were kept under the opt-in.
+func DevicePixelsKeptReason(reason string) bool {
+	return reason == DevicePixelsWithheldSecret || reason == DevicePixelsWithheldSecretCapability
 }
 
 // Omit counts an artifact left out for reason.
@@ -423,10 +466,12 @@ func (e *DeviceEvidenceOmissionError) Error() string {
 }
 
 // RunWide reports a refusal every later artifact of the run would get too:
-// the run's artifact or byte limit, or the archive's room.
+// the run's artifact or byte limit, or no archive to keep it. The
+// archive's room for optional evidence (archive_quota) is not one: it
+// refused this artifact's size, and a smaller one may still fit.
 func (e *DeviceEvidenceOmissionError) RunWide() bool {
 	switch e.Reason {
-	case DeviceEvidenceOmittedArtifactLimit, DeviceEvidenceOmittedRunBytes, DeviceEvidenceOmittedArchiveQuota:
+	case DeviceEvidenceOmittedArtifactLimit, DeviceEvidenceOmittedRunBytes, DeviceEvidenceOmittedNoArchive:
 		return true
 	}
 	return false
@@ -437,6 +482,29 @@ func (e *DeviceEvidenceOmissionError) RunWide() bool {
 func DeviceEvidenceRunFull(err error) bool {
 	var omitted *DeviceEvidenceOmissionError
 	return errors.As(err, &omitted) && omitted.RunWide()
+}
+
+// DeviceEvidenceRefusal says what a sink's refusal of an artifact of kind
+// stops for the virtual user that recorded it. stopAll: it records nothing
+// more, after a run-wide refusal or a session_limit one (the archive lists
+// no more sessions, so neither the refused session nor any renewal of it
+// can be listed). stopVideo: it records no more video but still takes
+// screenshots, after the archive's room for optional evidence
+// (archive_quota) refused a video segment, as every later segment would be
+// refused too; a refused screenshot stops nothing (screenshots are at most
+// MaxDeviceScreenshotBytes, so a later one may still fit).
+func DeviceEvidenceRefusal(err error, kind string) (stopAll, stopVideo bool) {
+	var omitted *DeviceEvidenceOmissionError
+	if !errors.As(err, &omitted) {
+		return false, false
+	}
+	switch {
+	case omitted.RunWide(), omitted.Reason == DeviceEvidenceOmittedSessionLimit:
+		return true, false
+	case omitted.Reason == DeviceEvidenceOmittedArchiveQuota && kind == ArtifactDeviceVideo:
+		return false, true
+	}
+	return false, false
 }
 
 // DeviceEvidenceSessionsFile is the run archive sidecar that lists the

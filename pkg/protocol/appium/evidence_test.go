@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -484,6 +485,54 @@ func TestProviderVideoFetchedPerSessionAfterItEnds(t *testing.T) {
 	}
 }
 
+// The teardown hands each device cloud video off as soon as it is fetched:
+// once the archive's room refused one, the next session's video is omitted
+// as archive_quota without being downloaded.
+func TestProviderVideoRefusalStopsTheNextFetch(t *testing.T) {
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	fake := &fakeAppium{}
+	source := &notReadySource{Provider: generic, ready: fakeMP4(512)}
+	share := protocol.NewDeviceEvidenceShare()
+	device := &Appium{}
+	evidenceTestDefaults(t)
+	bindCollector(t, device, share)
+	device.provider = source
+	if _, err := startAppiumOn(t, fake, device, ipad, map[string]any{"appium_timing_settle": "none", "appium_evidence_video": true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	device.provider = source
+	var (
+		mu     sync.Mutex
+		handed []protocol.DeviceArtifact
+	)
+	// The engine's handoff, for an archive whose room refuses every video.
+	refusing := func(artifacts []protocol.DeviceArtifact) {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range artifacts {
+			handed = append(handed, artifacts[i])
+			if artifacts[i].Kind == protocol.ArtifactDeviceVideo && artifacts[i].OmittedReason == "" {
+				share.Refund(artifacts[i].Bytes)
+				share.StopVideo()
+			}
+			protocol.DiscardDeviceArtifact(&artifacts[i])
+		}
+	}
+	device.BindDeviceEvidence(share, refusing)
+	device.stopEvidenceLoop(context.Background())
+	device.evidence.ended = []endedSession{{recording: "first", record: device.record}, {recording: "second", record: device.record}}
+	device.fetchProviderVideos(context.Background(), endedSession{})
+	if source.asks != 1 {
+		t.Fatalf("%d cloud videos were fetched after the archive refused the first", source.asks)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(handed) != 2 || handed[0].Recording != "first" || handed[0].OmittedReason != "" || handed[1].Recording != "second" || handed[1].OmittedReason != protocol.DeviceEvidenceOmittedArchiveQuota {
+		t.Fatalf("handed off %+v", handed)
+	}
+}
+
 type notReadySource struct {
 	deviceprovider.Provider
 	fake         *fakeAppium
@@ -622,6 +671,41 @@ func TestSecretInCapabilitiesWithholdsFromTheStart(t *testing.T) {
 	}
 	if result := run(t, device, quickStep); result.DevicePixelsSafe {
 		t.Fatal("a step is pixels-safe after a secret capability")
+	}
+}
+
+// A segment length outside 10 to 170 s, from a config that skipped DSL
+// validation, is clamped, so a run's video is never cut into 1 s pieces.
+func TestVideoSegmentLengthIsClamped(t *testing.T) {
+	for seconds, want := range map[float64]time.Duration{0: DefaultVideoSegment, 1: MinVideoSegment, 9: MinVideoSegment, 10: MinVideoSegment, 60: time.Minute, 170: MaxVideoSegment, 600: MaxVideoSegment} {
+		if got := parseDeviceEvidence(map[string]any{"appium_evidence_video_segment_seconds": seconds}).segment; got != want {
+			t.Errorf("%v s: segment %v, want %v", seconds, got, want)
+		}
+	}
+}
+
+// The Android unlock key is entered on the device's lock screen, so a
+// secret in it withholds pixels like any other capability; a device
+// cloud's access key still does not.
+func TestUnlockKeySecretWithholdsPixels(t *testing.T) {
+	for _, name := range []string{"appium:unlockKey", "unlockKey", "appium:unlockType", "appium:unlockStrategy"} {
+		if credentialCapability(name) {
+			t.Errorf("%s is exempt as a credential", name)
+		}
+	}
+	for _, name := range []string{"accessKey", "appium:accessKey", "userName", "password"} {
+		if !credentialCapability(name) {
+			t.Errorf("%s is not exempt as a credential", name)
+		}
+	}
+	fake := &fakeAppium{}
+	capabilities := map[string]any{"platformName": "Android", "appium:unlockType": "password", "appium:unlockKey": "hub-s3cret"}
+	device := startProbedDevice(t, fake, capabilities, "hub-s3cret", nil)
+	if fake.recordStarts != 0 || device.record.PixelsWithheld != protocol.DevicePixelsWithheldSecretCapability {
+		t.Fatalf("%d recordings, withheld %q", fake.recordStarts, device.record.PixelsWithheld)
+	}
+	if result := run(t, device, quickStep); result.DevicePixelsSafe {
+		t.Fatal("a step is pixels-safe after a secret unlock key")
 	}
 }
 
@@ -878,6 +962,114 @@ func TestVirtualUserBudgetSpansSessions(t *testing.T) {
 	}
 	if share.Remaining() != 0 || fake.recordStarts != 1 {
 		t.Fatalf("remaining %d, %d starts", share.Remaining(), fake.recordStarts)
+	}
+}
+
+// Once the archive's room refused one of the virtual user's segments (the
+// engine stops its video), the recording in progress is stopped without
+// pulling it, counted archive_quota, and none starts again, in this session
+// or a renewal; screenshots are still taken and kept.
+func TestStoppedVideoRecordsNoMoreButKeepsScreenshots(t *testing.T) {
+	share := protocol.NewDeviceEvidenceShare()
+	fake := &fakeAppium{video: fakeMP4(3 << 10), screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
+	device := startBoundDevice(t, fake, ipad, share, map[string]any{"appium_evidence_video": true})
+	if fake.recordStarts != 1 {
+		t.Fatalf("premise: %d recordings started", fake.recordStarts)
+	}
+	share.StopVideo()
+	device.evidence.segment = time.Nanosecond
+	run(t, device, quickStep)
+	run(t, device, protocol.Action{Name: "Evidence", Type: "appium_screenshot"})
+	run(t, device, quickStep)
+	device.busy.Lock()
+	device.beginEvidenceSession(context.Background())
+	device.busy.Unlock()
+	run(t, device, quickStep)
+	artifacts := takeArtifacts(t, device)
+	if videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo); len(videos) != 0 {
+		t.Fatalf("%d segments kept after the video was stopped", len(videos))
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedArchiveQuota {
+		t.Fatalf("video omissions %v", reasons)
+	}
+	if shots := keptArtifacts(artifacts, protocol.ArtifactDeviceScreenshot); len(shots) != 1 {
+		t.Fatalf("%d screenshots kept, want 1", len(shots))
+	}
+	if fake.recordStarts != 1 {
+		t.Fatalf("%d recordings started after the video was stopped", fake.recordStarts-1)
+	}
+}
+
+// A sweep that removed the session's scratch directory (its time was not
+// refreshed) does not fail the session's later artifacts: the directory is
+// made anew.
+func TestScratchDirectoryRemadeAfterASweep(t *testing.T) {
+	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
+	device := startBoundDevice(t, fake, ipad, nil, nil)
+	run(t, device, protocol.Action{Name: "First", Type: "appium_screenshot"})
+	swept := device.evidence.evidenceDir()
+	if swept == "." || swept == "" {
+		t.Fatal("premise: no scratch directory was made")
+	}
+	if err := os.RemoveAll(swept); err != nil {
+		t.Fatal(err)
+	}
+	result := run(t, device, protocol.Action{Name: "Second", Type: "appium_screenshot"})
+	if _, named := result.ProtocolEvidence[protocol.DeviceScreenshotEvidenceKey]; !named {
+		t.Fatal("the screenshot after the sweep was not kept")
+	}
+	shots := keptArtifacts(takeArtifacts(t, device), protocol.ArtifactDeviceScreenshot)
+	if len(shots) != 2 {
+		t.Fatalf("%d screenshots kept, want 2", len(shots))
+	}
+	if filepath.Dir(shots[1].Path) == swept {
+		t.Fatal("the screenshot was written to the swept directory")
+	}
+	if data, err := os.ReadFile(shots[1].Path); err != nil || !protocol.LooksLikePNG(data) {
+		t.Fatalf("the screenshot after the sweep: %v", err)
+	}
+}
+
+// A scratch directory whose path was taken over after a sweep (by a
+// symlink, or by another directory of the same name) is not reused: the
+// next artifact goes to a directory made anew, and the replacement is left
+// alone.
+func TestScratchDirectoryNotReusedWhenReplaced(t *testing.T) {
+	for _, replace := range []string{"symlink", "directory"} {
+		t.Run(replace, func(t *testing.T) {
+			fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
+			device := startBoundDevice(t, fake, ipad, nil, nil)
+			run(t, device, protocol.Action{Name: "First", Type: "appium_screenshot"})
+			swept := device.evidence.evidenceDir()
+			if swept == "." || swept == "" {
+				t.Fatal("premise: no scratch directory was made")
+			}
+			if err := os.RemoveAll(swept); err != nil {
+				t.Fatal(err)
+			}
+			target := t.TempDir()
+			if replace == "symlink" {
+				if err := os.Symlink(target, swept); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Mkdir(swept, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(swept) })
+			run(t, device, protocol.Action{Name: "Second", Type: "appium_screenshot"})
+			shots := keptArtifacts(takeArtifacts(t, device), protocol.ArtifactDeviceScreenshot)
+			if len(shots) != 2 {
+				t.Fatalf("%d screenshots kept, want 2", len(shots))
+			}
+			if filepath.Dir(shots[1].Path) == swept {
+				t.Fatalf("the screenshot was written through the replaced path (%s)", replace)
+			}
+			for _, dir := range []string{target, swept} {
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+					t.Fatalf("the replacement %s holds %d files (%v)", dir, len(entries), err)
+				}
+			}
+		})
 	}
 }
 
