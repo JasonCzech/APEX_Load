@@ -153,6 +153,7 @@ type oasSchema struct {
 	ReadOnly             bool                 `yaml:"readOnly,omitempty"`
 	Properties           map[string]oasSchema `yaml:"properties,omitempty"`
 	Items                *oasSchema           `yaml:"items,omitempty"`
+	MaxItems             int                  `yaml:"maxItems,omitempty"`
 	AdditionalProperties any                  `yaml:"additionalProperties,omitempty"`
 	Enum                 []string             `yaml:"enum,omitempty"`
 	Required             []string             `yaml:"required,omitempty"`

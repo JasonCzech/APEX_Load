@@ -133700,7 +133700,7 @@ export interface operations {
           "conversion_policy"?: string;
           "correlation_mode"?: string;
           "disable_salesforce"?: string;
-          "file"?: string;
+          "file"?: Array<string>;
           "file_b"?: string;
           "filter_client_telemetry"?: string;
           "http_version_mode"?: string;

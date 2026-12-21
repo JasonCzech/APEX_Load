@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jasonczech/apexload/pkg/convert/sample"
 )
 
 type mergeTestEntry struct {
@@ -388,5 +390,57 @@ func TestMergeHARsUntimedRequestsAreNeverDuplicatesAndBareRootsKeepTheirCreator(
 	browser := mergeTestHAR("WebInspector", nil, mergeTestEntry{Started: "2026-12-19T10:00:01Z", Method: "GET", URL: "https://app.example.test/a"})
 	if _, _, err := MergeHARs([]MergeInput{{Name: "browser.har", Data: browser}, {Name: "bare.har", Data: bareLegacy}}); err == nil || !strings.Contains(err.Error(), `"bare.har"`) {
 		t.Fatalf("err = %v, want the bare-root recorder capture refused by name", err)
+	}
+}
+
+// Two bare-root APEX Load Recorder captures merge into a log that still names
+// the recorder, so the converter reads their bodies the recorder's way (here,
+// a recorder's synthesized HTTP version is not taken as observed).
+func TestMergeHARsBareRootRecorderCapturesStayRecorderCaptures(t *testing.T) {
+	entry := func(started, path string) string {
+		return `{"startedDateTime":"` + started + `","request":{"method":"GET","url":"https://app.example.test` + path + `","httpVersion":"HTTP/1.1","headers":[]},` +
+			`"response":{"status":200,"httpVersion":"HTTP/1.1","headers":[],"content":{"mimeType":"application/json","text":"{}"}}}`
+	}
+	creator := `{"name":"` + legacyRecorderName + `","version":"2.0"}`
+	bare := []byte(`{"creator":` + creator + `,"entries":[` + entry("2026-12-19T10:00:00Z", "/a") + `]}`)
+	single := []byte(`{"creator":` + creator + `,` + strings.TrimPrefix(entry("2026-12-19T10:00:01Z", "/b"), "{"))
+	data, _, err := MergeHARs([]MergeInput{{Name: "a.har", Data: bare}, {Name: "b.har", Data: single}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged struct {
+		Log struct {
+			Version string `json:"version"`
+			Creator struct {
+				Name string `json:"name"`
+			} `json:"creator"`
+			Entries []json.RawMessage `json:"entries"`
+		} `json:"log"`
+	}
+	if err := json.Unmarshal(data, &merged); err != nil {
+		t.Fatal(err)
+	}
+	if merged.Log.Creator.Name != legacyRecorderName || merged.Log.Version != "1.2" || len(merged.Log.Entries) != 2 {
+		t.Fatalf("merged log = %s, want the recorder creator, version 1.2 and both entries", data)
+	}
+	versions := func(content []byte) []string {
+		t.Helper()
+		result, err := sample.Convert(sample.ImportRequest{Format: "har", Content: string(content)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, action := range result.Script.Actions {
+			got = append(got, action.HTTPVersion.Value())
+		}
+		return got
+	}
+	if got := versions(data); len(got) != 2 || got[0] != "" || got[1] != "" {
+		t.Fatalf("merged recorder capture versions = %q, want none taken as observed", got)
+	}
+	// Control: the same requests from another tool keep their version.
+	other := []byte(strings.Replace(string(data), legacyRecorderName, "WebInspector", 1))
+	if got := versions(other); len(got) != 2 || got[0] != "1.1" || got[1] != "1.1" {
+		t.Fatalf("non-recorder capture versions = %q, want 1.1 for both", got)
 	}
 }

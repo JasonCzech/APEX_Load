@@ -95,18 +95,75 @@ func TestImportHARAcceptsRepeatedFileParts(t *testing.T) {
 	}
 }
 
+// salesforceMergeCapture is a small Salesforce capture: a sign-in GET at
+// signInPath and an Aura call that uses its token.
+func salesforceMergeCapture(signInPath string) []byte {
+	entries := []any{
+		map[string]any{
+			"request":  map[string]any{"method": "GET", "url": "https://acme--perf.sandbox.my.salesforce.com" + signInPath, "headers": []any{}},
+			"response": map[string]any{"status": 200, "headers": []any{}, "content": map[string]any{"text": `{"access_token":"tok+/=="}`}},
+		},
+		map[string]any{
+			"request": map[string]any{"method": "POST", "url": "https://acme--perf.sandbox.lightning.force.com/aura",
+				"headers":  []any{map[string]string{"name": "content-type", "value": "application/x-www-form-urlencoded"}},
+				"postData": map[string]any{"text": "aura.token=tok%2B%2F%3D%3D&message=%7B%22actions%22%3A%5B%7B%22id%22%3A%221%3Ba%22%2C%22descriptor%22%3A%22apex%3A%2F%2FAccountController%2FACTION%24get%22%7D%5D%7D"}},
+			"response": map[string]any{"status": 200, "headers": []any{}, "content": map[string]any{"text": `{"actions":[{"id":"1;a","state":"SUCCESS"}]}`}},
+		},
+	}
+	data, _ := json.Marshal(map[string]any{"log": map[string]any{"version": "1.2", "entries": entries}})
+	return data
+}
+
+// harImportSubstance is the part of an import response a merge could change:
+// the script's actions and the warnings.
+func harImportSubstance(t *testing.T, response *httptest.ResponseRecorder) (string, []string) {
+	t.Helper()
+	if response.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", response.Code, response.Body.String())
+	}
+	var decoded struct {
+		Script struct {
+			Actions json.RawMessage `json:"actions"`
+		} `json:"script"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return string(decoded.Script.Actions), decoded.Warnings
+}
+
 func TestImportHARSingleFileUnchanged(t *testing.T) {
 	capture := harMergeCapture("2026-12-19T10:00:01Z", "/only", "")
 	response := postHARMerge(t, "/api/v1/scripts/import/har", nil, harMergePart{"file", "only.har", capture})
 	decoded := decodeHARMerge(t, response)
-	if len(decoded.Script.Actions) != 1 || strings.Contains(response.Body.String(), "har_files_merged") || strings.Contains(response.Body.String(), "Merged ") {
-		t.Fatalf("single-file import changed: %s", response.Body.String())
+	body := response.Body.String()
+	if len(decoded.Script.Actions) != 1 || !strings.HasSuffix(decoded.Script.Actions[0].Target, "/only") ||
+		strings.Contains(body, "har_files_merged") || strings.Contains(body, "Merged ") || strings.Contains(body, "more.har") {
+		t.Fatalf("single-file import changed: %s", body)
 	}
-	// The Salesforce route still converts only the first file.
-	second := harMergeCapture("2026-12-19T10:00:02Z", "/second", "")
-	sf := postHARMerge(t, "/api/v1/scripts/import/salesforce", nil, harMergePart{"file", "a.har", capture}, harMergePart{"file", "b.har", second})
-	if strings.Contains(sf.Body.String(), "Merged ") {
-		t.Fatalf("Salesforce route merged files: %d %s", sf.Code, sf.Body.String())
+	// The same capture sent as JSON content, which never reaches the
+	// multipart merge path, converts to the same actions and warnings.
+	actions, warnings := harImportSubstance(t, response)
+	jsonResponse, _ := postHARPairJSON(t, "/api/v1/scripts/import/har", map[string]any{"name": "only", "content": string(capture)})
+	jsonActions, jsonWarnings := harImportSubstance(t, jsonResponse)
+	if actions != jsonActions || strings.Join(warnings, "\n") != strings.Join(jsonWarnings, "\n") {
+		t.Fatalf("multipart single file differs from JSON content:\nactions %s\nvs      %s\nwarnings %q\nvs       %q", actions, jsonActions, warnings, jsonWarnings)
+	}
+
+	// The Salesforce route still converts only the first file: the import is
+	// what the first file alone gives, with nothing from the second.
+	first := salesforceMergeCapture("/login")
+	second := salesforceMergeCapture("/second-file-only")
+	both := postHARMerge(t, "/api/v1/scripts/import/salesforce", nil, harMergePart{"file", "a.har", first}, harMergePart{"file", "b.har", second})
+	bothActions, bothWarnings := harImportSubstance(t, both)
+	alone := postHARMerge(t, "/api/v1/scripts/import/salesforce", nil, harMergePart{"file", "a.har", first})
+	aloneActions, aloneWarnings := harImportSubstance(t, alone)
+	if strings.Contains(both.Body.String(), "/second-file-only") || strings.Contains(both.Body.String(), "Merged ") {
+		t.Fatalf("Salesforce route used the second file: %s", both.Body.String())
+	}
+	if !strings.Contains(bothActions, "/login") || bothActions != aloneActions || strings.Join(bothWarnings, "\n") != strings.Join(aloneWarnings, "\n") {
+		t.Fatalf("Salesforce import of two files differs from the first file alone:\nactions %s\nvs      %s\nwarnings %q\nvs       %q", bothActions, aloneActions, bothWarnings, aloneWarnings)
 	}
 }
 
@@ -200,15 +257,64 @@ func TestImportHARMergeZipsShareTheUnzipBudget(t *testing.T) {
 	}
 }
 
+// A comparison that is one of the merged captures is noted, also when only
+// unzipping or salvaging (as the comparison job would) makes it the same.
 func TestImportHARMergeNotesAComparisonDuplicatingAMergedFile(t *testing.T) {
 	first := harMergeCapture("2026-12-19T10:00:01Z", "/a", "")
 	second := harMergeCapture("2026-12-19T10:00:02Z", "/b", "")
-	response := postHARMerge(t, "/api/v1/scripts/import/har", nil,
-		harMergePart{"file", "a.har", first},
-		harMergePart{"file", "b.har", second},
-		harMergePart{"secondary_file", "copy.har", second})
-	decodeHARMerge(t, response)
-	if !strings.Contains(response.Body.String(), duplicateComparisonHARCode) {
-		t.Fatalf("comparison identical to a merged file was not noted: %s", response.Body.String())
+	truncated := []byte(truncatedSalvageHAR())
+	cases := []struct {
+		name       string
+		fields     map[string]string
+		merged     harMergePart
+		comparison []byte
+	}{
+		{name: "plain copy", merged: harMergePart{"file", "b.har", second}, comparison: second},
+		{name: "zipped comparison", merged: harMergePart{"file", "b.har", second}, comparison: zipFiles(t, map[string][]byte{"copy.har": second}, "copy.har")},
+		{name: "zipped merged file", merged: harMergePart{"file", "b.zip", zipFiles(t, map[string][]byte{"b.har": second}, "b.har")}, comparison: second},
+		{name: "salvaged zipped comparison", fields: map[string]string{"salvage_truncated": "true"}, merged: harMergePart{"file", "cut.har", truncated}, comparison: zipFiles(t, map[string][]byte{"copy.har": truncated}, "copy.har")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			response := postHARMerge(t, "/api/v1/scripts/import/har", tc.fields,
+				harMergePart{"file", "a.har", first},
+				tc.merged,
+				harMergePart{"secondary_file", "copy.zip", tc.comparison})
+			decodeHARMerge(t, response)
+			var decoded struct {
+				Diagnostics []struct {
+					Code   string `json:"code"`
+					Detail string `json:"detail"`
+				} `json:"diagnostics"`
+				Summary struct {
+					HARDiff *struct {
+						Reason string `json:"reason"`
+					} `json:"har_diff"`
+				} `json:"summary"`
+				Warnings []string `json:"warnings"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+				t.Fatal(err)
+			}
+			want := mergedFileHARComparisonReason(tc.merged.name)
+			if !strings.Contains(want, `"`+tc.merged.name+`", one of the merged HAR files; record a separate session`) {
+				t.Fatalf("reason = %q", want)
+			}
+			detail := ""
+			for _, item := range decoded.Diagnostics {
+				if item.Code == duplicateComparisonHARCode {
+					detail = item.Detail
+				}
+			}
+			if detail != want {
+				t.Fatalf("%s detail = %q, want %q: %s", duplicateComparisonHARCode, detail, want, response.Body.String())
+			}
+			if decoded.Summary.HARDiff == nil || decoded.Summary.HARDiff.Reason != want {
+				t.Fatalf("har_diff = %+v, want reason %q", decoded.Summary.HARDiff, want)
+			}
+			if !strings.Contains(strings.Join(decoded.Warnings, "\n"), want) || strings.Contains(response.Body.String(), "baseline and comparison HAR uploads are identical") {
+				t.Fatalf("warnings = %q, want the merged-file reason and not the baseline one", decoded.Warnings)
+			}
+		})
 	}
 }

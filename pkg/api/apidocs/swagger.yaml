@@ -405891,8 +405891,12 @@ paths:
                 disable_salesforce:
                   type: string
                 file:
-                  type: string
-                  format: binary
+                  type: array
+                  description: The HAR capture (.har or .zip). Repeat the part to send up to 20 captures of one journey, which share one 300 MiB budget (unzipped) and are merged into one capture, interleaved by request start time, before conversion. A .zip holding two .har files is read as a baseline and comparison pair only when one file part is sent.
+                  items:
+                    type: string
+                    format: binary
+                  maxItems: 20
                 file_b:
                   type: string
                   format: binary
@@ -434790,6 +434794,7 @@ paths:
                 file:
                   type: string
                   format: binary
+                  description: The HAR capture (.har or .zip). Only the first file part is converted.
                 filter_client_telemetry:
                   type: string
                   description: Boolean flag ('true'/'false') controlling default filtering of pure client-telemetry beacons.

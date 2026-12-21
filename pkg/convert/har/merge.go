@@ -120,8 +120,9 @@ type mergeCapture struct {
 // file already held the same request (method, URL, start time and request
 // body), up to the number of times that file held it; repeats within one file
 // are kept. A file with no entries is reported and skipped. The merged log
-// keeps the first contributing file's version, creator and browser. Each
-// input's Data is released (set to nil) once it has been read.
+// keeps the first contributing file's version, creator and browser (a bare
+// root's own creator included). Each input's Data is released (set to nil)
+// once it has been read.
 func MergeHARs(inputs []MergeInput) ([]byte, MergeReport, error) {
 	report := MergeReport{Files: make([]MergeFile, len(inputs))}
 	if len(inputs) > MaxMergeFiles {
@@ -296,6 +297,13 @@ func parseMergeCapture(input MergeInput) (*mergeCapture, error) {
 		creatorRaw = root["creator"]
 	}
 	capture.legacy = json.Unmarshal(creatorRaw, &creator) == nil && creator.Name == legacyRecorderName
+	if !hasLog && len(creatorRaw) > 0 && !isJSONNull(creatorRaw) {
+		// The merged output is always {"log": ...}, so a bare root's creator
+		// moves into its log; without it the converter would read a
+		// recorder capture's bodies as another tool's.
+		capture.log = map[string]json.RawMessage{"creator": creatorRaw}
+		capture.order = []string{"version", "creator"}
+	}
 	for _, raw := range rawEntries {
 		entry, host, err := readMergeEntry(raw)
 		if err != nil {

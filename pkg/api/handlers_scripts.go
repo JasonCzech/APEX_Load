@@ -88,9 +88,9 @@ type harImportRequest struct {
 	FileSalvages []string
 	// extraFiles are the captures after the first, until they are merged.
 	extraFiles []importUploadFile
-	// comparisonDuplicatesFile is set when the comparison HAR is identical to
-	// one of the merged captures.
-	comparisonDuplicatesFile bool
+	// comparisonDuplicatesFile names the merged capture the comparison HAR
+	// is identical to, if any.
+	comparisonDuplicatesFile string
 }
 
 // applyClientGeneratedUUIDs gives UUIDs the recorded client made up (no

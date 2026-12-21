@@ -1,9 +1,12 @@
 package api
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"sort"
+
+	"github.com/jasonczech/apexload/pkg/convert/har"
 )
 
 // The shared response builder hides negotiation from the bounded handler AST
@@ -115,9 +118,15 @@ func applyHARImportUploadContract(route discoveredRoute, contract *inferredRoute
 		media.Schema.Properties["validate_only"] = oasSchema{Type: "string", Description: "Boolean flag ('true'/'false') for Stage 1/2 inspection without retaining full source texts or allocating a source-secret session. A credential-preserving draft still receives a short-lived draft save attestation."}
 		media.Schema.Properties["filter_client_telemetry"] = oasSchema{Type: "string", Description: "Boolean flag ('true'/'false') controlling default filtering of pure client-telemetry beacons."}
 		if allowComparison {
+			media.Schema.Properties["file"] = oasSchema{
+				Type: "array", MaxItems: har.MaxMergeFiles, Items: &oasSchema{Type: "string", Format: "binary"},
+				Description: fmt.Sprintf("The HAR capture (.har or .zip). Repeat the part to send up to %d captures of one journey, which share one %d MiB budget (unzipped) and are merged into one capture, interleaved by request start time, before conversion. A .zip holding two .har files is read as a baseline and comparison pair only when one file part is sent.", har.MaxMergeFiles, harImportMaxFileBytes>>20),
+			}
 			media.Schema.Properties["secondary_file"] = oasSchema{Type: "string", Format: "binary", Description: "Optional second HAR (.har or .zip) from an independent session used to classify dynamic vs static values."}
 			media.Schema.Properties["comparison_file"] = oasSchema{Type: "string", Format: "binary", Description: "Alias of secondary_file."}
 			media.Schema.Properties["file_b"] = oasSchema{Type: "string", Format: "binary", Description: "Alias of secondary_file."}
+		} else {
+			media.Schema.Properties["file"] = oasSchema{Type: "string", Format: "binary", Description: "The HAR capture (.har or .zip). Only the first file part is converted."}
 		}
 		contract.RequestBody.Content["multipart/form-data"] = media
 	}
