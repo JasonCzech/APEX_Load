@@ -23,6 +23,20 @@ func TestActionCatalogEntriesAreWellFormed(t *testing.T) {
 		if len(spec.Protocols) == 0 {
 			t.Errorf("%s: missing protocols", spec.Type)
 		}
+		if len(spec.EffectiveProtocols) > 0 {
+			if !spec.EngineAction() {
+				t.Errorf("%s: effective_protocols is only valid on engine (\"*\") actions", spec.Type)
+			}
+			knownFamilies := make(map[string]bool)
+			for _, family := range CatalogProtocolFamilies() {
+				knownFamilies[family] = true
+			}
+			for _, ep := range spec.EffectiveProtocols {
+				if !knownFamilies[ep] {
+					t.Errorf("%s: effective_protocols references unknown protocol family %q", spec.Type, ep)
+				}
+			}
+		}
 		declared := make(map[string]bool, len(spec.Fields))
 		for _, field := range spec.Fields {
 			if strings.TrimSpace(field.Name) == "" {
@@ -378,5 +392,71 @@ func TestCatalogDrivenValidationMatchesLegacyMessages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEffectiveProtocolsAndJavaVuserPosture(t *testing.T) {
+	typesFor := func(protocol string) map[string]bool {
+		out := make(map[string]bool)
+		for _, spec := range ActionSpecsForProtocol(protocol) {
+			out[spec.Type] = true
+		}
+		return out
+	}
+
+	httpTypes := typesFor("http")
+	for _, want := range []string{"http_async_start", "http_async_stop", "http_sync", "source_verification", "cookie_clear", "cookie_set", "cache_clear", "http_connections_close", "control_if", "rendezvous", "live_table", "native_javascript"} {
+		if !httpTypes[want] {
+			t.Errorf("http ActionSpecsForProtocol missing %q", want)
+		}
+	}
+
+	soapTypes := typesFor("soap")
+	for _, want := range []string{"source_verification", "cookie_clear", "cookie_set", "cache_clear", "http_connections_close"} {
+		if !soapTypes[want] {
+			t.Errorf("soap ActionSpecsForProtocol missing %q", want)
+		}
+	}
+	for _, reject := range []string{"http_async_start", "http_async_stop", "http_sync"} {
+		if soapTypes[reject] {
+			t.Errorf("soap ActionSpecsForProtocol should omit %q", reject)
+		}
+	}
+
+	javaHTTPTypes := typesFor("java_http")
+	for _, want := range []string{"cookie_clear", "cache_clear"} {
+		if !javaHTTPTypes[want] {
+			t.Errorf("java_http ActionSpecsForProtocol missing %q", want)
+		}
+	}
+	for _, reject := range []string{"cookie_set", "http_connections_close", "source_verification", "http_async_start", "http_async_stop", "http_sync"} {
+		if javaHTTPTypes[reject] {
+			t.Errorf("java_http ActionSpecsForProtocol should omit %q", reject)
+		}
+	}
+
+	for _, protocol := range []string{"kafka", "websocket", "browser", "grpc"} {
+		got := typesFor(protocol)
+		for _, reject := range []string{"http_async_start", "http_async_stop", "http_sync", "source_verification", "cookie_clear", "cookie_set", "cache_clear", "http_connections_close"} {
+			if got[reject] {
+				t.Errorf("%s ActionSpecsForProtocol should omit %q", protocol, reject)
+			}
+		}
+		for _, want := range []string{"control_if", "rendezvous", "live_table", "native_javascript"} {
+			if !got[want] {
+				t.Errorf("%s ActionSpecsForProtocol missing %q", protocol, want)
+			}
+		}
+	}
+
+	spec, ok := SpecForActionType("java_vuser_run")
+	if !ok {
+		t.Fatal("java_vuser_run missing from catalog")
+	}
+	if spec.ExecutionPosture != "external_runner_required" {
+		t.Errorf("java_vuser_run ExecutionPosture = %q, want external_runner_required", spec.ExecutionPosture)
+	}
+	if strings.TrimSpace(spec.ExecutionNote) == "" {
+		t.Error("java_vuser_run ExecutionNote must not be empty")
 	}
 }
