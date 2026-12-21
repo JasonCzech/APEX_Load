@@ -601,22 +601,33 @@ type AppiumConfig struct {
 	// Metrics samples the app's and device's CPU, memory, battery, network
 	// and frames between steps.
 	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
-	// Evidence is what follows an app crash in a device session (the whole
-	// device log's key returns with its storage in MP4.3).
+	// Evidence is what a device session keeps besides its timings: the app
+	// relaunch after a crash, the screen recording and the pixel rule (the
+	// whole device log's key returns with its storage in MP4.3).
 	Evidence AppiumEvidenceConfig `json:"evidence,omitzero"`
 }
 
-// AppiumEvidenceConfig sets what follows an app crash. Crash and
-// not-responding detection is always on.
+// AppiumEvidenceConfig sets what follows an app crash and which pixels a
+// device session keeps. Crash and not-responding detection is always on.
 type AppiumEvidenceConfig struct {
 	// RelaunchAfterCrash starts the app again before the step after a
 	// crash or not-responding event; on by default.
 	RelaunchAfterCrash *bool `json:"relaunch_after_crash,omitempty"`
+	// Video records the device screen into the run archive, cut into
+	// segments between steps; off by default.
+	Video *bool `json:"video,omitempty"`
+	// VideoSegmentSeconds is a segment's length (default 120, at most 170:
+	// Android's recorder stops by itself at 180 s).
+	VideoSegmentSeconds int `json:"video_segment_seconds,omitempty" jsonschema:"minimum=0,maximum=170"`
+	// KeepPixelsAfterSecret keeps screenshots and video after a step sends
+	// a secret-store value to the device; off by default (they stop being
+	// kept from that step). The opt-in is recorded with the run.
+	KeepPixelsAfterSecret *bool `json:"keep_pixels_after_sensitive_input,omitempty"`
 }
 
 // IsZero reports an evidence block the script did not set.
 func (e AppiumEvidenceConfig) IsZero() bool {
-	return e.RelaunchAfterCrash == nil
+	return e.RelaunchAfterCrash == nil && e.Video == nil && e.VideoSegmentSeconds == 0 && e.KeepPixelsAfterSecret == nil
 }
 
 // AppiumMetricsConfig sets the device metrics sampler.

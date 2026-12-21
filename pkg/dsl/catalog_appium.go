@@ -18,6 +18,16 @@ const maxAppiumTimeoutMs = 10 * 60 * 1000
 // (the protocol's MinMetricsInterval).
 const minAppiumMetricsIntervalMs = int(appiumprotocol.MinMetricsInterval / time.Millisecond)
 
+// minAppiumVideoSegmentSeconds and maxAppiumVideoSegmentSeconds bound
+// config.appium.evidence.video_segment_seconds: the maximum keeps a segment
+// below Android's recorder limit.
+const (
+	minAppiumVideoSegmentSeconds = 10
+	// defaultAppiumVideoSegmentSeconds is video_segment_seconds' default.
+	defaultAppiumVideoSegmentSeconds = int(appiumprotocol.DefaultVideoSegment / time.Second)
+	maxAppiumVideoSegmentSeconds     = int(appiumprotocol.MaxVideoSegment / time.Second)
+)
+
 // maxAppiumStableMs bounds the stable-screen window (the protocol's bound).
 const maxAppiumStableMs = 60 * 1000
 
@@ -340,6 +350,9 @@ func validateAppiumScriptIssues(script *Script) []string {
 		if _, err := deviceprovider.Lookup(cfg.Provider.Name); err != nil {
 			issues = append(issues, "config.appium.provider.name: "+err.Error())
 		}
+	}
+	if seconds := cfg.Evidence.VideoSegmentSeconds; seconds != 0 && (seconds < minAppiumVideoSegmentSeconds || seconds > maxAppiumVideoSegmentSeconds) {
+		issues = append(issues, fmt.Sprintf("config.appium.evidence.video_segment_seconds must be from %d to %d (Android's screen recorder stops by itself at 180)", minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds))
 	}
 	if ms := cfg.Metrics.IntervalMs; ms != 0 && (ms < minAppiumMetricsIntervalMs || ms > maxAppiumTimeoutMs) {
 		issues = append(issues, fmt.Sprintf("config.appium.metrics.interval_ms must be from %d to %d", minAppiumMetricsIntervalMs, maxAppiumTimeoutMs))

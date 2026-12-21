@@ -8220,8 +8220,19 @@
     "AppiumEvidenceConfig": {
       "additionalProperties": false,
       "properties": {
+        "keep_pixels_after_sensitive_input": {
+          "type": "boolean"
+        },
         "relaunch_after_crash": {
           "type": "boolean"
+        },
+        "video": {
+          "type": "boolean"
+        },
+        "video_segment_seconds": {
+          "maximum": 170,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

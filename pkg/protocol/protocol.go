@@ -384,6 +384,16 @@ type RuntimeSecretRegistrarSetter interface {
 	SetRuntimeSecretRegistrar(RuntimeSecretRegistrar)
 }
 
+// RuntimeDeviceSecretProbeSetter is an optional capability for a protocol
+// that drives a device screen (Appium): the engine binds a probe that
+// reports whether a value holds a secret-store value of the run (a script
+// literal never counts), in every run mode. The protocol tests each value it
+// sends to the device with it, so it knows from which step on the screen may
+// show a secret and its pixels (screenshots, video) are no longer kept.
+type RuntimeDeviceSecretProbeSetter interface {
+	SetRuntimeDeviceSecretProbe(PlatformValueProbe)
+}
+
 // CookieController is an optional capability for protocols that maintain a
 // per-VUser cookie store. The engine invokes ClearCookies when it dispatches a
 // cookie_clear action (imported from web_cleanup_cookies), discarding every
@@ -1067,6 +1077,12 @@ type Result struct {
 	// DeviceLaunchDimension. A launch is no screen transition: the built-in
 	// transition SLA never judges it.
 	DeviceLaunch string `json:"-"`
+	// DevicePixelsSafe is set by a device protocol (Appium) on a result
+	// whose screen no secret-store value has reached in its session: its
+	// screenshot may be kept although the run holds secret material (a hub
+	// URL credential, for one). The engine honours it for Appium results
+	// only.
+	DevicePixelsSafe bool `json:"-"`
 	// DeviceLaunches counts the launch steps a transaction holds (set by the
 	// engine on transaction rows). A transaction holding one launch and no
 	// settled step is tagged with that launch's mode; one holding more is

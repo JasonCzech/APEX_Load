@@ -337,6 +337,24 @@ func TestDatabaseExportOpenAPIContractIsCSV(t *testing.T) {
 	}
 }
 
+// The device artifact route serves a video segment or a screenshot.
+func TestDeviceArtifactOpenAPIContractIsVideoOrPNG(t *testing.T) {
+	data, err := GenerateOpenAPIYAML("server.go")
+	if err != nil {
+		t.Fatalf("GenerateOpenAPIYAML: %v", err)
+	}
+	var spec struct {
+		Paths map[string]map[string]oasOperation `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("decode generated OpenAPI: %v", err)
+	}
+	success := spec.Paths["/api/v1/tests/{id}/archive/device/artifacts/{artifact}"]["get"].Responses["2XX"]
+	if len(success.Content) != 2 || success.Content["video/mp4"].Schema.Format != "binary" || success.Content["image/png"].Schema.Format != "binary" {
+		t.Errorf("device artifact 2XX content = %#v, want video/mp4 and image/png", success.Content)
+	}
+}
+
 func TestDataPoolImportExportOpenAPIContractIsExact(t *testing.T) {
 	data, err := GenerateOpenAPIYAML("server.go")
 	if err != nil {

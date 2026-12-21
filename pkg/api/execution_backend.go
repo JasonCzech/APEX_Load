@@ -1191,6 +1191,17 @@ func (sink combinedResultSink) RecordBrowserHARArtifact(artifact protocol.Browse
 	return fmt.Errorf("browser HAR archive sink is unavailable")
 }
 
+// RecordDeviceArtifact hands a device artifact to the first sink that keeps
+// device evidence; the artifact is copied once.
+func (sink combinedResultSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	for _, candidate := range sink {
+		if deviceSink, ok := candidate.(engine.DeviceArtifactSink); ok {
+			return deviceSink.RecordDeviceArtifact(artifact)
+		}
+	}
+	return fmt.Errorf("device evidence archive sink is unavailable")
+}
+
 func (sink combinedResultSink) RecordBrowserDocumentReceiptEvidence(evidence *protocol.BrowserDocumentReceiptEvidence) error {
 	evidence = evidence.Clone()
 	if evidence == nil {

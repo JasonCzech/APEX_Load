@@ -44,6 +44,12 @@ var runArchiveAPIRouteCatalog = preserveRawAccessRequirementsForMethod(apiRouteC
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/browser/har/{artifact}", "handleDownloadRunArchiveBrowserHAR", editorProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleDownloadRunArchiveBrowserHAR)
 		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/device/sessions", "handleListRunArchiveDeviceSessions", viewerProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleListRunArchiveDeviceSessions)
+		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/device/artifacts/{artifact}", "handleDownloadRunArchiveDeviceArtifact", editorProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleDownloadRunArchiveDeviceArtifact)
+		}),
 		browserResourceDeadlineRoute(newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/tests/{id}/archive/browser/har-entry", "handleGetRunArchiveBrowserHAREntry", editorProjectAccess(resolveTestProjectID), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetRunArchiveBrowserHAREntry)
 		})),

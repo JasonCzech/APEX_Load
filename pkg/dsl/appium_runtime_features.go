@@ -30,6 +30,12 @@ const FeatureDeviceLaunchV1 = appiumprotocol.FeatureDeviceLaunchV1
 // app_crash on one generator and as a timeout on another.
 const FeatureDeviceCrashV1 = appiumprotocol.FeatureDeviceCrashV1
 
+// FeatureDeviceVideoV1 is the generator feature for device evidence:
+// screen recording (config.appium.evidence.video) and the pixel rule's
+// opt-in (keep_pixels_after_sensitive_input), so an older generator refuses a script
+// that asks for either instead of ignoring it.
+const FeatureDeviceVideoV1 = appiumprotocol.FeatureDeviceVideoV1
+
 // RequiredAppiumRuntimeFeatures lists the features a device observer
 // script needs from its generator, so a generator that would ignore a key
 // refuses the script: device_observer_v1 once it names a provider, and
@@ -57,7 +63,22 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 		features = append(features, FeatureDeviceLaunchV1)
 	}
 	features = append(features, FeatureDeviceCrashV1)
+	if appiumScriptKeepsDeviceEvidence(script) {
+		features = append(features, FeatureDeviceVideoV1)
+	}
 	return features
+}
+
+// appiumScriptKeepsDeviceEvidence reports a script that turns video on, or
+// sets a device evidence key to a value other than its default, which a
+// generator without device_video_v1 would ignore. A key set to its default
+// needs nothing new.
+func appiumScriptKeepsDeviceEvidence(script *Script) bool {
+	evidence := script.Config.Appium.Evidence
+	segment := evidence.VideoSegmentSeconds
+	return (evidence.Video != nil && *evidence.Video) ||
+		(segment != 0 && segment != defaultAppiumVideoSegmentSeconds) ||
+		(evidence.KeepPixelsAfterSecret != nil && *evidence.KeepPixelsAfterSecret)
 }
 
 func appiumScriptSetsTiming(script *Script) bool {

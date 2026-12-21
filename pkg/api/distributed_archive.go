@@ -283,12 +283,18 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 		if bundle.interactions != nil {
 			evidenceTargets[bundle.interactions.entry.SourceIdentity] = bundle.target
 		}
+		for _, device := range bundle.deviceArtifacts {
+			evidenceTargets[device.entry.SourceIdentity] = bundle.target
+		}
 	}
 	acceptor := fenceReceiptAcceptor(sourceCtx, tr.acceptRemoteHARReceipt(test, evidenceTargets))
 	if err := mergeRemoteHARArtifacts(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
 		return nil, err
 	}
 	if err := mergeRemoteInteractions(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
+		return nil, err
+	}
+	if err := mergeRemoteDeviceArtifacts(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
 		return nil, err
 	}
 	if err := writeDistributedELKEvidence(workingDir, &manifest, tr, test, completedAt, mergeOutput); err != nil {
@@ -558,8 +564,21 @@ type remoteArchiveBundle struct {
 	// interactionsUnavailable says why a declared one could not be fetched.
 	interactions            *stagedRemoteHAR
 	interactionsUnavailable string
-	transferStageRoot       string
-	transferLease           *archiveTransferLease
+	// deviceArtifacts are the source's fetched, verified device artifacts;
+	// deviceOmitted counts the declared ones left out, deviceOmittedNames
+	// says why per artifact, and deviceSource is the source identity its
+	// sessions came from.
+	deviceArtifacts    []stagedRemoteHAR
+	deviceOmitted      map[string]int64
+	deviceOmittedNames map[string]string
+	deviceSource       string
+	// deviceSessions are the sessions the source's sidecar lists;
+	// deviceSessionsUnavailable marks a declared sidecar that could not be
+	// fetched or read.
+	deviceSessions            *remoteDeviceSessions
+	deviceSessionsUnavailable bool
+	transferStageRoot         string
+	transferLease             *archiveTransferLease
 }
 
 func cleanupRemoteArchiveBundles(bundles []remoteArchiveBundle) {
@@ -1151,6 +1170,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	// One run-wide allowance for every source's interactions, so the merged
 	// sidecar stays within what its reader accepts.
 	interactionsTransfer := &remoteArchiveTransferBudget{remaining: maxRunArchiveInteractionsBytes, lease: lease}
+	deviceBudget := newRemoteDeviceBudget()
+	deviceTransfer := &remoteArchiveTransferBudget{remaining: protocol.MaxDeviceEvidenceRunBytes, lease: lease}
+	deviceSessionsTransfer := &remoteArchiveTransferBudget{remaining: maxRunDeviceSessionsTransferBytes, lease: lease}
 	var workers sync.WaitGroup
 	// A replaced source is fetched only once every required source is done,
 	// so its bytes can never take the shared transfer allowance that a
@@ -1204,6 +1226,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			// A replaced source charges per-source shares of every allowance,
 			// required and optional, so dropping it hands all of them back.
 			sourceBudget, sourceHARs, sourceHARTransfer, sourceInteractions := budget, harBudget, harTransfer, interactionsTransfer
+			sourceDevice, sourceDeviceTransfer, sourceDeviceSessions := deviceBudget, deviceTransfer, deviceSessionsTransfer
 			if isReplaced {
 				sourceBudget = budget.replacedSourceShare(fetchCtx)
 				// Whatever ends this fetch, a refusal that doomed the share
@@ -1212,6 +1235,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				sourceHARs = harBudget.share()
 				sourceHARTransfer = harTransfer.sourceShare()
 				sourceInteractions = interactionsTransfer.sourceShare()
+				sourceDevice = deviceBudget.share()
+				sourceDeviceTransfer = deviceTransfer.sourceShare()
+				sourceDeviceSessions = deviceSessionsTransfer.sourceShare()
 			}
 			// dropReplaced decides a replaced source's failure while the
 			// collection itself goes on. The run fenced this generator and
@@ -1231,6 +1257,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					sourceHARs.refund()
 					sourceHARTransfer.refund()
 					sourceInteractions.refund()
+					sourceDevice.refund()
+					sourceDeviceTransfer.refund()
+					sourceDeviceSessions.refund()
 				} else {
 					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
 				}
@@ -1345,6 +1374,20 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			}
 			if err == nil && !missing && len(bundle.manifest.BrowserHARArtifacts) > 0 {
 				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, sourceHARs, sourceHARTransfer)
+			}
+			if err == nil && !missing && (len(bundle.manifest.DeviceArtifacts) > 0 || bundle.manifest.DeviceEvidenceArtifact != nil || bundle.manifest.DeviceEvidenceSessionCount > 0) {
+				bundle.deviceSource = sourceIdentities[target]
+				stage := filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))
+				// The sessions first, on their own allowance: pixels never
+				// crowd them out.
+				bundle.deviceSessions, bundle.deviceSessionsUnavailable = fetchRemoteDeviceSessions(fetchCtx, live, test.ID, sourceIdentities[target], stage, bundle.manifest.DeviceEvidenceArtifact, bundle.manifest.DeviceEvidenceSessionCount, sourceDeviceSessions)
+				if bundle.deviceSessionsUnavailable {
+					// Files without their sessions could not be listed:
+					// they are not fetched, and counted.
+					bundle.deviceOmitted, bundle.deviceOmittedNames = sessionsUnavailableOmissions(bundle.manifest.DeviceArtifacts)
+				} else {
+					bundle.deviceArtifacts, bundle.deviceOmitted, bundle.deviceOmittedNames = fetchRemoteDeviceArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], stage, bundle.manifest.DeviceArtifacts, sourceDevice, sourceDeviceTransfer)
+				}
 			}
 			if err == nil && !missing && bundle.manifest.BrowserInteractionsArtifact != nil {
 				bundle.interactions, bundle.interactionsUnavailable = fetchRemoteInteractions(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserInteractionsArtifact, bundle.manifest.BrowserInteractionRecordCount, sourceInteractions)

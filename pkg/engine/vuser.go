@@ -84,6 +84,11 @@ type VUser struct {
 	// callbacks, which may run on a driver/event goroutine while the VUser adds
 	// newly extracted credentials on its execution goroutine.
 	runtimeRedaction runtimeRedactionPublisher
+	// deviceShare is the virtual user's device evidence share
+	// (deviceEvidenceShare); deviceArtifactTarget, on a parallel branch,
+	// is the parent's device artifact sink.
+	deviceShare          atomic.Pointer[protocol.DeviceEvidenceShare]
+	deviceArtifactTarget DeviceArtifactSink
 	// importedCredentialInspection is the result of the retained-credential
 	// locator walk for this VUser's script, and the marker that the walk already
 	// ran. Standard execution paths run the walk once for the whole run
@@ -119,6 +124,12 @@ type VUser struct {
 	// of being lost when another VUser trips the goal-exhaustion cancel.
 	// When nil, the context passed to Run governs everything.
 	HardStopCtx context.Context
+	// RunHardStopCtx, when set, is cancelled only by an explicit hard stop
+	// or abort of the whole run: never by a duration end, a ramp-down or a
+	// scale-down (which cancel HardStopCtx for the virtual users they
+	// shed). Device evidence keys on it, so a shed virtual user still pulls
+	// its last segment and deletes its sessions.
+	RunHardStopCtx context.Context
 	// ActionBoundaryCtx is cancelled by explicit graceful stop, per-VUser scale
 	// down, and hard stop, but not by shared execution-goal exhaustion. The
 	// current action continues under HardStopCtx, while pause gates, think time,
@@ -967,6 +978,13 @@ func (vu *VUser) resetProtocolForIteration(ctx context.Context) error {
 	if vu == nil || vu.Proto == nil || vu.Script == nil {
 		return nil
 	}
+	// Device evidence is finished while its session is open, under its own
+	// deadline; the teardown gets a fresh one.
+	func() {
+		evidenceCtx, cancelEvidence := vu.deviceEvidenceContext(teardownTimeout())
+		defer cancelEvidence()
+		vu.finishDeviceArtifacts(evidenceCtx)
+	}()
 	tctx, tcancel := teardownContext()
 	defer tcancel()
 	if err := callProtocolTeardown(tctx, vu.Proto, vu.resultPublicationRedactionConfig()); err != nil {

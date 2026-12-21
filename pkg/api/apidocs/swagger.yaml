@@ -18382,6 +18382,69 @@ paths:
                                 format: int64
                               status:
                                 type: string
+                        device_artifacts:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              bytes:
+                                type: integer
+                                format: int64
+                              evidence_generation:
+                                type: string
+                              fidelity:
+                                type: string
+                              kind:
+                                type: string
+                              name:
+                                type: string
+                              sequence:
+                                type: integer
+                                format: int64
+                              sha256:
+                                type: string
+                              source_generation:
+                                type: string
+                              source_identity:
+                                type: string
+                        device_evidence_artifact:
+                          type: object
+                          properties:
+                            bytes:
+                              type: integer
+                              format: int64
+                            evidence_generation:
+                              type: string
+                            fidelity:
+                              type: string
+                            kind:
+                              type: string
+                            name:
+                              type: string
+                            sequence:
+                              type: integer
+                              format: int64
+                            sha256:
+                              type: string
+                            source_generation:
+                              type: string
+                            source_identity:
+                              type: string
+                          nullable: true
+                        device_evidence_file:
+                          type: string
+                        device_evidence_incomplete:
+                          type: boolean
+                        device_evidence_omitted:
+                          type: object
+                          additionalProperties:
+                            type: integer
+                            format: int64
+                        device_evidence_session_count:
+                          type: integer
+                          format: int64
+                        device_pixels_opt_in_used:
+                          type: boolean
                         dynatrace_evidence_count:
                           type: integer
                           format: int64
@@ -23899,9 +23962,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -64965,6 +65037,10 @@ paths:
                     nullable: true
                   check_url:
                     type: string
+                  device_evidence_not_checked:
+                    type: integer
+                    format: int64
+                    readOnly: true
                   duration_ms:
                     type: integer
                     format: int64
@@ -66015,6 +66091,10 @@ paths:
                     nullable: true
                   check_url:
                     type: string
+                  device_evidence_not_checked:
+                    type: integer
+                    format: int64
+                    readOnly: true
                   duration_ms:
                     type: integer
                     format: int64
@@ -67036,6 +67116,10 @@ paths:
                     nullable: true
                   check_url:
                     type: string
+                  device_evidence_not_checked:
+                    type: integer
+                    format: int64
+                    readOnly: true
                   duration_ms:
                     type: integer
                     format: int64
@@ -73608,9 +73692,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -208791,9 +208884,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -211657,9 +211759,18 @@ paths:
                               evidence:
                                 type: object
                                 properties:
+                                  keep_pixels_after_sensitive_input:
+                                    type: boolean
+                                    nullable: true
                                   relaunch_after_crash:
                                     type: boolean
                                     nullable: true
+                                  video:
+                                    type: boolean
+                                    nullable: true
+                                  video_segment_seconds:
+                                    type: integer
+                                    format: int64
                               metrics:
                                 type: object
                                 properties:
@@ -216265,9 +216376,18 @@ paths:
                               evidence:
                                 type: object
                                 properties:
+                                  keep_pixels_after_sensitive_input:
+                                    type: boolean
+                                    nullable: true
                                   relaunch_after_crash:
                                     type: boolean
                                     nullable: true
+                                  video:
+                                    type: boolean
+                                    nullable: true
+                                  video_segment_seconds:
+                                    type: integer
+                                    format: int64
                               metrics:
                                 type: object
                                 properties:
@@ -222886,9 +223006,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -225751,9 +225880,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -230234,9 +230372,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -235588,9 +235735,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -258003,9 +258159,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -285436,9 +285601,18 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                keep_pixels_after_sensitive_input:
+                                  type: boolean
+                                  nullable: true
                                 relaunch_after_crash:
                                   type: boolean
                                   nullable: true
+                                video:
+                                  type: boolean
+                                  nullable: true
+                                video_segment_seconds:
+                                  type: integer
+                                  format: int64
                             metrics:
                               type: object
                               properties:
@@ -296612,9 +296786,18 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                keep_pixels_after_sensitive_input:
+                                  type: boolean
+                                  nullable: true
                                 relaunch_after_crash:
                                   type: boolean
                                   nullable: true
+                                video:
+                                  type: boolean
+                                  nullable: true
+                                video_segment_seconds:
+                                  type: integer
+                                  format: int64
                             metrics:
                               type: object
                               properties:
@@ -305522,9 +305705,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -311773,9 +311965,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -316250,9 +316451,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -335859,9 +336069,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -339596,9 +339815,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -366876,9 +367104,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -379771,9 +380008,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -383739,9 +383985,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -448429,9 +448684,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -452161,9 +452425,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -467519,9 +467792,18 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                keep_pixels_after_sensitive_input:
+                                  type: boolean
+                                  nullable: true
                                 relaunch_after_crash:
                                   type: boolean
                                   nullable: true
+                                video:
+                                  type: boolean
+                                  nullable: true
+                                video_segment_seconds:
+                                  type: integer
+                                  format: int64
                             metrics:
                               type: object
                               properties:
@@ -470357,9 +470639,18 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                keep_pixels_after_sensitive_input:
+                                  type: boolean
+                                  nullable: true
                                 relaunch_after_crash:
                                   type: boolean
                                   nullable: true
+                                video:
+                                  type: boolean
+                                  nullable: true
+                                video_segment_seconds:
+                                  type: integer
+                                  format: int64
                             metrics:
                               type: object
                               properties:
@@ -481138,6 +481429,9 @@ paths:
                       default_retention_days:
                         type: integer
                         format: int64
+                      device_evidence_retention_days:
+                        type: integer
+                        format: int64
                       enabled:
                         type: boolean
                       har_artifact_dir:
@@ -481917,6 +482211,9 @@ paths:
                     default_retention_days:
                       type: integer
                       format: int64
+                    device_evidence_retention_days:
+                      type: integer
+                      format: int64
                     enabled:
                       type: boolean
                     har_artifact_dir:
@@ -482598,6 +482895,9 @@ paths:
                     type: object
                     properties:
                       default_retention_days:
+                        type: integer
+                        format: int64
+                      device_evidence_retention_days:
                         type: integer
                         format: int64
                       enabled:
@@ -487476,9 +487776,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -511015,9 +511324,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -535406,9 +535724,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -542165,6 +542492,249 @@ paths:
       tags:
         - Tests
       x-handler: handleGetRunArchiveComparison
+  /api/v1/tests/{id}/archive/device/artifacts/{artifact}:
+    get:
+      summary: Download Run Archive Device Artifact
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
+      operationId: handleDownloadRunArchiveDeviceArtifact
+      responses:
+        2XX:
+          description: Successful response; exact status is selected by the handler.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "410":
+          description: Gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: artifact
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleDownloadRunArchiveDeviceArtifact
+  /api/v1/tests/{id}/archive/device/sessions:
+    get:
+      summary: List Run Archive Device Sessions
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleListRunArchiveDeviceSessions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  can_download:
+                    type: boolean
+                  download_role:
+                    type: string
+                  expired:
+                    type: boolean
+                  expires_at:
+                    type: string
+                    format: date-time
+                  incomplete:
+                    type: boolean
+                  omitted:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                      format: int64
+                  pixels_opt_in_used:
+                    type: boolean
+                  project_id:
+                    type: string
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        artifacts:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              bytes:
+                                type: integer
+                                format: int64
+                              ended_at:
+                                type: string
+                                format: date-time
+                              index:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceVideoIndexEntry'
+                                  additionalProperties: true
+                              index_approximate:
+                                type: boolean
+                              index_error_ms:
+                                type: integer
+                                format: int64
+                              index_truncated:
+                                type: boolean
+                              kind:
+                                type: string
+                              name:
+                                type: string
+                              partial:
+                                type: boolean
+                              partial_reason:
+                                type: string
+                              sequence:
+                                type: integer
+                                format: int64
+                              started_at:
+                                type: string
+                                format: date-time
+                              step:
+                                type: integer
+                                format: int64
+                            required:
+                              - bytes
+                              - kind
+                              - name
+                              - sequence
+                        group:
+                          type: string
+                        omitted:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            additionalProperties:
+                              type: integer
+                              format: int64
+                        record:
+                          type: object
+                          additionalProperties: {}
+                        recording:
+                          type: string
+                        source_identity:
+                          type: string
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - recording
+                  test_id:
+                    type: string
+                  version:
+                    type: integer
+                    format: int64
+                required:
+                  - can_download
+                  - download_role
+                  - incomplete
+                  - sessions
+                  - test_id
+                  - version
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleListRunArchiveDeviceSessions
   /api/v1/tests/{id}/archive/exemplars:
     get:
       summary: Get Run Archive Exemplars
@@ -543994,6 +544564,85 @@ paths:
                         - id
                         - rows
                         - status
+                  device_artifacts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        bytes:
+                          type: integer
+                          format: int64
+                        evidence_generation:
+                          type: string
+                        fidelity:
+                          type: string
+                        kind:
+                          type: string
+                        name:
+                          type: string
+                        sequence:
+                          type: integer
+                          format: int64
+                        sha256:
+                          type: string
+                        source_generation:
+                          type: string
+                        source_identity:
+                          type: string
+                      required:
+                        - bytes
+                        - fidelity
+                        - kind
+                        - name
+                        - sequence
+                        - sha256
+                        - source_generation
+                  device_evidence_artifact:
+                    type: object
+                    properties:
+                      bytes:
+                        type: integer
+                        format: int64
+                      evidence_generation:
+                        type: string
+                      fidelity:
+                        type: string
+                      kind:
+                        type: string
+                      name:
+                        type: string
+                      sequence:
+                        type: integer
+                        format: int64
+                      sha256:
+                        type: string
+                      source_generation:
+                        type: string
+                      source_identity:
+                        type: string
+                    required:
+                      - bytes
+                      - fidelity
+                      - kind
+                      - name
+                      - sequence
+                      - sha256
+                      - source_generation
+                    nullable: true
+                  device_evidence_file:
+                    type: string
+                  device_evidence_incomplete:
+                    type: boolean
+                  device_evidence_omitted:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                      format: int64
+                  device_evidence_session_count:
+                    type: integer
+                    format: int64
+                  device_pixels_opt_in_used:
+                    type: boolean
                   dynatrace_evidence_count:
                     type: integer
                     format: int64
@@ -572444,6 +573093,85 @@ paths:
                             - id
                             - rows
                             - status
+                      device_artifacts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            bytes:
+                              type: integer
+                              format: int64
+                            evidence_generation:
+                              type: string
+                            fidelity:
+                              type: string
+                            kind:
+                              type: string
+                            name:
+                              type: string
+                            sequence:
+                              type: integer
+                              format: int64
+                            sha256:
+                              type: string
+                            source_generation:
+                              type: string
+                            source_identity:
+                              type: string
+                          required:
+                            - bytes
+                            - fidelity
+                            - kind
+                            - name
+                            - sequence
+                            - sha256
+                            - source_generation
+                      device_evidence_artifact:
+                        type: object
+                        properties:
+                          bytes:
+                            type: integer
+                            format: int64
+                          evidence_generation:
+                            type: string
+                          fidelity:
+                            type: string
+                          kind:
+                            type: string
+                          name:
+                            type: string
+                          sequence:
+                            type: integer
+                            format: int64
+                          sha256:
+                            type: string
+                          source_generation:
+                            type: string
+                          source_identity:
+                            type: string
+                        required:
+                          - bytes
+                          - fidelity
+                          - kind
+                          - name
+                          - sequence
+                          - sha256
+                          - source_generation
+                        nullable: true
+                      device_evidence_file:
+                        type: string
+                      device_evidence_incomplete:
+                        type: boolean
+                      device_evidence_omitted:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          format: int64
+                      device_evidence_session_count:
+                        type: integer
+                        format: int64
+                      device_pixels_opt_in_used:
+                        type: boolean
                       dynatrace_evidence_count:
                         type: integer
                         format: int64
@@ -621512,9 +622240,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -645742,9 +646479,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -649134,9 +649880,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -650527,9 +651282,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -651874,9 +652638,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -653221,9 +653994,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -654635,9 +655417,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:
@@ -655987,9 +656778,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -679550,9 +680350,18 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              keep_pixels_after_sensitive_input:
+                                type: boolean
+                                nullable: true
                               relaunch_after_crash:
                                 type: boolean
                                 nullable: true
+                              video:
+                                type: boolean
+                                nullable: true
+                              video_segment_seconds:
+                                type: integer
+                                format: int64
                           metrics:
                             type: object
                             properties:
@@ -717926,9 +718735,18 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            keep_pixels_after_sensitive_input:
+                              type: boolean
+                              nullable: true
                             relaunch_after_crash:
                               type: boolean
                               nullable: true
+                            video:
+                              type: boolean
+                              nullable: true
+                            video_segment_seconds:
+                              type: integer
+                              format: int64
                         metrics:
                           type: object
                           properties:

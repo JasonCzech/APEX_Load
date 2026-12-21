@@ -625,6 +625,21 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "The relaunch happens before the step's clock starts and is left out of the transactions around it; it is never counted as an app launch measurement. Set false to leave the app as the crash left it, for example when the script's next step starts the app itself. A step that launches, activates or closes the app is never preceded by a relaunch.",
 	},
 	{
+		Path:         "config.appium.evidence.video",
+		WhatItDoes:   "Records each device session's screen through Appium (start and stop screen recording) into the run archive as MP4 segments, and keeps a screenshot of every failed step.",
+		Implications: "A segment is cut only between steps, and the cut is left out of the step's time. Each segment carries an index from each step to its offset in the video. Limits: 64 MiB per segment, 256 MiB per session, 1 GiB of device evidence per run; a segment past a limit is left out and the archive says why. Recordings can show personal data, so downloading one needs editor access, and device evidence is kept for archive_retention.device_evidence_retention_days (7 by default). A device cloud whose provider records the session itself serves its own video instead. Needs a generator with device_video_v1.",
+	},
+	{
+		Path:         "config.appium.evidence.video_segment_seconds",
+		WhatItDoes:   "How long one recorded segment runs before it is cut (default 120, from 10 to 170 seconds).",
+		Implications: "The cut waits for the next gap between steps. Android's screen recorder stops by itself after 180 seconds, so a segment must stay shorter; a step that runs past that leaves the rest of its segment unrecorded, and the segment is marked partial. About 1 Mbit/s keeps a 120-second segment near 15 MB.",
+	},
+	{
+		Path:         "config.appium.evidence.keep_pixels_after_sensitive_input",
+		WhatItDoes:   "Keeps screenshots and video after a step types or sends a secret-store value to the device.",
+		Implications: "By default, the moment a step would send a secret-store value to the device (typed text, script arguments, or capabilities other than credentials), the recording is stopped before that step and no screenshot or video is kept for the rest of the virtual user's sessions; the session record says why. A secret used only in the hub URL or a provider credential never counts. Turning this on keeps the pixels anyway: the opt-in and the fact that a secret reached the device are recorded on the session record and in the run archive.",
+	},
+	{
 		Path:         "config.appium.element_timeout_ms",
 		WhatItDoes:   "Implicit wait timeout in milliseconds for locating mobile UI elements during Appium actions (default 15000 ms).",
 		Implications: "Balance against step responsiveness: too small flakes slow renders; too large slows failure detection.",

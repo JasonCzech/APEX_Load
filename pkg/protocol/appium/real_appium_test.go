@@ -3,6 +3,7 @@ package appium
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"math"
 	"net/http"
@@ -290,4 +291,135 @@ func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
 			t.Error("thermalservice is kept but the sample has no battery_temp_c")
 		}
 	}
+}
+
+// TestRealAppiumRecordsVideo records a short session on a real server in
+// segments of a few seconds and checks each is an MP4 and the step index
+// of each moves forward.
+func TestRealAppiumRecordsVideo(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_evidence_video"] = true
+	config["appium_evidence_video_segment_seconds"] = float64(4)
+	device := &Appium{}
+	bindCollector(t, device, nil)
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.evidence.active == nil {
+		t.Fatal("the recording did not start")
+	}
+	// Steps that do not depend on the screen they start from, so every
+	// cycle runs alike and the device ends with Settings in front.
+	steps := []protocol.Action{
+		{Name: "Evidence", Type: "appium_screenshot"},
+		{Name: "App state", Type: "appium_execute", Params: map[string]any{"script": "mobile: queryAppState", "args": map[string]any{"appId": realAndroidSettingsPackage}}},
+		{Name: "Leave", Type: "appium_terminate_app", Params: map[string]any{"bundle_id": realAndroidSettingsPackage}},
+		{Name: "Relaunch", Type: "appium_activate_app", Params: map[string]any{"bundle_id": realAndroidSettingsPackage}},
+	}
+	started := time.Now()
+	for i := 0; time.Since(started) < 11*time.Second; i++ {
+		realStep(t, device, steps[i%len(steps)])
+		time.Sleep(700 * time.Millisecond)
+	}
+	artifacts := takeArtifacts(t, device)
+	for _, artifact := range artifacts {
+		if artifact.OmittedReason != "" {
+			t.Fatalf("a %s was omitted: %s", artifact.Kind, artifact.OmittedReason)
+		}
+	}
+	videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+	if len(videos) < 2 {
+		t.Fatalf("%d segments, want at least 2", len(videos))
+	}
+	for i, video := range videos {
+		head := make([]byte, 12)
+		file, err := os.Open(video.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(file, head)
+		_ = file.Close()
+		if err != nil || !protocol.LooksLikeMP4(head) {
+			t.Fatalf("segment %d does not start with an ftyp box: % x", i, head)
+		}
+		length := video.EndedAt.Sub(video.StartedAt)
+		// 1 Mbps at most, with room for the container; a static screen
+		// encodes far smaller, but never to nothing.
+		if video.Bytes < 4<<10 || video.Bytes > int64(length.Seconds()*1.5e6/8)+(1<<20) {
+			t.Fatalf("segment %d is %d bytes for %s", i, video.Bytes, length)
+		}
+		for j := 1; j < len(video.Index); j++ {
+			if video.Index[j].OffsetMs <= video.Index[j-1].OffsetMs || video.Index[j].Step <= video.Index[j-1].Step {
+				t.Fatalf("segment %d index does not move forward: %+v", i, video.Index)
+			}
+		}
+		if len(video.Index) == 0 && i < len(videos)-1 {
+			t.Fatalf("segment %d indexes no step", i)
+		}
+		t.Logf("segment %d: %d bytes, %s, %d steps indexed, offsets %v, brand %q", i+1, video.Bytes, length.Round(time.Millisecond), len(video.Index), indexOffsets(video.Index), string(head[8:12]))
+	}
+	shots := keptArtifacts(artifacts, protocol.ArtifactDeviceScreenshot)
+	if len(shots) == 0 {
+		t.Fatal("no screenshot artifact")
+	}
+	t.Logf("%d screenshots, first %d bytes", len(shots), shots[0].Bytes)
+}
+
+// A long think time between steps loses no video: the evidence loop cuts
+// the 10 s segments during a 40 s idle gap (the recorder would stop by
+// itself at 180 s) and hands each off as it is cut.
+func TestRealAppiumRecordsVideoAcrossIdleGap(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_evidence_video"] = true
+	config["appium_evidence_video_segment_seconds"] = float64(10)
+	device := &Appium{}
+	c := bindCollector(t, device, nil)
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	step := protocol.Action{Name: "App state", Type: "appium_execute", Params: map[string]any{"script": "mobile: queryAppState", "args": map[string]any{"appId": realAndroidSettingsPackage}}}
+	realStep(t, device, step)
+	gapStart := time.Now()
+	time.Sleep(40 * time.Second)
+	gapEnd := time.Now()
+	handedDuringGap := len(keptArtifacts(c.artifactsSoFar(), protocol.ArtifactDeviceVideo))
+	realStep(t, device, step)
+	artifacts := takeArtifacts(t, device)
+	for _, artifact := range artifacts {
+		if artifact.OmittedReason != "" {
+			t.Fatalf("a %s was omitted: %s", artifact.Kind, artifact.OmittedReason)
+		}
+	}
+	videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo)
+	cutInGap := 0
+	for i, video := range videos {
+		head := make([]byte, 12)
+		file, err := os.Open(video.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(file, head)
+		_ = file.Close()
+		if err != nil || !protocol.LooksLikeMP4(head) {
+			t.Fatalf("segment %d does not start with an ftyp box: % x", i, head)
+		}
+		if video.EndedAt.After(gapStart) && video.EndedAt.Before(gapEnd) {
+			cutInGap++
+		}
+		length := video.EndedAt.Sub(video.StartedAt)
+		t.Logf("segment %d: %d bytes, %s, ended %s into the gap, %d steps indexed (error bound %d ms)", i+1, video.Bytes, length.Round(time.Millisecond), video.EndedAt.Sub(gapStart).Round(time.Millisecond), len(video.Index), video.IndexErrorMs)
+	}
+	if cutInGap < 3 || handedDuringGap < 3 {
+		t.Fatalf("%d segments cut and %d handed off during the 40 s gap, want 3 or more", cutInGap, handedDuringGap)
+	}
+}
+
+func indexOffsets(index []protocol.DeviceVideoIndexEntry) []int64 {
+	out := make([]int64, len(index))
+	for i, entry := range index {
+		out[i] = entry.OffsetMs
+	}
+	return out
 }

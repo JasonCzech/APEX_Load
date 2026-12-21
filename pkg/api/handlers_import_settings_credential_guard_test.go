@@ -19,13 +19,14 @@ import (
 // directory still parses (stored rows keep loading) but new writes refuse it
 // and runs ignore it, so it is not scenario-scoped; the script-level
 // think_time.force parses too but has no runtime effect, so no override
-// surface offers it. A debug session sends the same RuntimeSettingsOverride,
+// surface offers it, nor the author-only pixels opt-in, which a run keeps at
+// the script's value. A debug session sends the same RuntimeSettingsOverride,
 // so the debug scope follows the same rule.
 func TestConfigCatalogScenarioScopeMatchesRuntimeOverridePaths(t *testing.T) {
 	for _, entry := range dsl.ConfigCatalog() {
 		_, err := normalizeOneRuntimeOverrideField(entry.Path)
 		managed := overrideFieldsNameManagedHARArtifactDir([]string{entry.Path})
-		noOp := entry.Path == "config.think_time.force"
+		noOp := entry.Path == "config.think_time.force" || entry.Path == "config."+authorOnlyPixelsOverridePath
 		for _, scope := range []string{dsl.ConfigScopeScenario, dsl.ConfigScopeDebug} {
 			scoped := slices.Contains(entry.Scopes, scope)
 			if scoped && (err != nil || managed || noOp) {

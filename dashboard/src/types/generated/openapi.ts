@@ -6664,6 +6664,33 @@ export interface operations {
                 "rows"?: number;
                 "status"?: string;
               }>;
+              "device_artifacts"?: Array<{
+                "bytes"?: number;
+                "evidence_generation"?: string;
+                "fidelity"?: string;
+                "kind"?: string;
+                "name"?: string;
+                "sequence"?: number;
+                "sha256"?: string;
+                "source_generation"?: string;
+                "source_identity"?: string;
+              }>;
+              "device_evidence_artifact"?: ({
+                "bytes"?: number;
+                "evidence_generation"?: string;
+                "fidelity"?: string;
+                "kind"?: string;
+                "name"?: string;
+                "sequence"?: number;
+                "sha256"?: string;
+                "source_generation"?: string;
+                "source_identity"?: string;
+              }) | null;
+              "device_evidence_file"?: string;
+              "device_evidence_incomplete"?: boolean;
+              "device_evidence_omitted"?: Record<string, number>;
+              "device_evidence_session_count"?: number;
+              "device_pixels_opt_in_used"?: boolean;
               "dynatrace_evidence_count"?: number;
               "dynatrace_evidence_file"?: string;
               "elk_evidence_count"?: number;
@@ -8707,7 +8734,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -12537,6 +12567,7 @@ export interface operations {
               }) | null;
             }) | null;
             "check_url"?: string;
+            "device_evidence_not_checked"?: number;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -29188,7 +29219,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -30785,7 +30819,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -39482,7 +39519,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -43775,6 +43815,7 @@ export interface operations {
               }) | null;
             }) | null;
             "check_url"?: string;
+            "device_evidence_not_checked"?: number;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -53296,7 +53337,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -54347,7 +54391,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -55912,7 +55959,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -58782,7 +58832,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -66008,7 +66061,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -74053,6 +74109,61 @@ export interface operations {
       };
     };
   };
+  "handleDownloadRunArchiveDeviceArtifact": {
+    parameters: {
+      "path": {
+        "artifact": string;
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "2XX": {
+        content: {
+          "image/png": string;
+          "video/mp4": string;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "410": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleDownloadScript": {
     parameters: {
       "path": {
@@ -75605,7 +75716,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -85487,6 +85601,7 @@ export interface operations {
               }) | null;
             }) | null;
             "check_url"?: string;
+            "device_evidence_not_checked"?: number;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -100689,6 +100804,33 @@ export interface operations {
               "rows": number;
               "status": string;
             }>;
+            "device_artifacts"?: Array<{
+              "bytes": number;
+              "evidence_generation"?: string;
+              "fidelity": string;
+              "kind": string;
+              "name": string;
+              "sequence": number;
+              "sha256": string;
+              "source_generation": string;
+              "source_identity"?: string;
+            }>;
+            "device_evidence_artifact"?: ({
+              "bytes": number;
+              "evidence_generation"?: string;
+              "fidelity": string;
+              "kind": string;
+              "name": string;
+              "sequence": number;
+              "sha256": string;
+              "source_generation": string;
+              "source_identity"?: string;
+            }) | null;
+            "device_evidence_file"?: string;
+            "device_evidence_incomplete"?: boolean;
+            "device_evidence_omitted"?: Record<string, number>;
+            "device_evidence_session_count"?: number;
+            "device_pixels_opt_in_used"?: boolean;
             "dynatrace_evidence_count"?: number;
             "dynatrace_evidence_file"?: string;
             "elk_evidence_count"?: number;
@@ -109226,6 +109368,33 @@ export interface operations {
                 "rows": number;
                 "status": string;
               }>;
+              "device_artifacts"?: Array<{
+                "bytes": number;
+                "evidence_generation"?: string;
+                "fidelity": string;
+                "kind": string;
+                "name": string;
+                "sequence": number;
+                "sha256": string;
+                "source_generation": string;
+                "source_identity"?: string;
+              }>;
+              "device_evidence_artifact"?: ({
+                "bytes": number;
+                "evidence_generation"?: string;
+                "fidelity": string;
+                "kind": string;
+                "name": string;
+                "sequence": number;
+                "sha256": string;
+                "source_generation": string;
+                "source_identity"?: string;
+              }) | null;
+              "device_evidence_file"?: string;
+              "device_evidence_incomplete"?: boolean;
+              "device_evidence_omitted"?: Record<string, number>;
+              "device_evidence_session_count"?: number;
+              "device_pixels_opt_in_used"?: boolean;
               "dynatrace_evidence_count"?: number;
               "dynatrace_evidence_file"?: string;
               "elk_evidence_count"?: number;
@@ -113627,7 +113796,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -120036,6 +120208,7 @@ export interface operations {
             };
             "archive_retention": {
               "default_retention_days": number;
+              "device_evidence_retention_days"?: number;
               "enabled": boolean;
               "har_artifact_dir"?: string;
               "har_retention_days"?: number;
@@ -126873,7 +127046,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -127834,7 +128010,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -128380,7 +128559,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -128911,7 +129093,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -129442,7 +129627,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -144302,6 +144490,83 @@ export interface operations {
         };
       };
       "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleListRunArchiveDeviceSessions": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "can_download": boolean;
+            "download_role": string;
+            "expired"?: boolean;
+            "expires_at"?: string;
+            "incomplete": boolean;
+            "omitted"?: Record<string, number>;
+            "pixels_opt_in_used"?: boolean;
+            "project_id"?: string;
+            "sessions": Array<{
+              "artifacts"?: Array<{
+                "bytes": number;
+                "ended_at"?: string;
+                "index"?: Array<Record<string, unknown>>;
+                "index_approximate"?: boolean;
+                "index_error_ms"?: number;
+                "index_truncated"?: boolean;
+                "kind": string;
+                "name": string;
+                "partial"?: boolean;
+                "partial_reason"?: string;
+                "sequence": number;
+                "started_at"?: string;
+                "step"?: number;
+              }>;
+              "group"?: string;
+              "omitted"?: Record<string, Record<string, number>>;
+              "record"?: Record<string, unknown>;
+              "recording": string;
+              "source_identity"?: string;
+              "vuser_id"?: number;
+            }>;
+            "test_id": string;
+            "version": number;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -160611,7 +160876,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -193086,7 +193354,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -194513,7 +194784,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -202689,7 +202963,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -212999,7 +213276,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -214556,7 +214836,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -217594,7 +217877,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -219796,7 +220082,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -222134,7 +222423,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -224652,7 +224944,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -227166,7 +227461,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -229684,7 +229982,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -244805,7 +245106,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -251803,7 +252107,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -252852,7 +253159,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -254462,7 +254772,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -260727,6 +261040,7 @@ export interface operations {
           };
           "archive_retention"?: {
             "default_retention_days"?: number;
+            "device_evidence_retention_days"?: number;
             "enabled"?: boolean;
             "har_artifact_dir"?: string;
             "har_retention_days"?: number;
@@ -261012,6 +261326,7 @@ export interface operations {
             };
             "archive_retention": {
               "default_retention_days": number;
+              "device_evidence_retention_days"?: number;
               "enabled": boolean;
               "har_artifact_dir"?: string;
               "har_retention_days"?: number;
@@ -261440,7 +261755,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -261994,7 +262312,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -263039,7 +263360,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -264857,7 +265181,10 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
               };
               "metrics"?: {
                 "enabled"?: (boolean) | null;
@@ -265910,7 +266237,10 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
                 };
                 "metrics"?: {
                   "enabled"?: (boolean) | null;
@@ -269749,6 +270079,12 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/comparison": {
     "get": operations["handleGetRunArchiveComparison"];
+  };
+  "/api/v1/tests/{id}/archive/device/artifacts/{artifact}": {
+    "get": operations["handleDownloadRunArchiveDeviceArtifact"];
+  };
+  "/api/v1/tests/{id}/archive/device/sessions": {
+    "get": operations["handleListRunArchiveDeviceSessions"];
   };
   "/api/v1/tests/{id}/archive/exemplars": {
     "get": operations["handleGetRunArchiveExemplars"];

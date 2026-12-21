@@ -1,6 +1,9 @@
 config.appium.capabilities	appium
 config.appium.element_timeout_ms	appium
+config.appium.evidence.keep_pixels_after_sensitive_input	appium
 config.appium.evidence.relaunch_after_crash	appium
+config.appium.evidence.video	appium
+config.appium.evidence.video_segment_seconds	appium
 config.appium.metrics.enabled	appium
 config.appium.metrics.interval_ms	appium
 config.appium.provider.name	appium

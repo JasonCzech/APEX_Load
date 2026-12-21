@@ -4701,6 +4701,17 @@ func (s *combinedSink) RecordBrowserHARArtifact(artifact protocol.BrowserHARArti
 	return fmt.Errorf("browser HAR archive sink is unavailable")
 }
 
+// RecordDeviceArtifact hands a device artifact to the first sink that
+// keeps device evidence; the artifact is copied once.
+func (s *combinedSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	for _, sink := range s.sinks {
+		if target, ok := sink.(engine.DeviceArtifactSink); ok {
+			return target.RecordDeviceArtifact(artifact)
+		}
+	}
+	return fmt.Errorf("device evidence archive sink is unavailable")
+}
+
 // RecordBrowserInteractionEvidence hands interaction evidence to the first
 // sink that retains it.
 func (s *combinedSink) RecordBrowserInteractionEvidence(evidence *protocol.BrowserInteractionEvidence) error {

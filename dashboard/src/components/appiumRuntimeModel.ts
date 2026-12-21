@@ -66,12 +66,22 @@ function serverHost(serverURL: string): string {
   }
 }
 
+/** Device screen recording segment bounds (config.appium.evidence.video_segment_seconds). */
+export const APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS = 120
+export const APPIUM_MIN_VIDEO_SEGMENT_SECONDS = 10
+export const APPIUM_MAX_VIDEO_SEGMENT_SECONDS = 170
+
 /**
  * The evidence block after one change: relaunch_after_crash is kept only
- * when off (on is the default), and a block with nothing set is none at all.
+ * when off (on is the default), video and keep_pixels_after_sensitive_input only
+ * when on, the segment length only when set, and a block with nothing set
+ * is none at all.
  */
 export function appiumEvidenceWith(evidence: AppiumEvidenceConfig | undefined, change: Partial<AppiumEvidenceConfig>): AppiumEvidenceConfig | undefined {
   const next: AppiumEvidenceConfig = { ...evidence, ...change }
   if (next.relaunch_after_crash !== false) delete next.relaunch_after_crash
+  if (next.video !== true) delete next.video
+  if (next.keep_pixels_after_sensitive_input !== true) delete next.keep_pixels_after_sensitive_input
+  if (!next.video_segment_seconds) delete next.video_segment_seconds
   return Object.keys(next).length > 0 ? next : undefined
 }

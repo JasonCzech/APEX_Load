@@ -1,8 +1,10 @@
 package appium
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -371,4 +373,359 @@ func unknownCommand(err error) bool {
 		return true
 	}
 	return failure.status == http.StatusNotFound || failure.status == http.StatusNotImplemented || failure.status == http.StatusMethodNotAllowed
+}
+
+// errStreamLimit is a streamed response whose decoded content ran past the
+// caller's limit.
+var errStreamLimit = errors.New("the streamed content exceeds its limit")
+
+// maxStreamErrorBytes bounds an error answer read instead of a stream.
+const maxStreamErrorBytes = 1 << 20
+
+// callStreamingBase64 sends one command whose answer's value is a base64
+// string (a screen recording) and decodes that string straight into dst as
+// it arrives, never holding the response in memory: at most limit decoded
+// bytes, past which it stops with errStreamLimit. It returns the decoded
+// bytes written. An error answer comes back as a *webdriverError, as from
+// call.
+func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string, body any, dst io.Writer, limit int64) (int64, error) {
+	var payload io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		payload = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, d.endpoint(path), payload)
+	if err != nil {
+		return 0, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+	req.Header.Set("Accept", "application/json")
+	if d.base.User != nil {
+		password, _ := d.base.User.Password()
+		req.SetBasicAuth(d.base.User.Username(), password)
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("appium %s %s: %w", method, path, redactUserInfo(err))
+	}
+	d.answered.Add(1)
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 0, decodeErrorAnswer(resp.StatusCode, io.LimitReader(resp.Body, maxStreamErrorBytes), method, path)
+	}
+	reader := bufio.NewReaderSize(resp.Body, 64<<10)
+	decoder := &base64StreamWriter{dst: dst, limit: limit}
+	found, other, err := streamJSONStringField(reader, "value", decoder)
+	if err != nil {
+		if errors.Is(err, errStreamLimit) {
+			return decoder.written, err
+		}
+		return decoder.written, fmt.Errorf("appium %s %s: read the streamed answer: %w", method, path, err)
+	}
+	if !found {
+		if len(other) > 0 && isWebDriverError(other) {
+			return 0, decodeErrorAnswer(resp.StatusCode, bytes.NewReader([]byte(`{"value":`+string(other)+`}`)), method, path)
+		}
+		return 0, fmt.Errorf("appium %s %s: the answer holds no base64 value", method, path)
+	}
+	if err := decoder.Close(); err != nil {
+		return decoder.written, err
+	}
+	return decoder.written, nil
+}
+
+// decodeErrorAnswer reads a WebDriver error answer.
+func decodeErrorAnswer(status int, body io.Reader, method, path string) error {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return fmt.Errorf("appium %s %s: read response: %w", method, path, err)
+	}
+	var envelope struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &envelope) != nil {
+		return fmt.Errorf("appium %s %s: HTTP %d with a response that is not JSON", method, path, status)
+	}
+	var failure struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(envelope.Value, &failure)
+	if failure.Error == "" {
+		failure.Error = "error"
+	}
+	return &webdriverError{status: status, code: failure.Error, message: firstLine(failure.Message)}
+}
+
+// base64StreamWriter decodes standard base64 written to it in pieces into
+// dst, ignoring line breaks, within limit decoded bytes.
+type base64StreamWriter struct {
+	dst     io.Writer
+	limit   int64
+	written int64
+	pending []byte
+	scratch []byte
+}
+
+func (w *base64StreamWriter) Write(p []byte) (int, error) {
+	for _, c := range p {
+		if c == '\r' || c == '\n' {
+			continue
+		}
+		w.pending = append(w.pending, c)
+	}
+	if len(w.pending) >= 64<<10 {
+		if err := w.flush(len(w.pending) / 4 * 4); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func (w *base64StreamWriter) flush(n int) error {
+	if n == 0 {
+		return nil
+	}
+	if cap(w.scratch) < base64.StdEncoding.DecodedLen(n) {
+		w.scratch = make([]byte, base64.StdEncoding.DecodedLen(n))
+	}
+	decoded, err := base64.StdEncoding.Decode(w.scratch[:base64.StdEncoding.DecodedLen(n)], w.pending[:n])
+	if err != nil {
+		return fmt.Errorf("the answer is not base64: %w", err)
+	}
+	if w.written+int64(decoded) > w.limit {
+		return errStreamLimit
+	}
+	if _, err := w.dst.Write(w.scratch[:decoded]); err != nil {
+		return err
+	}
+	w.written += int64(decoded)
+	w.pending = append(w.pending[:0], w.pending[n:]...)
+	return nil
+}
+
+// Close decodes what is left; base64 ends on a four-character boundary.
+func (w *base64StreamWriter) Close() error {
+	if len(w.pending)%4 != 0 {
+		return fmt.Errorf("the answer is not base64: it ends mid-quantum")
+	}
+	return w.flush(len(w.pending))
+}
+
+// streamJSONStringField reads a JSON object from r and streams the
+// contents of its string field key (unescaped) into w, skipping the other
+// fields. When the field is not a string, found is false and other holds
+// its raw JSON (bounded), so an error object can be read.
+func streamJSONStringField(r *bufio.Reader, key string, w io.Writer) (found bool, other []byte, err error) {
+	if err := expectJSONByte(r, '{'); err != nil {
+		return false, nil, err
+	}
+	for {
+		c, err := nextJSONByte(r)
+		if err != nil {
+			return false, nil, err
+		}
+		if c == '}' {
+			return found, other, nil
+		}
+		if c == ',' {
+			continue
+		}
+		if c != '"' {
+			return false, nil, fmt.Errorf("unexpected %q in an object", c)
+		}
+		var name bytes.Buffer
+		if err := readJSONString(r, &name, 256); err != nil {
+			return false, nil, err
+		}
+		if err := expectJSONByte(r, ':'); err != nil {
+			return false, nil, err
+		}
+		c, err = nextJSONByte(r)
+		if err != nil {
+			return false, nil, err
+		}
+		if name.String() == key && c == '"' && !found {
+			if err := readJSONString(r, w, -1); err != nil {
+				return false, nil, err
+			}
+			found = true
+			continue
+		}
+		var raw bytes.Buffer
+		raw.WriteByte(c)
+		if err := skipJSONValue(r, c, &raw); err != nil {
+			return false, nil, err
+		}
+		if name.String() == key {
+			other = raw.Bytes()
+		}
+	}
+}
+
+func nextJSONByte(r *bufio.Reader) (byte, error) {
+	for {
+		c, err := r.ReadByte()
+		if err != nil {
+			if err == io.EOF {
+				return 0, io.ErrUnexpectedEOF
+			}
+			return 0, err
+		}
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			return c, nil
+		}
+	}
+}
+
+func expectJSONByte(r *bufio.Reader, want byte) error {
+	c, err := nextJSONByte(r)
+	if err != nil {
+		return err
+	}
+	if c != want {
+		return fmt.Errorf("expected %q, found %q", want, c)
+	}
+	return nil
+}
+
+// readJSONString copies a JSON string's contents (after its opening quote)
+// to w, unescaping the escapes base64 and names use; limit bounds it (-1:
+// none).
+func readJSONString(r *bufio.Reader, w io.Writer, limit int) error {
+	var chunk [4096]byte
+	n := 0
+	total := 0
+	flush := func() error {
+		if n == 0 {
+			return nil
+		}
+		_, err := w.Write(chunk[:n])
+		n = 0
+		return err
+	}
+	for {
+		c, err := r.ReadByte()
+		if err != nil {
+			if err == io.EOF {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+		if c == '"' {
+			return flush()
+		}
+		if c == '\\' {
+			escaped, err := r.ReadByte()
+			if err != nil {
+				return io.ErrUnexpectedEOF
+			}
+			switch escaped {
+			case '/', '\\', '"':
+				c = escaped
+			case 'n':
+				c = '\n'
+			case 'r':
+				c = '\r'
+			case 't':
+				c = '\t'
+			default:
+				return fmt.Errorf("unsupported escape \\%c", escaped)
+			}
+		}
+		chunk[n] = c
+		n++
+		total++
+		if limit >= 0 && total > limit {
+			return fmt.Errorf("a string runs past %d bytes", limit)
+		}
+		if n == len(chunk) {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// skipJSONValue reads past one JSON value that starts with first, keeping
+// at most maxStreamErrorBytes of it in raw.
+func skipJSONValue(r *bufio.Reader, first byte, raw *bytes.Buffer) error {
+	keep := func(c byte) {
+		if raw.Len() < maxStreamErrorBytes {
+			raw.WriteByte(c)
+		}
+	}
+	switch first {
+	case '"':
+		return skipJSONStringBody(r, keep)
+	case '{', '[':
+		depth := 1
+		for depth > 0 {
+			c, err := r.ReadByte()
+			if err != nil {
+				return io.ErrUnexpectedEOF
+			}
+			keep(c)
+			switch c {
+			case '"':
+				if err := skipJSONStringBody(r, keep); err != nil {
+					return err
+				}
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+		return nil
+	default:
+		for {
+			c, err := r.Peek(1)
+			if err != nil {
+				return io.ErrUnexpectedEOF
+			}
+			if c[0] == ',' || c[0] == '}' || c[0] == ' ' || c[0] == '\n' || c[0] == '\r' || c[0] == '\t' {
+				return nil
+			}
+			b, _ := r.ReadByte()
+			keep(b)
+		}
+	}
+}
+
+func skipJSONStringBody(r *bufio.Reader, keep func(byte)) error {
+	for {
+		c, err := r.ReadByte()
+		if err != nil {
+			return io.ErrUnexpectedEOF
+		}
+		keep(c)
+		if c == '\\' {
+			escaped, err := r.ReadByte()
+			if err != nil {
+				return io.ErrUnexpectedEOF
+			}
+			keep(escaped)
+			continue
+		}
+		if c == '"' {
+			return nil
+		}
+	}
+}
+
+// startRecording starts the session's screen recording.
+func (d *webdriver) startRecording(ctx context.Context, session string, options map[string]any) error {
+	return d.call(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+"/appium/start_recording_screen", map[string]any{"options": options}, nil)
+}
+
+// stopRecording stops the session's screen recording and streams the
+// video into dst, at most limit bytes.
+func (d *webdriver) stopRecording(ctx context.Context, session string, dst io.Writer, limit int64) (int64, error) {
+	return d.callStreamingBase64(ctx, http.MethodPost, "/session/"+url.PathEscape(session)+"/appium/stop_recording_screen", map[string]any{"options": map[string]any{}}, dst, limit)
 }

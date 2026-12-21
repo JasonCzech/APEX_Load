@@ -176,6 +176,31 @@ describe('AppiumRuntimeFields', () => {
     expect(appiumEvidenceWith({ relaunch_after_crash: true }, {})).toBeUndefined()
   })
 
+  it('edits device video and the pixel opt-in, keeping only what is on', async () => {
+    let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />)
+    await act(async () => render())
+    const video = () => container.querySelector('[data-catalog-path="config.appium.evidence.video"] input') as HTMLInputElement
+    const segment = () => container.querySelector('[data-catalog-path="config.appium.evidence.video_segment_seconds"] input') as HTMLInputElement
+    const keep = () => container.querySelector('[data-catalog-path="config.appium.evidence.keep_pixels_after_sensitive_input"] input') as HTMLInputElement
+    expect(video().checked).toBe(false)
+    expect(segment().disabled).toBe(true)
+    expect(keep().checked).toBe(false)
+    await act(async () => { video().click() })
+    expect(config.evidence).toEqual({ video: true })
+    await act(async () => render())
+    expect(segment().disabled).toBe(false)
+    expect(segment().max).toBe('170')
+    await act(async () => { keep().click() })
+    expect(config.evidence).toEqual({ video: true, keep_pixels_after_sensitive_input: true })
+    await act(async () => render())
+    await act(async () => { video().click() })
+    expect(config.evidence).toEqual({ keep_pixels_after_sensitive_input: true })
+    expect(appiumEvidenceWith({ video: true, video_segment_seconds: 60 }, { video: undefined, video_segment_seconds: undefined })).toBeUndefined()
+    expect(appiumEvidenceWith(undefined, { video: true, video_segment_seconds: 30 })).toEqual({ video: true, video_segment_seconds: 30 })
+  })
+
   it('accepts a stable window as long as the element wait (a settle always has the window plus a second)', async () => {
     await act(async () => root.render(<AppiumRuntimeFields config={{ element_timeout_ms: 2000, timing: { stable_ms: 2000 } }} onChange={() => {}} />))
     expect(container.querySelector('[data-catalog-path="config.appium.timing.stable_ms"] [role="alert"]')).toBeNull()

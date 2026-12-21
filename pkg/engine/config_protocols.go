@@ -512,6 +512,15 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if evidence.RelaunchAfterCrash != nil {
 		cfg["appium_evidence_relaunch_after_crash"] = *evidence.RelaunchAfterCrash
 	}
+	if evidence.Video != nil {
+		cfg["appium_evidence_video"] = *evidence.Video
+	}
+	if evidence.VideoSegmentSeconds > 0 {
+		cfg["appium_evidence_video_segment_seconds"] = float64(evidence.VideoSegmentSeconds)
+	}
+	if evidence.KeepPixelsAfterSecret != nil {
+		cfg["appium_evidence_keep_pixels_after_sensitive_input"] = *evidence.KeepPixelsAfterSecret
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {

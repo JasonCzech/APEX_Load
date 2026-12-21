@@ -793,7 +793,9 @@ type ManagedTest struct {
 	MonitorWarnings []string                 `json:"monitor_warnings,omitempty"`
 	// IgnoredRuntimeFields is set only on a create response: the paths of
 	// values the request's partial runtime rows held that their
-	// override_fields do not list. Those values do not apply to the run.
+	// override_fields do not list, and of author-only values a row sets or
+	// names (appium.evidence.keep_pixels_after_sensitive_input). Those
+	// values do not apply to the run.
 	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// ScriptSourcedRedactionDroppedGroups names the groups whose
 	// config.log.redact_run_evidence is on but whose script credential values
@@ -2324,7 +2326,10 @@ type StoredScenario struct {
 	RuntimeSettingsIssues []string `json:"runtime_settings_issues,omitempty" openapi:"readonly"`
 	// IgnoredRuntimeFields is set only on a create or save response: the
 	// paths of values the request's partial runtime rows held that their
-	// override_fields do not list. Those values were not stored.
+	// override_fields do not list (those values were not stored), and of
+	// author-only values a row sets or names
+	// (appium.evidence.keep_pixels_after_sensitive_input), which are stored
+	// but never applied.
 	IgnoredRuntimeFields []string `json:"ignored_runtime_fields,omitempty" openapi:"readonly"`
 	// unreadableRuntimeSettings is the root row as stored when this build
 	// cannot use it (RuntimeSettingsIssues: it could not be decoded, or it

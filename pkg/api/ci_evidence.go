@@ -28,6 +28,11 @@ type ciValidatedArchiveEvidence struct {
 	// TelemetryVerdict is the run's telemetry acceptance verdict, nil when
 	// it pinned no acceptance policy.
 	TelemetryVerdict *TelemetryAcceptanceVerdict
+	// DeviceEvidenceNotChecked counts device evidence files (screen
+	// recordings and screenshots) whose content this validation did not
+	// hash: each is checked against its manifest entry, and its content
+	// when it is first downloaded.
+	DeviceEvidenceNotChecked int
 }
 
 func (s *Server) validatedCIRunArchiveEvidence(ctx context.Context, test *ManagedTest) (*ciValidatedArchiveEvidence, error) {
@@ -121,7 +126,12 @@ func (s *Server) validatedCIRunArchiveEvidence(ctx context.Context, test *Manage
 		return nil, fmt.Errorf("load durable archive terminal metrics: %w", err)
 	}
 	validity, validityErr := s.archiveReadCaches().cachedRunArchiveValidity(record)
-	return newCIValidatedArchiveEvidence(manifest, finalSummary, validity, validityErr != nil), nil
+	evidence := newCIValidatedArchiveEvidence(manifest, finalSummary, validity, validityErr != nil)
+	// An object-store archive's device evidence files are checked against
+	// their manifest entries only; their content is checked when they are
+	// first downloaded. A filesystem archive's were hashed above.
+	evidence.DeviceEvidenceNotChecked = len(archiveLazyArtifactsFor(record, manifest))
+	return evidence, nil
 }
 
 // cachedRunArchiveValidity is the validity verdict of the report built over
@@ -178,6 +188,7 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 		return
 	}
 	manifest := evidence.Manifest
+	response.DeviceEvidenceNotChecked = evidence.DeviceEvidenceNotChecked
 	response.MonitoringStatus = manifest.MonitoringStatus
 	response.MonitorRuleResults = manifest.MonitorRuleResults
 	response.MetricSLAResults = reportMetricSLAResults(manifest)

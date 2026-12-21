@@ -98,6 +98,10 @@ type Engine struct {
 	// javaVuserCapacityLimit is populated by the governed runtime validation
 	// immediately before Run acquires its process-wide persistent-session lease.
 	javaVuserCapacityLimit int64
+
+	// runHardStop cancels the run's explicit hard-stop context (Stop
+	// only; the duration's timeout does not).
+	runHardStop context.CancelFunc
 }
 
 // Config contains configuration for Engine creation.
@@ -380,6 +384,13 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	// the drain. Explicit Stop stays immediate.
 	var durationEnd time.Time
 	drain := time.Duration(0)
+	// The explicit hard stop (Stop, or the caller aborting) is its own
+	// context: the duration's timeout below never cancels it.
+	runHardStopCtx, runHardStop := context.WithCancel(ctx)
+	defer runHardStop()
+	e.mu.Lock()
+	e.runHardStop = runHardStop
+	e.mu.Unlock()
 	if e.terminationMode == dsl.TerminationIterations {
 		ctx, cancel = context.WithCancel(ctx)
 	} else {
@@ -486,7 +497,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 			e.softStop = nil
 			e.mu.Unlock()
 		}()
-		result, err := e.runOpenWorkload(loopCtx, ctx, boundaryCtx, protoConfig)
+		result, err := e.runOpenWorkload(loopCtx, ctx, boundaryCtx, runHardStopCtx, protoConfig)
 		e.metrics.Stop()
 		if result != nil {
 			if snap, ok := e.metrics.LatestSnapshot(); ok {
@@ -650,6 +661,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				Rendezvous:                   rendezvous,
 				ExecutionGoals:               executionGoals,
 				HardStopCtx:                  ctx,
+				RunHardStopCtx:               runHardStopCtx,
 				ActionBoundaryCtx:            userBoundary,
 				DataProvider:                 e.data,
 			}
@@ -769,8 +781,11 @@ func javaVuserActionsUsePhaseLifecycle(actions []dsl.Action) bool {
 func (e *Engine) Stop() {
 	e.runtimePause.beginTerminal(true)
 	e.mu.Lock()
-	cancel := e.cancel
+	cancel, hardStop := e.cancel, e.runHardStop
 	e.mu.Unlock()
+	if hardStop != nil {
+		hardStop()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -803,6 +818,7 @@ func (e *Engine) runOpenWorkload(
 	schedulerCtx context.Context,
 	hardStopCtx context.Context,
 	actionBoundaryCtx context.Context,
+	runHardStopCtx context.Context,
 	protoConfig map[string]any,
 ) (*RunResult, error) {
 	start := time.Now()
@@ -961,6 +977,7 @@ func (e *Engine) runOpenWorkload(
 				ExecutionGoals:               executionGoals,
 				QuotaPacer:                   quotaPacer,
 				HardStopCtx:                  hardStopCtx,
+				RunHardStopCtx:               runHardStopCtx,
 				ActionBoundaryCtx:            actionBoundaryCtx,
 				DataProvider:                 e.data,
 			}

@@ -1637,6 +1637,76 @@ needs to be turned on, but the script needs a generator that advertises
   failures' window.
 - **Device logs.** Keeping each session's whole device log is not available
   yet; it arrives with its storage in a later release.
+
+**Device video and screenshots.** Turn on Protocol behavior & session ›
+**Record the device screen** (`config.appium.evidence.video`) to keep a
+video of each device session in the run archive.
+
+- **How it is recorded.** Appium records the screen in segments of
+  **Video segment length** seconds (`video_segment_seconds`, 120 by default,
+  10 to 170). A segment is cut between steps, also during a long think time
+  when no step is running, and the cut is never part of a step's time. Each
+  segment lists the steps it shows and when each one starts in the video
+  (to within the small error the session list gives), and failed steps are
+  marked. A step the run retries is listed once, at its last attempt. When
+  video is on, a failed step also keeps a screenshot (its last attempt's
+  only). Every **appium_screenshot** step keeps its image whether video is
+  on or not. Finished segments and screenshots go to the run archive as
+  they are cut, not at the end of the virtual user. Script replays and
+  shakeouts record nothing: they have no run archive to keep it in. If the
+  device refuses to start recording three times in a row, the session
+  stops trying and its record says the video is unavailable. Handing the
+  evidence over never counts toward a step's or transaction's time. When a
+  virtual user leaves normally (its iterations are done, the duration
+  ends, the load is ramped or scaled down, or the run is stopped
+  gracefully), its last video segment is kept and all its device sessions
+  are closed. Only stopping a run hard (or aborting it) leaves out a video
+  still being copied off the device (counted as stopped with the run); the
+  device session is still closed, but sessions lost earlier in the run are
+  not retried.
+- **Where to find it.** For now the evidence is reached through the API
+  only; the device timeline in the run results (MP4.2) will show it. `GET
+  /api/v1/tests/{id}/archive/device/sessions` lists each session's
+  segments, step positions and screenshots, and says why anything is
+  missing; anyone who can see the run can call it. `GET
+  /api/v1/tests/{id}/archive/device/artifacts/{artifact}` downloads one
+  video or screenshot and needs editor access to the project; videos
+  support range requests, so a player can seek. When run archives are kept
+  in object storage, opening a run's report does not download its videos:
+  each one is downloaded and checked the first time someone opens it.
+  Because of that, checking such an archive's integrity reports
+  **partially verified**: videos and screenshots nobody has opened yet
+  are listed as not checked until they are downloaded. Safe exports of
+  the archive never include the files or the session list.
+- **Limits.** 64 MiB per segment, 256 MiB of video per session, 1 GiB of
+  device evidence per run, 2 MiB per screenshot and 200 screenshots per
+  session. A generator also holds at most 1 GiB of evidence waiting for the
+  archive. Anything past a limit is left out and counted with the reason.
+  Once the run as a whole is full, a virtual user stops recording rather
+  than recording video that cannot be kept.
+  In a distributed run the session list is collected before the videos, so
+  a run near its limit still lists every session.
+- **How long they are kept.** Videos and screenshots can be downloaded for
+  **Device evidence retention days** (Settings › Archive & HAR retention, 7
+  by default) after the run. After that the download answers that the
+  evidence has expired; the files themselves go when the run archive is
+  pruned.
+- **Secrets on the device.** Screens can show what a step typed. From the
+  first step that types or sends a secret-store value to a device, also
+  encoded (URL-escaped in a deep link, base64 in a clipboard), no more
+  screenshots or video are kept for that virtual user, on any of its
+  devices: a parallel branch's device counts too. The session says why. A
+  secret used only in the Appium server URL or as a device cloud credential
+  does not count. To keep them anyway, the script's author can turn on
+  **Keep screenshots and video after a secret is sent to the device**
+  (`keep_pixels_after_sensitive_input`) in the script's Appium settings; it
+  cannot be set by an import or a runtime override (a run or scenario that
+  tries lists it under `ignored_runtime_fields`). The session and the run
+  archive record that the option was used.
+- **Device clouds.** For now video is recorded through Appium with the
+  generic and local providers. Fetching a cloud provider's own recording
+  (after each session ends) arrives with the Kobiton and BrowserStack
+  providers.
 - **Limits.** iOS logs are not read yet (the crash format is unverified), so
   only the "app not running after a failed step" check applies there. If the
   device cloud blocks the log command, the session record says the log is

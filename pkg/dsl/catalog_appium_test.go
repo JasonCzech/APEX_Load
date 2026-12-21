@@ -360,3 +360,48 @@ func TestLaunchAppRequiresDeviceLaunchFeature(t *testing.T) {
 		t.Fatalf("a script with no launch requires %v", features)
 	}
 }
+
+// Device evidence keys require device_video_v1; a script without them
+// serializes as before.
+func TestAppiumDeviceEvidenceKeys(t *testing.T) {
+	script := appiumObserverScript()
+	if encoded, _ := json.Marshal(script.Config.Appium); strings.Contains(string(encoded), "evidence") {
+		t.Fatalf("appium config without evidence = %s", encoded)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); slices.Contains(features, FeatureDeviceVideoV1) {
+		t.Fatalf("features without device evidence = %v", features)
+	}
+	on, off := true, false
+	for name, mutate := range map[string]func(*AppiumEvidenceConfig){
+		"video":   func(e *AppiumEvidenceConfig) { e.Video = &on },
+		"segment": func(e *AppiumEvidenceConfig) { e.VideoSegmentSeconds = 30 },
+		"opt-in":  func(e *AppiumEvidenceConfig) { e.KeepPixelsAfterSecret = &on },
+	} {
+		script := appiumObserverScript()
+		mutate(&script.Config.Appium.Evidence)
+		if features := RequiredAppiumRuntimeFeatures(script); !slices.Contains(features, FeatureDeviceVideoV1) {
+			t.Errorf("%s: features = %v", name, features)
+		}
+		if issues := ValidateScriptIssues(script); len(issues) != 0 {
+			t.Errorf("%s: issues = %v", name, issues)
+		}
+	}
+	// Keys set to their defaults ask nothing new of the generator.
+	script.Config.Appium.Evidence = AppiumEvidenceConfig{Video: &off, VideoSegmentSeconds: defaultAppiumVideoSegmentSeconds, KeepPixelsAfterSecret: &off}
+	if features := RequiredAppiumRuntimeFeatures(script); slices.Contains(features, FeatureDeviceVideoV1) {
+		t.Fatalf("defaults: features = %v", features)
+	}
+	// The opt-in is the script author's alone.
+	for _, entry := range ConfigCatalog() {
+		if entry.Path == "config.appium.evidence.keep_pixels_after_sensitive_input" && !slices.Equal(entry.Scopes, []string{ConfigScopeAuthor}) {
+			t.Fatalf("opt-in scopes = %v, want author only", entry.Scopes)
+		}
+	}
+	for _, seconds := range []int{9, 171, -1} {
+		script := appiumObserverScript()
+		script.Config.Appium.Evidence.VideoSegmentSeconds = seconds
+		if issues := ValidateScriptIssues(script); len(issues) != 1 || !strings.Contains(issues[0], "video_segment_seconds") {
+			t.Errorf("segment %d: issues = %v", seconds, issues)
+		}
+	}
+}

@@ -247,6 +247,12 @@ type MultiGroupEngine struct {
 	// (browser_session_preflight.go).
 	browserSessionPreflightOnce sync.Once
 	browserSessionPreflightErr  error
+
+	// runHardStopCtx is cancelled only by Stop (an explicit hard stop) or
+	// the caller aborting the run: never by the duration end, a ramp-down
+	// or a scale-down. Virtual users' device evidence keys on it.
+	runHardStopCtx context.Context
+	runHardStop    context.CancelFunc
 }
 
 type GroupResult struct {
@@ -950,6 +956,10 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 
 	// Create a base context for VUsers that only cancels on hard stop/abort
 	baseCtx, baseCancel := context.WithCancel(ctx)
+	// The explicit hard stop has its own context: the duration end cancels
+	// baseCtx after its ramp-down, this one never. It is left to the
+	// caller's context once Run returns (every virtual user is done then).
+	runHardStopCtx, runHardStop := context.WithCancel(ctx)
 	loopCtx, loopCancel := context.WithCancel(baseCtx)
 	launchCtx, launchCancel := context.WithCancel(loopCtx)
 	arrivalCtx, arrivalCancel := context.WithCancel(baseCtx)
@@ -972,6 +982,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.arrivalStop = arrivalCancel
 	mge.gracefulCancel = gracefulCancel
 	mge.cancel = baseCancel
+	mge.runHardStopCtx, mge.runHardStop = runHardStopCtx, runHardStop
 	mge.softStop = explicitGracefulStop
 	preRunHardStopRequested := mge.hardStopRequested
 	preRunGracefulStopRequested := mge.gracefulStopRequested && !preRunHardStopRequested
@@ -981,6 +992,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 		arrivalCancel()
 		launchCancel()
 		loopCancel()
+		runHardStop()
 		baseCancel()
 	} else if preRunGracefulStopRequested {
 		// GracefulStop can race immediately after CommitWork marks an execution
@@ -2350,6 +2362,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		QuotaPacer:                   group.quotaPacer,
 		quotaPauseBypass:             phase == "teardown",
 		ActionBoundaryCtx:            entitledBoundaryCtx,
+		RunHardStopCtx:               mge.runHardStopCtx,
 		DataProvider:                 group.dataProvider,
 		LiveTableClient:              group.LiveTableClient,
 		LiveTableClientID:            group.LiveTableClientID,
@@ -2734,6 +2747,7 @@ func (mge *MultiGroupEngine) newPreparedVUser(prepared *preparedVUser) *VUser {
 		DistributedRendezvous:        prepared.group.distributedRendezvous,
 		ExecutionGoals:               prepared.group.executionGoals,
 		HardStopCtx:                  prepared.shedCtx,
+		RunHardStopCtx:               mge.runHardStopCtx,
 		ActionBoundaryCtx:            prepared.boundaryCtx,
 		DataProvider:                 prepared.group.dataProvider,
 		LiveTableClient:              prepared.group.LiveTableClient,
@@ -3349,6 +3363,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 			ExecutionGoals:               group.executionGoals,
 			QuotaPacer:                   group.quotaPacer,
 			HardStopCtx:                  shedCtx,
+			RunHardStopCtx:               mge.runHardStopCtx,
 			ActionBoundaryCtx:            boundaryCtx,
 			DataProvider:                 group.dataProvider,
 			LiveTableClient:              group.LiveTableClient,
@@ -4144,13 +4159,18 @@ func (mge *MultiGroupEngine) stop(hard bool) {
 	mge.browserSourcePhaseLocked(false)
 	mge.controlsReady = false
 	mge.runtimePause.beginTerminal(hard)
+	var runHardStop context.CancelFunc
 	if hard {
 		mge.hardStopRequested = true
+		runHardStop = mge.runHardStop
 	}
 	mge.releaseQuotaPausesLocked()
 	cancel := mge.cancel
 	groups := append([]GroupConfig(nil), mge.groups...)
 	mge.mu.Unlock()
+	if runHardStop != nil {
+		runHardStop()
+	}
 	if cancel != nil {
 		cancel()
 	}

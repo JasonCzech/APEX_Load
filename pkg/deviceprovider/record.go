@@ -69,6 +69,19 @@ type SessionRecord struct {
 	CrashLogSource      string `json:"crash_log_source,omitempty"`
 	CrashLogUnavailable string `json:"crash_log_unavailable,omitempty"`
 	CrashLogRecovered   string `json:"crash_log_recovered,omitempty"`
+	// PixelsWithheld says why the session's screenshots and video stopped
+	// being kept (protocol.DevicePixelsWithheld*): a secret-store value
+	// reached the device. KeepPixelsAfterSecret records the script's opt-in
+	// (config.appium.evidence.keep_pixels_after_sensitive_input), and
+	// PixelsKeptAfterSecret the reason pixels were kept although a secret
+	// reached the device under it.
+	PixelsWithheld        string `json:"pixels_withheld,omitempty"`
+	KeepPixelsAfterSecret bool   `json:"pixels_opt_in,omitempty"`
+	PixelsKeptAfterSecret string `json:"pixels_kept_despite,omitempty"`
+	// VideoUnavailable says why the session's screen stopped being
+	// recorded before it ended (the recorder would not start, again and
+	// again).
+	VideoUnavailable string `json:"video_unavailable,omitempty"`
 }
 
 // MetricSource is how one device metric is read: the source that worked,
@@ -210,10 +223,16 @@ func (r SessionRecord) Evidence() map[string]any {
 		"crash_log_recovered":   r.CrashLogRecovered,
 		"crash_log_source":      r.CrashLogSource,
 		"crash_log_unavailable": r.CrashLogUnavailable,
+		"pixels_withheld":       r.PixelsWithheld,
+		"pixels_kept_despite":   r.PixelsKeptAfterSecret,
+		"video_unavailable":     r.VideoUnavailable,
 	} {
 		if value != "" {
 			out[key] = value
 		}
+	}
+	if r.KeepPixelsAfterSecret {
+		out["pixels_opt_in"] = true
 	}
 	if len(r.MetricSources) > 0 {
 		sources := make(map[string]any, len(r.MetricSources))
@@ -257,9 +276,15 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		CrashWatchApp:   read("crash_watch_app"),
 		CrashWatchFrom:  read("crash_watch_from"),
 		CrashLogSource:  read("crash_log_source"),
+		PixelsWithheld:  read("pixels_withheld"),
 	}
+	record.PixelsKeptAfterSecret = read("pixels_kept_despite")
+	record.KeepPixelsAfterSecret, _ = fields["pixels_opt_in"].(bool)
 	if text, _ := fields["crash_log_unavailable"].(string); text != "" {
 		record.CrashLogUnavailable = cleanFieldTo(text, maxReasonRunes)
+	}
+	if text, _ := fields["video_unavailable"].(string); text != "" {
+		record.VideoUnavailable = cleanFieldTo(text, maxReasonRunes)
 	}
 	if text, _ := fields["crash_watch_reason"].(string); text != "" {
 		record.CrashWatchReason = cleanFieldTo(text, maxReasonRunes)

@@ -48,6 +48,10 @@ const (
 	maxAbandonedSessions = 8
 	// abandonedDeleteTimeout bounds one delete of a lost session.
 	abandonedDeleteTimeout = 10 * time.Second
+	// minTeardownDelete and maxTeardownDelete bound the teardown's session
+	// deletes: what is left of the caller's deadline, within these.
+	minTeardownDelete = 10 * time.Second
+	maxTeardownDelete = defaultCommandTimeout
 )
 
 // Locators lists the element locator strategies a step may use.
@@ -123,6 +127,26 @@ type Appium struct {
 	// crashCheckTook is how long the last step's crash check took (left
 	// out of the step).
 	crashCheckTook time.Duration
+	// evidence is the device evidence state (evidence.go): the screen
+	// recording, the screenshots and the pixel rule; secretProbe is the
+	// engine's secret-store probe, kept across Init.
+	evidence    *deviceEvidence
+	secretProbe protocol.PlatformValueProbe
+	// evidenceShare and evidenceHandoff are the engine's bindings
+	// (BindDeviceEvidence), kept across Init; evidenceShare is the
+	// instance's own until the engine binds the virtual user's.
+	evidenceShare   *protocol.DeviceEvidenceShare
+	evidenceHandoff protocol.DeviceArtifactHandoff
+	// outbox holds finished artifacts taken under busy until the evidence
+	// loop or the teardown hands them off, outside busy; evidenceCut is set
+	// when a hard stop cut FinishDeviceArtifacts short; runHardStop is the
+	// run's explicit hard stop (BindRunHardStop; nil: none bound).
+	outbox      evidenceOutbox
+	evidenceCut bool
+	runHardStop context.Context
+	// stepAttempt is the next step's attempt (BeginStepAttempt; 0: not
+	// told).
+	stepAttempt int
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -130,7 +154,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceVideoV1}}
 }
 
 // Init opens the Appium session the script's capabilities describe; a device
@@ -172,11 +196,17 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 		a.sampler = newDeviceSampler(metrics, provider.Name())
 	}
 	a.crash = newCrashWatch(parseEvidenceConfig(config))
+	a.evidence = parseDeviceEvidence(config)
+	if a.evidenceShare == nil {
+		a.evidenceShare = protocol.NewDeviceEvidenceShare()
+	}
+	a.evidence.probe, a.evidence.share, a.evidence.handoff = a.secretProbe, a.evidenceShare, a.evidenceHandoff
 	if err := a.openSession(ctx); err != nil {
 		return err
 	}
 	a.measureHubRTT(ctx)
 	a.startSampler()
+	a.startEvidenceLoop()
 	return nil
 }
 
@@ -206,10 +236,12 @@ func (a *Appium) openSession(ctx context.Context) error {
 		if previous.Provider == "" || !a.record.Equal(previous) {
 			a.recordPending = true
 		}
+		a.beginEvidenceSession(ctx)
 		return nil
 	}
 	a.resolveOpenedApp(ctx)
 	a.setupCrashWatch(ctx)
+	a.beginEvidenceSession(ctx)
 	return nil
 }
 
@@ -293,16 +325,26 @@ func configDuration(config map[string]any, key string, fallback time.Duration) t
 
 // Execute runs one step on the device.
 func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
+	// Device artifacts the step finished (a cut segment, its screenshot)
+	// go to the outbox while the session is held; the evidence loop, woken
+	// once it is free, hands them off: never inside this step's time or
+	// the transaction around it.
+	var nudge chan struct{}
+	defer func() { wakeEvidenceLoop(nudge) }()
 	// A sample round in flight finishes first; the step's clock starts
 	// after it, so the wait is not part of the step's time.
 	waited := a.lockSession()
 	defer a.busy.Unlock()
+	defer func() { nudge = a.queueFinished() }()
 	// After a crash the app is started again before the step's clock
 	// starts; like the wait, it is left out of the transactions around it.
 	relaunched, relaunch := a.relaunchAfterCrash(ctx, action)
 	// An unavailable log is probed again before the command, so the backlog
 	// it discards ends before this step's own lines.
 	relaunched += a.reprobeLog(ctx, action)
+	// The recording is cut, and a step that sends a secret withholds the
+	// pixels, before the step's clock starts.
+	relaunched += a.beforeStep(ctx, action)
 	var answeredBefore int64
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
@@ -443,10 +485,12 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			}
 			result.LifecycleControl = &protocol.LifecycleControl{EndIteration: true, Failed: true}
 		}
+		result.ExcludedTime += a.afterStep(ctx, action, result)
 		return result, nil
 	}
 	result.Success = true
 	result.StatusCode = 200
+	result.ExcludedTime += a.afterStep(ctx, action, result)
 	return result, nil
 }
 
@@ -665,6 +709,12 @@ func (a *Appium) markSessionLost(cause error) {
 	a.session = ""
 	a.sessionCapabilities = nil
 	a.lost = true
+	// The recording went with the session.
+	if a.evidence != nil && a.evidence.active != nil {
+		a.evidence.active = nil
+		a.evidence.retryAt = time.Time{}
+		a.omitArtifact(protocol.ArtifactDeviceVideo, protocol.DeviceEvidenceOmittedSessionLost)
+	}
 }
 
 // isSessionGone reports a WebDriver error that means the session can take no
@@ -689,29 +739,61 @@ func isAutomationServerGone(err error) bool {
 
 // Teardown closes the session, so a device cloud frees the device.
 func (a *Appium) Teardown(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// The engine took the samples after the virtual user's last step
 	// (FlushDeviceSamples) just before; any taken since are dropped.
 	a.stopSampler()
 	if a.driver == nil {
+		a.outbox.deliverAll()
 		return nil
 	}
+	// The recording is stopped and its last segment pulled while the
+	// session still exists (stop_recording_screen needs it).
+	ended := a.closeEvidence(ctx)
+	// Only an explicit hard stop or abort of the run counts: a virtual user
+	// shed at a duration end or a scale-down, or a teardown deadline that
+	// ran out, still deletes every session.
+	hardStop := a.evidenceCut || a.runHardStop != nil && a.runHardStop.Err() != nil
+	// The session is deleted next, before anything is handed off, so a
+	// slow archive never holds the device. The deletes share one deadline:
+	// what is left of the caller's, within minTeardownDelete and
+	// maxTeardownDelete, so a hung hub cannot hold the teardown longer.
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownDeleteBudget(ctx))
+	defer cancel()
 	session := a.session
 	a.session = ""
 	var errs []error
 	if session != "" {
-		teardownCtx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
-		err := a.driver.deleteSession(teardownCtx, session)
-		cancel()
+		err := a.driver.deleteSession(deleteCtx, session)
 		if err != nil && !errors.Is(err, context.Canceled) && !isUnknownSession(err) {
 			errs = append(errs, fmt.Errorf("close the appium session: %w", err))
 		}
 	}
-	// A lost session the server would not delete at renewal is asked again.
-	if err := a.deleteAbandoned(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		errs = append(errs, fmt.Errorf("close a lost appium session: %w", err))
+	// A lost session the server would not delete at renewal is asked
+	// again; a hard stop does not wait for that (the hub's own timeout
+	// frees them).
+	if !hardStop {
+		if err := a.deleteAbandoned(deleteCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, fmt.Errorf("close a lost appium session: %w", err))
+		}
 	}
 	a.abandoned = nil
+	// Only now is the evidence handed off and a device cloud's own video
+	// fetched (ready only after the session went).
+	a.finishEvidence(ctx, ended)
 	return errors.Join(errs...)
+}
+
+// teardownDeleteBudget is what is left of ctx's deadline, within
+// minTeardownDelete and maxTeardownDelete.
+func teardownDeleteBudget(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return maxTeardownDelete
+	}
+	return min(max(time.Until(deadline), minTeardownDelete), maxTeardownDelete)
 }
 
 // deleteAbandoned deletes the lost sessions the server still holds and keeps

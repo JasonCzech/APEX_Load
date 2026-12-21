@@ -738,6 +738,15 @@ func (run *vuserRun) finalize() {
 	run.vu.flushDeviceSamples()
 	// Device logs a protocol kept leave scrubbed (none does until MP4.3).
 	run.vu.handOffDeviceLogs(run.vu.ResultSink)
+	// Device evidence (screen recording segments and screenshots) is
+	// finished while the session is still open: the recording is stopped
+	// and its last segment pulled; the protocol's teardown hands it off
+	// after the session was deleted.
+	func() {
+		ctx, cancel := run.vu.deviceEvidenceContext(teardownTimeout())
+		defer cancel()
+		run.vu.finishDeviceArtifacts(ctx)
+	}()
 	// A VUser that leaves because it was told to stop (the run, its
 	// group, a scale-down or a goal boundary) leaves its open
 	// transactions cut, not failed; one that ended on its own (its

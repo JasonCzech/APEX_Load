@@ -226,6 +226,11 @@ type ciRunResponse struct {
 	ReportURL                         string                             `json:"report_url"`
 	CheckURL                          string                             `json:"check_url,omitempty"`
 	Error                             string                             `json:"error,omitempty"`
+	// DeviceEvidenceNotChecked counts the archive's device evidence files
+	// (screen recordings and screenshots) whose content the terminal
+	// evidence check did not hash: device evidence is not checked until
+	// downloaded. Each is checked against its manifest entry.
+	DeviceEvidenceNotChecked int `json:"device_evidence_not_checked,omitempty" openapi:"readonly"`
 
 	terminalEvidenceChecked  bool `json:"-"`
 	terminalEvidenceVerified bool `json:"-"`

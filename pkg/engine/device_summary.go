@@ -160,8 +160,17 @@ func (vu *VUser) publishableDeviceSessionRecord(record map[string]any) map[strin
 	if len(record) == 0 || vu.runtimeCredentialRedactionError() != nil {
 		return nil
 	}
+	return publishableDeviceSessionRecordWith(record, vu.resultPublicationRedactionConfig())
+}
+
+// publishableDeviceSessionRecordWith scrubs a session record with a
+// published redaction snapshot.
+func publishableDeviceSessionRecordWith(record map[string]any, config *RedactionConfig) map[string]any {
+	if len(record) == 0 || config.publicationUnavailable() {
+		return nil
+	}
 	evidence := map[string]any{deviceprovider.EvidenceKey: record}
-	evidence = scrubSensitiveProtocolEvidence(evidence, vu.resultPublicationRedactionConfig())
+	evidence = scrubSensitiveProtocolEvidence(evidence, config)
 	evidence = protocol.BoundProtocolEvidence(evidence)
 	published, _ := evidence[deviceprovider.EvidenceKey].(map[string]any)
 	return published

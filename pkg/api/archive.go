@@ -114,6 +114,21 @@ type RunArchiveManifest struct {
 	BrowserHARArtifacts  []RunArchiveEvidenceArtifact `json:"browser_har_artifacts,omitempty"`
 	BrowserHARIncomplete bool                         `json:"browser_har_incomplete,omitempty"`
 	BrowserHAROmitted    map[string]int64             `json:"browser_har_omitted,omitempty"`
+	// DeviceArtifacts are device sessions' screen recording segments and
+	// screenshots (archive_device_evidence.go). The sessions (each with its
+	// artifacts, step index and omissions) are in the DeviceEvidenceFile
+	// sidecar (protocol.DeviceEvidenceSessionsFile); the manifest keeps only
+	// their count. DeviceEvidenceArtifact declares a generator's sidecar for
+	// transfer. DeviceEvidenceOmitted counts omissions by reason.
+	// DevicePixelsKeptAfterSecret is the run's provenance of
+	// config.appium.evidence.keep_pixels_after_sensitive_input.
+	DeviceArtifacts             []RunArchiveEvidenceArtifact `json:"device_artifacts,omitempty"`
+	DeviceEvidenceFile          string                       `json:"device_evidence_file,omitempty"`
+	DeviceEvidenceSessionCount  int                          `json:"device_evidence_session_count,omitempty"`
+	DeviceEvidenceArtifact      *RunArchiveEvidenceArtifact  `json:"device_evidence_artifact,omitempty"`
+	DeviceEvidenceIncomplete    bool                         `json:"device_evidence_incomplete,omitempty"`
+	DeviceEvidenceOmitted       map[string]int64             `json:"device_evidence_omitted,omitempty"`
+	DevicePixelsKeptAfterSecret bool                         `json:"device_pixels_opt_in_used,omitempty"`
 	// BrowserInteractionsFile is the run's interaction evidence sidecar;
 	// BrowserInteractionsArtifact describes a generator's sidecar for transfer.
 	BrowserInteractionsFile        string                       `json:"browser_interactions_file,omitempty"`
@@ -1501,6 +1516,10 @@ type runArchiveWriter struct {
 	// harMu serializes HAR moves with Finalize; it is taken before mu.
 	harMu    sync.Mutex
 	harBytes int64
+	// deviceLedger and deviceBytes track device evidence moved into the
+	// archive (archive_device_evidence.go), under mu.
+	deviceLedger protocol.DeviceEvidenceLedger
+	deviceBytes  int64
 	// harSources are the HAR-directory copies of archived HARs, retired once
 	// the archive is finalized.
 	harSources         []runArchiveHARSource

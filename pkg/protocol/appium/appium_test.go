@@ -2,6 +2,7 @@ package appium
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -98,6 +99,21 @@ type fakeAppium struct {
 	// command.
 	appStates    []float64
 	appStateRead int
+	// Screen recording (evidence_test.go): recordStarts and recordStops
+	// count the commands, recordOptions are the last start's options,
+	// video is what each stop answers (nil: a small MP4), and
+	// recordingUnsupported answers the start as an unknown command.
+	recordStarts         int
+	recordStops          int
+	recordOptions        map[string]any
+	video                []byte
+	recordingUnsupported bool
+	// recordStartError, when set, is the WebDriver error code every start
+	// answers; stopDelay holds each stop's answer back.
+	recordStartError string
+	stopDelay        time.Duration
+	// screenshot, when set, is what the screenshot command answers.
+	screenshot string
 }
 
 // fakeEvent is one command the fake answered: a device metric command or
@@ -280,6 +296,33 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			// An app launch or a gesture moves the screen too.
 			f.taps++
 			reply(200, "done")
+		case r.Method == http.MethodPost && path == "/session/s1/appium/start_recording_screen":
+			if f.recordingUnsupported {
+				reply(404, map[string]any{"error": "unknown command", "message": "The requested resource could not be found"})
+				return
+			}
+			if f.recordStartError != "" {
+				reply(500, map[string]any{"error": f.recordStartError, "message": "the recorder failed"})
+				return
+			}
+			f.recordStarts++
+			f.recordOptions, _ = body["options"].(map[string]any)
+			reply(200, nil)
+		case r.Method == http.MethodPost && path == "/session/s1/appium/stop_recording_screen":
+			f.recordStops++
+			if f.stopDelay > 0 {
+				delay := f.stopDelay
+				f.mu.Unlock()
+				time.Sleep(delay)
+				f.mu.Lock()
+			}
+			video := f.video
+			if video == nil {
+				video = fakeMP4(2048)
+			}
+			reply(200, base64.StdEncoding.EncodeToString(video))
+		case r.Method == http.MethodGet && path == "/session/s1/screenshot" && f.screenshot != "":
+			reply(200, f.screenshot)
 		case r.Method == http.MethodGet && path == "/session/s1/screenshot":
 			if len(f.logOnScreenshot) > 0 {
 				for len(f.logBatches) <= f.logReads {
@@ -308,10 +351,16 @@ func startAppium(t *testing.T, fake *fakeAppium, capabilities map[string]any) (*
 // startAppiumWith starts a device with extra runtime config keys.
 func startAppiumWith(t *testing.T, fake *fakeAppium, capabilities map[string]any, extra map[string]any) (*Appium, error) {
 	t.Helper()
+	return startAppiumOn(t, fake, &Appium{}, capabilities, extra)
+}
+
+// startAppiumOn initializes device (which the test may have bound first)
+// against the fake.
+func startAppiumOn(t *testing.T, fake *fakeAppium, device *Appium, capabilities map[string]any, extra map[string]any) (*Appium, error) {
+	t.Helper()
 	server := httptest.NewServer(fake.handler(t))
 	t.Cleanup(server.Close)
 	serverURL := strings.Replace(server.URL, "http://", "http://cloud-user:cloud-key@", 1) + "/wd/hub"
-	device := &Appium{}
 	config := map[string]any{
 		"appium_server_url":         serverURL,
 		"appium_capabilities":       capabilities,
@@ -328,7 +377,29 @@ func run(t *testing.T, device *Appium, action protocol.Action) *protocol.Result 
 	if err != nil {
 		t.Fatalf("%s returned an error: %v", action.Type, err)
 	}
+	awaitHandoff(t, device)
 	return result
+}
+
+// awaitHandoff waits until the evidence loop handed off what the last step
+// put in the outbox (it does so right after the step, outside the step's
+// time). Without a loop running, the outbox waits for the teardown.
+func awaitHandoff(t *testing.T, device *Appium) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if device.busy.TryLock() {
+			looping := device.evidence != nil && device.evidence.loopNudge != nil
+			device.busy.Unlock()
+			if !looping || device.outbox.settledForTest() {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the step's artifacts were not handed off")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestAppiumDrivesTheDevice(t *testing.T) {
