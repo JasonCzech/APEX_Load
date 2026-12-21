@@ -675,6 +675,14 @@
     ]
   },
   {
+    "id": "aks-network-requirements",
+    "title": "AKS network requirements",
+    "path": "docs/AKS_NETWORK_REQUIREMENTS.md",
+    "area": "admin-guide",
+    "group": "Installation",
+    "owner": "APEX Load maintainers"
+  },
+  {
     "id": "install-eks",
     "title": "Amazon EKS",
     "path": "deployments/k8s/eks/README.md",

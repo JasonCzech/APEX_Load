@@ -195,9 +195,11 @@ database dump in the opposite direction if writes happened on AKS.
   so load spikes never starve the controller; the cluster autoscaler grows the
   pool as KEDA adds pods. Remove the nodeSelector/toleration from
   `generator-statefulset.yaml` if you don't create the dedicated pool.
-- **Egress is intentionally unrestricted** — generators must reach the systems
-  under test. Lock down ingress instead (`network-policy.yaml`, API server
-  authorized IP ranges).
+- **Restricted egress, proxies, private endpoints, and customer ingress**: see
+  [AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md) for
+  the complete traffic matrix, private endpoint/DNS/NSG tables, UDR firewall
+  and explicit HTTP proxy allowlists, TLS-inspection CA setup, JFrog/ACR
+  registry options, and external vs. in-cluster NGINX ingress patterns.
 - **Browser VUsers**: the generator image bundles Alpine Chromium plus the
   Playwright driver and drives the system browser via
   `APEXLOAD_BROWSER_EXECUTABLE` — browser runs work under the hardened
