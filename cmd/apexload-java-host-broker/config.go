@@ -32,6 +32,7 @@ type profileConfig struct {
 	CPUMilli            int64             `json:"cpu_milli"`
 	ScratchBytes        int64             `json:"scratch_bytes"`
 	NodeSelector        map[string]string `json:"node_selector"`
+	ImagePullSecrets    []string          `json:"image_pull_secrets,omitempty"`
 	HostLeaseMS         int64             `json:"host_lease_ms"`
 	PreparationMS       int64             `json:"preparation_ms"`
 	InvocationMS        int64             `json:"invocation_ms"`
@@ -145,7 +146,7 @@ func clientTLS(files tlsFiles) (*tls.Config, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, RootCAs: roots}, nil
 }
 func (p profileConfig) managed(clientURI string) broker.ManagedPreparationConfig {
-	return broker.ManagedPreparationConfig{ConfigurationSHA256: p.ConfigurationSHA256, Pod: broker.ExecutionPodConfig{Image: p.Image, ServiceAccount: p.ServiceAccount, CPUmilli: p.CPUMilli, ScratchBytes: p.ScratchBytes, NodeSelector: p.NodeSelector}, BrokerClientURI: clientURI, LeaseTTL: time.Duration(p.HostLeaseMS) * time.Millisecond, PreparationTimeout: time.Duration(p.PreparationMS) * time.Millisecond, InvocationTimeout: time.Duration(p.InvocationMS) * time.Millisecond, TransportLifetime: time.Duration(p.TransportLifetimeMS) * time.Millisecond}
+	return broker.ManagedPreparationConfig{ConfigurationSHA256: p.ConfigurationSHA256, Pod: broker.ExecutionPodConfig{Image: p.Image, ServiceAccount: p.ServiceAccount, CPUmilli: p.CPUMilli, ScratchBytes: p.ScratchBytes, NodeSelector: p.NodeSelector, ImagePullSecrets: p.ImagePullSecrets}, BrokerClientURI: clientURI, LeaseTTL: time.Duration(p.HostLeaseMS) * time.Millisecond, PreparationTimeout: time.Duration(p.PreparationMS) * time.Millisecond, InvocationTimeout: time.Duration(p.InvocationMS) * time.Millisecond, TransportLifetime: time.Duration(p.TransportLifetimeMS) * time.Millisecond}
 }
 func (c brokerConfig) storeConfig() broker.Config {
 	return broker.Config{Namespace: c.Namespace, Budget: javarunner.HostBudget{MaxHosts: c.MaxHosts, MaxVUsers: c.MaxVUsers, MaxMemoryBytes: c.MaxMemoryBytes}}

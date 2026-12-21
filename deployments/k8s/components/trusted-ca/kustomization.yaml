@@ -1,0 +1,67 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Mount an extra PEM root CA bundle (ConfigMap `apexload-extra-ca`, key `ca.crt`)
+# into controller and generator containers and configure Go (SSL_CERT_DIR) and
+# Node/Playwright driver (NODE_EXTRA_CA_CERTS). Chromium browser VUsers use their
+# own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md (companion PR #598).
+patches:
+  - target:
+      kind: Deployment
+      name: apexload-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/apexload/extra-ca
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NODE_EXTRA_CA_CERTS
+          value: /etc/apexload/extra-ca/ca.crt
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: extra-ca
+          mountPath: /etc/apexload/extra-ca
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: extra-ca
+          configMap:
+            name: apexload-extra-ca
+            defaultMode: 292
+            items:
+              - key: ca.crt
+                path: ca.crt
+  - target:
+      kind: StatefulSet
+      labelSelector: app.kubernetes.io/component=generator
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: SSL_CERT_DIR
+          value: /etc/ssl/certs:/etc/apexload/extra-ca
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NODE_EXTRA_CA_CERTS
+          value: /etc/apexload/extra-ca/ca.crt
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: extra-ca
+          mountPath: /etc/apexload/extra-ca
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: extra-ca
+          configMap:
+            name: apexload-extra-ca
+            defaultMode: 292
+            items:
+              - key: ca.crt
+                path: ca.crt

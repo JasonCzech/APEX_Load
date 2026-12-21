@@ -364,3 +364,48 @@ replicas use the same Secret. Existing databases keep their configured provider
 until an explicit settings change. Follow the
 [authentication runbook](../../../docs/AUTH_RBAC_OPERATIONS_RUNBOOK.md) for
 migration and recovery.
+
+### Customer network constraints (JFrog, extra CA, proxy, NGINX)
+
+For AKS deployments behind corporate proxies, TLS inspection, private
+registries, or customer-managed NGINX (see `docs/AKS_NETWORK_REQUIREMENTS.md`
+from companion PR #598 and the ready-to-edit
+`deployments/helm/apexload/examples/aks-egress-locked.yaml` values example):
+
+- `image.pullSecrets`: list of secret-name strings or `{name: <secret>}`
+  objects attached to both ServiceAccounts, the controller Deployment, and
+  every generator StatefulSet pod spec (covering the `java-vuser-runner`
+  sidecar).
+- `trustedCA.configMap` / `trustedCA.key` (default `ca.crt`): mounts the CA
+  ConfigMap read-only at `/etc/apexload/extra-ca` on controller and generator
+  containers and sets `SSL_CERT_DIR=/etc/ssl/certs:/etc/apexload/extra-ca` and
+  `NODE_EXTRA_CA_CERTS=/etc/apexload/extra-ca/<key>`. Concatenate multiple PEM
+  root CAs into that single file for Node. Chromium browser VUsers use their
+  own NSS database (not `SSL_CERT_DIR`), and Java Vusers use their JVM
+  `trustStore`; see the network requirements guide for workarounds.
+- `proxy.*`: pod-level `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (upper and lower
+  case), `APEXLOAD_INTEGRATION_PROXY` (`controller`), and
+  `APEXLOAD_HTTP_PROXY_MODE_DEFAULT` (`controller` and `generator`), with
+  independent `controllerEnabled` / `generatorEnabled` toggles for
+  `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (explicit `httpEngineDefaultMode` and
+  `integrationProxy` opt-outs are always emitted, inline URL credentials are
+  rejected, and the loopback `java-vuser-runner` sidecar never receives proxy
+  env vars). Prefer pod-level injection over
+  AKS node-level `http_proxy_config` when node/OS pulls must stay on a Bastion
+  UDR; on clusters with AKS `http_proxy_config` already enabled, use pod
+  annotation `kubernetes.azure.com/no-http-proxy-vars: "true"` to opt out.
+- `controller.service.*`: configure `type` (`ClusterIP`, `NodePort`, or
+  `LoadBalancer`), `annotations`, `externalTrafficPolicy`, `loadBalancerIP`,
+  and `loadBalancerSourceRanges`. For `LoadBalancer` or `NodePort`, metrics port
+  `9091` moves to a separate `ClusterIP` `Service/apexload-controller-metrics`.
+  When `ingress.enabled=false`, set `controller.publicURL` to a clean HTTPS URL.
+  In non-scale-out HA mode (`controller.ha.enabled=true` without
+  `controller.scaleOut.enabled=true`), `Service/apexload-controller` balances
+  across all replicas while `apexload-controller-active` remains `ClusterIP`
+  only; use a single controller, enable scale-out peer forwarding, or route
+  leader-only paths to `apexload-controller-active` separately.
+- `networkPolicy.ingressPodLabels` / `networkPolicy.ingressFrom`: combine
+  `ingressPodLabels` with `ingressNamespace` on the same `from` peer entry
+  (required when NGINX runs in a shared namespace such as `kube-system`), or
+  supply `ipBlock` `{cidr, except}` entries for an external NGINX appliance (set
+  `ingressNamespace: ""` to drop the namespace allow rule).

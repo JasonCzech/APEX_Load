@@ -168,8 +168,184 @@ release values bypass values.yaml; deep overwrite preserves explicit false,
 empty lists and operator overrides while filling missing nested keys. */}}
 {{- define "apexload.upgradeValues" -}}
 {{- $defaults := .Files.Get "defaults/upgrade.yaml" | fromYaml -}}
-{{- $configured := pick .Values "http3" "archiveStaging" "networkPolicy" -}}
+{{- $configured := pick .Values "http3" "archiveStaging" "networkPolicy" "trustedCA" "proxy" -}}
 {{- mustMergeOverwrite $defaults $configured | toJson -}}
+{{- end -}}
+
+{{- define "apexload.imagePullSecrets" -}}
+{{- $raw := list -}}
+{{- if and (kindIs "map" .Values.image) (hasKey .Values.image "pullSecrets") -}}
+{{- $raw = index .Values.image "pullSecrets" | default list -}}
+{{- end -}}
+{{- $seen := dict -}}
+{{- $out := list -}}
+{{- range $entry := $raw -}}
+{{- $name := "" -}}
+{{- if kindIs "string" $entry -}}
+{{- $name = trim $entry -}}
+{{- else if and (kindIs "map" $entry) (eq (len $entry) 1) (hasKey $entry "name") (kindIs "string" (index $entry "name")) -}}
+{{- $name = trim (index $entry "name") -}}
+{{- else -}}
+{{- fail "image.pullSecrets entries must be secret name strings or {name: <secret>} objects" -}}
+{{- end -}}
+{{- if or (eq $name "") (gt (len $name) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$" $name)) -}}
+{{- fail (printf "image.pullSecrets contains invalid Secret name %q" $name) -}}
+{{- end -}}
+{{- if not (hasKey $seen $name) -}}
+{{- $_ := set $seen $name true -}}
+{{- $out = append $out (dict "name" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if $out -}}
+imagePullSecrets:
+{{ toYaml $out }}
+{{- end -}}
+{{- end -}}
+
+{{- define "apexload.trustedCA" -}}
+{{- $values := include "apexload.upgradeValues" . | fromJson -}}
+{{- $cfg := $values.trustedCA | default dict -}}
+{{- $configMap := trim (toString (default "" $cfg.configMap)) -}}
+{{- $key := trim (toString (default "ca.crt" $cfg.key)) -}}
+{{- if ne $configMap "" -}}
+{{- if or (gt (len $configMap) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$" $configMap)) -}}
+{{- fail (printf "trustedCA.configMap must be a valid DNS subdomain name, got %q" $configMap) -}}
+{{- end -}}
+{{- if or (eq $key "") (gt (len $key) 253) (not (regexMatch "^[A-Za-z0-9._-]+$" $key)) (regexMatch "^(\\.$|\\.\\.)" $key) -}}
+{{- fail (printf "trustedCA.key must be a safe ConfigMap key name, got %q" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "configMap" $configMap "key" $key) -}}
+{{- end -}}
+
+{{- define "apexload.trustedCAEnv" -}}
+{{- $ca := include "apexload.trustedCA" . | fromJson -}}
+{{- if ne $ca.configMap "" -}}
+- name: SSL_CERT_DIR
+  value: "/etc/ssl/certs:/etc/apexload/extra-ca"
+- name: NODE_EXTRA_CA_CERTS
+  value: {{ printf "/etc/apexload/extra-ca/%s" $ca.key | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- define "apexload.trustedCAMount" -}}
+{{- $ca := include "apexload.trustedCA" . | fromJson -}}
+{{- if ne $ca.configMap "" -}}
+- name: extra-ca
+  mountPath: /etc/apexload/extra-ca
+  readOnly: true
+{{- end -}}
+{{- end -}}
+
+{{- define "apexload.trustedCAVolume" -}}
+{{- $ca := include "apexload.trustedCA" . | fromJson -}}
+{{- if ne $ca.configMap "" -}}
+- name: extra-ca
+  configMap:
+    name: {{ $ca.configMap | quote }}
+    defaultMode: 0444
+    items:
+      - key: {{ $ca.key | quote }}
+        path: {{ $ca.key | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- define "apexload.proxyConfig" -}}
+{{- $values := include "apexload.upgradeValues" . | fromJson -}}
+{{- $cfg := $values.proxy | default dict -}}
+{{- $httpProxy := trim (toString (default "" $cfg.httpProxy)) -}}
+{{- $httpsProxy := trim (toString (default "" $cfg.httpsProxy)) -}}
+{{- $noProxy := trim (toString (default "" $cfg.noProxy)) -}}
+{{- $engineMode := trim (toString (default "" $cfg.httpEngineDefaultMode)) -}}
+{{- $integrationProxy := trim (toString (default "" $cfg.integrationProxy)) -}}
+{{- $controllerEnabled := true -}}
+{{- if hasKey $cfg "controllerEnabled" -}}
+{{- $controllerEnabled = not (empty (index $cfg "controllerEnabled")) -}}
+{{- end -}}
+{{- $generatorEnabled := true -}}
+{{- if hasKey $cfg "generatorEnabled" -}}
+{{- $generatorEnabled = not (empty (index $cfg "generatorEnabled")) -}}
+{{- end -}}
+{{- $proxyURLPattern := "^https?://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?:(?::[0-9A-Fa-f]{1,4}){1,6})|:(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:))\\])(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?(?:/[^?#\\\\\\s\\x00-\\x1F\\x7F]*)?$" -}}
+{{- if and (ne $httpProxy "") (not (regexMatch $proxyURLPattern $httpProxy)) -}}
+{{- fail "proxy.httpProxy must be a valid http:// or https:// URL without credentials, query, fragment, whitespace, backslash, or control characters" -}}
+{{- end -}}
+{{- if and (ne $httpsProxy "") (not (regexMatch $proxyURLPattern $httpsProxy)) -}}
+{{- fail "proxy.httpsProxy must be a valid http:// or https:// URL without credentials, query, fragment, whitespace, backslash, or control characters" -}}
+{{- end -}}
+{{- if regexMatch "[\\x00-\\x1F\\x7F]" $noProxy -}}
+{{- fail "proxy.noProxy must not contain control characters" -}}
+{{- end -}}
+{{- if not (has $engineMode (list "" "none" "system")) -}}
+{{- fail (printf "proxy.httpEngineDefaultMode must be empty, none, or system, got %q" $engineMode) -}}
+{{- end -}}
+{{- if not (has $integrationProxy (list "" "off" "env")) -}}
+{{- fail (printf "proxy.integrationProxy must be empty, off, or env, got %q" $integrationProxy) -}}
+{{- end -}}
+{{- toJson (dict "httpProxy" $httpProxy "httpsProxy" $httpsProxy "noProxy" $noProxy "httpEngineDefaultMode" $engineMode "integrationProxy" $integrationProxy "controllerEnabled" $controllerEnabled "generatorEnabled" $generatorEnabled) -}}
+{{- end -}}
+
+{{- define "apexload.proxyEnv" -}}
+{{- $root := index . 0 -}}
+{{- $role := index . 1 -}}
+{{- $cfg := include "apexload.proxyConfig" $root | fromJson -}}
+{{- $enabled := ternary $cfg.controllerEnabled $cfg.generatorEnabled (eq $role "controller") -}}
+{{- $env := list -}}
+{{- if $enabled -}}
+{{- if ne $cfg.httpProxy "" -}}
+{{- $env = append $env (dict "name" "HTTP_PROXY" "value" $cfg.httpProxy) -}}
+{{- $env = append $env (dict "name" "http_proxy" "value" $cfg.httpProxy) -}}
+{{- end -}}
+{{- if ne $cfg.httpsProxy "" -}}
+{{- $env = append $env (dict "name" "HTTPS_PROXY" "value" $cfg.httpsProxy) -}}
+{{- $env = append $env (dict "name" "https_proxy" "value" $cfg.httpsProxy) -}}
+{{- end -}}
+{{- if ne $cfg.noProxy "" -}}
+{{- $env = append $env (dict "name" "NO_PROXY" "value" $cfg.noProxy) -}}
+{{- $env = append $env (dict "name" "no_proxy" "value" $cfg.noProxy) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $role "controller") (ne $cfg.integrationProxy "") -}}
+{{- $env = append $env (dict "name" "APEXLOAD_INTEGRATION_PROXY" "value" $cfg.integrationProxy) -}}
+{{- end -}}
+{{- if ne $cfg.httpEngineDefaultMode "" -}}
+{{- $env = append $env (dict "name" "APEXLOAD_HTTP_PROXY_MODE_DEFAULT" "value" $cfg.httpEngineDefaultMode) -}}
+{{- end -}}
+{{- if $env -}}
+{{ toYaml $env }}
+{{- end -}}
+{{- end -}}
+
+{{- define "apexload.controllerService" -}}
+{{- $controller := .Values.controller | default dict -}}
+{{- $configured := dict -}}
+{{- if and (kindIs "map" $controller) (hasKey $controller "service") (kindIs "map" (index $controller "service")) -}}
+{{- $configured = index $controller "service" -}}
+{{- end -}}
+{{- $type := trim (toString (default "ClusterIP" $configured.type)) -}}
+{{- $annotations := dict -}}
+{{- if and (hasKey $configured "annotations") (kindIs "map" (index $configured "annotations")) -}}
+{{- $annotations = index $configured "annotations" -}}
+{{- end -}}
+{{- $trafficPolicy := trim (toString (default "" $configured.externalTrafficPolicy)) -}}
+{{- $lbIP := trim (toString (default "" $configured.loadBalancerIP)) -}}
+{{- $lbRanges := list -}}
+{{- if and (hasKey $configured "loadBalancerSourceRanges") (index $configured "loadBalancerSourceRanges") -}}
+{{- $lbRanges = index $configured "loadBalancerSourceRanges" -}}
+{{- end -}}
+{{- if not (has $type (list "ClusterIP" "NodePort" "LoadBalancer")) -}}
+{{- fail (printf "controller.service.type must be ClusterIP, NodePort, or LoadBalancer, got %q" $type) -}}
+{{- end -}}
+{{- if and (eq $type "ClusterIP") (ne $trafficPolicy "") -}}
+{{- fail "controller.service.externalTrafficPolicy is only valid when controller.service.type is NodePort or LoadBalancer" -}}
+{{- end -}}
+{{- if not (has $trafficPolicy (list "" "Cluster" "Local")) -}}
+{{- fail (printf "controller.service.externalTrafficPolicy must be Cluster or Local, got %q" $trafficPolicy) -}}
+{{- end -}}
+{{- if and (ne $type "LoadBalancer") (or (ne $lbIP "") (gt (len $lbRanges) 0)) -}}
+{{- fail "controller.service.loadBalancerIP and loadBalancerSourceRanges are only valid when controller.service.type is LoadBalancer" -}}
+{{- end -}}
+{{- toJson (dict "type" $type "annotations" $annotations "externalTrafficPolicy" $trafficPolicy "loadBalancerIP" $lbIP "loadBalancerSourceRanges" $lbRanges) -}}
 {{- end -}}
 
 {{/*

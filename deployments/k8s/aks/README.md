@@ -328,6 +328,18 @@ does not satisfy that production gate.
 - Lease/fencing implementation: `pkg/api/execution_leadership.go`, `pkg/storage/sqlite_schedules.go`
 - Opt-in failover soak: `pkg/api/ha_failover_soak_test.go`
 
+## Customer network Kustomize components
+
+Opt-in components under `deployments/k8s/components/` compose with `deployments/k8s/aks` for customer-controlled networks (see `docs/AKS_NETWORK_REQUIREMENTS.md` from companion PR #598):
+
+- `../components/image-pull-secrets`: adds `imagePullSecrets` (`apexload-registry-pull`) to both ServiceAccounts, the controller Deployment, and every generator StatefulSet (including `aks-scaleout` slot workers) for JFrog Artifactory or private registries.
+- `../components/trusted-ca`: mounts ConfigMap `apexload-extra-ca` (`ca.crt`) read-only at `/etc/apexload/extra-ca` with `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` on the controller and every generator StatefulSet (Chromium browser VUsers use their own NSS database; Java Vusers use their JVM `trustStore`).
+- `../components/proxy`: injects pod-level `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (upper and lower case) plus `APEXLOAD_HTTP_PROXY_MODE_DEFAULT=none` on the controller and every generator StatefulSet and `APEXLOAD_INTEGRATION_PROXY=env` on the controller, leaving AKS node-level `http_proxy_config` disabled so node/OS binary pulls stay on the Bastion UDR.
+- `../components/ingress-class`: switches `Ingress/apexload-controller` to `ingressClassName: nginx` and combines `kube-system` `namespaceSelector` + NGINX `podSelector` on the same `NetworkPolicy` `from` peer entry (AND semantics).
+- `../components/ingress-external-nginx`: deletes the `Ingress`, switches `Service/apexload-controller` to an internal Azure `LoadBalancer` exposing only port `8080`, adds a separate `ClusterIP` `Service/apexload-controller-metrics` on `9091`, and replaces the controller ingress `NetworkPolicy` peer with an `ipBlock`. In non-scale-out HA mode (`aks-ha` without `aks-scaleout`), `Service/apexload-controller` balances across all replicas while `apexload-controller-active` remains `ClusterIP` only; use a single controller, `aks-scaleout` peer forwarding, or separate leader-only routing to `apexload-controller-active`.
+
+For Helm deployments, see `deployments/helm/apexload/examples/aks-egress-locked.yaml`.
+
 ## Azure Monitor managed Prometheus overlay
 
 The `deployments/k8s/aks-azure-monitor` overlay switches the AKS KEDA scaler from an in-cluster

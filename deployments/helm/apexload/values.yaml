@@ -9,8 +9,40 @@ image:
   # Always re-pull at schedule time: production runs pin a registry tag, and a
   # re-pushed tag (or a hotfix) must not be masked by a stale node-cached image.
   pullPolicy: Always
+  # Optional imagePullSecrets for private registries (for example JFrog
+  # Artifactory). Entries may be secret-name strings or {name: <secret>} objects.
+  pullSecrets: []
   controllerRepository: apexload-controller
   generatorRepository: apexload-generator
+
+# Optional extra CA certificate bundle (for example a TLS-inspecting firewall or
+# corporate proxy root CA) mounted read-only at /etc/apexload/extra-ca on
+# controller and generator containers with SSL_CERT_DIR and NODE_EXTRA_CA_CERTS.
+# Chromium browser VUsers use their own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md (companion PR #598).
+trustedCA:
+  configMap: ""
+  key: ca.crt
+
+# Optional pod-level HTTP(S) proxy settings for explicit-proxy environments.
+# Prefer pod-level injection over AKS node-level http_proxy_config when node/OS
+# binary pulls must stay on a Bastion UDR. controllerEnabled/generatorEnabled
+# toggle HTTP_PROXY/HTTPS_PROXY/NO_PROXY per role; explicit httpEngineDefaultMode
+# and integrationProxy values are still emitted so opt-outs ("none"/"off") take
+# effect even when the role toggle is false. Inline URL credentials (user:pass@)
+# are rejected so secrets are never stored plaintext in release values or Pod
+# specs. The loopback java-vuser-runner sidecar never receives proxy env vars.
+proxy:
+  httpProxy: ""
+  httpsProxy: ""
+  noProxy: ""
+  # Fleet-wide default for generator/controller HTTP load engine ("" leaves
+  # unset; "none" or "system"). Script proxy_mode always takes precedence.
+  httpEngineDefaultMode: ""
+  # Opt-in proxy routing for SSRF-guarded controller integrations ("" leaves
+  # unset; "off" or "env").
+  integrationProxy: ""
+  controllerEnabled: true
+  generatorEnabled: true
 
 dataPlatform:
   configMapName: apexload-data-platform
@@ -101,6 +133,20 @@ controller:
   # portion is propagated into container and service ports, including
   # EndpointSlice.
   addr: ":8080"
+  # Controller API Service configuration. When type is LoadBalancer or NodePort,
+  # metrics port 9091 is omitted from Service/apexload-controller and served via
+  # a separate ClusterIP Service/apexload-controller-metrics.
+  # Note: in non-scale-out HA mode (controller.ha.enabled=true with
+  # controller.scaleOut.enabled=false), Service/apexload-controller balances across
+  # all replicas while apexload-controller-active remains ClusterIP-only; use a
+  # single controller, enable scale-out peer forwarding, or route leader-only
+  # paths separately to apexload-controller-active.
+  service:
+    type: ClusterIP
+    annotations: {}
+    externalTrafficPolicy: ""
+    loadBalancerIP: ""
+    loadBalancerSourceRanges: []
   ha:
     enabled: false
     # EndpointSlice address family for the leader-only controller Service.
@@ -352,6 +398,15 @@ ingress:
 networkPolicy:
   enabled: true
   ingressNamespace: app-routing-system
+  # Optional pod label selector combined with ingressNamespace on the SAME
+  # NetworkPolicy `from` peer entry (AND semantics). Required when NGINX runs
+  # inside a shared namespace such as kube-system so CoreDNS and system agents
+  # cannot reach controller port 8080.
+  ingressPodLabels: {}
+  # Optional ipBlock allow entries (each {cidr: "...", except: ["..."]}) on the
+  # controller HTTP port only, for external NGINX appliances behind an internal
+  # LoadBalancer. Set ingressNamespace: "" to remove the namespace allow rule.
+  ingressFrom: []
   monitoringNamespace: monitoring
   # Egress profiles, off by default: without them the controller and the
   # generators reach any destination the cluster allows. Enabled, each pod
