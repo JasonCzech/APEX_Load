@@ -21,11 +21,17 @@ const maxAppiumStableMs = 60 * 1000
 // HTTP groups supply the load, and its transactions time what a person on
 // the device sees.
 func appiumActionSpecs() []ActionSpec {
-	element := func(doc string) []FieldSpec {
+	// element is the fields of a step on an element; settles says whether
+	// the step may settle, so its wait also bounds the next screen's.
+	element := func(doc string, settles bool) []FieldSpec {
+		timeoutDoc := "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds)."
+		if settles {
+			timeoutDoc += " It also bounds waiting for the next screen."
+		}
 		return []FieldSpec{
 			{Name: "target", Required: true, Kind: FieldKindString, Doc: doc + " Its accessibility id unless params.using names another locator."},
 			{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy; defaults to accessibility id."},
-			{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen."},
+			{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: timeoutDoc},
 		}
 	}
 	// stepWait bounds a launch's or a mobile command's wait for its ready
@@ -44,14 +50,14 @@ func appiumActionSpecs() []ActionSpec {
 			Type:      "appium_tap",
 			Protocols: []string{appiumprotocol.ProtocolName},
 			Summary:   "Waits for an element on the device and taps it, timed until the next screen is ready.",
-			Fields:    append(element("The element to tap."), settle...),
+			Fields:    append(element("The element to tap.", true), settle...),
 			Validate:  validateAppiumElementAction,
 		},
 		{
 			Type:      "appium_type",
 			Protocols: []string{appiumprotocol.ProtocolName},
 			Summary:   "Waits for a text field on the device and types into it.",
-			Fields: append(append(element("The field to type into."),
+			Fields: append(append(element("The field to type into.", true),
 				FieldSpec{Name: "value", Kind: FieldKindString, Doc: "The text to type; template variables are expanded."},
 				FieldSpec{Name: "params.clear", Kind: FieldKindBool, Doc: "Clear the field first."},
 			), settle...),
@@ -61,7 +67,7 @@ func appiumActionSpecs() []ActionSpec {
 			Type:      "appium_wait",
 			Protocols: []string{appiumprotocol.ProtocolName},
 			Summary:   "Waits until an element shows on the device, optionally with some text; the element's text is the step's response.",
-			Fields: append(element("The element to wait for."),
+			Fields: append(element("The element to wait for.", false),
 				FieldSpec{Name: "params.text", Kind: FieldKindString, Doc: "Text the element must contain."},
 			),
 			Validate: validateAppiumElementAction,

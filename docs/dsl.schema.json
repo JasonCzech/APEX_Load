@@ -1229,7 +1229,7 @@
                     "type": "string"
                   },
                   "timeout_ms": {
-                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen.",
+                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds).",
                     "type": "integer"
                   },
                   "using": {
@@ -8169,12 +8169,16 @@
           "type": "boolean"
         },
         "probe": {
+          "pattern": "^\\s*(?:|[sS][oO][uU][rR][cC][eE]|[sS][cC][rR][eE][eE][nN][sS][hH][oO][tT])\\s*$",
           "type": "string"
         },
         "settle": {
+          "pattern": "^\\s*(?:|[aA][uU][tT][oO]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE])\\s*$",
           "type": "string"
         },
         "stable_ms": {
+          "maximum": 60000,
+          "minimum": 0,
           "type": "integer"
         }
       },

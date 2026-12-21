@@ -172,7 +172,9 @@ func TestRealAppiumSettleOnSettingsNavigation(t *testing.T) {
 		if distant.commandMedian-near.commandMedian < 150 {
 			t.Errorf("%s: the added latency did not show in the command time", mode)
 		}
-		if shift := math.Abs(distant.uiMedian - near.uiMedian); shift > max(near.resolutionMax, distant.resolutionMax)+100 {
+		// The done-when: added hub latency moves perceived time by no more
+		// than the timing's resolution.
+		if shift := math.Abs(distant.uiMedian - near.uiMedian); shift > max(near.resolutionMax, distant.resolutionMax) {
 			t.Errorf("%s: perceived time moved %.0f ms with the latency, more than its resolution", mode, shift)
 		}
 	}

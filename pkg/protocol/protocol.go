@@ -1040,12 +1040,16 @@ type Result struct {
 	// as it does think time. Duration already excludes it.
 	ExcludedTime time.Duration `json:"-"`
 	// DeviceTransition marks a device step timed until the next screen was
-	// ready. The engine tags it, and a transaction that contains it, with
-	// DeviceTransitionDimension.
+	// ready whose command reached the device: one that settled, or a missed
+	// transition (the command carried out, its screen never settled). A step
+	// that failed before its command was sent, whose command the server
+	// refused, or that the run stopped is not one. The engine tags it, and a transaction that
+	// contains it, with DeviceTransitionDimension.
 	DeviceTransition bool `json:"-"`
 	// NotRetryable marks a failure a step retry must not repeat: the step's
-	// action already took effect (a device tap carried out whose next screen
-	// never settled). The error class is unchanged.
+	// action already took effect, or may have (a device tap carried out
+	// whose next screen never settled, or one sent that got no answer). The
+	// error class is unchanged.
 	NotRetryable bool `json:"-"`
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -129,9 +130,12 @@ type stepTiming struct {
 	ctx            context.Context
 	mode           string
 	sent, answered time.Time
+	// reached: the last attempt's command reached the device (see
+	// commandReached).
+	reached bool
 	// baseline is the screen just before the command, which a stable settle
-	// must see change (hasBaseline false: the read failed, so any screen
-	// counts, as without one).
+	// must see change (hasBaseline false: the read failed twice, so any
+	// screen counts, and the step's evidence says its time is unverified).
 	baseline    [sha256.Size]byte
 	hasBaseline bool
 	// restore puts back what prepare switched off (the idle wait).
@@ -157,7 +161,14 @@ func (a *Appium) prepare(t *stepTiming) {
 		// a screen that refused the command to go quiet could use up the
 		// step's wait.
 		t.hasBaseline = false
-		if screen, err := a.observeScreen(ctx); err == nil {
+		screen, err := a.observeScreen(ctx)
+		if err != nil && transientObservation(ctx, err) && pause(ctx, settlePollPause) == nil {
+			// A read can fail while the screen changes under UiAutomator2:
+			// read once more, as without a baseline the old screen could
+			// settle the step.
+			screen, err = a.observeScreen(ctx)
+		}
+		if err == nil {
 			t.baseline, t.hasBaseline = sha256.Sum256([]byte(screen)), true
 		}
 	}
@@ -170,7 +181,30 @@ func (t *stepTiming) command(run func() error) error {
 	t.sent = time.Now()
 	err := run()
 	t.answered = time.Now()
+	t.reached = commandReached(t.ctx, err)
 	return err
+}
+
+// commandReached reports whether a step's command reached the device: the
+// server carried it out, or gave no answer (the connection dropped or the
+// wait ran out after the request was sent, so it may have been carried
+// out). It did not when the server answered with an error (it refused the
+// command), when the request never left (the connection was never made: a
+// dial, proxy or DNS failure), or when the run stopped while it was out.
+func commandReached(ctx context.Context, err error) bool {
+	if err == nil {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	var refused *webdriverError
+	var dns *net.DNSError
+	if errors.As(err, &refused) || errors.As(err, &dns) {
+		return false
+	}
+	var op *net.OpError
+	return !errors.As(err, &op) || (op.Op != "dial" && op.Op != "proxyconnect")
 }
 
 // finish puts back what prepare switched off, unless the step's error says
@@ -504,6 +538,12 @@ func (a *Appium) applySettledTiming(result *protocol.Result, mode string, timing
 	}
 	if mode == SettleStable {
 		evidence["probe"] = a.timing.probe
+		if !timing.hasBaseline {
+			// The screen before the command could not be read, so the check
+			// that the screen changed was skipped: the step may have settled
+			// on the old screen, and its time is unverified.
+			evidence["baseline_unavailable"] = true
+		}
 	}
 	a.attachStepEvidence(result, evidence)
 }

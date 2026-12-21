@@ -1439,7 +1439,9 @@ bar showing a level, such as a storage bar, is part of the screen like any other
 content, so a page-load bar that pauses for the stable window settles the step there;
 use `params.ready` for such screens too. A
 screen that never stops changing (a carousel, an animation) fails the step as a
-timeout, which a step retry does not repeat, since the tap was carried out. A step
+timeout, which a step retry does not repeat, since the tap was carried out; nor does
+it repeat a tap that was sent but got no answer, which the device may have carried
+out. A step
 with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
 second for its screen. With `params.ready`, name an element only the next screen has:
 one already on the old screen is found at once. The Appium server's round trip, measured at the start of each
@@ -1448,13 +1450,23 @@ Finding the element and confirming the screen is overhead and is left out of the
 and of any transaction around it, in load runs and debug runs alike. Typing and mobile
 commands are timed as before unless they set `params.settle` or name a ready element
 (`params.ready`, which times them until it is found); waits,
-screenshots and closing the app always time the whole step. A new Appium script makes
-each step its own transaction (**Auto transactions: per action**), so each step's time
-is reported on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
+screenshots and closing the app always time the whole step. Choosing the Appium
+protocol for a script in the script editor makes each step its own transaction
+(**Auto transactions: per action**), so each step's time is reported on its own. A
+script created any other way (through the API, an import, AI authoring or `apexctl`)
+does not get this: set `config.run_logic.auto_transactions` to `"per_action"` in it
+yourself; otherwise its only transactions are the iteration and any you mark, so no
+step's perceived time is judged on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
 the default: **The whole step, as before** restores the earlier timing. Each settled
 step's evidence (`device_step`) shows the perceived time, the server's command time,
-the round trip subtracted and the timing's resolution. Transactions that contain a
-screen change carry the dimension `device_transition: true`. On Android, the driver's
+the round trip subtracted and the timing's resolution. A stable step whose screen could
+not be read before its tap, even on a second try, is marked `baseline_unavailable`: the
+check that the screen changed was skipped, so the step may have settled on the old
+screen, and its time is unverified. Steps timed to their next screen, and the
+transactions that contain one, carry the dimension `device_transition: true`, including
+a step whose tap was carried out but whose screen never came; a step that failed
+before its tap was sent (its element never found) or whose tap the server refused is
+not marked. On Android, the driver's
 wait for the app to go idle is switched off while the screen is watched (it would add
 its quiet time to every step) and put back afterwards. iOS has not been checked yet;
 its driver also waits for the app to be idle and may add the same delay. With the
