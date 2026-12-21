@@ -23,7 +23,7 @@ resource "azurerm_container_group" "generator_template" {
   # A private group has no public endpoint at all; a public one would put the
   # generator's gRPC control port on the internet.
   ip_address_type = local.container_instances_direct ? "Private" : "None"
-  subnet_ids      = local.container_instances_direct ? [azurerm_subnet.container_instances[0].id] : null
+  subnet_ids      = local.container_instances_direct ? [local.aci_generator_subnet_id] : null
 
   identity {
     type         = "UserAssigned"
@@ -62,6 +62,12 @@ resource "azurerm_container_group" "generator_template" {
     }
   }
 
+  depends_on = [
+    azurerm_role_assignment.generator_acr_pull,
+    azurerm_private_endpoint.acr,
+    azurerm_private_dns_zone_virtual_network_link.acr,
+  ]
+
   lifecycle {
     precondition {
       condition     = var.generator_image != ""
@@ -72,6 +78,10 @@ resource "azurerm_container_group" "generator_template" {
       # needs the controller URL to dial out.
       condition     = local.container_instances_direct || startswith(var.controller_public_url, "https://")
       error_message = "Container Instances without a delegated subnet must reverse-connect, which requires an HTTPS controller_public_url."
+    }
+    precondition {
+      condition     = !local.container_instances_direct || local.aci_generator_subnet_id != null
+      error_message = "existing_aci_generator_subnet_id is required when existing_vnet_id is set and generator_compute=\"container_instances\" in private mode."
     }
   }
 }
@@ -106,7 +116,7 @@ output "container_instances_registration_manifest" {
       azure_container_instances = {
         resource_group           = azurerm_resource_group.main.name
         container_group_template = azurerm_container_group.generator_template[0].name
-        subnet_id                = local.container_instances_direct ? azurerm_subnet.container_instances[0].id : null
+        subnet_id                = local.container_instances_direct ? local.aci_generator_subnet_id : null
         location                 = azurerm_resource_group.main.location
         expected_principal_id    = azurerm_user_assigned_identity.generator.principal_id
       }

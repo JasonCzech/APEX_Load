@@ -7,7 +7,7 @@ locals {
 }
 
 resource "random_password" "generator_gateway_token" {
-  count   = local.container_apps_generators && trimspace(var.generator_gateway_token) == "" ? 1 : 0
+  count   = (local.container_apps_generators || (local.container_instances_enabled && !local.container_instances_direct)) && trimspace(var.generator_gateway_token) == "" ? 1 : 0
   length  = 48
   special = false
 }
@@ -18,8 +18,15 @@ resource "azurerm_container_app_environment" "apexload" {
   location                   = azurerm_resource_group.main.location
   resource_group_name        = azurerm_resource_group.main.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
-  infrastructure_subnet_id   = local.private_network_enabled ? azurerm_subnet.container_apps[0].id : null
+  infrastructure_subnet_id   = local.private_network_enabled ? local.aca_infra_subnet_id : null
   tags                       = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = !local.private_network_enabled || local.aca_infra_subnet_id != null
+      error_message = "existing_aca_infra_subnet_id is required when existing_vnet_id is set and Container Apps is enabled in private mode."
+    }
+  }
 }
 
 resource "azurerm_role_assignment" "controller_container_apps_operator" {
@@ -37,7 +44,7 @@ resource "azurerm_role_assignment" "controller_acr_pull" {
 }
 
 resource "azurerm_role_assignment" "generator_acr_pull" {
-  count                = local.container_apps_generators ? 1 : 0
+  count                = local.container_apps_generators || local.container_instances_enabled ? 1 : 0
   scope                = azurerm_container_registry.main.id
   role_definition_name = "AcrPull"
   principal_id         = azurerm_user_assigned_identity.generator.principal_id
@@ -142,6 +149,12 @@ resource "azurerm_container_app" "controller" {
       }
     }
   }
+  depends_on = [
+    azurerm_role_assignment.controller_acr_pull,
+    azurerm_private_endpoint.acr,
+    azurerm_private_dns_zone_virtual_network_link.acr,
+  ]
+
   lifecycle {
     precondition {
       condition     = var.controller_image != ""
@@ -212,6 +225,12 @@ resource "azurerm_container_app" "generator_warm" {
       }
     }
   }
+  depends_on = [
+    azurerm_role_assignment.generator_acr_pull,
+    azurerm_private_endpoint.acr,
+    azurerm_private_dns_zone_virtual_network_link.acr,
+  ]
+
   lifecycle {
     precondition {
       condition     = var.generator_image != "" && startswith(var.controller_public_url, "https://")
@@ -286,6 +305,12 @@ resource "azurerm_container_app_job" "generator_burst" {
       }
     }
   }
+
+  depends_on = [
+    azurerm_role_assignment.generator_acr_pull,
+    azurerm_private_endpoint.acr,
+    azurerm_private_dns_zone_virtual_network_link.acr,
+  ]
 }
 
 output "container_apps_registration_manifest" {

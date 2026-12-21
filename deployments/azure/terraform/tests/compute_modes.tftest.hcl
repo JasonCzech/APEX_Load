@@ -222,3 +222,582 @@ run "external_container_instances" {
     error_message = "external/Container Instances must disable AKS and still provision ACI generators."
   }
 }
+
+run "customer_udr_nsgs_and_private_endpoints" {
+  command = plan
+
+  plan_options {
+    target = [
+      azurerm_kubernetes_cluster.main[0],
+      azurerm_subnet_route_table_association.aks_system[0],
+      azurerm_subnet_route_table_association.aks_generators[0],
+      azurerm_network_security_group.aks_system[0],
+      azurerm_network_security_group.aks_generators[0],
+      azurerm_network_security_group.private_endpoints[0],
+      azurerm_private_endpoint.acr[0],
+      azurerm_private_endpoint.eventhubs[0],
+      azurerm_private_endpoint.file[0],
+    ]
+  }
+
+  variables {
+    controller_compute                    = "aks"
+    generator_compute                     = "aks"
+    network_mode                          = "private"
+    aks_outbound_type                     = "userDefinedRouting"
+    egress_firewall_private_ip            = "10.50.0.4"
+    aks_web_app_routing_enabled           = false
+    inbound_source_cidrs                  = ["10.50.2.0/24"]
+    inbound_destination_ports             = ["80", "443", "30000-32767"]
+    application_proxy_cidrs               = ["10.50.1.10/32"]
+    application_proxy_ports               = ["3128"]
+    private_endpoint_allowed_source_cidrs = ["10.50.9.0/24"]
+    acr_private_endpoint_enabled          = true
+    eventhubs_enabled                     = true
+    eventhubs_sku                         = "Standard"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].network_profile[0].outbound_type == "userDefinedRouting"
+    error_message = "AKS outbound_type must be userDefinedRouting."
+  }
+
+  assert {
+    condition     = length(azurerm_kubernetes_cluster.main[0].web_app_routing) == 0
+    error_message = "web_app_routing must be omitted when aks_web_app_routing_enabled=false."
+  }
+
+  assert {
+    condition     = length(azurerm_route_table.aks_egress) == 1 && one(azurerm_route_table.aks_egress[0].route).next_hop_in_ip_address == "10.50.0.4" && length(azurerm_subnet_route_table_association.aks_system) == 1 && length(azurerm_subnet_route_table_association.aks_generators) == 1
+    error_message = "UDR route table must target 10.50.0.4 and attach to managed AKS subnets."
+  }
+
+  assert {
+    condition     = azurerm_subnet.private_endpoints[0].private_endpoint_network_policies == "NetworkSecurityGroupEnabled" && length(azurerm_network_security_group.private_endpoints) == 1 && length(azurerm_network_security_rule.aks_system_allow_customer_inbound) == 1 && length(azurerm_network_security_rule.aks_system_allow_outbound_app_proxy) == 1
+    error_message = "Private Endpoints subnet must enable NSG policies and standalone AKS system NSG rules must be created."
+  }
+
+  assert {
+    condition = anytrue([
+      for r in azurerm_network_security_group.private_endpoints[0].security_rule :
+      r.name == "allow-aks-system-to-pe" && contains(r.destination_port_ranges, "5432") && contains(r.destination_port_ranges, "10000") && contains(r.destination_port_ranges, "443") && contains(r.destination_port_ranges, "445") && contains(r.destination_port_ranges, "5671") && contains(r.destination_port_ranges, "9093")
+    ])
+    error_message = "PE NSG must allow AKS system subnet to PostgreSQL, Redis, Blob/KV, Azure Files, Event Hubs AMQP and Kafka ports."
+  }
+
+  assert {
+    condition = anytrue([
+      for r in azurerm_network_security_group.private_endpoints[0].security_rule :
+      r.name == "allow-operators-to-pe" && contains(r.destination_port_ranges, "443") && contains(r.destination_port_ranges, "5432")
+    ]) && anytrue([
+      for r in azurerm_network_security_group.private_endpoints[0].security_rule :
+      r.name == "deny-vnet-to-pe" && r.priority == 4096 && r.access == "Deny"
+    ])
+    error_message = "PE NSG must allow operator CIDRs on 443/5432 and deny remaining VNet traffic at priority 4096."
+  }
+
+  assert {
+    condition     = local.effective_acr_sku == "Premium" && azurerm_container_registry.main.sku == "Premium" && azurerm_container_registry.main.public_network_access_enabled == false
+    error_message = "ACR PE must promote SKU to Premium and disable public network access."
+  }
+
+  assert {
+    condition     = azurerm_eventhub_namespace.main[0].public_network_access_enabled == false
+    error_message = "Event Hubs must disable public network access in private mode."
+  }
+
+  assert {
+    condition     = length(azurerm_private_endpoint.acr) == 1 && length(azurerm_private_endpoint.eventhubs) == 1 && length(azurerm_private_endpoint.file) == 1
+    error_message = "ACR, Event Hubs, and Azure Files Private Endpoints must all be created."
+  }
+}
+
+run "customer_byo_vnet_dns_and_hub_link" {
+  command = plan
+
+  plan_options {
+    target = [
+      azurerm_kubernetes_cluster.main[0],
+      azurerm_virtual_network.main,
+      azurerm_subnet.aks_system,
+      azurerm_subnet.private_endpoints,
+      azurerm_private_dns_zone.postgres,
+      azurerm_private_dns_zone.redis,
+      azurerm_private_dns_zone.blob,
+      azurerm_private_dns_zone.file,
+      azurerm_private_dns_zone.keyvault,
+      azurerm_private_endpoint.postgres[0],
+      azurerm_private_endpoint.redis[0],
+      azurerm_private_endpoint.blob[0],
+      azurerm_private_endpoint.file[0],
+      azurerm_private_endpoint.keyvault[0],
+      azurerm_private_dns_zone_virtual_network_link.hub_links,
+      azurerm_network_security_group.private_endpoints,
+      azurerm_route_table.aks_egress,
+    ]
+  }
+
+  variables {
+    controller_compute                   = "aks"
+    generator_compute                    = "aks"
+    network_mode                         = "private"
+    aks_outbound_type                    = "userDefinedRouting"
+    existing_vnet_id                     = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet"
+    existing_aks_system_subnet_id        = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-system"
+    existing_aks_generator_subnet_id     = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-generators"
+    existing_private_endpoints_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/private-endpoints"
+    existing_private_dns_zone_ids = {
+      postgres = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.postgres.database.azure.com"
+      redis    = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.redis.azure.net"
+      vault    = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net"
+    }
+    private_dns_vnet_link_ids = {
+      hub = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/virtualNetworks/dns-hub-vnet"
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_virtual_network.main) == 0 && length(azurerm_subnet.aks_system) == 0 && length(azurerm_subnet.private_endpoints) == 0
+    error_message = "BYO VNet mode must skip creating managed VNet and provided subnets."
+  }
+
+  assert {
+    condition     = length(azurerm_private_dns_zone.postgres) == 0 && length(azurerm_private_dns_zone.redis) == 0 && length(azurerm_private_dns_zone.keyvault) == 0 && length(azurerm_private_dns_zone.blob) == 1 && length(azurerm_private_dns_zone.file) == 1
+    error_message = "Existing Private DNS zones (including vault alias) must be reused while missing zones are created."
+  }
+
+  assert {
+    condition     = azurerm_private_endpoint.postgres[0].private_dns_zone_group[0].private_dns_zone_ids[0] == "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.postgres.database.azure.com"
+    error_message = "PostgreSQL PE must reference the existing Private DNS zone ID."
+  }
+
+  assert {
+    condition     = length(azurerm_private_dns_zone_virtual_network_link.hub_links) == 2
+    error_message = "Managed zones (blob, file) must link to hub DNS VNet."
+  }
+
+  assert {
+    condition     = !local.manage_nsgs && length(azurerm_network_security_group.private_endpoints) == 0 && length(azurerm_route_table.aks_egress) == 0
+    error_message = "BYO VNet must leave NSGs and route tables unmanaged by default."
+  }
+}
+
+run "customer_private_cluster_cache_bootstrap_and_pem_proxy_ca" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute                  = "aks"
+    generator_compute                   = "aks"
+    network_mode                        = "private"
+    aks_private_cluster_enabled         = true
+    aks_web_app_routing_enabled         = false
+    authorized_ip_ranges                = ["203.0.113.0/24"]
+    aks_outbound_type                   = "none"
+    aks_bootstrap_artifact_source       = "Cache"
+    aks_bootstrap_container_registry_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/reg-rg/providers/Microsoft.ContainerRegistry/registries/bootstrapacr"
+    acr_private_endpoint_enabled        = true
+    aks_http_proxy_config = {
+      https_proxy = "http://proxy.corp.internal:3128"
+      no_proxy    = [".svc.cluster.local", "168.63.129.16"]
+      trusted_ca  = "  -----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----  "
+    }
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].private_cluster_enabled == true && length(azurerm_kubernetes_cluster.main[0].api_server_access_profile) == 0
+    error_message = "Private cluster must omit api_server_access_profile.authorized_ip_ranges."
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].network_profile[0].outbound_type == "none" && azurerm_kubernetes_cluster.main[0].bootstrap_profile[0].artifact_source == "Cache"
+    error_message = "Isolated cluster must configure outbound_type=none and bootstrap_profile artifact_source=Cache."
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].http_proxy_config[0].trusted_ca == base64encode("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----")
+    error_message = "Raw PEM trusted_ca must be trimmed and automatically base64-encoded."
+  }
+}
+
+run "default_loadbalancer_leaves_nsgs_disabled" {
+  command = plan
+
+  plan_options {
+    target = [
+      azurerm_kubernetes_cluster.main[0],
+      azurerm_network_security_group.private_endpoints,
+      azurerm_subnet.private_endpoints[0],
+    ]
+  }
+
+  variables {
+    controller_compute = "aks"
+    generator_compute  = "aks"
+    network_mode       = "private"
+  }
+
+  assert {
+    condition     = !local.manage_nsgs && length(azurerm_network_security_group.private_endpoints) == 0 && azurerm_subnet.private_endpoints[0].private_endpoint_network_policies == "Disabled"
+    error_message = "Default loadBalancer cluster must leave managed NSGs disabled so existing ingress continues to work."
+  }
+}
+
+run "public_mode_does_not_promote_acr_sku" {
+  command = plan
+
+  variables {
+    controller_compute           = "external"
+    generator_compute            = "external"
+    network_mode                 = "public"
+    acr_private_endpoint_enabled = true
+    acr_sku                      = "Standard"
+  }
+
+  assert {
+    condition     = !local.effective_acr_pe_enabled && azurerm_container_registry.main.sku == "Standard" && azurerm_container_registry.main.public_network_access_enabled == true
+    error_message = "Public mode must not force ACR Premium SKU when no Private Endpoint is created."
+  }
+}
+
+run "legacy_redis_and_no_azure_files_pe" {
+  command = plan
+
+  variables {
+    controller_compute                   = "external"
+    generator_compute                    = "external"
+    network_mode                         = "private"
+    redis_service                        = "azure_cache_legacy"
+    azure_files_private_endpoint_enabled = false
+  }
+
+  assert {
+    condition     = local.redis_nsg_port == "6380" && length(azurerm_private_endpoint.file) == 0
+    error_message = "Legacy Redis must use port 6380 and azure_files_private_endpoint_enabled=false must omit the file PE."
+  }
+}
+
+run "reject_proxy_config_without_proxy_url" {
+  command = plan
+
+  variables {
+    controller_compute = "external"
+    generator_compute  = "external"
+    aks_http_proxy_config = {
+      trusted_ca = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+    }
+  }
+
+  expect_failures = [var.aks_http_proxy_config]
+}
+
+run "reject_empty_dns_zone_id_value" {
+  command = plan
+
+  variables {
+    controller_compute            = "external"
+    generator_compute             = "external"
+    existing_private_dns_zone_ids = { postgres = "" }
+  }
+
+  expect_failures = [var.existing_private_dns_zone_ids]
+}
+
+run "reject_unspecified_firewall_ip" {
+  command = plan
+
+  variables {
+    controller_compute         = "external"
+    generator_compute          = "external"
+    egress_firewall_private_ip = "0.0.0.0"
+  }
+
+  expect_failures = [var.egress_firewall_private_ip]
+}
+
+run "reject_firewall_ip_with_loadbalancer_outbound" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute         = "aks"
+    generator_compute          = "aks"
+    network_mode               = "private"
+    aks_outbound_type          = "loadBalancer"
+    egress_firewall_private_ip = "10.50.0.4"
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_basic_eventhubs_in_private_mode" {
+  command = plan
+
+  variables {
+    controller_compute = "external"
+    generator_compute  = "external"
+    network_mode       = "private"
+    eventhubs_enabled  = true
+    eventhubs_sku      = "Basic"
+  }
+
+  expect_failures = [azurerm_eventhub_namespace.main]
+}
+
+run "reject_custom_aks_dns_zone_with_system_identity" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute          = "aks"
+    generator_compute           = "aks"
+    network_mode                = "private"
+    aks_private_cluster_enabled = true
+    aks_private_dns_zone_id     = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "aci_public_grants_acr_pull_and_gateway_token" {
+  command = plan
+
+  variables {
+    controller_compute      = "external"
+    generator_compute       = "container_instances"
+    network_mode            = "public"
+    generator_gateway_token = ""
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.generator_acr_pull) == 1 && length(random_password.generator_gateway_token) == 1
+    error_message = "Public ACI mode must grant AcrPull and generate a reverse gateway token when unset."
+  }
+}
+
+run "commented_pem_trusted_ca_is_base64_encoded" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute = "aks"
+    generator_compute  = "aks"
+    network_mode       = "private"
+    aks_http_proxy_config = {
+      http_proxy  = "  "
+      https_proxy = "http://proxy.corp.internal:3128"
+      trusted_ca  = "# Corp Root CA\n-----BEGIN TRUSTED CERTIFICATE-----\nMIIB\n-----END TRUSTED CERTIFICATE-----"
+    }
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].http_proxy_config[0].http_proxy == null && azurerm_kubernetes_cluster.main[0].http_proxy_config[0].trusted_ca == base64encode("# Corp Root CA\n-----BEGIN TRUSTED CERTIFICATE-----\nMIIB\n-----END TRUSTED CERTIFICATE-----")
+    error_message = "Blank http_proxy must normalize to null and commented TRUSTED CERTIFICATE PEM must be base64-encoded."
+  }
+}
+
+run "no_azure_files_pe_omits_smb_445_port" {
+  command = plan
+
+  variables {
+    controller_compute                   = "external"
+    generator_compute                    = "external"
+    network_mode                         = "private"
+    azure_files_private_endpoint_enabled = false
+  }
+
+  assert {
+    condition     = !contains(local.pe_controller_ports, "445")
+    error_message = "TCP 445 must be omitted from PE NSG ports when azure_files_private_endpoint_enabled=false."
+  }
+}
+
+run "reject_conflicting_keyvault_and_vault_dns_keys" {
+  command = plan
+
+  variables {
+    controller_compute = "external"
+    generator_compute  = "external"
+    existing_private_dns_zone_ids = {
+      keyvault = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/a"
+      vault    = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/b"
+    }
+  }
+
+  expect_failures = [var.existing_private_dns_zone_ids]
+}
+
+run "reject_invalid_dns_vnet_link_key" {
+  command = plan
+
+  variables {
+    controller_compute = "external"
+    generator_compute  = "external"
+    private_dns_vnet_link_ids = {
+      "bad/key-" = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/virtualNetworks/hub"
+    }
+  }
+
+  expect_failures = [var.private_dns_vnet_link_ids]
+}
+
+run "reject_none_outbound_with_web_app_routing" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute                  = "aks"
+    generator_compute                   = "aks"
+    network_mode                        = "private"
+    aks_private_cluster_enabled         = true
+    aks_web_app_routing_enabled         = true
+    aks_outbound_type                   = "none"
+    aks_bootstrap_artifact_source       = "Cache"
+    aks_bootstrap_container_registry_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/reg-rg/providers/Microsoft.ContainerRegistry/registries/bootstrapacr"
+    acr_private_endpoint_enabled        = true
+    inbound_source_cidrs                = ["10.50.2.0/24"]
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_manage_nsgs_true_on_byo_vnet" {
+  command = plan
+
+  variables {
+    controller_compute               = "external"
+    generator_compute                = "external"
+    network_mode                     = "private"
+    manage_nsgs                      = true
+    existing_vnet_id                 = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet"
+    existing_aks_system_subnet_id    = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-system"
+    existing_aks_generator_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-generators"
+  }
+
+  expect_failures = [azurerm_resource_group.main]
+}
+
+run "crlf_pem_trusted_ca_is_base64_encoded" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute = "aks"
+    generator_compute  = "aks"
+    network_mode       = "private"
+    aks_http_proxy_config = {
+      https_proxy = "http://proxy.corp.internal:3128"
+      trusted_ca  = "  -----BEGIN CERTIFICATE-----\r\nMIIB\r\n-----END CERTIFICATE-----\r\n"
+    }
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].http_proxy_config[0].trusted_ca == base64encode("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----")
+    error_message = "CRLF PEM trusted_ca must be normalized to LF and base64-encoded."
+  }
+}
+
+run "reject_loopback_firewall_ip" {
+  command = plan
+
+  variables {
+    controller_compute         = "external"
+    generator_compute          = "external"
+    egress_firewall_private_ip = "127.0.0.1"
+  }
+
+  expect_failures = [var.egress_firewall_private_ip]
+}
+
+run "reject_firewall_ip_on_byo_vnet" {
+  command = plan
+
+  variables {
+    controller_compute               = "external"
+    generator_compute                = "external"
+    network_mode                     = "private"
+    aks_outbound_type                = "userDefinedRouting"
+    egress_firewall_private_ip       = "10.50.0.4"
+    existing_vnet_id                 = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet"
+    existing_aks_system_subnet_id    = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-system"
+    existing_aks_generator_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-generators"
+  }
+
+  expect_failures = [azurerm_resource_group.main]
+}
+
+run "byo_vnet_in_public_mode_allows_omitted_aks_subnets" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute = "aks"
+    generator_compute  = "aks"
+    network_mode       = "public"
+    existing_vnet_id   = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.main[0].default_node_pool[0].vnet_subnet_id == null
+    error_message = "BYO VNet in public mode must allow omitted AKS subnet IDs."
+  }
+}
+
+run "reject_manage_nsgs_true_in_public_mode" {
+  command = plan
+
+  variables {
+    controller_compute = "external"
+    generator_compute  = "external"
+    network_mode       = "public"
+    manage_nsgs        = true
+  }
+
+  expect_failures = [azurerm_resource_group.main]
+}
+
+run "reject_existing_subnet_without_existing_vnet_in_public_mode" {
+  command = plan
+
+  variables {
+    controller_compute            = "external"
+    generator_compute             = "external"
+    network_mode                  = "public"
+    existing_aks_system_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/hub-spoke-vnet/subnets/aks-system"
+  }
+
+  expect_failures = [azurerm_resource_group.main]
+}
+
+run "reject_non_ip_firewall_string" {
+  command = plan
+
+  variables {
+    controller_compute         = "external"
+    generator_compute          = "external"
+    egress_firewall_private_ip = "not-an-ip"
+  }
+
+  expect_failures = [var.egress_firewall_private_ip]
+}

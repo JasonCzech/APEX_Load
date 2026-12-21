@@ -482,10 +482,36 @@ and static `APEXLOAD_GENERATORS` targets (see
   `terraform init -backend=false`.
 - **Networking**: `network_mode=private` is the production default and creates a
   VNet, AKS subnets, private endpoints, and private DNS for PostgreSQL, Redis,
-  Blob Storage, and Key Vault. `network_mode=public` keeps the earlier
-  evaluation posture with public data-plane endpoints plus PostgreSQL firewall
-  rules; set `public_network_allowed_cidrs` to restrict Storage and Key Vault
-  public endpoints in that mode.
+  Blob Storage, Azure Files (`azure_files_private_endpoint_enabled`, default
+  `true`), Key Vault, and optional Event Hubs / ACR (`acr_private_endpoint_enabled`).
+  Customer-constrained landing zones (see `docs/AKS_NETWORK_REQUIREMENTS.md`
+  from companion PR #598) can also configure:
+  - `aks_outbound_type` (`loadBalancer`, `userDefinedRouting`, or `none`) with
+    `egress_firewall_private_ip` for a `0.0.0.0/0 -> VirtualAppliance` route
+    table on managed AKS subnets.
+  - `aks_http_proxy_config` (leave `null` for the hybrid Bastion UDR +
+    pod-level HTTP proxy architecture; raw PEM `trusted_ca` is auto-base64
+    encoded).
+  - `existing_vnet_id`, `existing_*_subnet_id`, `existing_private_dns_zone_ids`,
+    and `private_dns_vnet_link_ids` for bring-your-own landing-zone networks
+    and central DNS hubs.
+  - `aks_private_cluster_enabled` (custom AKS Private DNS zone IDs require a
+    `UserAssigned` identity with `Private DNS Zone Contributor`),
+    `aks_web_app_routing_enabled`, `aks_bootstrap_artifact_source=Cache`
+    (requires a pre-configured `aks_bootstrap_container_registry_id` with
+    MCR/MAR cache rules, a Private Endpoint, and anonymous pull enabled —
+    using a pre-assigned `UserAssigned` kubelet identity with `AcrPull`
+    requires editing `aks.tf` away from `SystemAssigned`), and managed
+    NSGs (`manage_nsgs` defaults to `true` for `userDefinedRouting`/`none`
+    managed subnets and `false` for `loadBalancer`/BYO subnets;
+    `inbound_source_cidrs`, `inbound_destination_ports`,
+    `application_proxy_cidrs`, `application_proxy_ports`,
+    `private_endpoint_allowed_source_cidrs` — when `eventhubs_enabled=true` in
+    `private` mode, run Terraform from a VNet runner allowed on TCP `443`).
+  `network_mode=public` keeps the earlier evaluation posture with public
+  data-plane endpoints plus PostgreSQL firewall rules; set
+  `public_network_allowed_cidrs` to restrict Storage and Key Vault public
+  endpoints in that mode.
 - **Observability**: a Log Analytics workspace and diagnostic settings are
   created for AKS, ACR, PostgreSQL, Redis, Storage, and Key Vault.
 - **Prometheus**: the KEDA ScaledObject expects a Prometheus query endpoint.
