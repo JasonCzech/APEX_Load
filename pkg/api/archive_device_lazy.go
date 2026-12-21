@@ -220,7 +220,8 @@ func archiveCacheHitKey(localRoot, manifestSHA256 string, maximumBytes int64) st
 }
 
 func (m *archiveCacheHitMemo) valid(localRoot, manifestSHA256, manifestPath string, maximumBytes int64) bool {
-	if strings.TrimSpace(manifestSHA256) == "" {
+	// A cleaned cache path never keeps a "..", so one names a parent.
+	if strings.TrimSpace(manifestSHA256) == "" || strings.Contains(manifestPath, "..") {
 		return false
 	}
 	info, err := os.Lstat(manifestPath)
@@ -234,7 +235,7 @@ func (m *archiveCacheHitMemo) valid(localRoot, manifestSHA256, manifestPath stri
 }
 
 func (m *archiveCacheHitMemo) remember(localRoot, manifestSHA256, manifestPath string, maximumBytes int64) {
-	if strings.TrimSpace(manifestSHA256) == "" {
+	if strings.TrimSpace(manifestSHA256) == "" || strings.Contains(manifestPath, "..") {
 		return
 	}
 	info, err := os.Lstat(manifestPath)

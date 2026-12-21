@@ -113,7 +113,10 @@ func writeDeviceEvidenceSidecar(dir string, sessions []protocol.DeviceEvidenceSe
 		err = file.Sync()
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
-		_ = os.Remove(filepath.Join(dir, protocol.DeviceEvidenceSessionsFile))
+		// Join cleans the path, so a ".." left in it would name a parent.
+		if sidecar := filepath.Join(dir, protocol.DeviceEvidenceSessionsFile); !strings.Contains(sidecar, "..") {
+			_ = os.Remove(sidecar)
+		}
 		release(size)
 		return 0, err
 	}
@@ -376,7 +379,12 @@ func mergeRemoteDeviceArtifacts(workingDir string, manifest *RunArchiveManifest,
 			}
 			state, err := accept(staged.entry)
 			if err != nil || state != storage.EvidenceReceiptAccepted {
-				if removeErr := os.Remove(filepath.Join(workingDir, name)); removeErr != nil && !os.IsNotExist(removeErr) {
+				// Join cleans the path, so a ".." left in it would name a parent.
+				rejected := filepath.Join(workingDir, name)
+				if strings.Contains(rejected, "..") {
+					return fmt.Errorf("device artifact path %q is not confined to the archive", name)
+				}
+				if removeErr := os.Remove(rejected); removeErr != nil && !os.IsNotExist(removeErr) {
 					return removeErr
 				}
 				omitted[protocol.DeviceEvidenceOmittedReceipt]++
