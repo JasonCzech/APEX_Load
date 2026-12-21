@@ -660,6 +660,66 @@ func TestUnknownLogFormatDetectsNothing(t *testing.T) {
 	}
 }
 
+// crash_watch is claimed only while something can detect a crash. An iOS
+// session (its log is never read) whose app is named still has the
+// failed-step app-state check, so it is watched; an iOS session with no
+// known app, and an Android session that found none, have neither
+// detection, so their results claim no crash_watch (their zero is no
+// measured zero) until a step brings an app forward.
+func TestCrashWatchOnlyWhereACrashCanBeDetected(t *testing.T) {
+	watched := func(result *protocol.Result) bool {
+		return result.ClientMetrics != nil && result.ClientMetrics.Device != nil && result.ClientMetrics.Device.CrashWatch
+	}
+	tap := protocol.Action{Name: "Open search", Type: "appium_tap", Target: "Search"}
+	missing := protocol.Action{Name: "Missing", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(200)}}
+
+	// iOS, app named: watched through the app-state check, which finds a
+	// crash after a failed step.
+	ios := &fakeAppium{appStates: []float64{appStateNotRunning}}
+	device, err := startAppiumWith(t, ios, map[string]any{"platformName": "iOS", "appium:bundleId": "com.example.searchauth"}, noHubCorrection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run(t, device, tap); !result.Success || !watched(result) {
+		t.Fatalf("iOS with its app: %q, %+v", result.ErrorMessage, result.ClientMetrics)
+	}
+	if result := run(t, device, missing); !strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || !watched(result) || result.ClientMetrics.Device.AppCrashes != 1 {
+		t.Fatalf("iOS app-state crash: %q, %+v", result.ErrorMessage, result.ClientMetrics)
+	}
+
+	// iOS, no app known (an appium:app session): nothing is watched.
+	device, err = startAppiumWith(t, &fakeAppium{appStates: []float64{appStateNotRunning}}, map[string]any{"platformName": "iOS", "appium:app": "/apps/searchauth.ipa"}, noHubCorrection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.crash.app != "" || device.record.CrashWatchReason == "" {
+		t.Fatalf("watch at open: %q, record %+v", device.crash.app, device.record)
+	}
+	for _, action := range []protocol.Action{tap, missing} {
+		if result := run(t, device, action); watched(result) || strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) {
+			t.Fatalf("iOS without an app claimed the watch: %q, %+v", result.ErrorMessage, result.ClientMetrics)
+		}
+	}
+
+	// Android, only the launcher in front: nothing is watched until a step
+	// activates an app, whose result then claims the watch.
+	fake := &fakeAppium{launch: &fakeLaunch{state: appStateForeground, current: "com.google.android.apps.nexuslauncher"}}
+	device, err = startAppiumWith(t, fake, map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2", "appium:app": "/apps/contacts.apk"}, noHubCorrection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.crash.app != "" || device.crash.logType == "" {
+		t.Fatalf("watch at open: %q, log %q", device.crash.app, device.crash.logType)
+	}
+	if result := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"}); !result.Success || watched(result) {
+		t.Fatalf("Android without an app: %q, %+v", result.ErrorMessage, result.ClientMetrics)
+	}
+	result := run(t, device, protocol.Action{Name: "Activate", Type: "appium_activate_app", Params: map[string]any{"bundle_id": contactsPackage}})
+	if !result.Success || !watched(result) || result.ClientMetrics.Device.AppCrashes != 0 {
+		t.Fatalf("after activating Contacts: %q, %+v", result.ErrorMessage, result.ClientMetrics)
+	}
+}
+
 // TestRealAppiumDetectsForcedCrash force-crashes Contacts on the lab's
 // Android emulator during a step sequence (`am crash` through mobile:
 // shell, which needs Appium started with

@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"cmp"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -16,8 +18,14 @@ var deviceSamplers atomic.Uint64
 func nextDeviceSampler() uint64 { return deviceSamplers.Add(1) }
 
 // maxDeviceCounterSessions bounds the device sessions whose running
-// counters the collector remembers.
+// counters the collector remembers; a new session past it evicts the least
+// recently updated eighth (evictDeviceCounters).
 const maxDeviceCounterSessions = 4096
+
+// maxDeviceEvictedSessions bounds the evicted sessions whose crash totals
+// the collector keeps as a baseline (only those that counted a crash or a
+// not-responding event); past it the least recently updated eighth goes.
+const maxDeviceEvictedSessions = 4 * maxDeviceCounterSessions
 
 // deviceCounterKey names one device sampler: its virtual user's lifetime
 // (or, without one, its ID and group) and the protocol instance within it
@@ -37,6 +45,15 @@ type deviceCounterReading struct {
 	// crashes and notResponding are the session's crash and
 	// not-responding running totals (MP2.4).
 	crashes, notResponding int64
+	// updated orders the readings by their last update, for eviction.
+	updated uint64
+}
+
+// deviceCrashBaseline is an evicted session's crash and not-responding
+// running totals, from which its next reading continues.
+type deviceCrashBaseline struct {
+	crashes, notResponding int64
+	updated                uint64
 }
 
 // addDeviceSamples counts a result's device samples into the window's
@@ -44,7 +61,12 @@ type deviceCounterReading struct {
 // running totals, so the window counts what they grew by since the
 // session's previous result (all of them for a session's first result, or
 // when a count went back, which only a new session does); rounds a retried
-// attempt could not carry (TrimmedSamples) are this result's alone.
+// attempt could not carry (TrimmedSamples) are this result's alone. Its
+// crash and not-responding totals count the same way, except that a
+// session whose reading was evicted (evictDeviceCounters) continues from
+// its evicted totals rather than counting them again; its skipped and
+// dropped totals have no baseline and count again once, as for a new
+// session (an over-count, never a lost round).
 func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r *protocol.Result) {
 	device := r.ClientMetrics.Device
 	if *summary == nil {
@@ -62,7 +84,16 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 		crashes: int64(max(device.AppCrashes, 0)), notResponding: int64(max(device.AppNotResponding, 0)),
 	}
 	delta := current
-	if previous, seen := mc.deviceCounters[key]; seen {
+	previous, seen := mc.deviceCounters[key]
+	if !seen {
+		if baseline, evicted := mc.deviceCrashBaselines[key]; evicted {
+			// Not a new session: its reading was evicted. Its crash totals
+			// continue from the evicted ones, so no crash is counted twice.
+			delete(mc.deviceCrashBaselines, key)
+			previous, seen = deviceCounterReading{crashes: baseline.crashes, notResponding: baseline.notResponding}, true
+		}
+	}
+	if seen {
 		if current.skipped >= previous.skipped {
 			delta.skipped -= previous.skipped
 		}
@@ -92,11 +123,11 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 		if mc.deviceCounters == nil {
 			mc.deviceCounters = make(map[deviceCounterKey]deviceCounterReading)
 		}
-		if _, seen := mc.deviceCounters[key]; !seen && len(mc.deviceCounters) >= maxDeviceCounterSessions {
-			// Forget the sessions seen so far: a session counted again from
-			// its running totals over-counts once, never loses rounds.
-			clear(mc.deviceCounters)
+		if _, known := mc.deviceCounters[key]; !known && len(mc.deviceCounters) >= maxDeviceCounterSessions {
+			mc.evictDeviceCounters()
 		}
+		mc.deviceCounterSeq++
+		current.updated = mc.deviceCounterSeq
 		mc.deviceCounters[key] = current
 	}
 	(*summary).AddCounters(device.DeviceLabel, delta.skipped, delta.dropped+int64(max(device.TrimmedSamples, 0)))
@@ -105,6 +136,46 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 	// total is the merged run summary's, and the running totals per
 	// window are derived after the merge (protocol.DeviceCrashRunningTotals).
 	(*summary).AddCrashCounts(device.DeviceLabel, device.CrashWatch, delta.crashes, delta.notResponding)
+}
+
+// evictDeviceCounters makes room for new sessions: it forgets the least
+// recently updated eighth of the remembered ones (sessions that ended
+// without their end-of-session flush, or idle the longest). An evicted
+// session that counted a crash or a not-responding event leaves its totals
+// as a baseline (deviceCrashBaselines, bounded the same way), so if it
+// reports again it does not count its whole running total as new events.
+func (mc *MetricsCollector) evictDeviceCounters() {
+	for _, key := range leastRecentlyUpdated(mc.deviceCounters, maxDeviceCounterSessions/8, func(reading deviceCounterReading) uint64 { return reading.updated }) {
+		reading := mc.deviceCounters[key]
+		delete(mc.deviceCounters, key)
+		if reading.crashes <= 0 && reading.notResponding <= 0 {
+			// Nothing to count twice: a later reading counts as a new
+			// session's.
+			continue
+		}
+		if mc.deviceCrashBaselines == nil {
+			mc.deviceCrashBaselines = make(map[deviceCounterKey]deviceCrashBaseline)
+		}
+		mc.deviceCrashBaselines[key] = deviceCrashBaseline{crashes: reading.crashes, notResponding: reading.notResponding, updated: reading.updated}
+	}
+	if len(mc.deviceCrashBaselines) > maxDeviceEvictedSessions {
+		// A session silent through this many evictions that reports again
+		// counts its totals again once.
+		for _, key := range leastRecentlyUpdated(mc.deviceCrashBaselines, len(mc.deviceCrashBaselines)-maxDeviceEvictedSessions+maxDeviceEvictedSessions/8, func(baseline deviceCrashBaseline) uint64 { return baseline.updated }) {
+			delete(mc.deviceCrashBaselines, key)
+		}
+	}
+}
+
+// leastRecentlyUpdated returns the n keys of entries whose update order is
+// lowest.
+func leastRecentlyUpdated[V any](entries map[deviceCounterKey]V, n int, updated func(V) uint64) []deviceCounterKey {
+	keys := make([]deviceCounterKey, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, b deviceCounterKey) int { return cmp.Compare(updated(entries[a]), updated(entries[b])) })
+	return keys[:min(max(n, 0), len(keys))]
 }
 
 // flushDeviceSamples records the device samples the protocol's observer

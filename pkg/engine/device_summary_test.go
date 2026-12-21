@@ -365,6 +365,96 @@ func TestDeviceCrashCountsAreWindowCountsWithRunningTotals(t *testing.T) {
 	}
 }
 
+// Past maxDeviceCounterSessions the collector evicts the least recently
+// updated sessions. A brand-new session's first reading counts its crashes;
+// an evicted session that reports again continues from its evicted crash
+// totals instead of counting them again (no phantom crashes), while its
+// skipped and dropped totals count again once, as before.
+func TestDeviceCounterEvictionNeverCountsACrashTwice(t *testing.T) {
+	mc := NewMetricsCollector(16)
+	window := func(results ...*protocol.Result) *protocol.DeviceSummary {
+		t.Helper()
+		snap := mc.computeSnapshot(compactAll(results), time.Second)
+		if snap.Device == nil {
+			return &protocol.DeviceSummary{}
+		}
+		return snap.Device
+	}
+	// A new session's first reading counts.
+	if got := window(crashResult(1, "Pixel 8", 3, 1)); got.AppCrashes != 3 || got.AppNotResponding != 1 {
+		t.Fatalf("new session's first reading: %+v", got)
+	}
+	// A quiet sampler with skipped ticks, and enough other sessions to fill
+	// the map; lifetime 3 keeps reporting, so it is the most recent.
+	window(deviceResult(2, "Pixel 8", 100, time.Now(), 5, 0))
+	fill := make([]*protocol.Result, 0, maxDeviceCounterSessions)
+	for lifetime := uint64(3); lifetime < maxDeviceCounterSessions+1; lifetime++ {
+		fill = append(fill, crashResult(lifetime, "Other", 0, 0))
+	}
+	window(fill...)
+	window(crashResult(3, "Other", 0, 0))
+	if len(mc.deviceCounters) != maxDeviceCounterSessions {
+		t.Fatalf("%d sessions remembered, want %d", len(mc.deviceCounters), maxDeviceCounterSessions)
+	}
+	// One more session evicts the least recently updated eighth.
+	if got := window(crashResult(100000, "Galaxy S24", 2, 0)); got.AppCrashes != 2 {
+		t.Fatalf("new session after the cap: %+v", got)
+	}
+	if len(mc.deviceCounters) != maxDeviceCounterSessions-maxDeviceCounterSessions/8+1 {
+		t.Fatalf("%d sessions remembered after eviction", len(mc.deviceCounters))
+	}
+	for _, lifetime := range []uint64{1, 2} {
+		if _, kept := mc.deviceCounters[deviceCounterKey{lifetime: lifetime}]; kept {
+			t.Fatalf("lifetime %d, among the least recently updated, was not evicted", lifetime)
+		}
+	}
+	if _, kept := mc.deviceCounters[deviceCounterKey{lifetime: 3}]; !kept {
+		t.Fatal("the most recently updated session was evicted")
+	}
+	// Only a session that counted something leaves a baseline.
+	if _, ok := mc.deviceCrashBaselines[deviceCounterKey{lifetime: 1}]; !ok || len(mc.deviceCrashBaselines) != 1 {
+		t.Fatalf("baselines %v", mc.deviceCrashBaselines)
+	}
+	// The evicted session reports its unchanged totals: nothing new.
+	if got := window(crashResult(1, "Pixel 8", 3, 1)); got.AppCrashes != 0 || got.AppNotResponding != 0 {
+		t.Fatalf("evicted session counted its totals again: %+v", got)
+	}
+	if len(mc.deviceCrashBaselines) != 0 {
+		t.Fatalf("the baseline was not taken up: %v", mc.deviceCrashBaselines)
+	}
+	// Then counts only what its totals grow by.
+	if got := window(crashResult(1, "Pixel 8", 4, 1)); got.AppCrashes != 1 || got.AppNotResponding != 0 {
+		t.Fatalf("after the evicted session's next crash: %+v", got)
+	}
+	// Skipped ticks keep their semantics: an evicted sampler's total counts
+	// again once.
+	if got := window(deviceResult(2, "Pixel 8", 100, time.Now(), 6, 0)); got.SkippedTicks != 6 {
+		t.Fatalf("evicted sampler's skipped ticks = %d, want 6", got.SkippedTicks)
+	}
+
+	// The baselines are bounded too: the least recently updated go first.
+	mc = NewMetricsCollector(16)
+	mc.deviceCounters = make(map[deviceCounterKey]deviceCounterReading, maxDeviceCounterSessions)
+	mc.deviceCrashBaselines = make(map[deviceCounterKey]deviceCrashBaseline, maxDeviceEvictedSessions)
+	for i := range maxDeviceEvictedSessions {
+		mc.deviceCrashBaselines[deviceCounterKey{lifetime: uint64(i + 1)}] = deviceCrashBaseline{crashes: 1, updated: uint64(i + 1)}
+	}
+	for i := range maxDeviceCounterSessions {
+		lifetime := uint64(maxDeviceEvictedSessions + i + 1)
+		mc.deviceCounters[deviceCounterKey{lifetime: lifetime}] = deviceCounterReading{crashes: 1, updated: lifetime}
+	}
+	mc.evictDeviceCounters()
+	if len(mc.deviceCrashBaselines) != maxDeviceEvictedSessions-maxDeviceEvictedSessions/8 {
+		t.Fatalf("%d baselines kept", len(mc.deviceCrashBaselines))
+	}
+	if _, kept := mc.deviceCrashBaselines[deviceCounterKey{lifetime: 1}]; kept {
+		t.Fatal("the oldest baseline was kept")
+	}
+	if _, kept := mc.deviceCrashBaselines[deviceCounterKey{lifetime: maxDeviceEvictedSessions + 1}]; !kept {
+		t.Fatal("a just-evicted session left no baseline")
+	}
+}
+
 func compactAll(results []*protocol.Result) []*protocol.Result {
 	for i, result := range results {
 		results[i] = compactMetricsResult(result)

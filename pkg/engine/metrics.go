@@ -65,6 +65,11 @@ type MetricsCollector struct {
 	// dropped counts as its results last carried them, so a window counts
 	// only its own; only the aggregation goroutine touches it.
 	deviceCounters map[deviceCounterKey]deviceCounterReading
+	// deviceCrashBaselines keeps the crash totals of sessions evicted from
+	// deviceCounters, and deviceCounterSeq orders the readings' updates
+	// (evictDeviceCounters); only the aggregation goroutine touches them.
+	deviceCrashBaselines map[deviceCounterKey]deviceCrashBaseline
+	deviceCounterSeq     uint64
 	// unpublishedDevice merges the device summaries of the snapshots stored
 	// since a publisher last took them (LatestSnapshotTakingDevice), so a
 	// publisher slower than the collection tick still publishes every

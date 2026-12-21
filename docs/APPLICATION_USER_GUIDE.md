@@ -1642,7 +1642,11 @@ needs to be turned on, but the script needs a generator that advertises
   device cloud blocks the log command, the session record says the log is
   unavailable and only the app-state check applies. A crash that takes the
   Appium session down with it is reported as a lost session, not counted as a
-  crash.
+  crash. A session with no known app to watch watches nothing: this is common
+  on iOS device clouds whose capabilities only upload an app file
+  (`appium:app`) when the script never launches or activates an app. Such a
+  session claims no crash watch (the session record says why, in
+  `crash_watch_reason`), so its device's zero crashes is not a measured zero.
 
 **App launch timing.** One **appium_launch_app** step measures a cold or a warm launch
 of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that

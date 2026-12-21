@@ -257,8 +257,9 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 // (rca.SeriesDevice event series, unit events): each window's own counts,
 // merged across generators. Detection treats any count above zero as an
 // onset and the quiet buckets after it as a fresh baseline, so every burst
-// of crashes is its own anomaly. The running totals MP7.2's crash SLA reads
-// stay in the device summary and the report.
+// of crashes is its own anomaly. The device summaries (interval and report)
+// hold only these window counts; running totals, for MP7.2's crash SLA, are
+// derived from them (protocol.DeviceCrashRunningTotals).
 func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) {
 	windows := archiveIntervalWindows(summaries)
 	if reader == nil || len(windows) == 0 {

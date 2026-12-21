@@ -42,7 +42,7 @@ const (
 	KindTTFT           = "ttft"
 	KindTPOT           = "tpot"
 	// KindAppCrash is a device's app crashes and not-responding events
-	// (a mobile observer's running crash count).
+	// (a mobile observer's crash count per interval window).
 	KindAppCrash = "app_crash"
 )
 

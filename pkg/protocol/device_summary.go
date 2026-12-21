@@ -265,7 +265,8 @@ func (s *DeviceSummary) AddCrashCounts(label string, watched bool, crashes, notR
 	}
 	if strings.TrimSpace(label) == "" && crashes == 0 && notResponding == 0 {
 		// A session with no device label and nothing counted is no device
-		// to list: every Appium session is watched, metrics on or off.
+		// to list: every Appium session that watches an app claims the
+		// watch, metrics on or off.
 		return
 	}
 	device := s.device(label)
@@ -624,7 +625,9 @@ type DeviceCrashTotals struct {
 // in it or before, with its crashes and not-responding events up to the
 // window's end. A window without a summary (nil) keeps the totals so far; a
 // label not yet watched has no entry. Window counts merge across
-// generators; running totals are derived here, after the merge.
+// generators; running totals are derived here, after the merge. It is the
+// derivation MP7.2's crash SLA is to use; nothing outside tests calls it
+// yet.
 func DeviceCrashRunningTotals(windows []*DeviceSummary) []map[string]DeviceCrashTotals {
 	return deviceCrashCounts(windows, true)
 }

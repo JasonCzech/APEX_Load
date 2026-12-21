@@ -105,7 +105,8 @@ type DeviceMetrics struct {
 	// running when it was ready; it is not part of the step's time.
 	StepWaitMs float64 `json:"step_wait_ms,omitempty"`
 	// CrashWatch says the observer watches the app for crashes and
-	// not-responding events (pkg/protocol/appium crash detection); then
+	// not-responding events (pkg/protocol/appium crash detection), set only
+	// while it watches an app and so can detect one; then
 	// AppCrashes and AppNotResponding are the observer's running totals of
 	// those it detected, like SampleCount, so the metrics collector counts
 	// what they grew by. Every result that carries device metrics carries
