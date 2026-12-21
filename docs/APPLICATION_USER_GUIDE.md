@@ -1485,8 +1485,11 @@ share as with any transaction SLA, so the target needs nothing written in the sc
 per-step transactions (**Auto transactions: per action**, the default for new Appium
 scripts) or transaction blocks around its steps; an older script with neither has only
 its iteration transaction, and the built-in judges nothing: no SLA row appears, the
-charts show no SLA line, and the run's verdict is **Not assessed** rather than
-inconclusive. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
+live view and the charts show no SLA line, and the run's verdict is **Not assessed** rather than
+inconclusive. The run setup then shows, in place of the built-in row, a note that the
+group has no per-step transactions and to set **Auto transactions** to **Per action**.
+While a run with per-step transactions is under way, the live SLA line starts with the
+first judged transition. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
 
 - **Turn it off or replace it** by setting a default target of your own
   (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group

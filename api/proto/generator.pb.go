@@ -1093,8 +1093,13 @@ type WorkAssignment struct {
 	// throughput_cap_v1 peers with throughput_cap_enabled; zero or omission
 	// assumes one transaction per iteration.
 	ThroughputCapInitialCost float64 `protobuf:"fixed64,55,opt,name=throughput_cap_initial_cost,json=throughputCapInitialCost,proto3" json:"throughput_cap_initial_cost,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The controller's stored response-time SLA policy for the group has the
+	// Appium device-transition built-in (2 s per transition). A generator
+	// derives the built-in only when this is set; an older controller never
+	// sets it and archives no built-in, so its runs are not judged by it live.
+	DeviceTransitionSlaBuiltin bool `protobuf:"varint,56,opt,name=device_transition_sla_builtin,json=deviceTransitionSlaBuiltin,proto3" json:"device_transition_sla_builtin,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *WorkAssignment) Reset() {
@@ -1510,6 +1515,13 @@ func (x *WorkAssignment) GetThroughputCapInitialCost() float64 {
 		return x.ThroughputCapInitialCost
 	}
 	return 0
+}
+
+func (x *WorkAssignment) GetDeviceTransitionSlaBuiltin() bool {
+	if x != nil {
+		return x.DeviceTransitionSlaBuiltin
+	}
+	return false
 }
 
 type BrowserAuthoredDefinition struct {
@@ -10976,7 +10988,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0fsource_group_id\x18\x02 \x01(\tR\rsourceGroupId\x12\x1f\n" +
 	"\vscript_hash\x18\x03 \x01(\tR\n" +
 	"scriptHash\x12\x16\n" +
-	"\x06vusers\x18\x04 \x01(\x05R\x06vusers\"\xe2\x18\n" +
+	"\x06vusers\x18\x04 \x01(\x05R\x06vusers\"\xa5\x19\n" +
 	"\x0eWorkAssignment\x12\x17\n" +
 	"\atest_id\x18\x01 \x01(\tR\x06testId\x12\x1d\n" +
 	"\n" +
@@ -11039,7 +11051,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"$browser_interaction_evidence_version\x184 \x01(\rR!browserInteractionEvidenceVersion\x12f\n" +
 	"\x1bbrowser_authored_definition\x185 \x01(\v2&.apexload.v1.BrowserAuthoredDefinitionR\x19browserAuthoredDefinition\x12C\n" +
 	"\x1ebrowser_document_proof_version\x186 \x01(\rR\x1bbrowserDocumentProofVersion\x12=\n" +
-	"\x1bthroughput_cap_initial_cost\x187 \x01(\x01R\x18throughputCapInitialCost\x1a>\n" +
+	"\x1bthroughput_cap_initial_cost\x187 \x01(\x01R\x18throughputCapInitialCost\x12A\n" +
+	"\x1ddevice_transition_sla_builtin\x188 \x01(\bR\x1adeviceTransitionSlaBuiltin\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +

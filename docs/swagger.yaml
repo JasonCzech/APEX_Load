@@ -118076,6 +118076,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -127519,6 +127521,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -136957,6 +136961,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -146407,6 +146413,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -155857,6 +155865,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -165307,6 +165317,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -174757,6 +174769,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -491650,6 +491664,8 @@ paths:
                               - row_count
                         name:
                           type: string
+                        no_device_transition_transactions:
+                          type: boolean
                         parameter_override_sources:
                           type: object
                           additionalProperties:
@@ -515900,6 +515916,8 @@ paths:
                               - row_count
                         name:
                           type: string
+                        no_device_transition_transactions:
+                          type: boolean
                         parameter_override_sources:
                           type: object
                           additionalProperties:
@@ -543372,6 +543390,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -547334,6 +547354,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -571148,6 +571170,8 @@ paths:
                                     additionalProperties: true
                                 name:
                                   type: string
+                                no_device_transition_transactions:
+                                  type: boolean
                                 parameter_override_sources:
                                   type: object
                                   additionalProperties:
@@ -573112,6 +573136,8 @@ paths:
                                     additionalProperties: true
                                 name:
                                   type: string
+                                no_device_transition_transactions:
+                                  type: boolean
                                 parameter_override_sources:
                                   type: object
                                   additionalProperties:
@@ -601745,6 +601771,8 @@ paths:
                               - row_count
                         name:
                           type: string
+                        no_device_transition_transactions:
+                          type: boolean
                         parameter_override_sources:
                           type: object
                           additionalProperties:
@@ -625834,6 +625862,8 @@ paths:
                               - row_count
                         name:
                           type: string
+                        no_device_transition_transactions:
+                          type: boolean
                         parameter_override_sources:
                           type: object
                           additionalProperties:
@@ -659411,6 +659441,8 @@ paths:
                               - row_count
                         name:
                           type: string
+                        no_device_transition_transactions:
+                          type: boolean
                         parameter_override_sources:
                           type: object
                           additionalProperties:
@@ -680336,6 +680368,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -682482,6 +682516,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:
@@ -717166,6 +717202,8 @@ paths:
                               - row_count
                         name:
                           type: string
+                        no_device_transition_transactions:
+                          type: boolean
                         parameter_override_sources:
                           type: object
                           additionalProperties:
@@ -720380,6 +720418,8 @@ paths:
                                 additionalProperties: true
                             name:
                               type: string
+                            no_device_transition_transactions:
+                              type: boolean
                             parameter_override_sources:
                               type: object
                               additionalProperties:

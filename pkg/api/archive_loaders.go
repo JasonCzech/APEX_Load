@@ -613,6 +613,10 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		return true
 	}
+	// firstJudgedBucket is the first window holding a judged sample (met,
+	// missed or an excluded error) of the selection, in this series' own
+	// bucketing (by transaction start).
+	firstJudgedBucket := -1
 	addSummaryEvidence := func(buckets []archiveActionSummaryBucket, quantiles []*archiveQuantileAccumulator, index int, tx *TransactionEvent) {
 		bucket := &buckets[index]
 		bucket.transactions++
@@ -629,6 +633,12 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 				case dsl.TransactionSLAMissed:
 					bucket.slaEligible++
 					bucket.slaMissed++
+				}
+				switch decision.Judgement {
+				case dsl.TransactionSLAMet, dsl.TransactionSLAMissed, dsl.TransactionSLAExcludedError:
+					if firstJudgedBucket < 0 || index < firstJudgedBucket {
+						firstJudgedBucket = index
+					}
 				}
 			}
 		}
@@ -676,6 +686,46 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		transactionSeriesBuckets = businessTransactionSeriesBuckets
 	}
 
+	// A selection whose targets are all the Appium built-in's has an SLA
+	// from its first judged sample on: the engine's snapshots (and so a
+	// local archive's summaries) carry no fleet SLA before it, which is not
+	// a missing count, and a live group filter shows none before the
+	// selection's own first judged sample. Those leading windows report no
+	// SLA here. The cut is the first window that holds a judged sample in
+	// this series' own bucketing (by start, while live counts a sample in
+	// the window it completes), so it never drops one and the windows still
+	// sum to the verdict.
+	selectionAwaitsJudging := false
+	for group, judge := range slaJudges {
+		if !judge.HasActiveTarget() {
+			continue
+		}
+		if groupFilter.Explicit {
+			if _, ok := groupSet[group]; !ok {
+				continue
+			}
+		}
+		criterion := judge.HasCriterionBeforeJudging()
+		if action != "" {
+			if !judge.HasTargetFor(action) {
+				continue
+			}
+			criterion = !judge.TargetForIsTransitionsOnly(action)
+		}
+		if criterion {
+			selectionAwaitsJudging = false
+			break
+		}
+		selectionAwaitsJudging = true
+	}
+	noSLABefore := 0
+	if selectionAwaitsJudging {
+		noSLABefore = firstJudgedBucket
+		if noSLABefore < 0 {
+			noSLABefore = len(summaries)
+		}
+	}
+
 	archiveHasAnySLA := false
 	archiveHasLegacyMissing := false
 	var prevSummaryAttempts int64
@@ -694,7 +744,7 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 			break
 		}
 		for g := range s.Groups {
-			if slaJudges[strings.TrimSpace(g)].HasActiveTarget() {
+			if slaJudges[strings.TrimSpace(g)].HasCriterionBeforeJudging() {
 				archiveHasLegacyMissing = true
 				break
 			}
@@ -736,7 +786,7 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		}
 		windowSeconds := archiveSummaryBucketSeconds(summaries, index)
 		record.Transactions = intervalTransactionsFromAccumulators(transactionSeriesBuckets[index], windowSeconds)
-		if archiveSLAAuthoritative {
+		if archiveSLAAuthoritative && index >= noSLABefore {
 			eligible, missed := bucket.slaEligible, bucket.slaMissed
 			record.SLAEligible = &eligible
 			record.SLAMissed = &missed
