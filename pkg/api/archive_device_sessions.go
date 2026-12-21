@@ -28,6 +28,9 @@ type DeviceSession struct {
 	Model           string `json:"model,omitempty"`
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	Screen          string `json:"screen,omitempty"`
+	// DeviceTag names the device without its serial: 6 hex characters of
+	// a SHA-256 over a fixed prefix and the udid the server reported.
+	DeviceTag string `json:"device_tag,omitempty"`
 }
 
 type deviceSessionKey struct {
@@ -82,7 +85,7 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 			Group: key.group, VUserID: key.vuser,
 			Provider: record.Provider, ProviderRef: record.ProviderRef, DashboardURL: record.DashboardURL,
 			DeviceLabel: record.DeviceLabel, Platform: record.Platform, PlatformVersion: record.PlatformVersion,
-			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen,
+			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen, DeviceTag: record.DeviceTag,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -67,6 +67,11 @@ type fakeAppium struct {
 	// taps counts the clicks and mobile commands carried out; with no
 	// sources set, each leads to a new screen, as in an app.
 	taps int
+	// dropClicks is how many clicks are carried out and then get no answer:
+	// the connection closes, as when a hub resets it after the request.
+	dropClicks int
+	// clickDelay holds every click's answer (the tap carried out first).
+	clickDelay time.Duration
 }
 
 func (f *fakeAppium) handler(t *testing.T) http.Handler {
@@ -122,7 +127,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			f.sessions++
 			f.ended = false
-			answered := map[string]any{"deviceName": "iPad (10th generation)"}
+			answered := map[string]any{"deviceName": "iPad (10th generation)", "deviceModel": "iPad (10th generation)"}
 			for key, value := range f.capabilities {
 				answered[key] = value
 			}
@@ -161,6 +166,21 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				return
 			}
 			f.taps++
+			if f.dropClicks > 0 {
+				f.dropClicks--
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Errorf("hijack: %v", err)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			if f.clickDelay > 0 {
+				f.mu.Unlock()
+				time.Sleep(f.clickDelay)
+				f.mu.Lock()
+			}
 			reply(200, nil)
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/clear":
 			f.clears++
