@@ -259,15 +259,8 @@ func estimateMetricsSnapshotBytes(snapshot MetricsSnapshot) int {
 	for key := range snapshot.BrowserByDevice {
 		bytes += len(key) + 256
 	}
-	if device := snapshot.Device; device != nil {
-		bytes += 128
-		for key, value := range device.Devices {
-			bytes += len(key) + 256
-			if value != nil {
-				bytes += len(value.Metrics) * 160
-			}
-		}
-	}
+	// Labels, metrics and the flushed session records (up to 32 of 8 KiB).
+	bytes += snapshot.Device.ApproxBytes()
 	for _, row := range snapshot.TransactionResponseTimeSLA {
 		bytes += len(row.Group) + len(row.Transaction) + 96
 	}

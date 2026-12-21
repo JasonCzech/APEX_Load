@@ -1231,6 +1231,12 @@ type distributedTestRuntime struct {
 	remoteMetricsStreamsByTarget     map[string]*generatorrpc.MetricsStream
 	remoteMetricsBatchesByTarget     map[string]generatorrpc.MetricsBatch
 	remoteTransactionResponseTimeSLA map[string]*transactionResponseTimeSLAAccumulator
+	// remoteDevicePendingByTarget holds each generator's device summaries
+	// (window counts) accepted since the last installed publication, merged
+	// in arrival order; the next installed point takes them once. Stored
+	// batches never carry a device summary, so no window repeats in later
+	// points or is lost when two arrive between publications.
+	remoteDevicePendingByTarget map[string]*protocol.DeviceSummary
 	// remoteTransactionResponseTimeSLALegacyByTarget retains cumulative
 	// controller-side counters for generators that do not yet publish the
 	// cumulative SLA contract. Keeping these counters per target lets a rolling
@@ -1403,12 +1409,13 @@ type TestGroup struct {
 	// preserve browser_native_har_v1 across lightweight snapshots and terminal
 	// runtime compaction without changing the public TestGroup JSON schema.
 	browserHARCaptureRequested bool
-	// deviceTransitionTransactionsImpossible records, past terminal
-	// compaction, that the group's shipped script emits no transaction the
-	// Appium built-in transition SLA judges (only its iteration). False when
+	// NoDeviceTransitionTransactions is read-side: the group's shipped
+	// script emits no transaction the Appium built-in transition SLA judges
+	// (only its iteration), so the built-in has nothing to judge. Set when
+	// the group is compiled and kept past terminal compaction. False when
 	// unknown, which keeps the conservative answer.
-	deviceTransitionTransactionsImpossible bool
-	script                                 *dsl.Script
+	NoDeviceTransitionTransactions bool `json:"no_device_transition_transactions,omitempty"`
+	script                         *dsl.Script
 	// scheduleOverriddenScriptIterations is the script-sourced per-VUser
 	// iteration cap that applyScheduleIterationAuthority removed from the
 	// compiled script because the scenario schedule owns run length (0 = none).

@@ -724,6 +724,9 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	publishDiagnostic := false
 	var telemetryRunHealth *TelemetryRunHealth
 	var previousTelemetryRunHealth *TelemetryRunHealth
+	// A distributed point takes its device windows in the install guard,
+	// after the weight above was measured.
+	deviceBeforeGuards := live.Device
 
 	tr.mu.Lock()
 	for _, guard := range installGuards {
@@ -808,7 +811,11 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	test.LiveMetrics = installedLive
 	installedWeight := baseHistoryWeight
 	if installedWeight <= maxManagedTestHistoryBytes {
-		installedWeight = min(maxManagedTestHistoryBytes, installedWeight+lockAddedLiveMetricsWeight(installedLive))
+		added := lockAddedLiveMetricsWeight(installedLive)
+		if live.Device != deviceBeforeGuards {
+			added += int64(installedLive.Device.ApproxBytes())
+		}
+		installedWeight = min(maxManagedTestHistoryBytes, installedWeight+added)
 	}
 	appendManagedTestHistoryPreweighted(test, installedLive, installedWeight, maxManagedTestHistory, maxManagedTestHistoryBytes)
 	if installedLive.Telemetry != nil {

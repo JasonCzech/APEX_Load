@@ -2573,8 +2573,12 @@ export interface RunArchiveReport {
   // The devices the run's device observers drove: each VUser's latest
   // session record.
   device_sessions?: DeviceSession[]
-  // VUsers past the report's 256 device sessions, left out.
+  // Sessions left out: VUsers past the report's 256 device sessions, plus
+  // device_sessions_stale.
   device_sessions_omitted?: number
+  // Session records flushed at a VUser's end (newer than its last step's)
+  // that a generator window dropped: those VUsers may show an older record.
+  device_sessions_stale?: number
   browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
@@ -3085,6 +3089,9 @@ export interface DeviceSession {
   model?: string
   manufacturer?: string
   screen?: string
+  // Names the device without its serial: 6 hex characters of a SHA-256 over
+  // a fixed prefix and the udid the server reported.
+  device_tag?: string
   app_package?: string
   app_package_from?: 'capabilities' | 'current_package' | string
   metric_sources?: Record<string, DeviceMetricSource>
@@ -3141,7 +3148,9 @@ export interface DeviceLabelSummary {
   last_at?: string
   // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
   // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,
-  // frame_p90_ms.
+  // frame_p90_ms; and the launch step measures launch_cold_ms and
+  // launch_warm_ms (one entry per successful appium_launch_app, not sample
+  // rounds).
   metrics?: Record<string, DeviceMetricSummary>
 }
 

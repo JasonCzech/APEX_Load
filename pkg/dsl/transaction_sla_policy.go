@@ -644,12 +644,21 @@ func NewTransactionSLAJudgeFromScriptConfig(cfg *TransactionSLAConfig, scalarThr
 // engine, the generator and the archive (NewTransactionSLAJudgeFromResolved)
 // judge the same rows the same way.
 func NewTransactionSLAJudgeForScript(script *Script, scalarThresholdMs float64) *TransactionSLAJudge {
+	return NewTransactionSLAJudgeForAssignedScript(script, scalarThresholdMs, true)
+}
+
+// NewTransactionSLAJudgeForAssignedScript is NewTransactionSLAJudgeForScript
+// for a script a controller assigned: deviceTransitionBuiltin says whether
+// the controller's stored policy has the Appium built-in (its assignment
+// asks for it). Without it the judge is built from the shipped config alone,
+// as an older controller, which stores and archives no built-in, judges it.
+func NewTransactionSLAJudgeForAssignedScript(script *Script, scalarThresholdMs float64, deviceTransitionBuiltin bool) *TransactionSLAJudge {
 	var cfg *TransactionSLAConfig
 	if script != nil {
 		cfg = script.Config.TransactionSLA
 	}
 	legacyScalar := cfg == nil && scalarThresholdMs > 0
-	if legacyScalar || !transactionSLABuiltinApplies(script, cfg) {
+	if !deviceTransitionBuiltin || legacyScalar || !transactionSLABuiltinApplies(script, cfg) {
 		return newTransactionSLAJudge(cfg, scalarThresholdMs, false)
 	}
 	return newTransactionSLAJudge(cfg, 0, true)
@@ -781,6 +790,27 @@ func (j *TransactionSLAJudge) HasActiveTarget() bool {
 		return false
 	}
 	return j.HasDefault() || len(j.orderedRules) > 0
+}
+
+// HasCriterionBeforeJudging reports whether the judge has an active target
+// other than the Appium built-in's (an authored default or transaction
+// target), as ResolvedTransactionSLAPolicy.HasCriterionBeforeJudging does for
+// its policy. A judge with only the built-in gives the run an SLA only once
+// it has judged a device transition: until then live fleet SLA counts stay
+// unset, as the archive reports a run whose built-in judged nothing.
+func (j *TransactionSLAJudge) HasCriterionBeforeJudging() bool {
+	if j == nil {
+		return false
+	}
+	if j.HasDefault() && !j.defaultTransitionsOnly {
+		return true
+	}
+	for _, rule := range j.orderedRules {
+		if !rule.transitionsOnly {
+			return true
+		}
+	}
+	return false
 }
 
 // HasTargetFor reports whether rawName maps to an active SLA target under this

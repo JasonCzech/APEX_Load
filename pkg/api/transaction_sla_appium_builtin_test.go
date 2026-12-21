@@ -1,9 +1,11 @@
 package api
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -708,6 +710,777 @@ func TestBuiltinRunWaitsOnArchiveOnlyWhenItCanJudge(t *testing.T) {
 		trimTerminalManagedTestRuntime(test)
 		if got := managedTestHasTransactionResponseTimeSLA(test); test.Groups[0].script != nil || got != want {
 			t.Fatalf("%s: after compaction waits=%v, want %v", name, got, want)
+		}
+	}
+}
+
+// A generator judged only by the built-in sends no SLA counts until its first
+// judged transition. Merging its archive, those early windows are no SLA yet,
+// not counts an older generator left out, so the later windows keep theirs.
+func TestRemoteArchiveMergeKeepsBuiltinCountsAfterWindowsWithoutTransitions(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+	threshold := dsl.BuiltinDeviceTransitionThresholdMs
+	policy := dsl.ResolvedTransactionSLAPolicy{
+		DefaultThresholdMs:          &threshold,
+		DefaultRequiredMetPct:       dsl.DefaultTransactionSLARequiredMetPct,
+		DefaultThresholdSource:      dsl.TransactionSLASourceBuiltin,
+		DefaultRequiredMetPctSource: dsl.TransactionSLASourceBuiltin,
+		TransitionsOnly:             true,
+	}
+	manifest := &RunArchiveManifest{TestID: "builtin-merge", Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "Device", VUsers: 1, ResolvedTransactionSLA: &policy}}}}
+	summaries := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1},
+		{Timestamp: base.Add(time.Second), TotalTx: 2, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(1)},
+	}
+	sumPath := filepath.Join(root, "gen-a-interval_summaries.jsonl")
+	txPath := filepath.Join(root, "gen-a-transactions.jsonl")
+	writeJSONL(t, sumPath, summaries[0], summaries[1])
+	writeJSONL(t, txPath,
+		TransactionEvent{Timestamp: base.Add(-500 * time.Millisecond), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 900},
+		TransactionEvent{Timestamp: base.Add(400 * time.Millisecond), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 900},
+		TransactionEvent{Timestamp: base.Add(500 * time.Millisecond), Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 2600,
+			PropertyDimensions: map[string]string{protocol.DeviceTransitionDimension: "true"}},
+	)
+	bundle := remoteArchiveBundle{
+		target:           "gen-a",
+		manifestData:     []byte(`{"test_id":"builtin-merge","transaction_count":3,"interval_summary_count":2,"execution_groups":["Device"]}`),
+		manifest:         RunArchiveManifest{TestID: "builtin-merge", TransactionCount: 3, IntervalSummaryCount: 2},
+		summariesPath:    sumPath,
+		transactionsPath: txPath,
+	}
+	dest := filepath.Join(root, "merged.jsonl")
+	if _, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(dest, []remoteArchiveBundle{bundle}, nil, nil, manifest); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	rows := decodeArchiveSummaryJSONL(t, dest)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if last := rows[1]; last.SLAEligible == nil || *last.SLAEligible != 1 || last.SLAMissed == nil || *last.SLAMissed != 1 {
+		t.Fatalf("window with the judged transition = %s/%s, want 1/1", formatOptionalInt64(last.SLAEligible), formatOptionalInt64(last.SLAMissed))
+	}
+	// Before the first judged transition the run has no SLA yet, as the
+	// engine's snapshots and a local archive report it: no SLA, not 0/0.
+	if first := rows[0]; first.SLAEligible != nil || first.SLAMissed != nil {
+		t.Fatalf("window before the first judged transition = %s/%s, want no SLA", formatOptionalInt64(first.SLAEligible), formatOptionalInt64(first.SLAMissed))
+	}
+}
+
+// One generator runs three groups: Web with an authored SLA, Device judged
+// only by the built-in and Plain with no SLA. It publishes one group's window
+// at a time, each row listing every group, so Device's rows before its first
+// judged transition and Plain's rows carry no SLA counts. Those are not counts
+// an older generator left out: the merged archive keeps every window's SLA.
+func TestRemoteArchiveMergeDecidesMissingSLAPerGroupInOneBundle(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+	threshold := dsl.BuiltinDeviceTransitionThresholdMs
+	builtin := dsl.ResolvedTransactionSLAPolicy{
+		DefaultThresholdMs:          &threshold,
+		DefaultRequiredMetPct:       dsl.DefaultTransactionSLARequiredMetPct,
+		DefaultThresholdSource:      dsl.TransactionSLASourceBuiltin,
+		DefaultRequiredMetPctSource: dsl.TransactionSLASourceBuiltin,
+		TransitionsOnly:             true,
+	}
+	manifest := &RunArchiveManifest{TestID: "mixed-merge", Provenance: RunArchiveProvenance{Groups: []TestGroup{
+		{Name: "Web", VUsers: 1, TransactionResponseTimeSLAMs: float64Pointer(500)},
+		{Name: "Device", VUsers: 1, ResolvedTransactionSLA: &builtin},
+		{Name: "Plain", VUsers: 1},
+	}}}
+	groupsWithWork := func(group string) map[string]*GroupLiveMetrics {
+		groups := map[string]*GroupLiveMetrics{"Web": {Name: "Web"}, "Device": {Name: "Device"}, "Plain": {Name: "Plain"}}
+		groups[group].Transactions = 1
+		return groups
+	}
+	summaries := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: groupsWithWork("Web")},
+		{Timestamp: base.Add(time.Second), TotalTx: 2, Groups: groupsWithWork("Device")},
+		{Timestamp: base.Add(2 * time.Second), TotalTx: 3, Groups: groupsWithWork("Plain")},
+		{Timestamp: base.Add(3 * time.Second), TotalTx: 4, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(1), Groups: groupsWithWork("Device")},
+	}
+	sumPath := filepath.Join(root, "gen-a-interval_summaries.jsonl")
+	txPath := filepath.Join(root, "gen-a-transactions.jsonl")
+	writeJSONL(t, sumPath, summaries[0], summaries[1], summaries[2], summaries[3])
+	writeJSONL(t, txPath,
+		TransactionEvent{Timestamp: base.Add(-500 * time.Millisecond), Group: "Web", ActionName: "Search", BusinessTransaction: true, Success: true, DurationMs: 100},
+		TransactionEvent{Timestamp: base.Add(500 * time.Millisecond), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 900},
+		TransactionEvent{Timestamp: base.Add(1500 * time.Millisecond), Group: "Plain", ActionName: "Ping", BusinessTransaction: true, Success: true, DurationMs: 50},
+		TransactionEvent{Timestamp: base.Add(2500 * time.Millisecond), Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 2600,
+			PropertyDimensions: map[string]string{protocol.DeviceTransitionDimension: "true"}},
+	)
+	bundle := remoteArchiveBundle{
+		target:           "gen-a",
+		manifestData:     []byte(`{"test_id":"mixed-merge","transaction_count":4,"interval_summary_count":4,"execution_groups":["Web","Device","Plain"]}`),
+		manifest:         RunArchiveManifest{TestID: "mixed-merge", TransactionCount: 4, IntervalSummaryCount: 4},
+		summariesPath:    sumPath,
+		transactionsPath: txPath,
+	}
+	dest := filepath.Join(root, "merged.jsonl")
+	if _, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(dest, []remoteArchiveBundle{bundle}, nil, nil, manifest); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	rows := decodeArchiveSummaryJSONL(t, dest)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4", len(rows))
+	}
+	want := [][2]int64{{1, 0}, {0, 0}, {0, 0}, {1, 1}}
+	for index, row := range rows {
+		if row.SLAEligible == nil || row.SLAMissed == nil || *row.SLAEligible != want[index][0] || *row.SLAMissed != want[index][1] {
+			t.Fatalf("window %d SLA = %s/%s, want %d/%d", index, formatOptionalInt64(row.SLAEligible), formatOptionalInt64(row.SLAMissed), want[index][0], want[index][1])
+		}
+	}
+}
+
+// A local archive copies the engine's snapshots, which carry no SLA before
+// the built-in's first judged sample (here the run's first attempt is the
+// iteration). That window is not a missing count: a group or action series
+// still reports the built-in's counts from the judged window on.
+func TestLocalArchiveSeriesKeepBuiltinSLAAfterWindowsWithoutJudgedSamples(t *testing.T) {
+	test := createAppiumBuiltinTest(t, nil)
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	manifest := RunArchiveManifest{SchemaVersion: archiveSchemaVersion, TestID: "builtin-local", TransactionsFile: "transactions.jsonl",
+		IntervalSummariesFile: "interval_summaries.jsonl", Provenance: RunArchiveProvenance{Groups: cloneArchiveTestGroups(test.Groups)}}
+	transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	events := []any{
+		TransactionEvent{Timestamp: start, TestID: manifest.TestID, Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 900},
+		TransactionEvent{Timestamp: start.Add(time.Second), TestID: manifest.TestID, Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 900, PropertyDimensions: transition},
+	}
+	summaries := []any{
+		IntervalSummaryRecord{Timestamp: start, TestID: manifest.TestID, TotalTx: 1, Groups: map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}},
+		IntervalSummaryRecord{Timestamp: start.Add(time.Second), TestID: manifest.TestID, TotalTx: 2, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0),
+			Groups: map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}},
+	}
+	manifest.TransactionCount, manifest.IntervalSummaryCount = int64(len(events)), int64(len(summaries))
+	writeJSONL(t, filepath.Join(dir, manifest.TransactionsFile), events...)
+	writeJSONL(t, filepath.Join(dir, manifest.IntervalSummariesFile), summaries...)
+	if err := applyTransactionResponseTimeSLAs(dir, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(dir, runArchiveManifestFileName)
+	writeJSONL(t, manifestPath, manifest)
+	record := &storage.RunArchiveRecord{TestID: manifest.TestID, ArchivePath: dir, ManifestPath: manifestPath}
+	for _, filter := range []struct {
+		action string
+		groups []string
+	}{{"", []string{"Device"}}, {"Open cart", nil}, {"Open cart", []string{"Device"}}} {
+		items, err := loadArchiveIntervalSummariesForFilters(record, filter.action, groupFilterQuery{Names: filter.groups, Explicit: len(filter.groups) > 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 2 {
+			t.Fatalf("%+v: items = %d, want 2", filter, len(items))
+		}
+		if items[0].SLAEligible != nil {
+			t.Fatalf("%+v: window before the first judged sample = %s, want no SLA", filter, formatOptionalInt64(items[0].SLAEligible))
+		}
+		if items[1].SLAEligible == nil || *items[1].SLAEligible != 1 || items[1].SLAMissed == nil || *items[1].SLAMissed != 0 {
+			t.Fatalf("%+v: judged window = %s/%s, want 1/0", filter, formatOptionalInt64(items[1].SLAEligible), formatOptionalInt64(items[1].SLAMissed))
+		}
+	}
+}
+
+func formatOptionalInt64(v *int64) string {
+	if v == nil {
+		return "nil"
+	}
+	return strconv.FormatInt(*v, 10)
+}
+
+func builtinTransitionPolicyForTest() *dsl.ResolvedTransactionSLAPolicy {
+	threshold := dsl.BuiltinDeviceTransitionThresholdMs
+	return &dsl.ResolvedTransactionSLAPolicy{
+		DefaultThresholdMs:          &threshold,
+		DefaultRequiredMetPct:       dsl.DefaultTransactionSLARequiredMetPct,
+		DefaultThresholdSource:      dsl.TransactionSLASourceBuiltin,
+		DefaultRequiredMetPctSource: dsl.TransactionSLASourceBuiltin,
+		TransitionsOnly:             true,
+	}
+}
+
+// archiveSLAVerdictCounts sums the archive's per-transaction SLA results
+// (eligible = met + missed) for one group, or every group when group is "".
+func archiveSLAVerdictCounts(manifest *RunArchiveManifest, group string) (eligible, missed int64) {
+	for _, row := range manifest.TransactionResponseTimeSLAResults {
+		if group != "" && row.Group != group {
+			continue
+		}
+		eligible += row.EligibleSuccessCount
+		missed += row.MissedCount
+	}
+	return eligible, missed
+}
+
+func seriesSLACounts(rows []IntervalSummaryRecord) (eligible, missed int64) {
+	for _, row := range rows {
+		if row.SLAEligible != nil {
+			eligible += *row.SLAEligible
+		}
+		if row.SLAMissed != nil {
+			missed += *row.SLAMissed
+		}
+	}
+	return eligible, missed
+}
+
+// A generator counts a transition in the window it completes, while the
+// distributed archive's exact series re-buckets it by its start. A
+// transition that starts one window before the first window with counts
+// keeps its counts: the series reports SLA from its own first judged window,
+// and the windows sum to the run's counts.
+func TestRemoteArchiveMergeKeepsBuiltinTransitionStartedBeforeItsCountedWindow(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+	manifest := &RunArchiveManifest{TestID: "builtin-start", Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()}}}}
+	device := func() map[string]*GroupLiveMetrics {
+		return map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}
+	}
+	// The iteration completes in window 0; the transition starts in window 0
+	// and completes in window 1, where the generator counted it.
+	summaries := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1, Groups: device()},
+		{Timestamp: base.Add(2 * time.Second), TotalTx: 1, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(1), Groups: device()},
+	}
+	sumPath := filepath.Join(root, "gen-a-interval_summaries.jsonl")
+	txPath := filepath.Join(root, "gen-a-transactions.jsonl")
+	writeJSONL(t, sumPath, summaries[0], summaries[1])
+	writeJSONL(t, txPath,
+		TransactionEvent{Timestamp: base.Add(-900 * time.Millisecond), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 500},
+		TransactionEvent{Timestamp: base.Add(-200 * time.Millisecond), Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 2100,
+			PropertyDimensions: map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}},
+	)
+	bundle := remoteArchiveBundle{
+		target:           "gen-a",
+		manifestData:     []byte(`{"test_id":"builtin-start","transaction_count":2,"interval_summary_count":2,"execution_groups":["Device"]}`),
+		manifest:         RunArchiveManifest{TestID: "builtin-start", TransactionCount: 2, IntervalSummaryCount: 2},
+		summariesPath:    sumPath,
+		transactionsPath: txPath,
+	}
+	dest := filepath.Join(root, "merged.jsonl")
+	if _, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(dest, []remoteArchiveBundle{bundle}, nil, nil, manifest); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	rows := decodeArchiveSummaryJSONL(t, dest)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	// Re-bucketed by start, the judged transition sits in window 0, which
+	// therefore reports SLA; window 1 has none of its own.
+	want := [][2]int64{{1, 1}, {0, 0}}
+	for index, row := range rows {
+		if row.SLAEligible == nil || row.SLAMissed == nil || *row.SLAEligible != want[index][0] || *row.SLAMissed != want[index][1] {
+			t.Fatalf("window %d SLA = %s/%s, want %d/%d", index, formatOptionalInt64(row.SLAEligible), formatOptionalInt64(row.SLAMissed), want[index][0], want[index][1])
+		}
+	}
+	if eligible, missed := seriesSLACounts(rows); eligible != 1 || missed != 1 {
+		t.Fatalf("windows sum to %d/%d, want the run's 1/1", eligible, missed)
+	}
+}
+
+// A local archive copies the engine's snapshots, which count a transition in
+// the window it completes; a group or action series re-buckets the archived
+// transactions by start. A transition that starts in the window before the
+// first snapshot with SLA keeps its counts in the series, which sums to the
+// archive's verdict.
+func TestLocalArchiveSeriesKeepBuiltinTransitionStartedBeforeItsCountedWindow(t *testing.T) {
+	test := createAppiumBuiltinTest(t, nil)
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	manifest := RunArchiveManifest{SchemaVersion: archiveSchemaVersion, TestID: "builtin-local-start", TransactionsFile: "transactions.jsonl",
+		IntervalSummariesFile: "interval_summaries.jsonl", Provenance: RunArchiveProvenance{Groups: cloneArchiveTestGroups(test.Groups)}}
+	transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	events := []any{
+		TransactionEvent{Timestamp: start.Add(-900 * time.Millisecond), TestID: manifest.TestID, Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 500},
+		// Starts in window 0, completes in window 1.
+		TransactionEvent{Timestamp: start.Add(-200 * time.Millisecond), TestID: manifest.TestID, Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 900, PropertyDimensions: transition},
+	}
+	summaries := []any{
+		IntervalSummaryRecord{Timestamp: start, TestID: manifest.TestID, TotalTx: 1, Groups: map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}},
+		IntervalSummaryRecord{Timestamp: start.Add(time.Second), TestID: manifest.TestID, TotalTx: 2, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0),
+			Groups: map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}},
+	}
+	manifest.TransactionCount, manifest.IntervalSummaryCount = int64(len(events)), int64(len(summaries))
+	writeJSONL(t, filepath.Join(dir, manifest.TransactionsFile), events...)
+	writeJSONL(t, filepath.Join(dir, manifest.IntervalSummariesFile), summaries...)
+	if err := applyTransactionResponseTimeSLAs(dir, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	wantEligible, wantMissed := archiveSLAVerdictCounts(&manifest, "")
+	if wantEligible != 1 || wantMissed != 0 {
+		t.Fatalf("archive verdict counts = %d/%d, want 1/0", wantEligible, wantMissed)
+	}
+	manifestPath := filepath.Join(dir, runArchiveManifestFileName)
+	writeJSONL(t, manifestPath, manifest)
+	record := &storage.RunArchiveRecord{TestID: manifest.TestID, ArchivePath: dir, ManifestPath: manifestPath}
+	for _, filter := range []struct {
+		action string
+		groups []string
+	}{{"", []string{"Device"}}, {"Open cart", nil}, {"Open cart", []string{"Device"}}} {
+		items, err := loadArchiveIntervalSummariesForFilters(record, filter.action, groupFilterQuery{Names: filter.groups, Explicit: len(filter.groups) > 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 2 {
+			t.Fatalf("%+v: items = %d, want 2", filter, len(items))
+		}
+		if items[0].SLAEligible == nil || *items[0].SLAEligible != 1 || items[0].SLAMissed == nil || *items[0].SLAMissed != 0 {
+			t.Fatalf("%+v: window holding the transition's start = %s/%s, want 1/0", filter, formatOptionalInt64(items[0].SLAEligible), formatOptionalInt64(items[0].SLAMissed))
+		}
+		if items[1].SLAEligible == nil || *items[1].SLAEligible != 0 {
+			t.Fatalf("%+v: later window = %s, want 0", filter, formatOptionalInt64(items[1].SLAEligible))
+		}
+		if eligible, missed := seriesSLACounts(items); eligible != wantEligible || missed != wantMissed {
+			t.Fatalf("%+v: windows sum to %d/%d, want the verdict's %d/%d", filter, eligible, missed, wantEligible, wantMissed)
+		}
+	}
+}
+
+// In a run where Web has an authored SLA and Device only the built-in, the
+// fleet has an SLA from the start, but a Device selection does not: a live
+// group filter shows no SLA before Device's first judged transition, and so
+// does the archived Device series. A Web selection keeps 0/0 throughout.
+func TestLocalArchiveBuiltinOnlyGroupSeriesStartsAtItsFirstJudgedTransition(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	manifest := RunArchiveManifest{SchemaVersion: archiveSchemaVersion, TestID: "mixed-local", TransactionsFile: "transactions.jsonl",
+		IntervalSummariesFile: "interval_summaries.jsonl", Provenance: RunArchiveProvenance{Groups: []TestGroup{
+			{Name: "Web", VUsers: 1, TransactionResponseTimeSLAMs: float64Pointer(500)},
+			{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()},
+		}}}
+	transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	events := []any{
+		TransactionEvent{Timestamp: start.Add(-500 * time.Millisecond), TestID: manifest.TestID, Group: "Web", ActionName: "Search", BusinessTransaction: true, Success: true, DurationMs: 100},
+		TransactionEvent{Timestamp: start.Add(500 * time.Millisecond), TestID: manifest.TestID, Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 300},
+		TransactionEvent{Timestamp: start.Add(1500 * time.Millisecond), TestID: manifest.TestID, Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 2600, PropertyDimensions: transition},
+	}
+	groups := func(name string) map[string]*GroupLiveMetrics {
+		return map[string]*GroupLiveMetrics{name: {Name: name, Transactions: 1}}
+	}
+	summaries := []any{
+		IntervalSummaryRecord{Timestamp: start, TestID: manifest.TestID, TotalTx: 1, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: groups("Web")},
+		IntervalSummaryRecord{Timestamp: start.Add(time.Second), TestID: manifest.TestID, TotalTx: 2, SLAEligible: int64PtrPR4(0), SLAMissed: int64PtrPR4(0), Groups: groups("Device")},
+		IntervalSummaryRecord{Timestamp: start.Add(2 * time.Second), TestID: manifest.TestID, TotalTx: 3, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(1), Groups: groups("Device")},
+	}
+	manifest.TransactionCount, manifest.IntervalSummaryCount = int64(len(events)), int64(len(summaries))
+	writeJSONL(t, filepath.Join(dir, manifest.TransactionsFile), events...)
+	writeJSONL(t, filepath.Join(dir, manifest.IntervalSummariesFile), summaries...)
+	if err := applyTransactionResponseTimeSLAs(dir, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(dir, runArchiveManifestFileName)
+	writeJSONL(t, manifestPath, manifest)
+	record := &storage.RunArchiveRecord{TestID: manifest.TestID, ArchivePath: dir, ManifestPath: manifestPath}
+	for _, tc := range []struct {
+		group string
+		want  []*[2]int64
+	}{
+		{"Device", []*[2]int64{nil, nil, {1, 1}}},
+		{"Web", []*[2]int64{{1, 0}, {0, 0}, {0, 0}}},
+	} {
+		items, err := loadArchiveIntervalSummariesForFilters(record, "", groupFilterQuery{Names: []string{tc.group}, Explicit: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != len(tc.want) {
+			t.Fatalf("%s: items = %d, want %d", tc.group, len(items), len(tc.want))
+		}
+		for index, want := range tc.want {
+			got := items[index]
+			if want == nil {
+				if got.SLAEligible != nil || got.SLAMissed != nil {
+					t.Fatalf("%s window %d = %s/%s, want no SLA", tc.group, index, formatOptionalInt64(got.SLAEligible), formatOptionalInt64(got.SLAMissed))
+				}
+				continue
+			}
+			if got.SLAEligible == nil || got.SLAMissed == nil || *got.SLAEligible != want[0] || *got.SLAMissed != want[1] {
+				t.Fatalf("%s window %d = %s/%s, want %d/%d", tc.group, index, formatOptionalInt64(got.SLAEligible), formatOptionalInt64(got.SLAMissed), want[0], want[1])
+			}
+		}
+		wantEligible, wantMissed := archiveSLAVerdictCounts(&manifest, tc.group)
+		if eligible, missed := seriesSLACounts(items); eligible != wantEligible || missed != wantMissed {
+			t.Fatalf("%s: windows sum to %d/%d, want the verdict's %d/%d", tc.group, eligible, missed, wantEligible, wantMissed)
+		}
+	}
+}
+
+// A generator row with attempts whose listed groups show no work (a
+// generator that does not split its rows by group) keeps the bundle's
+// answer: without SLA counts it is a missing count. A row with no attempts
+// and no group work is an idle window.
+func TestRemoteArchiveRowExpectsSLA(t *testing.T) {
+	judges := transactionSLAJudgesFromManifest(&RunArchiveManifest{Provenance: RunArchiveProvenance{Groups: []TestGroup{
+		{Name: "Web", VUsers: 1, TransactionResponseTimeSLAMs: float64Pointer(500)},
+		{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()},
+	}}})
+	listed := func(work string) map[string]*GroupLiveMetrics {
+		groups := map[string]*GroupLiveMetrics{"Web": {Name: "Web"}, "Device": {Name: "Device"}}
+		if work != "" {
+			groups[work].Transactions = 1
+		}
+		return groups
+	}
+	for _, tc := range []struct {
+		name   string
+		record IntervalSummaryRecord
+		want   bool
+	}{
+		{"no groups", IntervalSummaryRecord{TotalTx: 1}, true},
+		{"criterion group did work", IntervalSummaryRecord{TotalTx: 1, Groups: listed("Web")}, true},
+		{"built-in group did work", IntervalSummaryRecord{TotalTx: 1, Groups: listed("Device")}, false},
+		{"idle window", IntervalSummaryRecord{Groups: listed("")}, false},
+		{"attempts without per-group work", IntervalSummaryRecord{TotalTx: 3, Groups: listed("")}, true},
+		{"errors without per-group work", IntervalSummaryRecord{TotalErrors: 2, Groups: listed("")}, true},
+	} {
+		if got := remoteArchiveRowExpectsSLA(tc.record, judges); got != tc.want {
+			t.Errorf("%s: remoteArchiveRowExpectsSLA = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// judgedSLACounts is the verdict the archive's judges give a run's
+// transactions: eligible (met + missed) and missed, summed over every group.
+func judgedSLACounts(manifest *RunArchiveManifest, events []TransactionEvent) (eligible, missed int64) {
+	judges := transactionSLAJudgesFromManifest(manifest)
+	byGroup := make(map[string][]TransactionEvent)
+	for _, event := range events {
+		byGroup[event.Group] = append(byGroup[event.Group], event)
+	}
+	for group, groupEvents := range byGroup {
+		judge := judges[group]
+		if judge == nil {
+			continue
+		}
+		for _, counts := range countDecisions(judge, groupEvents) {
+			eligible += counts.eligible
+			missed += counts.missed
+		}
+	}
+	return eligible, missed
+}
+
+// builtinRemoteBundle writes one generator's interval summaries, and its
+// transactions when withTransactions is set (an exact merge; without them the
+// merge keeps the generator's counts), for a run whose groups are listed.
+func builtinRemoteBundle(t *testing.T, root, target, testID string, groups []string, summaries []IntervalSummaryRecord, transactions []TransactionEvent, withTransactions bool) remoteArchiveBundle {
+	t.Helper()
+	sumPath := filepath.Join(root, target+"-interval_summaries.jsonl")
+	rows := make([]any, 0, len(summaries))
+	for _, summary := range summaries {
+		rows = append(rows, summary)
+	}
+	writeJSONL(t, sumPath, rows...)
+	quoted := make([]string, 0, len(groups))
+	for _, group := range groups {
+		quoted = append(quoted, strconv.Quote(group))
+	}
+	transactionCount := 0
+	txPath := ""
+	if withTransactions {
+		txPath = filepath.Join(root, target+"-transactions.jsonl")
+		events := make([]any, 0, len(transactions))
+		for _, transaction := range transactions {
+			events = append(events, transaction)
+		}
+		writeJSONL(t, txPath, events...)
+		transactionCount = len(transactions)
+	}
+	return remoteArchiveBundle{
+		target: target,
+		manifestData: []byte(`{"test_id":` + strconv.Quote(testID) + `,"transaction_count":` + strconv.Itoa(transactionCount) +
+			`,"interval_summary_count":` + strconv.Itoa(len(summaries)) + `,"execution_groups":[` + strings.Join(quoted, ",") + `]}`),
+		manifest:         RunArchiveManifest{TestID: testID, TransactionCount: int64(transactionCount), IntervalSummaryCount: int64(len(summaries))},
+		summariesPath:    sumPath,
+		transactionsPath: txPath,
+	}
+}
+
+// assertSeriesSLA checks each window's SLA counts; a nil entry means the
+// window reports no SLA.
+func assertSeriesSLA(t *testing.T, label string, rows []IntervalSummaryRecord, want []*[2]int64) {
+	t.Helper()
+	if len(rows) != len(want) {
+		t.Fatalf("%s: rows = %d, want %d", label, len(rows), len(want))
+	}
+	for index, expected := range want {
+		got := rows[index]
+		if expected == nil {
+			if got.SLAEligible != nil || got.SLAMissed != nil {
+				t.Fatalf("%s window %d = %s/%s, want no SLA", label, index, formatOptionalInt64(got.SLAEligible), formatOptionalInt64(got.SLAMissed))
+			}
+			continue
+		}
+		if got.SLAEligible == nil || got.SLAMissed == nil || *got.SLAEligible != expected[0] || *got.SLAMissed != expected[1] {
+			t.Fatalf("%s window %d = %s/%s, want %d/%d", label, index, formatOptionalInt64(got.SLAEligible), formatOptionalInt64(got.SLAMissed), expected[0], expected[1])
+		}
+	}
+}
+
+// Without the generators' transactions the merge keeps their completion-window
+// counts. A run judged only by the built-in has no SLA before the first window
+// with counts: those windows stay no SLA, not 0/0, and the windows sum to the
+// verdict.
+func TestRemoteArchiveMergeWithoutTransactionsKeepsBuiltinWindowsBeforeCountsUnset(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+	manifest := &RunArchiveManifest{TestID: "builtin-inexact", Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()}}}}
+	device := func() map[string]*GroupLiveMetrics {
+		return map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}
+	}
+	transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	events := []TransactionEvent{
+		{Timestamp: base.Add(-900 * time.Millisecond), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 500},
+		{Timestamp: base.Add(-200 * time.Millisecond), Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 900, PropertyDimensions: transition},
+		{Timestamp: base.Add(1200 * time.Millisecond), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 500},
+	}
+	summaries := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1, Groups: device()},
+		{Timestamp: base.Add(time.Second), TotalTx: 2, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: device()},
+		{Timestamp: base.Add(2 * time.Second), TotalTx: 3, SLAEligible: int64PtrPR4(0), SLAMissed: int64PtrPR4(0), Groups: device()},
+	}
+	bundle := builtinRemoteBundle(t, root, "gen-a", manifest.TestID, []string{"Device"}, summaries, events, false)
+	dest := filepath.Join(root, "merged.jsonl")
+	if _, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(dest, []remoteArchiveBundle{bundle}, nil, nil, manifest); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	rows := decodeArchiveSummaryJSONL(t, dest)
+	assertSeriesSLA(t, "inexact merge", rows, []*[2]int64{nil, {1, 0}, {0, 0}})
+	wantEligible, wantMissed := judgedSLACounts(manifest, events)
+	if eligible, missed := seriesSLACounts(rows); eligible != wantEligible || missed != wantMissed {
+		t.Fatalf("windows sum to %d/%d, want the verdict's %d/%d", eligible, missed, wantEligible, wantMissed)
+	}
+}
+
+// builtinExcludedErrorFirstEvents: the built-in's first judged sample is a
+// failed transition (an excluded error) that starts in window 0 and completes
+// in window 1; a met transition follows in window 2.
+func builtinExcludedErrorFirstEvents(base time.Time, testID string) []TransactionEvent {
+	transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	return []TransactionEvent{
+		{Timestamp: base.Add(-900 * time.Millisecond), TestID: testID, Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 500},
+		{Timestamp: base.Add(-200 * time.Millisecond), TestID: testID, Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: false, DurationMs: 900, PropertyDimensions: transition},
+		{Timestamp: base.Add(1200 * time.Millisecond), TestID: testID, Group: "Device", ActionName: "Checkout", BusinessTransaction: true, Success: true, DurationMs: 500, PropertyDimensions: transition},
+	}
+}
+
+// An excluded error is a judged sample: a merged series re-bucketed by start
+// reports SLA (0/0) from the window holding its start, as live reports 0/0
+// from the window it completes, and the windows sum to the verdict.
+func TestRemoteArchiveMergeStartsBuiltinSLAAtAnExcludedErrorJudgedFirst(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+	manifest := &RunArchiveManifest{TestID: "builtin-error-first", Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()}}}}
+	device := func() map[string]*GroupLiveMetrics {
+		return map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}
+	}
+	events := builtinExcludedErrorFirstEvents(base, manifest.TestID)
+	summaries := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1, Groups: device()},
+		{Timestamp: base.Add(time.Second), TotalTx: 1, TotalErrors: 1, SLAEligible: int64PtrPR4(0), SLAMissed: int64PtrPR4(0), Groups: device()},
+		{Timestamp: base.Add(2 * time.Second), TotalTx: 2, TotalErrors: 1, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: device()},
+	}
+	bundle := builtinRemoteBundle(t, root, "gen-a", manifest.TestID, []string{"Device"}, summaries, events, true)
+	dest := filepath.Join(root, "merged.jsonl")
+	if _, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(dest, []remoteArchiveBundle{bundle}, nil, nil, manifest); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	rows := decodeArchiveSummaryJSONL(t, dest)
+	assertSeriesSLA(t, "exact merge", rows, []*[2]int64{{0, 0}, {0, 0}, {1, 0}})
+	wantEligible, wantMissed := judgedSLACounts(manifest, events)
+	if wantEligible != 1 || wantMissed != 0 {
+		t.Fatalf("verdict = %d/%d, want 1/0", wantEligible, wantMissed)
+	}
+	if eligible, missed := seriesSLACounts(rows); eligible != wantEligible || missed != wantMissed {
+		t.Fatalf("windows sum to %d/%d, want the verdict's %d/%d", eligible, missed, wantEligible, wantMissed)
+	}
+}
+
+// The same run archived locally: a group or action series re-buckets by start
+// and reports SLA from the window holding the excluded error's start.
+func TestLocalArchiveSeriesStartBuiltinSLAAtAnExcludedErrorJudgedFirst(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	manifest := RunArchiveManifest{SchemaVersion: archiveSchemaVersion, TestID: "builtin-local-error-first", TransactionsFile: "transactions.jsonl",
+		IntervalSummariesFile: "interval_summaries.jsonl", Provenance: RunArchiveProvenance{Groups: []TestGroup{
+			{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()},
+		}}}
+	device := func() map[string]*GroupLiveMetrics {
+		return map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}
+	}
+	events := make([]any, 0, 3)
+	for _, event := range builtinExcludedErrorFirstEvents(start, manifest.TestID) {
+		events = append(events, event)
+	}
+	summaries := []any{
+		IntervalSummaryRecord{Timestamp: start, TestID: manifest.TestID, TotalTx: 1, Groups: device()},
+		IntervalSummaryRecord{Timestamp: start.Add(time.Second), TestID: manifest.TestID, TotalTx: 1, TotalErrors: 1, SLAEligible: int64PtrPR4(0), SLAMissed: int64PtrPR4(0), Groups: device()},
+		IntervalSummaryRecord{Timestamp: start.Add(2 * time.Second), TestID: manifest.TestID, TotalTx: 2, TotalErrors: 1, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: device()},
+	}
+	manifest.TransactionCount, manifest.IntervalSummaryCount = int64(len(events)), int64(len(summaries))
+	writeJSONL(t, filepath.Join(dir, manifest.TransactionsFile), events...)
+	writeJSONL(t, filepath.Join(dir, manifest.IntervalSummariesFile), summaries...)
+	if err := applyTransactionResponseTimeSLAs(dir, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	wantEligible, wantMissed := archiveSLAVerdictCounts(&manifest, "")
+	if wantEligible != 1 || wantMissed != 0 {
+		t.Fatalf("archive verdict counts = %d/%d, want 1/0", wantEligible, wantMissed)
+	}
+	manifestPath := filepath.Join(dir, runArchiveManifestFileName)
+	writeJSONL(t, manifestPath, manifest)
+	record := &storage.RunArchiveRecord{TestID: manifest.TestID, ArchivePath: dir, ManifestPath: manifestPath}
+	items, err := loadArchiveIntervalSummariesForFilters(record, "", groupFilterQuery{Names: []string{"Device"}, Explicit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSeriesSLA(t, "Device series", items, []*[2]int64{{0, 0}, {0, 0}, {1, 0}})
+	if eligible, missed := seriesSLACounts(items); eligible != wantEligible || missed != wantMissed {
+		t.Fatalf("windows sum to %d/%d, want the verdict's %d/%d", eligible, missed, wantEligible, wantMissed)
+	}
+}
+
+// Two generators run the built-in-only group; only one judges a transition,
+// the other runs only iterations and never sends SLA counts. Its rows are not
+// missing counts: the merged series keeps the judging generator's counts from
+// the first judged window on and sums to the verdict.
+func TestRemoteArchiveMergeKeepsBuiltinCountsWhenOnlyOneGeneratorJudges(t *testing.T) {
+	root := t.TempDir()
+	base := time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+	manifest := &RunArchiveManifest{TestID: "builtin-two-gens", Provenance: RunArchiveProvenance{Groups: []TestGroup{{Name: "Device", VUsers: 2, ResolvedTransactionSLA: builtinTransitionPolicyForTest()}}}}
+	device := func() map[string]*GroupLiveMetrics {
+		return map[string]*GroupLiveMetrics{"Device": {Name: "Device", Transactions: 1}}
+	}
+	transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+	iteration := func(at time.Duration) TransactionEvent {
+		return TransactionEvent{Timestamp: base.Add(at), Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 500}
+	}
+	judging := []TransactionEvent{
+		iteration(-600 * time.Millisecond),
+		{Timestamp: base.Add(200 * time.Millisecond), Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 600, PropertyDimensions: transition},
+		iteration(1300 * time.Millisecond),
+	}
+	idle := []TransactionEvent{iteration(-600 * time.Millisecond), iteration(300 * time.Millisecond), iteration(1300 * time.Millisecond)}
+	judgingRows := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1, Groups: device()},
+		{Timestamp: base.Add(time.Second), TotalTx: 2, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: device()},
+		{Timestamp: base.Add(2 * time.Second), TotalTx: 3, SLAEligible: int64PtrPR4(0), SLAMissed: int64PtrPR4(0), Groups: device()},
+	}
+	idleRows := []IntervalSummaryRecord{
+		{Timestamp: base, TotalTx: 1, Groups: device()},
+		{Timestamp: base.Add(time.Second), TotalTx: 2, Groups: device()},
+		{Timestamp: base.Add(2 * time.Second), TotalTx: 3, Groups: device()},
+	}
+	for _, exact := range []bool{true, false} {
+		dir := filepath.Join(root, strconv.FormatBool(exact))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bundles := []remoteArchiveBundle{
+			builtinRemoteBundle(t, dir, "gen-a", manifest.TestID, []string{"Device"}, judgingRows, judging, exact),
+			builtinRemoteBundle(t, dir, "gen-b", manifest.TestID, []string{"Device"}, idleRows, idle, exact),
+		}
+		dest := filepath.Join(dir, "merged.jsonl")
+		if _, err := mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(dest, bundles, nil, nil, manifest); err != nil {
+			t.Fatalf("exact=%v merge: %v", exact, err)
+		}
+		rows := decodeArchiveSummaryJSONL(t, dest)
+		assertSeriesSLA(t, "exact="+strconv.FormatBool(exact), rows, []*[2]int64{nil, {1, 0}, {0, 0}})
+		wantEligible, wantMissed := judgedSLACounts(manifest, append(append([]TransactionEvent(nil), judging...), idle...))
+		if eligible, missed := seriesSLACounts(rows); eligible != wantEligible || missed != wantMissed {
+			t.Fatalf("exact=%v: windows sum to %d/%d, want the verdict's %d/%d", exact, eligible, missed, wantEligible, wantMissed)
+		}
+	}
+}
+
+// archiveSLAVerdictCountsForTransaction sums the archive's SLA results for
+// one transaction over every group.
+func archiveSLAVerdictCountsForTransaction(manifest *RunArchiveManifest, transaction string) (eligible, missed int64) {
+	for _, row := range manifest.TransactionResponseTimeSLAResults {
+		if !strings.EqualFold(row.Transaction, transaction) {
+			continue
+		}
+		eligible += row.EligibleSuccessCount
+		missed += row.MissedCount
+	}
+	return eligible, missed
+}
+
+// An action selection with no group filter in a run where Web has an authored
+// SLA and Device only the built-in: an action whose targets are all the
+// built-in's starts at its own first judged transition, even though Web gives
+// the run an SLA from the start; an action an authored target covers (Web's
+// own, or any action when Web has an authored default) reports SLA from the
+// start. Every series sums to that action's verdict.
+func TestLocalArchiveActionOnlySeriesInMixedRun(t *testing.T) {
+	searchOnly := &dsl.ResolvedTransactionSLAPolicy{
+		DefaultRequiredMetPct: dsl.DefaultTransactionSLARequiredMetPct,
+		Transactions: map[string]dsl.ResolvedTransactionSLAEntry{
+			"search": {Name: "Search", ThresholdMs: float64Pointer(500), ThresholdSource: dsl.TransactionSLASourceScript},
+		},
+	}
+	for _, tc := range []struct {
+		name  string
+		web   TestGroup
+		cases map[string][]*[2]int64
+	}{
+		{
+			name: "Web judges Search only",
+			web:  TestGroup{Name: "Web", VUsers: 1, ResolvedTransactionSLA: searchOnly},
+			cases: map[string][]*[2]int64{
+				"Open cart": {nil, nil, {1, 1}},
+				"Search":    {{1, 0}, {0, 0}, {0, 0}},
+			},
+		},
+		{
+			name: "Web has an authored default",
+			web:  TestGroup{Name: "Web", VUsers: 1, TransactionResponseTimeSLAMs: float64Pointer(500)},
+			cases: map[string][]*[2]int64{
+				"Open cart": {{0, 0}, {0, 0}, {1, 1}},
+				"Search":    {{1, 0}, {0, 0}, {0, 0}},
+			},
+		},
+	} {
+		dir := t.TempDir()
+		start := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+		manifest := RunArchiveManifest{SchemaVersion: archiveSchemaVersion, TestID: "mixed-action", TransactionsFile: "transactions.jsonl",
+			IntervalSummariesFile: "interval_summaries.jsonl", Provenance: RunArchiveProvenance{Groups: []TestGroup{
+				tc.web,
+				{Name: "Device", VUsers: 1, ResolvedTransactionSLA: builtinTransitionPolicyForTest()},
+			}}}
+		transition := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionSingle}
+		events := []any{
+			TransactionEvent{Timestamp: start.Add(-500 * time.Millisecond), TestID: manifest.TestID, Group: "Web", ActionName: "Search", BusinessTransaction: true, Success: true, DurationMs: 100},
+			TransactionEvent{Timestamp: start.Add(500 * time.Millisecond), TestID: manifest.TestID, Group: "Device", ActionName: "Device observer", BusinessTransaction: true, Success: true, DurationMs: 300},
+			TransactionEvent{Timestamp: start.Add(1500 * time.Millisecond), TestID: manifest.TestID, Group: "Device", ActionName: "Open cart", BusinessTransaction: true, Success: true, DurationMs: 2600, PropertyDimensions: transition},
+		}
+		groups := func(name string) map[string]*GroupLiveMetrics {
+			return map[string]*GroupLiveMetrics{name: {Name: name, Transactions: 1}}
+		}
+		summaries := []any{
+			IntervalSummaryRecord{Timestamp: start, TestID: manifest.TestID, TotalTx: 1, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(0), Groups: groups("Web")},
+			IntervalSummaryRecord{Timestamp: start.Add(time.Second), TestID: manifest.TestID, TotalTx: 2, SLAEligible: int64PtrPR4(0), SLAMissed: int64PtrPR4(0), Groups: groups("Device")},
+			IntervalSummaryRecord{Timestamp: start.Add(2 * time.Second), TestID: manifest.TestID, TotalTx: 3, SLAEligible: int64PtrPR4(1), SLAMissed: int64PtrPR4(1), Groups: groups("Device")},
+		}
+		manifest.TransactionCount, manifest.IntervalSummaryCount = int64(len(events)), int64(len(summaries))
+		writeJSONL(t, filepath.Join(dir, manifest.TransactionsFile), events...)
+		writeJSONL(t, filepath.Join(dir, manifest.IntervalSummariesFile), summaries...)
+		if err := applyTransactionResponseTimeSLAs(dir, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifestPath := filepath.Join(dir, runArchiveManifestFileName)
+		writeJSONL(t, manifestPath, manifest)
+		record := &storage.RunArchiveRecord{TestID: manifest.TestID, ArchivePath: dir, ManifestPath: manifestPath}
+		for action, want := range tc.cases {
+			items, err := loadArchiveIntervalSummariesForFilters(record, action, groupFilterQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			label := tc.name + ", action " + action
+			assertSeriesSLA(t, label, items, want)
+			wantEligible, wantMissed := archiveSLAVerdictCountsForTransaction(&manifest, action)
+			if eligible, missed := seriesSLACounts(items); eligible != wantEligible || missed != wantMissed {
+				t.Fatalf("%s: windows sum to %d/%d, want the verdict's %d/%d", label, eligible, missed, wantEligible, wantMissed)
+			}
 		}
 	}
 }

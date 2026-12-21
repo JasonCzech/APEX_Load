@@ -242,10 +242,10 @@ func TestBlockedLogFallsBackToAppState(t *testing.T) {
 	if excerpt := result.ProtocolEvidence[DeviceCrashEvidence].(map[string]any); excerpt["source"] != crashSourceAppState {
 		t.Fatalf("excerpt %v", excerpt)
 	}
-	// A failed step keeps its own error class: the step that found it is
-	// a missed transition.
-	if !result.DeviceTransition {
-		t.Fatal("a failed step lost its transition tag")
+	// A tap whose element was never found sent nothing: no transition,
+	// crash or not.
+	if result.DeviceTransition {
+		t.Fatal("a tap that sent nothing became a transition")
 	}
 	// The app stays down: no new crash for the next failed step, and no
 	// relaunch (relaunch_after_crash false).
@@ -355,14 +355,25 @@ func TestCrashedStepTags(t *testing.T) {
 	if result = run(t, device, protocol.Action{Name: "Open search", Type: "appium_tap", Target: "Search"}); result.DeviceTransition {
 		t.Fatalf("succeeded tap kept its transition: %q", result.ErrorMessage)
 	}
-	// A tap that failed itself keeps it.
+	// A tap whose element was never found sent nothing: it keeps its own
+	// error under the crash, and is no transition.
 	fake = &fakeAppium{logBatches: [][]logEntry{nil, crash}}
 	if device, err = startAppiumWith(t, fake, contactsCapabilities(false), noHubCorrection); err != nil {
 		t.Fatal(err)
 	}
 	result = run(t, device, protocol.Action{Name: "Missing", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(200)}})
-	if !strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || !strings.Contains(result.ErrorMessage, "the step's own error") || !result.DeviceTransition {
+	if !strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || !strings.Contains(result.ErrorMessage, "the step's own error") || result.DeviceTransition {
 		t.Fatalf("failed tap: %q, transition %v", result.ErrorMessage, result.DeviceTransition)
+	}
+	// A tap carried out that failed itself (no answer) keeps its missed
+	// transition under the crash.
+	fake = &fakeAppium{logBatches: [][]logEntry{nil, crash}, looks: 2, dropClicks: 1}
+	if device, err = startAppiumWith(t, fake, contactsCapabilities(false), noHubCorrection); err != nil {
+		t.Fatal(err)
+	}
+	result = run(t, device, protocol.Action{Name: "Open search", Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(400)}})
+	if !strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || !strings.Contains(result.ErrorMessage, "the step's own error") || !result.DeviceTransition {
+		t.Fatalf("dropped tap: %q, transition %v", result.ErrorMessage, result.DeviceTransition)
 	}
 }
 

@@ -67,6 +67,7 @@ func TestAppiumObserverScriptIssues(t *testing.T) {
 		{"bad config settle", func(s *Script) { s.Config.Appium.Timing.Settle = "ready" }, "config.appium.timing.settle must be one of auto, stable, none"},
 		{"bad probe", func(s *Script) { s.Config.Appium.Timing.Probe = "video" }, "config.appium.timing.probe must be one of source, screenshot"},
 		{"long stable window", func(s *Script) { s.Config.Appium.Timing.StableMs = 120_000 }, "config.appium.timing.stable_ms must be from 0 to 60000"},
+		{"non-ASCII provider", func(s *Script) { s.Config.Appium.Provider.Name = "GENERİC" }, `config.appium.provider.name: unknown device provider "GENERİC"`},
 	} {
 		script := appiumObserverScript()
 		tc.mutate(script)
@@ -229,6 +230,18 @@ func TestAppiumMetricsConfigValidatesAndRequiresFeature(t *testing.T) {
 			t.Errorf("interval %d: issues = %q", ms, issues)
 		}
 	}
+	// The catalog (and so the schema, the dashboard and the override
+	// editors) states the validator's bounds.
+	for _, field := range ConfigCatalog() {
+		if field.Path != "config.appium.metrics.interval_ms" {
+			continue
+		}
+		if field.Min == nil || field.Max == nil || *field.Min != float64(minAppiumMetricsIntervalMs) || *field.Max != float64(maxAppiumTimeoutMs) {
+			t.Fatalf("catalog bounds of interval_ms = %v, %v", field.Min, field.Max)
+		}
+		return
+	}
+	t.Fatal("no catalog row for config.appium.metrics.interval_ms")
 }
 
 func appiumLaunchScript(params map[string]any, target string) *Script {

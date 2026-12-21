@@ -20,8 +20,8 @@ import (
 // round, and not a failure.
 var errNoAppProcess = errors.New("the app's process is not running")
 
-// metricSource is one way to read device metrics: one command per round,
-// whose answer may supply several metrics.
+// metricSource is one way to read device metrics: one command per round
+// (two for the pid memory source), whose answer may supply several metrics.
 type metricSource struct {
 	// id names the source in the session record and in each sample.
 	id string
@@ -48,12 +48,23 @@ type metricSource struct {
 	// slowAbsence: its "app not running" answer is slow (Appium retries
 	// first), so the source rests after giving it (absenceRest).
 	slowAbsence bool
+	// resets: each read answers the figures since the previous read and
+	// starts them again (dumpsys gfxinfo reset). The first read of a session
+	// (at the probe, a re-probe or after a renewal) answers figures since
+	// some earlier point, so its values are not published; the next read
+	// covers the time since it.
+	resets bool
+	// commands is how many commands one read sends (0 means 1); the budget
+	// leaves one hub round trip out per command.
+	commands int
 	// note is what the record always says about the source.
 	note string
 	read func(ctx context.Context, a *Appium, app string) (map[string]float64, error)
 }
 
 func (s *metricSource) scopeOf(string) string { return s.scope }
+
+func (s *metricSource) commandCount() int { return max(1, s.commands) }
 
 // The sources, as verified on the lab's Android 16 emulator (Appium 3.9.1,
 // UiAutomator2): getPerformanceData answers memoryinfo, batteryinfo and
@@ -159,8 +170,9 @@ var (
 	}
 	// shellGfxinfoSource resets the app's frame statistics after reading
 	// them, so each sample covers the frames drawn since the previous one.
+	// The probe's read only resets them (resets).
 	shellGfxinfoSource = &metricSource{
-		id: "mobile: shell dumpsys gfxinfo", scope: deviceprovider.MetricScopeApp, shell: true, needsApp: true, optional: true,
+		id: "mobile: shell dumpsys gfxinfo", scope: deviceprovider.MetricScopeApp, shell: true, needsApp: true, optional: true, resets: true,
 		read: func(ctx context.Context, a *Appium, app string) (map[string]float64, error) {
 			out, err := a.shell(ctx, "dumpsys", "gfxinfo", app, "reset")
 			if err != nil {
@@ -176,6 +188,39 @@ var (
 				values[protocol.DeviceMetricFrameP90Ms] = stats.p90Ms
 			}
 			return values, nil
+		},
+	}
+	// shellMeminfoSource reads the app's memory by process id: pidof finds
+	// the app's process each sample (a relaunched app's new pid is
+	// followed), then dumpsys meminfo <pid> answers that process alone. It
+	// is the fallback for getPerformanceData memoryinfo, which asks dumpsys
+	// meminfo by package name: on the lab's Android 16 emulator after about
+	// 12 hours up, that answered the whole device's summary ("Total RAM:
+	// 7,740,264K") instead of the app's section, which Appium could not
+	// parse, while dumpsys meminfo <pid> still answered the app's.
+	shellMeminfoSource = &metricSource{
+		id: "mobile: shell dumpsys meminfo <pid>", scope: deviceprovider.MetricScopeApp, shell: true, needsApp: true, commands: 2,
+		read: func(ctx context.Context, a *Appium, app string) (map[string]float64, error) {
+			pids, err := a.shell(ctx, "pidof", app)
+			if err != nil {
+				if pidofFoundNoProcess(err) {
+					return nil, errNoAppProcess
+				}
+				return nil, err
+			}
+			pid := firstPid(pids)
+			if pid == "" {
+				return nil, errNoAppProcess
+			}
+			out, err := a.shell(ctx, "dumpsys", "meminfo", pid)
+			if err != nil {
+				return nil, err
+			}
+			pss, err := parseMeminfoTotalPss(out, pid, app)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]float64{protocol.DeviceMetricMemPSSMB: pss / 1024}, nil
 		},
 	}
 	shellThermalSource = &metricSource{
@@ -200,8 +245,9 @@ var androidSources = map[string][]*metricSource{
 	// top first: cpuinfo is a minutes-long average that lists only apps
 	// that used CPU (on the lab, Settings showed 0.0% just after being
 	// driven), so it is the source only where top cannot run.
-	protocol.DeviceMetricCPUPct:         {shellTopSource, perfCPUSource},
-	protocol.DeviceMetricMemPSSMB:       {perfMemorySource},
+	protocol.DeviceMetricCPUPct: {shellTopSource, perfCPUSource},
+	// The shell source by pid when Appium's (by package name) fails.
+	protocol.DeviceMetricMemPSSMB:       {perfMemorySource, shellMeminfoSource},
 	protocol.DeviceMetricBatteryPct:     {batteryInfoSource, perfBatterySource},
 	protocol.DeviceMetricBatteryTempC:   {shellThermalSource},
 	protocol.DeviceMetricNetRxBytes:     {perfNetworkSource},
@@ -248,6 +294,81 @@ func memoryInfoFoundNoProcess(err error) bool {
 		return false
 	}
 	return strings.Contains(failure.message, "dumpsys meminfo") && strings.Contains(failure.message, "exited with code 1")
+}
+
+// pidofFoundNoProcess reports pidof finding no process of that name: it
+// exits 1 with no output, which Appium answers as "Cannot execute the
+// 'pidof' shell command. Original error: Command '... shell pidof <name>'
+// exited with code 1. StdOut: . StdErr: " (lab, Appium 3.9.1), with
+// nothing after StdErr.
+func pidofFoundNoProcess(err error) bool {
+	var failure *webdriverError
+	if !errors.As(err, &failure) {
+		return false
+	}
+	// Empty output and error: an adb failure (device offline) says why
+	// after StdErr.
+	return strings.Contains(failure.message, "pidof") && strings.Contains(failure.message, "exited with code 1") &&
+		strings.HasSuffix(strings.TrimSpace(failure.message), "StdOut: . StdErr:")
+}
+
+// firstPid is the first process id pidof answered (a name normally has
+// one process; pidof lists every process of that exact name).
+func firstPid(out string) string {
+	for _, field := range strings.Fields(out) {
+		if _, err := strconv.ParseUint(field, 10, 32); err == nil {
+			return field
+		}
+	}
+	return ""
+}
+
+// parseMeminfoTotalPss reads the app's total PSS in kilobytes from dumpsys
+// meminfo <pid>: the "TOTAL PSS:" line, else the first figure of the
+// "TOTAL" row of the table. The answer must be the section for that pid
+// ("** MEMINFO in pid <pid> [<process>] **"); "No process found for: <pid>"
+// (the process ended since pidof) is the app not running. Figures may carry
+// thousands separators.
+func parseMeminfoTotalPss(out, pid, app string) (float64, error) {
+	if strings.Contains(out, "No process found for") {
+		return 0, errNoAppProcess
+	}
+	header := "** MEMINFO in pid " + pid + " "
+	if !strings.Contains(out, header) {
+		return 0, fmt.Errorf("dumpsys meminfo %s answered no section for pid %s (%s)", pid, pid, app)
+	}
+	figure := func(text string) (float64, bool) {
+		fields := strings.Fields(text)
+		if len(fields) == 0 {
+			return 0, false
+		}
+		value, err := strconv.ParseFloat(strings.TrimSuffix(strings.ReplaceAll(fields[0], ",", ""), "K"), 64)
+		if err != nil || value < 0 || math.IsInf(value, 0) || math.IsNaN(value) {
+			return 0, false
+		}
+		return value, true
+	}
+	var row float64
+	rowFound := false
+	scanner := bufio.NewScanner(strings.NewReader(out))
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if rest, ok := strings.CutPrefix(line, "TOTAL PSS:"); ok {
+			if value, ok := figure(rest); ok {
+				return value, nil
+			}
+		}
+		if rest, ok := strings.CutPrefix(line, "TOTAL "); ok && !rowFound && !strings.Contains(rest, ":") {
+			if value, ok := figure(rest); ok {
+				row, rowFound = value, true
+			}
+		}
+	}
+	if rowFound {
+		return row, nil
+	}
+	return 0, fmt.Errorf("dumpsys meminfo %s answered no TOTAL PSS for %s", pid, app)
 }
 
 // cpuInfoFoundNoRow reports getPerformanceData cpuinfo finding no row for
@@ -376,7 +497,8 @@ var topCPUTotal = regexp.MustCompile(`^\s*(\d+)%cpu\b`)
 
 // parseAndroidTop reads the app's CPU from one batch run of toybox top:
 // the %CPU of the process whose command line is the app's package (its main
-// process), as a share of the whole device (top counts 100 per core).
+// process), as a share of the whole device: top counts 100 per core, so its
+// figure is divided by the core count, and 100 means every core is busy.
 func parseAndroidTop(out, app string) (float64, error) {
 	cores := 0.0
 	cpuColumn, argsColumn, columns := -1, -1, 0

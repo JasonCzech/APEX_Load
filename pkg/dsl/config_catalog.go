@@ -2916,7 +2916,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Group:       ConfigGroupProtocolBehaviorSession,
 		Subgroup:    "Appium",
 		Label:       "Device metrics interval",
-		Description: "How often a device sample is due; samples are taken only in the gaps between steps, so a tick that falls inside a step is skipped.",
+		Description: "How often a device sample is due, from 1000 to 600000 ms; samples are taken only in the gaps between steps, so a tick that falls inside a step is skipped.",
 		Type:        ConfigFieldTypeInt,
 		Unit:        "ms",
 		Default:     5000,

@@ -3,6 +3,9 @@ import type { DeviceSession } from '../types'
 interface DeviceSessionsTableProps {
   rows: DeviceSession[]
   omitted?: number
+  // Of omitted, the session records flushed at a VUser's end that were
+  // dropped: those VUsers may show an older record.
+  stale?: number
 }
 
 function providerLabel(provider: string): string {
@@ -15,19 +18,22 @@ function providerLabel(provider: string): string {
  * The devices a run's device observers drove: each group's VUser, the
  * provider that ran its session and the device the Appium server reported.
  */
-export default function DeviceSessionsTable({ rows, omitted = 0 }: DeviceSessionsTableProps) {
+export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: DeviceSessionsTableProps) {
   if (rows.length === 0) return null
+  const staleRecords = Math.max(0, Math.min(stale, omitted))
+  const omittedVUsers = omitted - staleRecords
   return (
     <div className="archive-device-sessions" data-testid="archive-device-sessions">
       <h4>Devices</h4>
       <p className="scenario-script-status">
         As each device VUser&apos;s Appium server reported them, from its latest session.
-        {omitted > 0 && ` ${omitted} more ${omitted === 1 ? 'VUser is' : 'VUsers are'} not listed.`}
+        {omittedVUsers > 0 && ` ${omittedVUsers} more ${omittedVUsers === 1 ? 'VUser is' : 'VUsers are'} not listed.`}
+        {staleRecords > 0 && ` ${staleRecords} newer session ${staleRecords === 1 ? 'record' : 'records'} flushed when a VUser ended ${staleRecords === 1 ? 'was' : 'were'} dropped, so some rows may show an older record.`}
       </p>
       <div className="table-viewport-wrap">
         <table className="data-table" data-table-pagination="off">
           <thead>
-            <tr><th>Group</th><th className="num">VUser</th><th>Provider</th><th>Model</th><th>OS</th><th>Screen</th></tr>
+            <tr><th>Group</th><th className="num">VUser</th><th>Provider</th><th>Model</th><th>OS</th><th>Screen</th><th title="A short hash of the device's udid; the udid itself is never kept">Device tag</th></tr>
           </thead>
           <tbody>
             {rows.map(row => (
@@ -38,6 +44,7 @@ export default function DeviceSessionsTable({ rows, omitted = 0 }: DeviceSession
                 <td>{[row.manufacturer, row.model].filter(Boolean).join(' ') || '—'}</td>
                 <td>{[row.platform, row.platform_version].filter(Boolean).join(' ') || '—'}</td>
                 <td className="cell-mono">{row.screen || '—'}</td>
+                <td className="cell-mono">{row.device_tag || '—'}</td>
               </tr>
             ))}
           </tbody>

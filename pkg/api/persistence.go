@@ -1924,7 +1924,7 @@ func syncStoredTestGroupSnapshots(current, stored []TestGroup) []TestGroup {
 		next[i].initialVUsers = current[i].initialVUsers
 		next[i].currentVUsers = current[i].currentVUsers
 		next[i].browserHARCaptureRequested = current[i].browserHARCaptureRequested
-		next[i].deviceTransitionTransactionsImpossible = current[i].deviceTransitionTransactionsImpossible
+		next[i].NoDeviceTransitionTransactions = current[i].NoDeviceTransitionTransactions
 		next[i].script = current[i].script
 		next[i].scheduleOverriddenScriptIterations = current[i].scheduleOverriddenScriptIterations
 		next[i].javaVuserCapacityPlan = current[i].javaVuserCapacityPlan
@@ -3083,7 +3083,7 @@ func trimTerminalManagedTestRuntime(test *ManagedTest) {
 		if group.script != nil {
 			group.BrowserDocumentCaptureRequested = dsl.BrowserDocumentCaptureRequested(group.script)
 			group.browserHARCaptureRequested = dsl.BrowserHARCaptureRequested(group.script)
-			group.deviceTransitionTransactionsImpossible = !dsl.ScriptCanEmitDeviceTransitionTransaction(group.script)
+			group.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(group.script)
 		}
 		group.script = nil
 		group.baseScript = nil

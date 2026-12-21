@@ -114,7 +114,10 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 		batch := batches[target]
 		protocol.MergeBrowserDocumentSummaries(&combined.BrowserDocuments, browserDocumentsForLive(batch.BrowserDocuments, batch.Browser != nil || len(batch.BrowserByDevice) > 0))
 		// Devices merge by label: counts add, averages weigh by sample
-		// count, the latest value wins and the maximum is the larger.
+		// count, the latest value wins and the maximum is the larger. The
+		// controller's stored batches carry none: a distributed point takes
+		// the windows accepted since the last one when it is installed
+		// (takePendingRemoteDeviceSummariesLocked).
 		protocol.MergeDeviceSummaries(&combined.Device, batch.Device)
 		// Transport identity, rather than a producer-controlled label, separates
 		// cumulative partition rows emitted by different generator executions.

@@ -275,6 +275,7 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 		test.remoteGroupTargets = nil
 		test.remoteGroupShards = nil
 		test.remoteMetricsBatchesByTarget = nil
+		test.remoteDevicePendingByTarget = nil
 		test.remoteTransactionResponseTimeSLA = nil
 		test.remoteTransactionResponseTimeSLALegacyByTarget = nil
 		test.remoteTargetStates = nil

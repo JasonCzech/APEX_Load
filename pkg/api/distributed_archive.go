@@ -2616,20 +2616,33 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 	slaJudges := transactionSLAJudgesFromManifest(manifest)
 	bundleHasSLA := make([]bool, len(bundles))
 	bundleSLAUnknown := make([]bool, len(bundles))
+	// A judge with only the Appium built-in leaves a generator's windows
+	// without SLA counts until it judges a transition (as the engine's
+	// snapshots), so such a window is no SLA yet, not a missing count.
+	builtinOnly := false
+	for _, judge := range slaJudges {
+		if judge.HasCriterionBeforeJudging() {
+			builtinOnly = false
+			break
+		}
+		if judge.HasActiveTarget() {
+			builtinOnly = true
+		}
+	}
 	for i, bundle := range bundles {
 		if execGroups := remoteArchiveBundleExecutionGroups(bundle); len(execGroups) > 0 {
 			for _, g := range execGroups {
-				if slaJudges[strings.TrimSpace(g)].HasActiveTarget() {
+				if slaJudges[strings.TrimSpace(g)].HasCriterionBeforeJudging() {
 					bundleHasSLA[i] = true
 					break
 				}
 			}
 		} else {
-			if len(slaJudges) > 0 {
+			if len(slaJudges) > 0 && !builtinOnly {
 				bundleSLAUnknown[i] = true
 			}
 			for _, judge := range slaJudges {
-				if judge.HasActiveTarget() {
+				if judge.HasCriterionBeforeJudging() {
 					bundleHasSLA[i] = true
 					break
 				}
@@ -2652,6 +2665,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 	collectWindowSLACoverages := true
 	anyWindowSLAMissing := false
 	anyWindowSLACovered := false
+	firstCoveredWindow := int64(-1)
 	sourceWindows := make([][]remoteArchiveSourceWindow, len(bundles))
 	collectSourceWindows := true
 	sourceWindowCount := 0
@@ -2774,10 +2788,10 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 					windowHasSLA = true
 					windowSLAEligibleSum += *record.SLAEligible
 					windowSLAMissedSum += *record.SLAMissed
-				} else if bundleHasSLA[bundleIdx] {
+				} else if bundleHasSLA[bundleIdx] && remoteArchiveRowExpectsSLA(record, slaJudges) {
 					windowSLAMissing = true
 					break
-				} else if record.TotalTx+record.TotalErrors > 0 && bundleSLAUnknown[bundleIdx] {
+				} else if !bundleHasSLA[bundleIdx] && record.TotalTx+record.TotalErrors > 0 && bundleSLAUnknown[bundleIdx] {
 					windowSLAMissing = true
 					break
 				}
@@ -2928,6 +2942,9 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			winCov = archiveWindowSLAMissing
 		} else if windowHasSLA {
 			winCov = archiveWindowSLACovered
+			if firstCoveredWindow < 0 {
+				firstCoveredWindow = count
+			}
 		}
 		for _, iterations := range sourceIterations {
 			aggregate.CompletedIterations += iterations
@@ -2999,6 +3016,28 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			hasLegacyMissing: anyWindowSLAMissing,
 			hasAnyCovered:    anyWindowSLACovered,
 			perWindow:        windowSLACoverages,
+		}
+		if builtinOnly {
+			// Generators count a sample in the window it completes; the
+			// exact series re-buckets transactions by start, which can be
+			// an earlier window than the first one with counts (earlier by
+			// up to the transition's duration, several 1 s windows for a
+			// slow transition). Report SLA from whichever comes first, so
+			// no judged sample is dropped.
+			noSLABefore := firstCoveredWindow
+			if exact {
+				for index := range intervals {
+					if intervals[index].slaJudged {
+						if noSLABefore < 0 || int64(index) < noSLABefore {
+							noSLABefore = int64(index)
+						}
+						break
+					}
+				}
+			}
+			if noSLABefore > 0 {
+				coverageHint.noSLABefore = noSLABefore
+			}
 		}
 	}
 	written, err := writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPath, intervals, exact, targetHistory, slaJudges, coverageHint, outputBudget)
@@ -3399,6 +3438,34 @@ func controllerApprovedIntervalRegion(in map[string]*IntervalTransactionMetrics,
 	return out
 }
 
+// remoteArchiveRowExpectsSLA reports whether a generator row without SLA
+// counts, from a bundle whose groups include one with an SLA criterion, is a
+// missing count. A generator publishes one group's window at a time and the
+// row lists every group it runs, so only the groups with work in the row
+// produced it: the row is missing counts when one of them has a criterion
+// before judging (a group with no SLA, or with only the Appium built-in that
+// has not judged a transition yet, reports none), and a row in which no
+// group did work and that has no attempts is an idle window, which a group
+// with a criterion reports as 0/0. A row with no groups at all, or with
+// attempts that no listed group shows (a generator that does not split its
+// rows by group), keeps the bundle's answer.
+func remoteArchiveRowExpectsSLA(record IntervalSummaryRecord, slaJudges map[string]*dsl.TransactionSLAJudge) bool {
+	if len(record.Groups) == 0 {
+		return true
+	}
+	groupDidWork := false
+	for name, group := range record.Groups {
+		if group == nil || group.Transactions+group.Errors <= 0 {
+			continue
+		}
+		groupDidWork = true
+		if slaJudges[strings.TrimSpace(name)].HasCriterionBeforeJudging() {
+			return true
+		}
+	}
+	return !groupDidWork && record.TotalTx+record.TotalErrors > 0
+}
+
 // remoteArchiveFleetIntervalMetrics recomputes interval evidence only while the
 // source data stays inside the same explicit bounds used by archive analysis.
 // This keeps finalization memory predictable. Returning exact=false is a normal
@@ -3408,6 +3475,12 @@ type remoteArchiveSLACoverageHint struct {
 	hasLegacyMissing bool
 	hasAnyCovered    bool
 	perWindow        []archiveWindowSLACoverage
+	// noSLABefore is the number of leading windows that report no SLA: every
+	// judge has only the Appium built-in, which gives the run an SLA from its
+	// first judged sample on, as the engine's snapshots and local archives
+	// do. It is the first covered window, or the first exact window holding
+	// a judged sample when that is earlier. Zero otherwise.
+	noSLABefore int64
 }
 
 type remoteArchiveFleetIntervalMetric struct {
@@ -3425,6 +3498,9 @@ type remoteArchiveFleetIntervalMetric struct {
 	groups            map[string]*remoteArchiveFleetGroupMetric
 	transactions      map[string]*intervalTransactionAccumulator
 	phases            archiveRawPhaseSums
+	// slaJudged: a judge judged a sample re-bucketed into this window (met,
+	// missed or an excluded error).
+	slaJudged bool
 }
 
 type remoteArchiveFleetGroupMetric struct {
@@ -3444,6 +3520,7 @@ type remoteArchiveFleetRawMetric struct {
 	errors          int64
 	slaEligible     int64
 	slaMissed       int64
+	slaJudged       bool
 	totalDurationMs float64
 	durations       []float64
 	groups          map[string]*remoteArchiveFleetGroupMetric
@@ -3475,6 +3552,10 @@ func addRemoteArchiveFleetRawMetricWithJudge(metric *remoteArchiveFleetRawMetric
 			metric.slaEligible++
 			metric.slaMissed++
 		}
+		switch decision.Judgement {
+		case dsl.TransactionSLAMet, dsl.TransactionSLAMissed, dsl.TransactionSLAExcludedError:
+			metric.slaJudged = true
+		}
 	}
 	groupName := strings.TrimSpace(transaction.Group)
 	if groupName == "" {
@@ -3505,6 +3586,7 @@ func mergeRemoteArchiveFleetRawMetric(interval *remoteArchiveFleetIntervalMetric
 	interval.errors += incoming.errors
 	interval.slaEligible += incoming.slaEligible
 	interval.slaMissed += incoming.slaMissed
+	interval.slaJudged = interval.slaJudged || incoming.slaJudged
 	interval.totalDurationMs += incoming.totalDurationMs
 	interval.phases.add(incoming.phases)
 	*durations = append(*durations, incoming.durations...)
@@ -3856,6 +3938,9 @@ func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPa
 			if coverageHint != nil && int(count) < len(coverageHint.perWindow) {
 				windowCovered = windowCovered && (coverageHint.hasAnyCovered || coverageHint.perWindow[count] == archiveWindowSLACovered || interval.hasTransactionSLA)
 			}
+			if coverageHint != nil && count < coverageHint.noSLABefore {
+				windowCovered = false
+			}
 			if windowCovered {
 				eligible, missed := interval.slaEligible, interval.slaMissed
 				record.SLAEligible = &eligible
@@ -3865,7 +3950,7 @@ func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPa
 				record.SLAMissed = nil
 				clearIntervalTransactionSLACounts(record.Transactions)
 			}
-		} else if coverageHint != nil && coverageHint.hasLegacyMissing {
+		} else if coverageHint != nil && (coverageHint.hasLegacyMissing || count < coverageHint.noSLABefore) {
 			record.SLAEligible = nil
 			record.SLAMissed = nil
 			clearIntervalTransactionSLACounts(record.Transactions)

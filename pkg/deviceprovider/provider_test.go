@@ -1,20 +1,36 @@
 package deviceprovider
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestProviderRegistryRejectsUnknownName(t *testing.T) {
 	if _, err := Lookup("kobiton-ish"); err == nil || !strings.Contains(err.Error(), "generic, local") {
 		t.Fatalf("err = %v", err)
 	}
-	for name, want := range map[string]string{"": Generic, " Local ": Local, "GENERIC": Generic} {
+	for name, want := range map[string]string{"": Generic, " Local ": Local, "GENERIC": Generic, "\t\flocal\r\n": Local, " \n ": Generic} {
 		provider, err := Lookup(name)
 		if err != nil || provider.Name() != want {
 			t.Fatalf("Lookup(%q) = %v, %v; want %s", name, provider, err, want)
+		}
+	}
+	// Only the ASCII space the DSL schema allows is trimmed.
+	for _, name := range []string{"\vlocal", "local\u00a0", "\u0085generic", "\u2003local"} {
+		if _, err := Lookup(name); err == nil {
+			t.Fatalf("Lookup(%q) accepted a name with non-ASCII or vertical-tab space", name)
+		}
+	}
+	// Only ASCII letters fold: Unicode folding lowers U+0130 (İ) to "i",
+	// which the schema refuses.
+	for _, name := range []string{"GENERİC", "generİc"} {
+		if _, err := Lookup(name); err == nil {
+			t.Fatalf("Lookup(%q) accepted a name with a non-ASCII letter", name)
 		}
 	}
 }
@@ -64,7 +80,8 @@ func TestDescribeBuildsDeviceLabel(t *testing.T) {
 	}
 	provider, _ := Lookup(Local)
 	record := provider.Describe("s1", returned)
-	want := SessionRecord{Provider: Local, DeviceLabel: "sdk_gphone64_arm64 · Android 16", Platform: "Android", PlatformVersion: "16", Model: "sdk_gphone64_arm64", Manufacturer: "Google", Screen: "1080x2400"}
+	tag := tagOf("emulator-5554")
+	want := SessionRecord{Provider: Local, DeviceLabel: "sdk_gphone64_arm64 · Android 16 · " + tag, Platform: "Android", PlatformVersion: "16", Model: "sdk_gphone64_arm64", Manufacturer: "Google", Screen: "1080x2400", DeviceTag: tag}
 	if !reflect.DeepEqual(record, want) {
 		t.Fatalf("record = %#v\nwant %#v", record, want)
 	}
@@ -72,17 +89,174 @@ func TestDescribeBuildsDeviceLabel(t *testing.T) {
 		t.Fatalf("the record holds the device serial: %s", encoded)
 	}
 
-	// An iOS simulator names only its deviceName; prefixed keys count; a
-	// server that says little gets a short label, nothing guessed.
-	ios := DescribeDevice(map[string]any{"platformName": "iOS", "appium:platformVersion": "18.2", "deviceName": "iPad (10th generation)"})
+	// Prefixed keys count; a server that says little gets a short label,
+	// nothing guessed.
+	ios := DescribeDevice(map[string]any{"platformName": "iOS", "appium:platformVersion": "18.2", "appium:deviceModel": "iPad (10th generation)"})
 	if ios.DeviceLabel != "iPad (10th generation) · iOS 18.2" {
 		t.Fatalf("iOS label = %q", ios.DeviceLabel)
 	}
 	if sparse := DescribeDevice(map[string]any{"platformName": "android"}); sparse.DeviceLabel != "Android" || sparse.Model != "" {
 		t.Fatalf("sparse = %#v", sparse)
 	}
-	if empty := DescribeDevice(nil); empty.DeviceLabel != "" {
+	// A server that says nothing still gets a label, never an empty key.
+	if empty := DescribeDevice(nil); empty.DeviceLabel != "device" {
 		t.Fatalf("empty = %#v", empty)
+	}
+}
+
+// A server that reports no model leaves the model empty: deviceName is
+// often the device serial or a personal name, so it is never kept.
+func TestDescribeNeverKeepsDeviceNameOrSerial(t *testing.T) {
+	for _, returned := range []map[string]any{
+		{"platformName": "iOS", "platformVersion": "18.2", "deviceName": "00008110-001A2B3C4D5E801E", "udid": "00008110-001A2B3C4D5E801E"},
+		{"platformName": "Android", "appium:platformVersion": "16", "appium:deviceName": "R5CT1234ABC", "appium:udid": "R5CT1234ABC", "deviceUDID": "R5CT1234ABC"},
+		{"platformName": "iOS", "deviceName": "Jane's iPhone"},
+	} {
+		provider, _ := Lookup(Generic)
+		record := provider.Describe("s1", returned)
+		if record.Model != "" {
+			t.Fatalf("model = %q from %#v", record.Model, returned)
+		}
+		encoded, _ := json.Marshal(record.Evidence())
+		for _, kept := range []string{"00008110", "R5CT1234ABC", "Jane"} {
+			if strings.Contains(string(encoded), kept) {
+				t.Fatalf("the record holds %q: %s", kept, encoded)
+			}
+		}
+	}
+	if record := DescribeDevice(map[string]any{"platformName": "iOS", "platformVersion": "18.2", "deviceName": "Jane's iPhone"}); record.DeviceLabel != "iOS 18.2" {
+		t.Fatalf("label = %q", record.DeviceLabel)
+	}
+}
+
+// tagOf is the device tag a udid gets: 6 hex characters of SHA-256 over the
+// fixed prefix and the udid.
+func tagOf(udid string) string {
+	sum := sha256.Sum256([]byte("apexload-device-label:" + udid))
+	return hex.EncodeToString(sum[:])[:6]
+}
+
+// The label names one device by a short tag of its udid, with or without a
+// model: two devices of one model and OS version keep apart, one device
+// keeps its label, and the udid itself is never kept.
+func TestDescribeTagsDeviceByUDID(t *testing.T) {
+	first := DescribeDevice(map[string]any{"platformName": "iOS", "platformVersion": "18.2", "udid": "00008110-001A2B3C4D5E801E"})
+	second := DescribeDevice(map[string]any{"platformName": "iOS", "appium:platformVersion": "18.2", "appium:udid": "00008120-000C1D2E3F4A5B6C"})
+	again := DescribeDevice(map[string]any{"platformName": "iOS", "platformVersion": "18.2", "deviceUDID": " 00008110-001A2B3C4D5E801E "})
+	if want := "iOS 18.2 · " + tagOf("00008110-001A2B3C4D5E801E"); first.DeviceLabel != want || first.DeviceTag != tagOf("00008110-001A2B3C4D5E801E") {
+		t.Fatalf("label = %q, tag = %q, want %q", first.DeviceLabel, first.DeviceTag, want)
+	}
+	if first.DeviceLabel == second.DeviceLabel {
+		t.Fatalf("two devices share the label %q", first.DeviceLabel)
+	}
+	if again.DeviceLabel != first.DeviceLabel {
+		t.Fatalf("one device got labels %q and %q", first.DeviceLabel, again.DeviceLabel)
+	}
+
+	// Two emulators of one image: same model and version, two devices.
+	emulator := func(udid string) SessionRecord {
+		record := DescribeDevice(map[string]any{"platformName": "Android", "platformVersion": "16", "deviceModel": "sdk_gphone64_arm64", "deviceUDID": udid})
+		record.Provider = Local
+		return record
+	}
+	one, other := emulator("emulator-5554"), emulator("emulator-5556")
+	if one.DeviceLabel != "sdk_gphone64_arm64 · Android 16 · "+tagOf("emulator-5554") {
+		t.Fatalf("emulator label = %q", one.DeviceLabel)
+	}
+	if one.DeviceLabel == other.DeviceLabel || one.Equal(other) {
+		t.Fatalf("two emulators of one image are one device: %q, %q", one.DeviceLabel, other.DeviceLabel)
+	}
+
+	for _, record := range []SessionRecord{first, second, one, other} {
+		record.Provider = Local
+		encoded, _ := json.Marshal(record.Evidence())
+		for _, serial := range []string{"00008", "emulator-55"} {
+			if strings.Contains(string(encoded), serial) {
+				t.Fatalf("the record holds the udid: %s", encoded)
+			}
+		}
+		// The tag survives the trip through evidence.
+		if back, ok := RecordFromEvidence(map[string]any(record.Evidence())); !ok || back.DeviceLabel != record.DeviceLabel || !back.Equal(record) {
+			t.Fatalf("from evidence = %#v, %v; want %#v", back, ok, record)
+		}
+	}
+	if first.Equal(second) {
+		t.Fatal("two devices compare equal, so a renewal onto the other one is not reported")
+	}
+
+	// No udid: model, platform and version only.
+	if record := DescribeDevice(map[string]any{"platformName": "iOS", "platformVersion": "18.2"}); record.DeviceLabel != "iOS 18.2" || record.DeviceTag != "" {
+		t.Fatalf("no udid: %#v", record)
+	}
+	// Neither model nor version: never an empty label.
+	for returned, want := range map[string]map[string]any{
+		"iOS":    {"platformName": "iOS"},
+		"device": {},
+	} {
+		if record := DescribeDevice(want); record.DeviceLabel != returned {
+			t.Fatalf("%v: label = %q, want %q", want, record.DeviceLabel, returned)
+		}
+	}
+	if record := DescribeDevice(map[string]any{"udid": "R5CT1234ABC"}); record.DeviceLabel != "device · "+tagOf("R5CT1234ABC") {
+		t.Fatalf("udid only: %#v", record)
+	}
+}
+
+// The deviceUDID the server resolved wins over the udid, which may only
+// echo the script's request; "auto" and blank name no device.
+func TestDeviceTagPrefersTheResolvedUDID(t *testing.T) {
+	for _, test := range []struct {
+		returned map[string]any
+		want     string
+	}{
+		{map[string]any{"udid": "auto", "deviceUDID": "emulator-5554"}, tagOf("emulator-5554")},
+		{map[string]any{"appium:udid": "R5CT1234ABC", "appium:deviceUDID": "emulator-5556"}, tagOf("emulator-5556")},
+		{map[string]any{"deviceUDID": "AUTO", "udid": "emulator-5554"}, tagOf("emulator-5554")},
+		{map[string]any{"deviceUDID": "  ", "appium:udid": " R5CT1234ABC "}, tagOf("R5CT1234ABC")},
+		{map[string]any{"udid": "Auto"}, ""},
+		{map[string]any{"udid": " auto ", "deviceUDID": ""}, ""},
+		{map[string]any{"udid": 5554.0}, ""},
+	} {
+		record := DescribeDevice(test.returned)
+		if record.DeviceTag != test.want {
+			t.Fatalf("%v: tag = %q, want %q", test.returned, record.DeviceTag, test.want)
+		}
+		if test.want == "" && record.DeviceLabel != "device" {
+			t.Fatalf("%v: label = %q", test.returned, record.DeviceLabel)
+		}
+	}
+}
+
+// A label past the cap is cut ahead of the tag, never through it.
+func TestDeviceLabelCutKeepsTheTag(t *testing.T) {
+	long := DescribeDevice(map[string]any{
+		"platformName": strings.Repeat("P", 120), "platformVersion": strings.Repeat("9", 120),
+		"deviceModel": strings.Repeat("M", 120), "udid": "R5CT1234ABC",
+	})
+	long.Provider = Generic
+	if uncut := utf8.RuneCountInString(long.Model + " · " + long.Platform + " " + long.PlatformVersion + " · " + long.DeviceTag); uncut <= maxLabelRunes {
+		t.Fatalf("the label is not past the cap (%d runes), so the cut is not tested", uncut)
+	}
+	if !strings.HasSuffix(long.DeviceLabel, "… · "+tagOf("R5CT1234ABC")) || utf8.RuneCountInString(long.DeviceLabel) > maxLabelRunes {
+		t.Fatalf("long label = %q (%d runes)", long.DeviceLabel, utf8.RuneCountInString(long.DeviceLabel))
+	}
+	if back, ok := RecordFromEvidence(map[string]any(long.Evidence())); !ok || back.DeviceLabel != long.DeviceLabel {
+		t.Fatalf("from evidence = %#v, %v", back, ok)
+	}
+}
+
+// Evidence with a forged tag loses it; a well-formed one is kept, with or
+// without a model.
+func TestRecordFromEvidenceChecksTheTag(t *testing.T) {
+	for _, tag := range []string{"00008110-001A", "ABCDEF", "abcd", "abcdefa", "abcdeg"} {
+		record, ok := RecordFromEvidence(map[string]any{"provider": "local", "platform": "iOS", "platform_version": "18.2", "device_tag": tag})
+		if !ok || record.DeviceTag != "" || record.DeviceLabel != "iOS 18.2" {
+			t.Fatalf("tag %q: %#v, %v", tag, record, ok)
+		}
+	}
+	record, ok := RecordFromEvidence(map[string]any{"provider": "local", "model": "iPad", "platform": "iOS", "platform_version": "18.2", "device_tag": "0a1b2c"})
+	if !ok || record.DeviceTag != "0a1b2c" || record.DeviceLabel != "iPad · iOS 18.2 · 0a1b2c" {
+		t.Fatalf("record = %#v, %v", record, ok)
 	}
 }
 
