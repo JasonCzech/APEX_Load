@@ -1,0 +1,1 @@
+import{lt as e}from"./vendor-DTckC60E.js";var t=e();function n({asTable:e,onToggle:n}){return t.jsx(`button`,{type:`button`,className:`btn btn-ghost btn-sm rr-chart-table-toggle`,"aria-pressed":e,onClick:n,children:`View as table`})}export{n as t};

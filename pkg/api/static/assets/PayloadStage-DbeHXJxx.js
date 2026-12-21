@@ -1,1 +1,0 @@
-import{a as e}from"./RunReportPage-Dluzkmwi.js";import{ct as t}from"./vendor-B9PVMWks.js";var n=t();function r({ctx:t}){return n.jsx(e,{timeline:t.report?.soap_payload_timeline,runStartMs:t.runStartMs})}export{r as default};
