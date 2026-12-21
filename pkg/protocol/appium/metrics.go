@@ -75,7 +75,9 @@ const WarningDeviceSampleTimedOut = protocol.WarningDeviceSampleTimedOut
 // Each source the probe asks either works (kept for its metrics), fails or
 // hangs (rejected: never asked again in that session), or is not asked in
 // time (its metrics wait in reprobe for a later round). A round reads the
-// kept sources, then re-probes. A command given up on at the round cap
+// kept sources, then re-probes. A kept source that fails or hangs
+// repeatedly is given up on (giveUp): rejected too, and its metrics that
+// have a later source go to reprobe. A command given up on at the round cap
 // stalls sampling until a step's command has been answered.
 type deviceSampler struct {
 	interval time.Duration
@@ -97,9 +99,10 @@ type deviceSampler struct {
 	chosen      map[string]*sourceState
 	unavailable map[string]deviceprovider.MetricSource
 	// rejected: sources this session's probes asked that failed or hung,
-	// with why.
+	// and kept sources given up on, with why.
 	rejected map[string]string
-	// reprobe lists metrics whose sources were not asked in time.
+	// reprobe lists metrics whose sources were not asked in time, or whose
+	// kept source was given up on while a later one may still work.
 	reprobe []string
 	// changed: the record's view (sources, app) changed since the session
 	// record last took it.
@@ -255,6 +258,45 @@ func (s *deviceSampler) candidates(metric string, platform string, provider devi
 		return append(out, iosSources[metric]...)
 	}
 	return append(out, androidSources[metric]...)
+}
+
+// giveUp disables a kept source that failed or hung repeatedly: it is not
+// asked again in this session, and each metric it served that has a later
+// source this session may still try (app memory by pid when Appium's by
+// package name stops parsing or hangs) is probed again after the round's
+// reads, or after a stall clears.
+func (a *Appium) giveUp(state *sourceState) {
+	s := a.sampler
+	lost := s.metricsOf(state)
+	s.disable(state)
+	s.rejected[state.source.id] = state.disabled
+	for _, metric := range lost {
+		if a.hasLaterSource(metric, state.source) && !slices.Contains(s.reprobe, metric) {
+			s.reprobe = append(s.reprobe, metric)
+		}
+	}
+}
+
+// hasLaterSource reports whether metric has a source after failed in its
+// list that this session may still try: not rejected, and not a shell
+// source without the local provider.
+func (a *Appium) hasLaterSource(metric string, failed *metricSource) bool {
+	s := a.sampler
+	later := false
+	for _, source := range s.candidates(metric, a.platform(), a.provider) {
+		if source.id == failed.id {
+			later = true
+			continue
+		}
+		if !later {
+			continue
+		}
+		if _, rejected := s.rejected[source.id]; rejected || source.shell && !s.local {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // probeOutcome is what one source answered during the probe.
@@ -452,7 +494,13 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 		} else if len(reasons) == 0 {
 			reasons = append(reasons, fmt.Sprintf("no source for %s on %s", metric, platformName(platform)))
 		}
-		s.unavailable[metric] = deviceprovider.MetricSource{Unavailable: boundReason(strings.Join(reasons, "; "))}
+		entry := deviceprovider.MetricSource{Unavailable: boundReason(strings.Join(reasons, "; "))}
+		if lost := s.unavailable[metric]; lost.Source != "" {
+			// A kept source given up on this session stays named when no
+			// later one took over.
+			entry.Source, entry.Scope = lost.Source, lost.Scope
+		}
+		s.unavailable[metric] = entry
 	}
 	s.changed = true
 	return costs
@@ -537,7 +585,8 @@ func (a *Appium) sampleRound(parent context.Context) {
 				state.failures++
 				if state.source.optional || state.failures >= maxSourceFailures {
 					state.disabled = fmt.Sprintf("did not answer within the %d ms a sample round may take", s.roundCap().Milliseconds())
-					s.disable(state)
+					// Its metrics are re-probed once the stall clears.
+					a.giveUp(state)
 				}
 			}
 			continue
@@ -553,7 +602,7 @@ func (a *Appium) sampleRound(parent context.Context) {
 			state.failures++
 			if state.failures >= maxSourceFailures {
 				state.disabled = fmt.Sprintf("failed %d samples in a row: %s", state.failures, s.failureReason(err))
-				s.disable(state)
+				a.giveUp(state)
 			}
 			continue
 		}
@@ -711,8 +760,8 @@ func (s *deviceSampler) metricsOf(state *sourceState) []string {
 }
 
 // enforceBudget judges a round against the budget. A source's time
-// leaves out its declared window (top measures over a fixed one) and the
-// server round trip; a source disabled this round does not count. When the
+// leaves out its declared window (top measures over a fixed one) and one
+// server round trip per command it sends; a source disabled this round does not count. When the
 // required sources alone are over, nothing is dropped and the required
 // sources' record notes it until a round is not. Otherwise an optional
 // source is dropped after maxSourceFailures over-budget rounds in a row
@@ -720,7 +769,7 @@ func (s *deviceSampler) metricsOf(state *sourceState) []string {
 // so one slow round (a freeze, a busy host) costs nothing.
 func (s *deviceSampler) enforceBudget(costs map[*sourceState]time.Duration, rtt time.Duration) {
 	judge := func(state *sourceState) time.Duration {
-		return max(0, costs[state]-state.source.window-rtt)
+		return max(0, costs[state]-state.source.window-time.Duration(state.source.commandCount())*rtt)
 	}
 	var total, required time.Duration
 	var slowest *sourceState

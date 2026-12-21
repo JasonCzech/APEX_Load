@@ -700,6 +700,22 @@ func TestSamplerRoundCapDisablesAHungSource(t *testing.T) {
 		// Sampling waits for a step after each timed-out round.
 		run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
 	}
+	// Once the stall clears, memory moves to the pid source.
+	fake.mu.Lock()
+	fake.metrics["mobile: shell pidof"] = answers("1136\n")
+	fake.metrics["mobile: shell dumpsys meminfo"] = answers(fixture(t, "android_meminfo_pid.txt"))
+	fake.mu.Unlock()
+	if !slices.Contains(device.sampler.reprobe, protocol.DeviceMetricMemPSSMB) {
+		t.Fatalf("hung memory left no re-probe: %v", device.sampler.reprobe)
+	}
+	sampleOnce(device)
+	last := device.sampler.pending[len(device.sampler.pending)-1]
+	if last.Sources[protocol.DeviceMetricMemPSSMB] != "mobile: shell dumpsys meminfo <pid>" || last.Values[protocol.DeviceMetricMemPSSMB] == 0 {
+		t.Fatalf("after the stall, memory = %+v", last)
+	}
+	if calls := fake.metrics["mobile: getPerformanceData memoryinfo"].calls; calls != 5 {
+		t.Fatalf("hung memoryinfo was asked %d times; want 5 (probe, the thermal round, 3 hung)", calls)
+	}
 }
 
 // After a round times out the server may still be busy with the command it
@@ -1176,5 +1192,191 @@ func TestSlowAbsenceRestsTheSource(t *testing.T) {
 	}
 	if note := device.sampler.chosen[protocol.DeviceMetricMemPSSMB].budgetNote; note != "" {
 		t.Fatalf("an answer without the app was judged: %q", note)
+	}
+}
+
+// labMemoryUnparsable stands for getPerformanceData memoryinfo when dumpsys
+// meminfo <package> answers the whole device's summary (lab, 12/20, after
+// about 12 hours up): Appium cannot read the app's figures from it.
+const labMemoryUnparsable = "Unable to parse memory data: '7,740,264K'"
+
+// labPidofNoProcess is pidof finding no process of the name (lab, Appium
+// 3.9.1).
+const labPidofNoProcess = "Cannot execute the 'pidof' shell command. Original error: Command '/Users/lab/Library/Android/sdk/platform-tools/adb -P 5037 -s emulator-5554 shell pidof com.android.settings' exited with code 1. StdOut: . StdErr: "
+
+func TestParseMeminfoTotalPss(t *testing.T) {
+	lab := fixture(t, "android_meminfo_pid.txt")
+	if got, err := parseMeminfoTotalPss(lab, "1136", "com.android.settings"); err != nil || got != 58198 {
+		t.Fatalf("lab meminfo = %v, %v; want 58198", got, err)
+	}
+	// Only the table's TOTAL row (an older layout without the summary
+	// line), with thousands separators.
+	rowOnly := "** MEMINFO in pid 42 [com.example] **\n        TOTAL  1,234,567    22924\n"
+	if got, err := parseMeminfoTotalPss(rowOnly, "42", "com.example"); err != nil || got != 1234567 {
+		t.Fatalf("TOTAL row = %v, %v", got, err)
+	}
+	// The process ended between pidof and dumpsys.
+	if _, err := parseMeminfoTotalPss("No process found for: 1136\n", "1136", "com.android.settings"); !errors.Is(err, errNoAppProcess) {
+		t.Fatalf("no process = %v", err)
+	}
+	// The device summary, or another pid's section, is not the app's.
+	for name, out := range map[string]string{
+		"global":    fixture(t, "android_meminfo_global.txt"),
+		"other pid": strings.Replace(lab, "pid 1136 ", "pid 999 ", 1),
+		"no total":  "** MEMINFO in pid 1136 [com.android.settings] **\n  Native Heap    13772\n",
+	} {
+		if _, err := parseMeminfoTotalPss(out, "1136", "com.android.settings"); err == nil || errors.Is(err, errNoAppProcess) {
+			t.Fatalf("%s: err = %v; want a failure", name, err)
+		}
+	}
+	for out, want := range map[string]string{"1136\n": "1136", " 1136 2044\n": "1136", "": "", "done": ""} {
+		if got := firstPid(out); got != want {
+			t.Fatalf("firstPid(%q) = %q; want %q", out, got, want)
+		}
+	}
+	if !pidofFoundNoProcess(&webdriverError{code: "unknown error", message: labPidofNoProcess}) {
+		t.Fatal("pidof exiting 1 is not read as no process")
+	}
+}
+
+// Memory comes from dumpsys meminfo <pid> when getPerformanceData
+// memoryinfo cannot be read: at the probe, and when it stops working
+// mid-session (it is given up on after three failures and the same round
+// probes the pid source).
+func TestMemoryFallsBackToMeminfoByPid(t *testing.T) {
+	withPid := func(t *testing.T) map[string]*fakeMetric {
+		metrics := labMetrics(t)
+		metrics["mobile: shell pidof"] = answers("1136\n")
+		metrics["mobile: shell dumpsys meminfo"] = answers(fixture(t, "android_meminfo_pid.txt"))
+		return metrics
+	}
+	const pidSource = "mobile: shell dumpsys meminfo <pid>"
+	want := 58198.0 / 1024
+
+	// At the probe.
+	fake := &fakeAppium{metrics: withPid(t)}
+	fake.metrics["mobile: getPerformanceData memoryinfo"] = failing(labMemoryUnparsable)
+	device := startSampled(t, fake, androidSettings, nil)
+	sampleOnce(device)
+	result := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	samples := result.ClientMetrics.Device.Samples
+	if len(samples) != 2 {
+		t.Fatalf("samples = %d", len(samples))
+	}
+	for _, sample := range samples {
+		if math.Abs(sample.Values[protocol.DeviceMetricMemPSSMB]-want) > 1e-9 || sample.Sources[protocol.DeviceMetricMemPSSMB] != pidSource {
+			t.Fatalf("sample = %+v", sample)
+		}
+	}
+	if mem := device.SessionRecord().MetricSources[protocol.DeviceMetricMemPSSMB]; mem.Source != pidSource || mem.Unavailable != "" || mem.Scope != "app" {
+		t.Fatalf("mem_pss_mb = %+v", mem)
+	}
+	if calls := fake.metrics["mobile: getPerformanceData memoryinfo"].calls; calls != 1 {
+		t.Fatalf("the rejected source was asked %d times", calls)
+	}
+
+	// Mid-session: memoryinfo answers at the probe, then fails.
+	fake = &fakeAppium{metrics: withPid(t)}
+	working := table(t, labMemoryInfo)
+	fake.metrics["mobile: getPerformanceData memoryinfo"] = &fakeMetric{answer: func(call int) (int, any) {
+		if call == 1 {
+			return 200, working
+		}
+		return 500, map[string]any{"error": "unknown error", "message": labMemoryUnparsable}
+	}}
+	device = startSampled(t, fake, androidSettings, nil)
+	for range 2 {
+		sampleOnce(device)
+	}
+	if fake.metrics["mobile: shell pidof"].calls != 0 {
+		t.Fatal("the pid source was asked while memoryinfo was still kept")
+	}
+	sampleOnce(device)
+	last := device.sampler.pending[len(device.sampler.pending)-1]
+	if math.Abs(last.Values[protocol.DeviceMetricMemPSSMB]-want) > 1e-9 || last.Sources[protocol.DeviceMetricMemPSSMB] != pidSource {
+		t.Fatalf("the third failing round's sample = %+v", last)
+	}
+	sampleOnce(device)
+	if calls := fake.metrics["mobile: getPerformanceData memoryinfo"].calls; calls != 4 {
+		t.Fatalf("memoryinfo was asked %d times; want 4 (probe + 3 failures)", calls)
+	}
+	result = run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	evidence, _ := result.ProtocolEvidence[deviceprovider.EvidenceKey].(map[string]any)
+	record, ok := deviceprovider.RecordFromEvidence(evidence)
+	if !ok {
+		t.Fatal("the step after the switch carries no device record")
+	}
+	if mem := record.MetricSources[protocol.DeviceMetricMemPSSMB]; mem.Source != pidSource || mem.Unavailable != "" {
+		t.Fatalf("mem_pss_mb after the switch = %+v", mem)
+	}
+
+	// pidof finding no process is the app not running, not a failure.
+	fake.mu.Lock()
+	fake.metrics["mobile: shell pidof"] = failing(labPidofNoProcess)
+	fake.mu.Unlock()
+	for range 5 {
+		sampleAll(device)
+	}
+	state := device.sampler.chosen[protocol.DeviceMetricMemPSSMB]
+	if state == nil || state.disabled != "" || state.failures != 0 || !strings.Contains(state.processNote, "app not running") {
+		t.Fatalf("pid source without the app = %+v", state)
+	}
+
+	// Without the local provider there is no shell: memory is missing, and
+	// the record says why for both sources.
+	fake = &fakeAppium{metrics: withPid(t)}
+	fake.metrics["mobile: getPerformanceData memoryinfo"] = failing(labMemoryUnparsable)
+	generic := startSampled(t, fake, androidSettings, map[string]any{"appium_provider": "generic", "appium_metrics_enabled": true})
+	reason := generic.sampler.metricSources()[protocol.DeviceMetricMemPSSMB].Unavailable
+	if !strings.Contains(reason, "Unable to parse memory data") || !strings.Contains(reason, pidSource+": shell sources are tried only with the local provider") {
+		t.Fatalf("generic mem_pss_mb reason = %q", reason)
+	}
+	if fake.metrics["mobile: shell pidof"].calls != 0 {
+		t.Fatal("a shell command was sent without the local provider")
+	}
+
+	// When the later source fails too, the record still names the lost
+	// source and gives both reasons.
+	fake = &fakeAppium{metrics: withPid(t)}
+	fake.metrics["mobile: getPerformanceData memoryinfo"] = &fakeMetric{answer: func(call int) (int, any) {
+		if call == 1 {
+			return 200, working
+		}
+		return 500, map[string]any{"error": "unknown error", "message": "x"}
+	}}
+	fake.metrics["mobile: shell pidof"] = failing("y")
+	both := startSampled(t, fake, androidSettings, nil)
+	for range 3 {
+		sampleOnce(both)
+	}
+	mem := both.sampler.metricSources()[protocol.DeviceMetricMemPSSMB]
+	if mem.Source != "mobile: getPerformanceData memoryinfo" || mem.Scope != "app" ||
+		!strings.Contains(mem.Unavailable, "failed 3 samples in a row: appium unknown error: x") || !strings.Contains(mem.Unavailable, pidSource+": appium unknown error: y") {
+		t.Fatalf("mem_pss_mb with both sources failing = %+v", mem)
+	}
+	// An adb failure of pidof (output after StdErr) is a failure, not the
+	// app missing.
+	if pidofFoundNoProcess(&webdriverError{code: "unknown error", message: labPidofNoProcess + "adb: device 'emulator-5554' not found"}) {
+		t.Fatal("an adb failure read as no process")
+	}
+
+	// A source with no later one is not re-probed.
+	if device.hasLaterSource(protocol.DeviceMetricBatteryTempC, shellThermalSource) {
+		t.Fatal("thermalservice has no later source")
+	}
+	// Sources are matched by id (the provider's source is rebuilt for
+	// every list).
+	device.busy.Lock()
+	delete(device.sampler.rejected, pidSource)
+	copied := *perfMemorySource
+	later := device.hasLaterSource(protocol.DeviceMetricMemPSSMB, &copied)
+	device.busy.Unlock()
+	if !later {
+		t.Fatal("a copy of the memoryinfo source found no later source")
+	}
+
+	// The pid source's two commands each have a hub round trip left out.
+	if shellMeminfoSource.commandCount() != 2 || perfMemorySource.commandCount() != 1 {
+		t.Fatal("command counts")
 	}
 }

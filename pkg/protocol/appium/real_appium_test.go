@@ -3,6 +3,7 @@ package appium
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"net/http"
@@ -289,5 +290,47 @@ func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
 		if _, ok := last[protocol.DeviceMetricBatteryTempC]; !ok {
 			t.Error("thermalservice is kept but the sample has no battery_temp_c")
 		}
+	}
+}
+
+// TestRealAppiumMeminfoByPid reads the app's memory through the pid
+// fallback on a real device (needs the local provider's shell feature) and
+// compares it with getPerformanceData memoryinfo when that still answers.
+func TestRealAppiumMeminfoByPid(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.sampler == nil || device.sampler.app == "" {
+		t.Fatal("no sampler or no app package")
+	}
+	device.stopSampler()
+	app := device.sampler.app
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	byPid, err := shellMeminfoSource.read(ctx, device, app)
+	if err != nil {
+		t.Fatalf("meminfo by pid for %s: %v", app, err)
+	}
+	pss := byPid[protocol.DeviceMetricMemPSSMB]
+	if pss <= 0 {
+		t.Fatalf("meminfo by pid = %v", byPid)
+	}
+	t.Logf("%s PSS by pid: %.1f MB", app, pss)
+	if byName, err := perfMemorySource.read(ctx, device, app); err == nil {
+		other := byName[protocol.DeviceMetricMemPSSMB]
+		t.Logf("%s PSS by getPerformanceData: %.1f MB", app, other)
+		if math.Abs(other-pss) > 0.25*max(other, pss) {
+			t.Fatalf("the two memory readings differ by more than 25%%: %.1f against %.1f MB", pss, other)
+		}
+	} else {
+		t.Logf("getPerformanceData memoryinfo failed (the pid source is the fallback): %v", err)
+	}
+	// pidof of a package that has no process is the app not running.
+	if _, err := shellMeminfoSource.read(ctx, device, "com.example.apexload.notinstalled"); !errors.Is(err, errNoAppProcess) {
+		t.Fatalf("a package without a process = %v; want errNoAppProcess", err)
 	}
 }
