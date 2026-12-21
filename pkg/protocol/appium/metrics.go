@@ -107,13 +107,24 @@ type deviceSampler struct {
 	// changed: the record's view (sources, app) changed since the session
 	// record last took it.
 	changed bool
-	// counters are the running totals of counter metrics at the previous
-	// sample (network bytes), for the deltas.
-	counters map[string]float64
-	pending  []protocol.DeviceSample
-	dropped  int
-	count    int
-	skipped  atomic.Int64
+	// counters are the running totals of counter metrics (network bytes) at
+	// the previous sample, by metric and source (counterKey), for the
+	// deltas: a source that takes a metric over mid-session starts its own
+	// baseline.
+	counters map[counterKey]float64
+	// lastRound is when the session's latest round (the probe included)
+	// started, and prevRound the one before it: a sample's IntervalMs runs
+	// from the previous round.
+	lastRound, prevRound time.Time
+	// readIn is, by source, the start of the round in which it last
+	// answered. A counter's delta or a resetting source's figures cover the
+	// sample's interval only when the source also answered in the previous
+	// round (see sampleRound).
+	readIn  map[string]time.Time
+	pending []protocol.DeviceSample
+	dropped int
+	count   int
+	skipped atomic.Int64
 	// stalled: a command a round (or the probe) gave up on may still hold
 	// the server. No round runs until a step's command has been answered,
 	// and that step carries WarningDeviceSampleTimedOut.
@@ -314,7 +325,8 @@ var errProbeOutOfTime = errors.New("not probed: the probe ran out of time; tried
 
 // probeMetrics tries each metric's sources once, in order, and keeps the
 // first that works; the record says which, or why none did. The probe's
-// answers are the session's first sample.
+// answers are the session's first sample, but for the frame statistics,
+// which its read only resets (see metricSource.resets).
 func (a *Appium) probeMetrics(ctx context.Context, record *deviceprovider.SessionRecord) {
 	s := a.sampler
 	if s == nil {
@@ -344,7 +356,8 @@ func (a *Appium) probeSources(ctx context.Context) {
 	s.chosen = map[string]*sourceState{}
 	s.unavailable = map[string]deviceprovider.MetricSource{}
 	s.rejected = map[string]string{}
-	s.counters = map[string]float64{}
+	s.counters = map[counterKey]float64{}
+	s.readIn = map[string]time.Time{}
 	s.reprobe, s.stalled = nil, false
 	s.overRounds = 0
 	ctx, cancel := context.WithTimeout(ctx, s.roundCap())
@@ -352,6 +365,8 @@ func (a *Appium) probeSources(ctx context.Context) {
 	platform := a.platform()
 	a.findApp(ctx, platform)
 	sample := protocol.DeviceSample{At: time.Now(), Values: map[string]float64{}, Sources: map[string]string{}}
+	// The session's first round: the next one's interval runs from here.
+	s.lastRound, s.prevRound = sample.At, time.Time{}
 	for _, cost := range a.findSources(ctx, platform, protocol.DeviceMetricNames, &sample) {
 		sample.RoundMs += milliseconds(cost)
 	}
@@ -411,7 +426,7 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 				s.noteProcess(state, outcome.err)
 			}
 			if value, ok := outcome.values[metric]; ok {
-				s.record(sample, metric, source.id, value)
+				s.record(sample, metric, source.id, value, false)
 			}
 			s.chosen[metric] = state
 		}
@@ -420,7 +435,7 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 				// Already kept for another metric: its answer, if it was
 				// asked just now, holds this metric too.
 				if value, ok := tried[source.id].values[metric]; ok {
-					s.record(sample, metric, source.id, value)
+					s.record(sample, metric, source.id, value, false)
 				}
 				s.chosen[metric] = state
 				break
@@ -525,6 +540,15 @@ func (a *Appium) probeSource(ctx context.Context, source *metricSource) probeOut
 		}
 		return probeOutcome{err: context.DeadlineExceeded, cost: cost}
 	}
+	if err == nil {
+		s.readIn[source.id] = s.lastRound
+	}
+	if err == nil && source.resets {
+		// The first read only starts the source's figures: what it answered
+		// covers an unknown span (since the app started, or since anything
+		// else last reset them), so none of it is published.
+		values = map[string]float64{}
+	}
 	return probeOutcome{values: values, err: err, cost: cost}
 }
 
@@ -547,6 +571,10 @@ func (a *Appium) sampleRound(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, s.roundCap())
 	defer cancel()
 	sample := protocol.DeviceSample{At: time.Now(), Values: map[string]float64{}, Sources: map[string]string{}}
+	if !s.lastRound.IsZero() {
+		sample.IntervalMs = milliseconds(sample.At.Sub(s.lastRound))
+	}
+	s.lastRound, s.prevRound = sample.At, s.lastRound
 	// costs are every command's time; judged leaves out the commands cut
 	// short at the cap and the answers that found no app, which the budget
 	// does not judge.
@@ -607,6 +635,17 @@ func (a *Appium) sampleRound(parent context.Context) {
 			continue
 		}
 		state.failures = 0
+		// continuous: the source also answered in the previous round, so a
+		// counter's delta and a resetting source's figures cover exactly
+		// this sample's interval. Otherwise (the source was cut off, failed,
+		// rested or is new) the read only starts a new span: a counter's
+		// total becomes its baseline and a resetting source's figures are
+		// not published.
+		continuous := false
+		if err == nil {
+			continuous = !s.prevRound.IsZero() && s.readIn[state.source.id].Equal(s.prevRound)
+			s.readIn[state.source.id] = sample.At
+		}
 		if errors.Is(err, errNoAppProcess) {
 			if state.source.slowAbsence {
 				// Appium retries before it says so (about 1.1 s on the
@@ -622,9 +661,12 @@ func (a *Appium) sampleRound(parent context.Context) {
 			processSeen = true
 		}
 		s.noteProcess(state, err)
+		if state.source.resets && !continuous {
+			continue
+		}
 		for _, metric := range s.metricsOf(state) {
 			if value, ok := values[metric]; ok {
-				s.record(&sample, metric, state.source.id, value)
+				s.record(&sample, metric, state.source.id, value, continuous)
 			}
 		}
 	}
@@ -636,7 +678,7 @@ func (a *Appium) sampleRound(parent context.Context) {
 		// The app runs but had no CPU row: it was idle.
 		s.noteProcess(state, nil)
 		for _, metric := range s.metricsOf(state) {
-			s.record(&sample, metric, state.source.id, 0)
+			s.record(&sample, metric, state.source.id, 0, true)
 		}
 	}
 	reprobed := false
@@ -708,13 +750,22 @@ func (s *deviceSampler) roundCap() time.Duration {
 	return metricsRoundCap
 }
 
+// counterKey names a counter's running total: a metric as one source
+// counts it.
+type counterKey struct{ metric, source string }
+
 // record puts one value in the sample; a counter becomes its change since
-// the previous sample (none on the first, or after the total went down).
-func (s *deviceSampler) record(sample *protocol.DeviceSample, metric, source string, value float64) {
+// the same source's previous value (none on its first, so a source that
+// takes the metric over from another only sets its baseline, none when that
+// value is not from the previous round, continuous false, as its change
+// would cover more than the sample's interval, and none after the total
+// went down).
+func (s *deviceSampler) record(sample *protocol.DeviceSample, metric, source string, value float64, continuous bool) {
 	if isCounterMetric(metric) {
-		previous, seen := s.counters[metric]
-		s.counters[metric] = value
-		if !seen || value < previous {
+		key := counterKey{metric: metric, source: source}
+		previous, seen := s.counters[key]
+		s.counters[key] = value
+		if !seen || !continuous || value < previous {
 			return
 		}
 		value -= previous

@@ -609,8 +609,9 @@ type AppiumMetricsConfig struct {
 	// but generic (a lab device the run owns) and off for generic.
 	Enabled *bool `json:"enabled,omitempty"`
 	// IntervalMs is how often a sample is due, in milliseconds; defaults to
-	// 5000, at least 1000. Samples are taken only between steps.
-	IntervalMs int `json:"interval_ms,omitempty"`
+	// 5000, from 1000 to 600000 when set. Samples are taken only between
+	// steps.
+	IntervalMs int `json:"interval_ms,omitempty" jsonschema:"minimum=1000,maximum=600000"`
 }
 
 // IsZero reports a metrics block the script did not set.

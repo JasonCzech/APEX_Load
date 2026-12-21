@@ -48,6 +48,12 @@ type metricSource struct {
 	// slowAbsence: its "app not running" answer is slow (Appium retries
 	// first), so the source rests after giving it (absenceRest).
 	slowAbsence bool
+	// resets: each read answers the figures since the previous read and
+	// starts them again (dumpsys gfxinfo reset). The first read of a session
+	// (at the probe, a re-probe or after a renewal) answers figures since
+	// some earlier point, so its values are not published; the next read
+	// covers the time since it.
+	resets bool
 	// commands is how many commands one read sends (0 means 1); the budget
 	// leaves one hub round trip out per command.
 	commands int
@@ -164,8 +170,9 @@ var (
 	}
 	// shellGfxinfoSource resets the app's frame statistics after reading
 	// them, so each sample covers the frames drawn since the previous one.
+	// The probe's read only resets them (resets).
 	shellGfxinfoSource = &metricSource{
-		id: "mobile: shell dumpsys gfxinfo", scope: deviceprovider.MetricScopeApp, shell: true, needsApp: true, optional: true,
+		id: "mobile: shell dumpsys gfxinfo", scope: deviceprovider.MetricScopeApp, shell: true, needsApp: true, optional: true, resets: true,
 		read: func(ctx context.Context, a *Appium, app string) (map[string]float64, error) {
 			out, err := a.shell(ctx, "dumpsys", "gfxinfo", app, "reset")
 			if err != nil {
@@ -490,7 +497,8 @@ var topCPUTotal = regexp.MustCompile(`^\s*(\d+)%cpu\b`)
 
 // parseAndroidTop reads the app's CPU from one batch run of toybox top:
 // the %CPU of the process whose command line is the app's package (its main
-// process), as a share of the whole device (top counts 100 per core).
+// process), as a share of the whole device: top counts 100 per core, so its
+// figure is divided by the core count, and 100 means every core is busy.
 func parseAndroidTop(out, app string) (float64, error) {
 	cores := 0.0
 	cpuColumn, argsColumn, columns := -1, -1, 0

@@ -1507,15 +1507,22 @@ inconclusive. For a CI run with **require SLA**, the built-in counts as the scri
   transaction); that keeps the built-in target.
 
 **Device metrics.** While the session runs, APEX samples the app and the device:
-CPU (`cpu_pct`, the app's share of the whole device), memory (`mem_pss_mb`, the app's
-proportional set size), battery level and temperature (`battery_pct`,
-`battery_temp_c`), network bytes received and sent (`net_rx_bytes`, `net_tx_bytes`,
-the change since the previous sample) and frames (`janky_frames_pct` and
-`frame_p90_ms`, over the frames drawn since the previous sample). Runtime settings ›
+CPU (`cpu_pct`, the app's share of the whole device in percent: 100 means every core
+is busy, not one core, so an app keeping one of four cores busy shows 25), memory
+(`mem_pss_mb`, the app's proportional set size in MiB), battery level and temperature
+(`battery_pct`, `battery_temp_c`), network bytes received and sent (`net_rx_bytes`,
+`net_tx_bytes`, the change since the previous sample) and frames (`janky_frames_pct`
+and `frame_p90_ms`, over the frames drawn since the previous sample; the first frame
+values of a session cover the frames since it opened). Each sample also carries
+`interval_ms`, the time since the session's previous sample, which is the span its
+network and frame values cover: a source that did not answer in the previous sample
+(it failed, was cut off or was resting) gives no network or frame value in the next
+one, only a new starting point. Runtime settings ›
 Protocol behavior & session › **Device metrics** turns it on or off
 (`config.appium.metrics.enabled`); left unset it is on for the **Local** provider and
 off for **Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
-is how often a sample is due: every 5 seconds by default, at most once a second. A
+is how often a sample is due: every 5 seconds by default, from 1000 to 600000 ms (at
+most once a second, at least once every 10 minutes). A
 script that samples (metrics on, or left unset with the Local provider) needs
 generators that advertise `device_metrics_v1`, so every virtual user of the run
 samples alike; one with metrics turned off does not.
@@ -1555,7 +1562,8 @@ samples alike; one with metrics turned off does not.
   app); when three samples in a row go over, the slowest source of the third (never
   memory) is dropped for the rest of the session, and several slow sources are shed
   one at a time; a sample under the budget starts the count over. If memory alone takes longer, nothing is
-  dropped and the record notes it until memory is fast again. A sample is cut off
+  dropped and the record notes it until memory is fast again; such samples have no
+  500 ms limit (only the 5-second cut-off below). A sample is cut off
   after 5 seconds: the source still running is blamed only if it used at least half
   of that itself (it is then not asked again, memory after three such samples), and
   sampling pauses until the next step's command has been answered; that step

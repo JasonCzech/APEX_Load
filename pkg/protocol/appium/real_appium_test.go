@@ -272,7 +272,11 @@ func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
 		t.Fatalf("samples = %d", len(samples))
 	}
 	for i, sample := range samples {
-		t.Logf("sample %d (%.0f ms): %v", i, sample.RoundMs, sample.Values)
+		t.Logf("sample %d (%.0f ms, %.0f ms after the previous round): %v", i, sample.RoundMs, sample.IntervalMs, sample.Values)
+		// Both are rounds after the probe, so each has an interval.
+		if sample.IntervalMs <= 0 {
+			t.Errorf("sample %d has no interval", i)
+		}
 	}
 	last := samples[len(samples)-1].Values
 	for _, metric := range []string{protocol.DeviceMetricMemPSSMB, protocol.DeviceMetricBatteryPct, protocol.DeviceMetricNetRxBytes, protocol.DeviceMetricNetTxBytes} {

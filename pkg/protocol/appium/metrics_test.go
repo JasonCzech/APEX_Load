@@ -235,9 +235,16 @@ func TestSamplerPicksFirstWorkingSource(t *testing.T) {
 	}
 	first := samples[0].Values
 	if math.Abs(first[protocol.DeviceMetricMemPSSMB]-59141.0/1024) > 1e-9 || first[protocol.DeviceMetricBatteryPct] != 100 ||
-		first[protocol.DeviceMetricCPUPct] != 18 || first[protocol.DeviceMetricBatteryTempC] != 30.2 ||
-		first[protocol.DeviceMetricJankyFramesPct] != 3.51 || first[protocol.DeviceMetricFrameP90Ms] != 26 {
+		first[protocol.DeviceMetricCPUPct] != 18 || first[protocol.DeviceMetricBatteryTempC] != 30.2 {
 		t.Fatalf("first sample = %v", first)
+	}
+	// The probe's gfxinfo read only resets the frame statistics; the next
+	// round's read covers the frames since it.
+	if _, has := first[protocol.DeviceMetricJankyFramesPct]; has {
+		t.Fatalf("the probe published frame statistics: %v", first)
+	}
+	if second := samples[1].Values; second[protocol.DeviceMetricJankyFramesPct] != 3.51 || second[protocol.DeviceMetricFrameP90Ms] != 26 {
+		t.Fatalf("second sample = %v", second)
 	}
 	if _, has := first[protocol.DeviceMetricNetRxBytes]; has {
 		t.Fatal("the first sample reports a network delta it has no baseline for")
@@ -1378,5 +1385,209 @@ func TestMemoryFallsBackToMeminfoByPid(t *testing.T) {
 	// The pid source's two commands each have a hub round trip left out.
 	if shellMeminfoSource.commandCount() != 2 || perfMemorySource.commandCount() != 1 {
 		t.Fatal("command counts")
+	}
+}
+
+// The probe's gfxinfo read only resets the frame statistics, at session
+// open and after a renewal: what it answered covers frames since the app
+// started, so the first published frame values are the next round's.
+func TestFrameStatsStartAtTheProbe(t *testing.T) {
+	stale := strings.NewReplacer("Janky frames: 2 (3.51%)", "Janky frames: 51 (89.47%)", "90th percentile: 26ms", "90th percentile: 700ms").
+		Replace(fixture(t, "android_gfxinfo.txt"))
+	fresh := fixture(t, "android_gfxinfo.txt")
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	// Calls 1 and 3 are the probes (session open, renewal): stale figures.
+	gfxinfo := &fakeMetric{answer: func(call int) (int, any) {
+		if call == 1 || call == 3 {
+			return 200, stale
+		}
+		return 200, fresh
+	}}
+	fake.metrics["mobile: shell dumpsys gfxinfo"] = gfxinfo
+	device := startSampled(t, fake, androidSettings, nil)
+	frames := []string{protocol.DeviceMetricJankyFramesPct, protocol.DeviceMetricFrameP90Ms}
+	check := func(when string, sample protocol.DeviceSample, want map[string]float64) {
+		t.Helper()
+		for _, metric := range frames {
+			value, has := sample.Values[metric]
+			expected, wanted := want[metric]
+			if has != wanted || value != expected {
+				t.Errorf("%s: %s = %v (present %v); want %v (present %v)", when, metric, value, has, expected, wanted)
+			}
+		}
+	}
+	freshValues := map[string]float64{protocol.DeviceMetricJankyFramesPct: 3.51, protocol.DeviceMetricFrameP90Ms: 26}
+	if len(device.sampler.pending) != 1 || gfxinfo.calls != 1 {
+		t.Fatalf("probe: %d samples, %d gfxinfo calls", len(device.sampler.pending), gfxinfo.calls)
+	}
+	check("the probe", device.sampler.pending[0], nil)
+	if source := device.SessionRecord().MetricSources[protocol.DeviceMetricJankyFramesPct]; source.Source != "mobile: shell dumpsys gfxinfo" || source.Unavailable != "" {
+		t.Fatalf("janky_frames_pct = %+v", source)
+	}
+	sampleOnce(device)
+	check("the first round", device.sampler.pending[1], freshValues)
+
+	// A renewal's probe resets them again.
+	device.busy.Lock()
+	device.probeMetrics(context.Background(), &device.record)
+	device.busy.Unlock()
+	check("the renewal's probe", device.sampler.pending[2], nil)
+	sampleOnce(device)
+	check("the round after the renewal", device.sampler.pending[3], freshValues)
+	if gfxinfo.calls != 4 {
+		t.Fatalf("gfxinfo was asked %d times; want 4", gfxinfo.calls)
+	}
+}
+
+// metricsReaderProvider is a provider with its own metrics API: it answers
+// the network totals listed, then fails.
+type metricsReaderProvider struct {
+	deviceprovider.Provider
+	totals []float64
+	calls  int
+}
+
+func (p *metricsReaderProvider) ReadMetrics(context.Context, deviceprovider.SessionRecord, []string) (map[string]float64, error) {
+	p.calls++
+	if p.calls > len(p.totals) {
+		return nil, errors.New("the provider's metrics API is down")
+	}
+	total := p.totals[p.calls-1]
+	return map[string]float64{protocol.DeviceMetricNetRxBytes: total, protocol.DeviceMetricNetTxBytes: total / 2}, nil
+}
+
+// When a counter's source is given up on and another takes the metric
+// over, the new source's first total only sets its baseline: it is never
+// diffed against the old source's total.
+func TestCounterBaselineFollowsItsSource(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	reader := &metricsReaderProvider{Provider: device.provider, totals: []float64{100, 160}}
+	device.busy.Lock()
+	device.provider = reader
+	device.sampler.pending = nil
+	device.probeMetrics(context.Background(), &device.record)
+	device.busy.Unlock()
+	const providerSource, networkSource = "provider metrics API", "mobile: getPerformanceData networkinfo"
+	if source := device.record.MetricSources[protocol.DeviceMetricNetRxBytes].Source; source != providerSource {
+		t.Fatalf("net_rx_bytes source = %q", source)
+	}
+	// Round 1 reads 160 (a delta of 60); rounds 2-4 fail, and the third
+	// failure hands the metrics to networkinfo, whose first total (about
+	// 3.2 MB) only sets its baseline; round 5 reads the same total again.
+	for range 5 {
+		sampleOnce(device)
+	}
+	pending := device.sampler.pending
+	if len(pending) != 6 {
+		t.Fatalf("samples = %d", len(pending))
+	}
+	type delta struct {
+		rx      float64
+		source  string
+		present bool
+	}
+	want := []delta{{}, {60, providerSource, true}, {}, {}, {}, {0, networkSource, true}}
+	for i, sample := range pending {
+		rx, has := sample.Values[protocol.DeviceMetricNetRxBytes]
+		if has != want[i].present || rx != want[i].rx || has && sample.Sources[protocol.DeviceMetricNetRxBytes] != want[i].source {
+			t.Errorf("sample %d: rx %v from %q (present %v); want %+v", i, rx, sample.Sources[protocol.DeviceMetricNetRxBytes], has, want[i])
+		}
+	}
+	if source := device.sampler.metricSources()[protocol.DeviceMetricNetTxBytes].Source; source != networkSource {
+		t.Fatalf("net_tx_bytes source after the hand-off = %q", source)
+	}
+}
+
+// Each sample carries the time since the session's previous round; the
+// session's first round (the probe, at open or after a renewal) has none.
+func TestSamplesCarryTheirInterval(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	time.Sleep(30 * time.Millisecond)
+	sampleOnce(device)
+	device.busy.Lock()
+	device.probeMetrics(context.Background(), &device.record)
+	device.busy.Unlock()
+	result := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	samples := result.ClientMetrics.Device.Samples
+	if len(samples) != 3 {
+		t.Fatalf("samples = %d", len(samples))
+	}
+	if samples[0].IntervalMs != 0 || samples[2].IntervalMs != 0 {
+		t.Fatalf("a probe's sample has an interval: %v, %v", samples[0].IntervalMs, samples[2].IntervalMs)
+	}
+	if got, want := samples[1].IntervalMs, milliseconds(samples[1].At.Sub(samples[0].At)); got < 30 || math.Abs(got-want) > 1e-6 {
+		t.Fatalf("the round's interval = %v ms; want %v (at least 30)", got, want)
+	}
+	// The interval reaches the result's JSON; the probe's sample leaves it
+	// out.
+	for i, wantKey := range []bool{false, true} {
+		raw, err := json.Marshal(samples[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(raw), `"interval_ms":`); has != wantKey {
+			t.Fatalf("sample %d JSON = %s", i, raw)
+		}
+	}
+}
+
+// A sample's counter deltas and frame figures cover exactly its interval
+// (the time since the previous round). A source that did not answer in the
+// previous round (here a transient failure) gives none in the round after:
+// a counter's total only becomes its new baseline and the frame figures,
+// which cover the frames since the source's last answer, are not published.
+func TestSampleValuesCoverOnlyTheirInterval(t *testing.T) {
+	totals := []float64{1000, 0, 1600, 1900, 2000}
+	network := func(call int) (int, any) {
+		if call == 2 {
+			return 500, map[string]any{"error": "unknown error", "message": "networkinfo is busy"}
+		}
+		value := totals[min(call, len(totals))-1]
+		return 200, []any{
+			[]any{"st", "activeTime", "rb", "rp", "tb", "tp", "op", "bucketDuration"},
+			[]any{"1797753600", nil, jsonNumber(value), "1", jsonNumber(value / 2), "1", "0", "3600"},
+		}
+	}
+	gfxinfo := fixture(t, "android_gfxinfo.txt")
+	frames := func(call int) (int, any) {
+		if call == 3 {
+			return 500, map[string]any{"error": "unknown error", "message": "dumpsys timed out"}
+		}
+		return 200, gfxinfo
+	}
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	fake.metrics["mobile: getPerformanceData networkinfo"] = &fakeMetric{answer: network}
+	fake.metrics["mobile: shell dumpsys gfxinfo"] = &fakeMetric{answer: frames}
+	device := startSampled(t, fake, androidSettings, nil)
+	for range 4 {
+		time.Sleep(5 * time.Millisecond)
+		sampleAll(device)
+	}
+	samples := device.sampler.pending
+	if len(samples) != 5 {
+		t.Fatalf("samples = %d", len(samples))
+	}
+	// Probe: network baseline, frames reset. Round 1: network fails, frames
+	// since the probe. Round 2: network's total is from two rounds back
+	// (baseline only), frames fail. Round 3: network's change since round 2,
+	// frames' last answer was round 1 (not published). Round 4: both.
+	type want struct {
+		rx            float64
+		rxSet, frames bool
+	}
+	wants := []want{{}, {frames: true}, {}, {rx: 300, rxSet: true}, {rx: 100, rxSet: true, frames: true}}
+	for i, sample := range samples {
+		rx, hasRx := sample.Values[protocol.DeviceMetricNetRxBytes]
+		_, hasFrames := sample.Values[protocol.DeviceMetricJankyFramesPct]
+		if hasRx != wants[i].rxSet || rx != wants[i].rx || hasFrames != wants[i].frames {
+			t.Errorf("sample %d: rx %v (present %v), frames present %v; want %+v", i, rx, hasRx, hasFrames, wants[i])
+		}
+		if i > 0 {
+			if got, wantMs := sample.IntervalMs, milliseconds(sample.At.Sub(samples[i-1].At)); math.Abs(got-wantMs) > 1e-6 {
+				t.Errorf("sample %d interval = %v ms; want %v", i, got, wantMs)
+			}
+		}
 	}
 }

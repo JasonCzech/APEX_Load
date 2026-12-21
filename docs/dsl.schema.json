@@ -8163,6 +8163,8 @@
           "type": "boolean"
         },
         "interval_ms": {
+          "maximum": 600000,
+          "minimum": 1000,
           "type": "integer"
         }
       },
