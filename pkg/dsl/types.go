@@ -600,7 +600,10 @@ type AppiumConfig struct {
 // AppiumProviderConfig names a device provider. The device cloud adapters
 // add their options here.
 type AppiumProviderConfig struct {
-	Name string `json:"name,omitempty"`
+	// Name is a deviceprovider registry name; empty means generic. Lookup
+	// trims and folds case, so the schema does too (x-apex-enum-fold); its
+	// values mirror deviceprovider.Names() (a schemagen test checks).
+	Name string `json:"name,omitempty" jsonschema:"enum=,enum=generic,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
 }
 
 // IsZero reports a provider block the script did not set.

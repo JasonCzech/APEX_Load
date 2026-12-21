@@ -8086,6 +8086,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[gG][eE][nN][eE][rR][iI][cC]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
           "type": "string"
         }
       },

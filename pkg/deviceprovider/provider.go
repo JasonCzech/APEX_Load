@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Provider names a script may set as config.appium.provider.name.
@@ -70,10 +71,23 @@ func Names() []string {
 	return slices.Sorted(maps.Keys(registry))
 }
 
-// Lookup returns the named provider; an empty name is Generic. A name no
-// provider has is an error, never a fallback.
+// nameSpace is the space Lookup trims around a provider name: the ASCII
+// space, tab, line feed, form feed and carriage return, exactly what the
+// DSL schema's pattern for config.appium.provider.name allows, so the two
+// accept the same names (a vertical tab or a no-break space is refused).
+const nameSpace = " \t\n\f\r"
+
+// Lookup returns the named provider; an empty name is Generic. The name is
+// trimmed of nameSpace and its ASCII letters case-folded. A name with any
+// other character is refused before folding, as the DSL schema's pattern
+// refuses it: Unicode folding would map "İ" (U+0130) or the Kelvin sign to
+// an ASCII letter. A name no provider has is an error, never a fallback.
 func Lookup(name string) (Provider, error) {
-	normalized := strings.ToLower(strings.TrimSpace(name))
+	trimmed := strings.Trim(name, nameSpace)
+	normalized := trimmed
+	if isASCII(trimmed) {
+		normalized = strings.ToLower(trimmed)
+	}
 	if normalized == "" {
 		normalized = Generic
 	}
@@ -82,6 +96,15 @@ func Lookup(name string) (Provider, error) {
 		return nil, fmt.Errorf("unknown device provider %q: use one of %s", name, strings.Join(Names(), ", "))
 	}
 	return provider, nil
+}
+
+func isASCII(text string) bool {
+	for index := 0; index < len(text); index++ {
+		if text[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // MergeCapabilities returns the provider's defaults with the script's own

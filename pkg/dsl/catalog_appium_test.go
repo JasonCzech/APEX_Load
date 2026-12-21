@@ -53,6 +53,7 @@ func TestAppiumObserverScriptIssues(t *testing.T) {
 		{"no script", func(s *Script) { delete(s.Actions[6].Params, "script") }, "appium_execute requires params.script"},
 		{"args not an object", func(s *Script) { s.Actions[6].Params["args"] = []any{"down"} }, "params.args must be an object"},
 		{"unknown provider", func(s *Script) { s.Config.Appium.Provider.Name = "devicefarm" }, `config.appium.provider.name: unknown device provider "devicefarm"`},
+		{"non-ASCII provider", func(s *Script) { s.Config.Appium.Provider.Name = "GENERİC" }, `config.appium.provider.name: unknown device provider "GENERİC"`},
 	} {
 		script := appiumObserverScript()
 		tc.mutate(script)
