@@ -6057,6 +6057,7 @@ export interface operations {
             "device_sessions"?: Array<{
               "dashboard_url"?: string;
               "device_label"?: string;
+              "device_tag"?: string;
               "group"?: string;
               "manufacturer"?: string;
               "model"?: string;
@@ -108042,6 +108043,7 @@ export interface operations {
             "device_sessions"?: Array<{
               "dashboard_url"?: string;
               "device_label"?: string;
+              "device_tag"?: string;
               "group": string;
               "manufacturer"?: string;
               "model"?: string;

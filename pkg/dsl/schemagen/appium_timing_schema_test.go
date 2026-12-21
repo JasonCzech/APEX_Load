@@ -40,7 +40,7 @@ func TestAppiumTimingSchemaMirrorsValidator(t *testing.T) {
 		if _, exact := prop["enum"]; exact {
 			t.Fatalf("AppiumTimingConfig.%s keeps an exact-case enum: %v", field, prop)
 		}
-		if want := normalizedEnumPattern(values, true, true); prop["pattern"] != want {
+		if want := enumPattern(values, true, enumFoldSpace); prop["pattern"] != want {
 			t.Fatalf("AppiumTimingConfig.%s pattern = %v, want %s", field, prop["pattern"], want)
 		}
 	}
@@ -54,6 +54,7 @@ func TestAppiumTimingSchemaMirrorsValidator(t *testing.T) {
 		{"settle": "Stable"}, {"settle": " none "}, {"settle": "AUTO\t"}, {"settle": "  "}, {"settle": "st able"}, {"settle": " Ready "},
 		{"probe": "source"}, {"probe": "screenshot"}, {"probe": "pixels"},
 		{"probe": "Screenshot"}, {"probe": " SOURCE "}, {"probe": " Pixels "},
+		{"settle": "\vstable"}, {"settle": "\u00a0none"}, {"settle": "AUTO\u0085"}, {"probe": "SOURCE\u2003"}, {"settle": "St\u0130ble"},
 		{"stable_ms": 0}, {"stable_ms": 500}, {"stable_ms": 60000}, {"stable_ms": 60001}, {"stable_ms": -1},
 	} {
 		scriptJSON, err := json.Marshal(map[string]any{

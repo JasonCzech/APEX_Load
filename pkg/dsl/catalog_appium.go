@@ -219,10 +219,10 @@ func validateAppiumScriptIssues(script *Script) []string {
 		}
 	}
 	timing := cfg.Timing
-	if settle := strings.ToLower(strings.TrimSpace(timing.Settle)); settle != "" && !slices.Contains(appiumprotocol.ConfigSettleModes, settle) {
+	if settle := appiumprotocol.NormalizeTimingChoice(timing.Settle); settle != "" && !slices.Contains(appiumprotocol.ConfigSettleModes, settle) {
 		issues = append(issues, "config.appium.timing.settle must be one of "+strings.Join(appiumprotocol.ConfigSettleModes, ", "))
 	}
-	if probe := strings.ToLower(strings.TrimSpace(timing.Probe)); probe != "" && !slices.Contains(appiumprotocol.Probes, probe) {
+	if probe := appiumprotocol.NormalizeTimingChoice(timing.Probe); probe != "" && !slices.Contains(appiumprotocol.Probes, probe) {
 		issues = append(issues, "config.appium.timing.probe must be one of "+strings.Join(appiumprotocol.Probes, ", "))
 	}
 	if timing.StableMs < 0 || timing.StableMs > maxAppiumStableMs {

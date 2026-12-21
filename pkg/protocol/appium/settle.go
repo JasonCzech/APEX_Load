@@ -81,9 +81,9 @@ type timingConfig struct {
 
 func parseTimingConfig(config map[string]any) timingConfig {
 	timing := timingConfig{
-		settle:        strings.ToLower(strings.TrimSpace(protocol.ConfigString(config, "appium_timing_settle"))),
+		settle:        NormalizeTimingChoice(protocol.ConfigString(config, "appium_timing_settle")),
 		stable:        configDuration(config, "appium_timing_stable_ms", defaultStableWindow),
-		probe:         strings.ToLower(strings.TrimSpace(protocol.ConfigString(config, "appium_timing_probe"))),
+		probe:         NormalizeTimingChoice(protocol.ConfigString(config, "appium_timing_probe")),
 		hubCorrection: true,
 	}
 	if timing.settle == "" {

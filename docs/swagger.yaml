@@ -16760,6 +16760,8 @@ paths:
                             type: string
                           device_label:
                             type: string
+                          device_tag:
+                            type: string
                           group:
                             type: string
                           manufacturer:
@@ -567678,6 +567680,8 @@ paths:
                         dashboard_url:
                           type: string
                         device_label:
+                          type: string
+                        device_tag:
                           type: string
                         group:
                           type: string

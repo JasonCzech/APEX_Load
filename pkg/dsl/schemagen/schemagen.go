@@ -20,9 +20,15 @@ const schemaID = "https://github.com/jasonczech/apexload/docs/dsl.schema.json"
 
 // enumFoldKeyword marks (jsonschema_extras tag) a reflected config enum the
 // runtime reads trimmed and case-folded. The schema then accepts any case
-// and surrounding space, as it does for catalog fields with EnumCaseFold and
-// EnumTrimSpace, instead of the exact-case enum.
+// and surrounding ASCII space (enumFoldSpace), instead of the exact-case
+// enum.
 const enumFoldKeyword = "x-apex-enum-fold"
+
+// enumFoldSpace is the space a marked enum may carry around its value: the
+// characters deviceprovider.Lookup trims. It is spelled out because `\s`
+// means more in an ECMA-262 validator (vertical tab, no-break space) than in
+// Go's regexp.
+const enumFoldSpace = `[ \t\n\f\r]`
 
 // GenerateSchema renders the JSON Schema (draft 2020-12) for a Script
 // document. The config sections are reflected from the typed structs; the
@@ -111,8 +117,8 @@ func GenerateSchema() ([]byte, error) {
 }
 
 // foldMarkedEnums replaces the enum of every property marked with
-// enumFoldKeyword by the case-folding, space-trimming pattern over the same
-// values, and drops the marker.
+// enumFoldKeyword by the case-folding pattern over the same values that
+// allows enumFoldSpace around them, and drops the marker.
 func foldMarkedEnums(defs map[string]any) {
 	for _, def := range defs {
 		typed, _ := def.(map[string]any)
@@ -131,7 +137,7 @@ func foldMarkedEnums(defs map[string]any) {
 				}
 			}
 			delete(prop, "enum")
-			prop["pattern"] = normalizedEnumPattern(values, true, true)
+			prop["pattern"] = enumPattern(values, true, enumFoldSpace)
 		}
 	}
 }
@@ -290,10 +296,20 @@ func fieldSchema(field dsl.FieldSpec) map[string]any {
 }
 
 func normalizedEnumPattern(values []string, caseFold, trimSpace bool) string {
+	space := ""
+	if trimSpace {
+		space = `\s`
+	}
+	return enumPattern(values, caseFold, space)
+}
+
+// enumPattern matches one of values, in any ASCII case when caseFold is
+// set, with any run of the space class around it when space is not empty.
+func enumPattern(values []string, caseFold bool, space string) string {
 	var pattern strings.Builder
 	pattern.WriteByte('^')
-	if trimSpace {
-		pattern.WriteString(`\s*`)
+	if space != "" {
+		pattern.WriteString(space + "*")
 	}
 	pattern.WriteString("(?:")
 	for valueIndex, value := range values {
@@ -323,8 +339,8 @@ func normalizedEnumPattern(values []string, caseFold, trimSpace bool) string {
 		}
 	}
 	pattern.WriteByte(')')
-	if trimSpace {
-		pattern.WriteString(`\s*`)
+	if space != "" {
+		pattern.WriteString(space + "*")
 	}
 	pattern.WriteByte('$')
 	return pattern.String()

@@ -8157,6 +8157,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[gG][eE][nN][eE][rR][iI][cC]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
           "type": "string"
         }
       },
@@ -8169,11 +8170,11 @@
           "type": "boolean"
         },
         "probe": {
-          "pattern": "^\\s*(?:|[sS][oO][uU][rR][cC][eE]|[sS][cC][rR][eE][eE][nN][sS][hH][oO][tT])\\s*$",
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[sS][oO][uU][rR][cC][eE]|[sS][cC][rR][eE][eE][nN][sS][hH][oO][tT])[ \\t\\n\\f\\r]*$",
           "type": "string"
         },
         "settle": {
-          "pattern": "^\\s*(?:|[aA][uU][tT][oO]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE])\\s*$",
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[aA][uU][tT][oO]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE])[ \\t\\n\\f\\r]*$",
           "type": "string"
         },
         "stable_ms": {
