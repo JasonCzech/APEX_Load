@@ -3,8 +3,14 @@ package appium
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -466,5 +472,224 @@ func TestSettleStableHasRoomBeyondAShortStepWait(t *testing.T) {
 	}
 	if result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(400)}}); !result.Success {
 		t.Fatalf("a tap with a 400 ms wait and a 500 ms window: %s", result.ErrorMessage)
+	}
+}
+
+// A failed step is a missed transition only once its command reached the
+// device: one whose element was never found, or whose command the server
+// refused, moved nothing.
+func TestFailedStepIsATransitionOnlyOnceItsCommandReachedTheDevice(t *testing.T) {
+	notFound := &fakeAppium{}
+	device, err := startAppiumWith(t, notFound, ipad, map[string]any{"appium_timing_hub_correction": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Login", Params: map[string]any{"timeout_ms": float64(300)}})
+	if result.Success || result.DeviceTransition || notFound.taps != 0 {
+		t.Fatalf("element never found: success %v, transition %v, %d taps", result.Success, result.DeviceTransition, notFound.taps)
+	}
+
+	// The fake shows the element from its third look: found at once.
+	refused := &fakeAppium{looks: 2, staleClicks: 1000}
+	device, err = startAppiumWith(t, refused, ipad, map[string]any{"appium_timing_hub_correction": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result = run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(400)}})
+	if result.Success || result.DeviceTransition || result.NotRetryable || refused.taps != 0 || refused.staleClicks == 1000 {
+		t.Fatalf("command refused: success %v, transition %v, not retryable %v, %d taps, %d refusals left", result.Success, result.DeviceTransition, result.NotRetryable, refused.taps, refused.staleClicks)
+	}
+
+	// The tap carried out, its screen never came: a missed transition.
+	unchanged := &fakeAppium{looks: 2, sources: []string{"<same/>"}}
+	device, err = startAppiumWith(t, unchanged, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result = run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(400)}})
+	if result.Success || !result.DeviceTransition || unchanged.taps != 1 {
+		t.Fatalf("screen never came: success %v, transition %v, %d taps", result.Success, result.DeviceTransition, unchanged.taps)
+	}
+}
+
+// A failed read of the screen before the command is read once more: the
+// old screen must still change before the step settles.
+func TestSettleStableReadsTheBaselineAgainOnce(t *testing.T) {
+	sources := []string{"<list/>"}
+	for range 6 {
+		sources = append(sources, "<list/>")
+	}
+	fake := &fakeAppium{sources: append(sources, "<results/>"), sourceErrors: 1}
+	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search"})
+	if !result.Success || result.Duration < 5*settlePollPause || fake.sourceErrors != 0 {
+		t.Fatalf("success %v in %s (%d read errors left), want the reads of the old screen counted", result.Success, result.Duration, fake.sourceErrors)
+	}
+	if _, marked := stepEvidence(t, result)["baseline_unavailable"]; marked {
+		t.Fatalf("a baseline read on the second try is marked unavailable: %+v", result.ProtocolEvidence)
+	}
+}
+
+// When neither read of the screen before the command works, the old screen
+// can settle the step, so its evidence says the time is unverified.
+func TestSettleStableMarksAnUnreadBaseline(t *testing.T) {
+	fake := &fakeAppium{sources: []string{"<list/>"}, sourceErrors: 2}
+	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(1500)}})
+	if !result.Success {
+		t.Fatalf("tap failed: %s", result.ErrorMessage)
+	}
+	if evidence := stepEvidence(t, result); evidence["baseline_unavailable"] != true || fake.sourceErrors != 0 {
+		t.Fatalf("evidence %+v with %d read errors left, want baseline_unavailable", evidence, fake.sourceErrors)
+	}
+	// A ready settle has no baseline and is never marked.
+	ready := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"ready": "Results"}})
+	if _, marked := stepEvidence(t, ready)["baseline_unavailable"]; marked {
+		t.Fatalf("a ready settle is marked: %+v", ready.ProtocolEvidence)
+	}
+}
+
+// A tap sent that got no answer (the connection closed after the request)
+// may have been carried out: the step fails, a retry must not tap again,
+// and the step is a missed transition. Without settle timing too.
+func TestStepSentWithoutAnAnswerIsNotRetried(t *testing.T) {
+	for _, params := range []map[string]any{
+		{"timeout_ms": float64(400)},
+		{"timeout_ms": float64(400), "settle": SettleNone},
+	} {
+		fake := &fakeAppium{looks: 2, dropClicks: 1}
+		device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: params})
+		if result.Success || !result.NotRetryable || fake.taps != 1 || fake.dropClicks != 0 {
+			t.Fatalf("%v: success %v, not retryable %v, %d taps (%q)", params, result.Success, result.NotRetryable, fake.taps, result.ErrorMessage)
+		}
+		if want := params["settle"] != SettleNone; result.DeviceTransition != want {
+			t.Fatalf("%v: transition %v, want %v", params, result.DeviceTransition, want)
+		}
+	}
+}
+
+// neverConnects answers the clicks as a connection that could not be made.
+type neverConnects struct {
+	next http.RoundTripper
+	err  error
+}
+
+func (n neverConnects) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/click") {
+		return nil, n.err
+	}
+	return n.next.RoundTrip(req)
+}
+
+// A tap whose connection was never made (refused, or the host not found)
+// never left: the step may be retried and moved no screen.
+func TestStepThatNeverConnectedIsRetryableAndNoTransition(t *testing.T) {
+	for name, cause := range map[string]error{
+		"refused":   &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+		"dns":       &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "hub.invalid", IsNotFound: true}},
+		"bare dns":  &net.DNSError{Err: "no such host", Name: "hub.invalid", IsNotFound: true},
+		"via proxy": &net.OpError{Op: "proxyconnect", Net: "tcp", Err: syscall.ECONNREFUSED},
+	} {
+		fake := &fakeAppium{looks: 2}
+		device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		device.driver.client.Transport = neverConnects{next: device.driver.client.Transport, err: cause}
+		result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(400)}})
+		if result.Success || result.NotRetryable || result.DeviceTransition || fake.taps != 0 {
+			t.Fatalf("%s: success %v, not retryable %v, transition %v, %d taps (%q)", name, result.Success, result.NotRetryable, result.DeviceTransition, fake.taps, result.ErrorMessage)
+		}
+	}
+}
+
+// commandReached reads the errors a real request gives: a closed port is a
+// dial failure (never left); a dropped connection after the request is no
+// answer (may have reached); a server's error answer is a refusal.
+func TestCommandReachedClassifiesRealErrors(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := listener.Addr().String()
+	_ = listener.Close()
+	driver, err := newWebDriver("http://"+closed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dialErr := driver.elementCommand(ctx, "s1", "e1", "click", map[string]any{}, nil)
+	if dialErr == nil || commandReached(ctx, dialErr) {
+		t.Fatalf("closed port: %v counted as reached", dialErr)
+	}
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, true},
+		{&url.Error{Op: "Post", URL: "http://hub/x", Err: errors.New("EOF")}, true},
+		{fmt.Errorf("appium POST /x: %w", &url.Error{Op: "Post", URL: "http://hub/x", Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}}), true},
+		{&url.Error{Op: "Post", URL: "http://hub/x", Err: context.DeadlineExceeded}, true},
+		{&webdriverError{status: 404, code: "stale element reference"}, false},
+		{&url.Error{Op: "Post", URL: "http://hub/x", Err: &net.DNSError{Err: "no such host", Name: "hub"}}, false},
+	} {
+		if got := commandReached(ctx, tc.err); got != tc.want {
+			t.Fatalf("commandReached(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if commandReached(stopped, &url.Error{Op: "Post", URL: "http://hub/x", Err: context.Canceled}) {
+		t.Fatal("a command the run stopped counted as reached")
+	}
+}
+
+// A run stop during the tap or during its settle says nothing about the
+// screen: the step is no transition (and not marked unretryable for an
+// answer that never came).
+func TestRunStopDuringCommandOrSettleIsNoTransition(t *testing.T) {
+	execute := func(device *Appium, stopAfter time.Duration) *protocol.Result {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stop := time.AfterFunc(stopAfter, cancel)
+		defer stop.Stop()
+		result, err := device.Execute(ctx, &protocol.Action{Type: "appium_tap", Target: "Search", Params: map[string]any{"timeout_ms": float64(3000)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	slow := &fakeAppium{looks: 2, clickDelay: 600 * time.Millisecond}
+	device, err := startAppiumWith(t, slow, ipad, map[string]any{"appium_timing_hub_correction": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := execute(device, 200*time.Millisecond)
+	if result.Success || result.DeviceTransition || result.NotRetryable {
+		t.Fatalf("stopped during the tap: success %v, transition %v, not retryable %v (%q)", result.Success, result.DeviceTransition, result.NotRetryable, result.ErrorMessage)
+	}
+
+	// The tap carried out, the screen never settles, the run stops.
+	unchanged := &fakeAppium{looks: 2, sources: []string{"<same/>"}}
+	device, err = startAppiumWith(t, unchanged, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	result = execute(device, 400*time.Millisecond)
+	if result.Success || result.DeviceTransition || unchanged.taps != 1 || time.Since(started) > 2*time.Second {
+		t.Fatalf("stopped during the settle: success %v, transition %v, %d taps after %s (%q)", result.Success, result.DeviceTransition, unchanged.taps, time.Since(started), result.ErrorMessage)
 	}
 }

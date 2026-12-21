@@ -1986,6 +1986,23 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 	return 0, false
 }
 
+// transactionSLADeviceTransitionBuiltinForTestGroup reports whether the
+// group's stored policy has the Appium device-transition built-in: the
+// assignment then asks the generator to derive it, as the archive judges it.
+func transactionSLADeviceTransitionBuiltinForTestGroup(test *ManagedTest, groupName string) bool {
+	if test == nil {
+		return false
+	}
+	for index := range test.Groups {
+		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
+			continue
+		}
+		policy := test.Groups[index].ResolvedTransactionSLA
+		return policy != nil && policy.RequiresFeatureDeviceTransitionSLAV1()
+	}
+	return false
+}
+
 func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.ResolvedTransactionSLAPolicy, bool) {
 	if test == nil {
 		return dsl.ResolvedTransactionSLAPolicy{}, false

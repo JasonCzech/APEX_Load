@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimelineStageBody-tmLM_3qw.js";import{lt as t}from"./vendor-DTckC60E.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`errors`})}export{r as default};

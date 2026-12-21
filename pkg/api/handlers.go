@@ -3345,11 +3345,18 @@ func managedTestHasTransactionResponseTimeSLA(test *ManagedTest) bool {
 	return false
 }
 
+// appiumScriptEmitsNoDeviceTransitions reports an Appium script that emits
+// no transaction the built-in transition SLA judges (only its iteration):
+// TestGroup.NoDeviceTransitionTransactions, which other protocols leave unset.
+func appiumScriptEmitsNoDeviceTransitions(script *dsl.Script) bool {
+	return script != nil && strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") && !dsl.ScriptCanEmitDeviceTransitionTransaction(script)
+}
+
 func groupCannotEmitDeviceTransitionTransaction(group TestGroup) bool {
 	if group.script != nil {
-		return !dsl.ScriptCanEmitDeviceTransitionTransaction(group.script)
+		return appiumScriptEmitsNoDeviceTransitions(group.script)
 	}
-	return group.deviceTransitionTransactionsImpossible
+	return group.NoDeviceTransitionTransactions
 }
 
 func goalConfigOnlyHasTransactionResponseTimeSLA(config *GoalConfig) bool {

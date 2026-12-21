@@ -31,6 +31,9 @@ export interface TestGroup {
   assignment?: GeneratorAssignmentSettings
 	transaction_response_time_sla_ms?: number
   resolved_transaction_sla?: ResolvedTransactionSLAPolicy | null
+  /** Read-side: the group's Appium script emits no per-step transaction
+   *  (only its iteration), so the built-in transition SLA judges nothing. */
+  no_device_transition_transactions?: boolean
   parameter_override_sources?: Record<string, Record<string, InputLayer>>
   replaced_script_sources?: string[]
   /** The DSL type of each data source a binding replaced, by lower-cased name. */

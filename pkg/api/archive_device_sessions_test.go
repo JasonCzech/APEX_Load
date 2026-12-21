@@ -15,7 +15,7 @@ func TestArchiveDeviceSessionsKeepTheLatestRecord(t *testing.T) {
 	}
 	sessions.merge(event("ipad", 2, map[string]any{"provider": "local", "model": "iPad", "platform": "iOS", "platform_version": "18.2"}))
 	sessions.merge(event("pixel", 1, map[string]any{"provider": "local", "model": "sdk_gphone64_arm64", "platform": "Android", "platform_version": "15"}))
-	sessions.merge(event("pixel", 1, map[string]any{"provider": "local", "model": "sdk_gphone64_arm64", "platform": "Android", "platform_version": "16", "manufacturer": "Google"}))
+	sessions.merge(event("pixel", 1, map[string]any{"provider": "local", "model": "sdk_gphone64_arm64", "platform": "Android", "platform_version": "16", "manufacturer": "Google", "device_tag": "0a1b2c"}))
 	sessions.merge(event("pixel", 3, map[string]any{"provider": "elsewhere"}))
 	sessions.merge(event("pixel", 4, "local"))
 	sessions.merge(TransactionEvent{Group: "load", VUserID: 9})
@@ -27,7 +27,7 @@ func TestArchiveDeviceSessionsKeepTheLatestRecord(t *testing.T) {
 	if got[0].Group != "ipad" || got[0].DeviceLabel != "iPad · iOS 18.2" {
 		t.Fatalf("first = %#v", got[0])
 	}
-	if got[1].Group != "pixel" || got[1].PlatformVersion != "16" || got[1].Manufacturer != "Google" || got[1].DeviceLabel != "sdk_gphone64_arm64 · Android 16" {
+	if got[1].Group != "pixel" || got[1].PlatformVersion != "16" || got[1].Manufacturer != "Google" || got[1].DeviceTag != "0a1b2c" || got[1].DeviceLabel != "sdk_gphone64_arm64 · Android 16 · 0a1b2c" {
 		t.Fatalf("second = %#v", got[1])
 	}
 	if sessions.omittedCount() != 0 {

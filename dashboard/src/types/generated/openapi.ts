@@ -6059,6 +6059,7 @@ export interface operations {
             "device_sessions"?: Array<{
               "dashboard_url"?: string;
               "device_label"?: string;
+              "device_tag"?: string;
               "group"?: string;
               "manufacturer"?: string;
               "model"?: string;
@@ -49542,6 +49543,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -60641,6 +60643,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -76262,6 +76265,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -96361,6 +96365,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -100928,6 +100933,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -102254,6 +102260,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -108138,6 +108145,7 @@ export interface operations {
             "device_sessions"?: Array<{
               "dashboard_url"?: string;
               "device_label"?: string;
+              "device_tag"?: string;
               "group": string;
               "manufacturer"?: string;
               "model"?: string;
@@ -109242,6 +109250,7 @@ export interface operations {
                   "iterations"?: (number) | null;
                   "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
+                  "no_device_transition_transactions"?: boolean;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
@@ -109854,6 +109863,7 @@ export interface operations {
                   "iterations"?: (number) | null;
                   "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
+                  "no_device_transition_transactions"?: boolean;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
@@ -121355,6 +121365,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -130058,6 +130069,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -130798,6 +130810,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -135122,6 +135135,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -155013,6 +155027,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -177986,6 +178001,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -180994,6 +181010,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -184002,6 +184019,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -187010,6 +187028,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -190018,6 +190037,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -196924,6 +196944,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -238962,6 +238983,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;

@@ -66,6 +66,7 @@ func TestAppiumObserverScriptIssues(t *testing.T) {
 		{"bad config settle", func(s *Script) { s.Config.Appium.Timing.Settle = "ready" }, "config.appium.timing.settle must be one of auto, stable, none"},
 		{"bad probe", func(s *Script) { s.Config.Appium.Timing.Probe = "video" }, "config.appium.timing.probe must be one of source, screenshot"},
 		{"long stable window", func(s *Script) { s.Config.Appium.Timing.StableMs = 120_000 }, "config.appium.timing.stable_ms must be from 0 to 60000"},
+		{"non-ASCII provider", func(s *Script) { s.Config.Appium.Provider.Name = "GENERİC" }, `config.appium.provider.name: unknown device provider "GENERİC"`},
 	} {
 		script := appiumObserverScript()
 		tc.mutate(script)
