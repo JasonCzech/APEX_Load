@@ -1582,8 +1582,21 @@ samples alike; one with metrics turned off does not.
   before it (`client_metrics.device`), each with its values, their sources and the
   generator's time; a step that was retried carries the samples, record and
   warning of its earlier attempts too. Each result's `skipped_ticks`
-  counts the ticks that fell inside a step or while sampling was paused. Samples taken after the virtual user's last step are not kept yet.
-  Charts and the run report do not show them yet.
+  counts the ticks that fell inside a step or while sampling was paused. Samples taken
+  after the virtual user's last step are handed over when it ends, before its session
+  closes. Each live interval sums the samples per device (by device label): each
+  metric's average, maximum and latest value with its source, and the sample,
+  skipped-tick and lost-sample counts. The live metrics and the saved history carry
+  this as `device`, the archive's interval summaries keep it, and the archived run
+  report sums it over the run (or the window you scope the report to) as
+  `device_metrics`. In a distributed run each generator's samples count once, in the
+  interval in which the controller receives them. If another controller takes over the
+  run (high availability), samples the old controller received but had not yet
+  published can be missing from the live metrics and history, or an interval it
+  already published can be counted again; the archived run report is unaffected. At
+  most 64 devices are kept apart; samples of further devices count under
+  `__other__`. The dashboard does not chart
+  them yet: read them from the run's metrics, history or report JSON.
 
 When a step fails, its error class says why:
 

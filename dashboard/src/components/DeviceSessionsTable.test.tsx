@@ -40,6 +40,13 @@ describe('DeviceSessionsTable', () => {
     expect(container.querySelector('p')?.textContent).toContain('2 more VUsers are not listed.')
   })
 
+  it('says when newer flushed session records were dropped', () => {
+    act(() => root.render(<DeviceSessionsTable rows={[{ group: 'fleet', vuser_id: 0, provider: 'local' }]} omitted={3} stale={2} />))
+    const text = container.querySelector('p')?.textContent
+    expect(text).toContain('1 more VUser is not listed.')
+    expect(text).toContain('2 newer session records flushed when a VUser ended were dropped, so some rows may show an older record.')
+  })
+
   it('renders nothing without sessions', () => {
     act(() => root.render(<DeviceSessionsTable rows={[]} />))
     expect(container.innerHTML).toBe('')

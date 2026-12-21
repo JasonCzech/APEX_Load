@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"maps"
+	"math"
 	"sort"
 	"time"
 
@@ -57,6 +58,13 @@ type archiveDeviceSessionAccumulator struct {
 	rows map[deviceSessionKey]deviceSessionRow
 	// omitted counts the VUsers past maxDeviceSessions.
 	omitted map[deviceSessionKey]struct{}
+	// flushDropped counts the session records flushed at a VUser's end
+	// that a window's device summary left out (past
+	// protocol.MaxDeviceSummarySessions or shed for size on a generator, or
+	// past MaxDeviceSummarySessions when the controller merged the
+	// generators' windows of one interval): newer than any step's record,
+	// so that VUser's listed session, if any, is older.
+	flushDropped int64
 }
 
 func newArchiveDeviceSessionAccumulator() *archiveDeviceSessionAccumulator {
@@ -75,10 +83,13 @@ func (a *archiveDeviceSessionAccumulator) merge(tx TransactionEvent) {
 
 // mergeFlushed keeps the records a window's device summary carries: those
 // that changed after a VUser's last step, flushed when it ended, which no
-// transaction carries.
+// transaction carries; and counts the ones it left out.
 func (a *archiveDeviceSessionAccumulator) mergeFlushed(summary *protocol.DeviceSummary) {
 	if summary == nil {
 		return
+	}
+	if summary.SessionsDropped > 0 && a.flushDropped <= math.MaxInt64-summary.SessionsDropped {
+		a.flushDropped += summary.SessionsDropped
 	}
 	for _, session := range summary.Sessions {
 		var evidence map[string]any
@@ -121,9 +132,18 @@ func (a *archiveDeviceSessionAccumulator) keep(group string, vuser int, at time.
 	a.rows[key] = deviceSessionRow{record: record, at: at}
 }
 
-// omittedCount is how many VUsers' sessions the report leaves out.
+// omittedCount is how many sessions the report leaves out: the VUsers past
+// maxDeviceSessions and the flushed records the windows dropped
+// (staleCount).
 func (a *archiveDeviceSessionAccumulator) omittedCount() int {
-	return len(a.omitted)
+	return len(a.omitted) + a.staleCount()
+}
+
+// staleCount is how many session records flushed at a VUser's end
+// were dropped before the report: each VUser's listed session may be an
+// older one.
+func (a *archiveDeviceSessionAccumulator) staleCount() int {
+	return int(min(a.flushDropped, int64(math.MaxInt32)))
 }
 
 // result is the sessions by group, then VUser.

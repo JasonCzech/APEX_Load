@@ -16857,6 +16857,9 @@ paths:
                     device_sessions_omitted:
                       type: integer
                       format: int64
+                    device_sessions_stale:
+                      type: integer
+                      format: int64
                     dynatrace_evidence:
                       type: array
                       items:
@@ -569272,6 +569275,9 @@ paths:
                         - provider
                         - vuser_id
                   device_sessions_omitted:
+                    type: integer
+                    format: int64
+                  device_sessions_stale:
                     type: integer
                     format: int64
                   dynatrace_evidence:

@@ -1231,6 +1231,12 @@ type distributedTestRuntime struct {
 	remoteMetricsStreamsByTarget     map[string]*generatorrpc.MetricsStream
 	remoteMetricsBatchesByTarget     map[string]generatorrpc.MetricsBatch
 	remoteTransactionResponseTimeSLA map[string]*transactionResponseTimeSLAAccumulator
+	// remoteDevicePendingByTarget holds each generator's device summaries
+	// (window counts) accepted since the last installed publication, merged
+	// in arrival order; the next installed point takes them once. Stored
+	// batches never carry a device summary, so no window repeats in later
+	// points or is lost when two arrive between publications.
+	remoteDevicePendingByTarget map[string]*protocol.DeviceSummary
 	// remoteTransactionResponseTimeSLALegacyByTarget retains cumulative
 	// controller-side counters for generators that do not yet publish the
 	// cumulative SLA contract. Keeping these counters per target lets a rolling

@@ -6094,6 +6094,7 @@ export interface operations {
               "vuser_id"?: number;
             }>;
             "device_sessions_omitted"?: number;
+            "device_sessions_stale"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -108287,6 +108288,7 @@ export interface operations {
               "vuser_id": number;
             }>;
             "device_sessions_omitted"?: number;
+            "device_sessions_stale"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;

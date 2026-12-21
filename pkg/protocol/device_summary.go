@@ -358,6 +358,30 @@ func (s *DeviceSummary) addSessionRecord(record DeviceSessionRecord) {
 	s.SessionsDropped++
 }
 
+// ApproxBytes estimates the summary's memory: its labels, metrics and
+// flushed session records (up to MaxDeviceSummarySessions of
+// maxDeviceSessionRecordBytes each).
+func (s *DeviceSummary) ApproxBytes() int {
+	if s == nil {
+		return 0
+	}
+	bytes := 128
+	for label, device := range s.Devices {
+		bytes += len(label) + 256
+		if device == nil {
+			continue
+		}
+		bytes += len(device.AppPackage)
+		for name := range device.Metrics {
+			bytes += len(name) + 160
+		}
+	}
+	for _, session := range s.Sessions {
+		bytes += len(session.Group) + len(session.Record) + 96
+	}
+	return bytes
+}
+
 // Clone copies the summary deeply.
 func (s *DeviceSummary) Clone() *DeviceSummary {
 	if s == nil {

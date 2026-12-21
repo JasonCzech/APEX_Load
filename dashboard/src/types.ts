@@ -2573,8 +2573,12 @@ export interface RunArchiveReport {
   // The devices the run's device observers drove: each VUser's latest
   // session record.
   device_sessions?: DeviceSession[]
-  // VUsers past the report's 256 device sessions, left out.
+  // Sessions left out: VUsers past the report's 256 device sessions, plus
+  // device_sessions_stale.
   device_sessions_omitted?: number
+  // Session records flushed at a VUser's end (newer than its last step's)
+  // that a generator window dropped: those VUsers may show an older record.
+  device_sessions_stale?: number
   browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
