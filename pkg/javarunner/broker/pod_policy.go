@@ -45,22 +45,23 @@ func verifyAdmittedPod(expected, observed []byte, scheduled bool) error {
 		}
 		delete(b, "nodeName")
 	}
-	if raw, exists := b["imagePullSecrets"]; exists {
-		refs, ok := raw.([]any)
-		if !ok || len(refs) > 16 {
+	var expectedPullSecrets []string
+	if raw, exists := a["imagePullSecrets"]; exists {
+		var ok bool
+		expectedPullSecrets, ok = validImagePullSecretNames(raw, maxConfiguredPullSecrets)
+		if !ok {
 			return ErrState
 		}
-		for _, raw := range refs {
-			ref, ok := raw.(map[string]any)
-			if !ok || len(ref) != 1 {
-				return ErrState
-			}
-			name, ok := ref["name"].(string)
-			if !ok || !namespaceName.MatchString(name) {
-				return ErrState
-			}
+		delete(a, "imagePullSecrets")
+	}
+	if raw, exists := b["imagePullSecrets"]; exists {
+		actualPullSecrets, ok := validImagePullSecretNames(raw, maxObservedPullSecrets)
+		if !ok || len(actualPullSecrets) < len(expectedPullSecrets) || (len(expectedPullSecrets) > 0 && !reflect.DeepEqual(actualPullSecrets[:len(expectedPullSecrets)], expectedPullSecrets)) {
+			return ErrState
 		}
 		delete(b, "imagePullSecrets")
+	} else if len(expectedPullSecrets) > 0 {
+		return ErrState
 	}
 	if raw, exists := b["tolerations"]; exists {
 		list, ok := raw.([]any)
@@ -201,6 +202,26 @@ func verifyAdmittedPod(expected, observed []byte, scheduled bool) error {
 		}
 	}
 	return nil
+}
+
+func validImagePullSecretNames(raw any, maxCount int) ([]string, bool) {
+	refs, ok := raw.([]any)
+	if !ok || len(refs) > maxCount {
+		return nil, false
+	}
+	names := make([]string, 0, len(refs))
+	for _, item := range refs {
+		ref, ok := item.(map[string]any)
+		if !ok || len(ref) != 1 {
+			return nil, false
+		}
+		secretName, ok := ref["name"].(string)
+		if !ok || len(secretName) > 253 || !dnsSubdomainName.MatchString(secretName) {
+			return nil, false
+		}
+		names = append(names, secretName)
+	}
+	return names, true
 }
 
 var podQuantity = regexp.MustCompile(`^(0|[1-9][0-9]{0,19})(m|Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`)

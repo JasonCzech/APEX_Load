@@ -97,6 +97,7 @@ resource "azurerm_kubernetes_cluster" "main" {
     azurerm_subnet_network_security_group_association.aks_generators,
     azurerm_private_endpoint.acr,
     azurerm_private_dns_zone_virtual_network_link.acr,
+    azurerm_private_dns_zone_virtual_network_link.hub_links,
   ]
 
   lifecycle {

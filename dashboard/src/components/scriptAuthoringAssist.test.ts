@@ -240,6 +240,15 @@ describe('scriptAuthoringAssist', () => {
     expect(httpTemplates.some((template) => template.action.type === 'POST')).toBe(true)
     expect(databaseTemplates.some((template) => template.action.type === 'db_query')).toBe(true)
     expect(networkTemplates.some((template) => template.action.type === 'dns_query')).toBe(true)
+    expect(buildProtocolStarterTemplates('kafka', 0).map(t => t.action.type)).toEqual(['kafka_produce', 'kafka_consume', 'kafka_request_reply'])
+    expect(buildProtocolStarterTemplates('eventhubs', 0).map(t => t.action.type)).toEqual(['eventhubs_produce', 'eventhubs_consume'])
+    expect(buildProtocolStarterTemplates('appium', 0).map(t => t.action.type)).toEqual(['appium_tap', 'appium_type', 'appium_wait'])
+    expect(buildProtocolStarterTemplates('java_vuser', 0).map(t => t.action.type)).toEqual(['java_vuser_run'])
+    expect(buildProtocolStarterTemplates('sap_gui', 0)).toEqual([])
+    expect(buildProtocolStarterTemplates('unknown_future_protocol', 0)).toEqual([])
+    expect(buildProtocolStarterTemplates('https', 0).some(t => t.action.type === 'POST')).toBe(true)
+    expect(buildProtocolStarterTemplates('web', 0).some(t => t.action.type === 'POST')).toBe(true)
+    expect(buildProtocolStarterTemplates('web_http', 0).some(t => t.action.type === 'POST')).toBe(true)
   })
 
   it('does not require explicit targets for transaction and health native actions', () => {

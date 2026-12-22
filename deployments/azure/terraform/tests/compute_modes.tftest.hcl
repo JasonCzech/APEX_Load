@@ -273,8 +273,8 @@ run "customer_udr_nsgs_and_private_endpoints" {
   }
 
   assert {
-    condition     = azurerm_subnet.private_endpoints[0].private_endpoint_network_policies == "NetworkSecurityGroupEnabled" && length(azurerm_network_security_group.private_endpoints) == 1 && length(azurerm_network_security_rule.aks_system_allow_customer_inbound) == 1 && length(azurerm_network_security_rule.aks_system_allow_outbound_app_proxy) == 1
-    error_message = "Private Endpoints subnet must enable NSG policies and standalone AKS system NSG rules must be created."
+    condition     = azurerm_subnet.private_endpoints[0].private_endpoint_network_policies == "NetworkSecurityGroupEnabled" && length(azurerm_network_security_group.private_endpoints) == 1 && length(azurerm_network_security_rule.aks_system_allow_customer_inbound) == 1 && length(azurerm_network_security_rule.aks_system_allow_outbound_private_endpoints) == 1 && length(azurerm_network_security_rule.aks_system_allow_outbound_app_proxy) == 1 && length(azurerm_network_security_rule.aks_generators_allow_customer_inbound) == 1 && length(azurerm_network_security_rule.aks_generators_allow_outbound_private_endpoints) == 1 && length(azurerm_network_security_rule.aks_generators_allow_outbound_app_proxy) == 1
+    error_message = "Private Endpoints subnet must enable NSG policies and standalone AKS system/generator NSG rules must be created."
   }
 
   assert {
@@ -800,4 +800,412 @@ run "reject_non_ip_firewall_string" {
   }
 
   expect_failures = [var.egress_firewall_private_ip]
+}
+
+run "reject_service_tag_in_inbound_source_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute   = "external"
+    generator_compute    = "external"
+    inbound_source_cidrs = ["Internet"]
+  }
+
+  expect_failures = [var.inbound_source_cidrs]
+}
+
+run "reject_service_tag_in_application_proxy_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute      = "external"
+    generator_compute       = "external"
+    application_proxy_cidrs = ["AzureCloud"]
+  }
+
+  expect_failures = [var.application_proxy_cidrs]
+}
+
+run "reject_service_tag_in_pe_allowed_source_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute                    = "external"
+    generator_compute                     = "external"
+    private_endpoint_allowed_source_cidrs = ["VirtualNetwork"]
+  }
+
+  expect_failures = [var.private_endpoint_allowed_source_cidrs]
+}
+
+run "reject_empty_inbound_ports_when_cidrs_set" {
+  command = plan
+
+  variables {
+    controller_compute        = "external"
+    generator_compute         = "external"
+    inbound_source_cidrs      = ["10.50.2.0/24"]
+    inbound_destination_ports = []
+  }
+
+  expect_failures = [var.inbound_destination_ports]
+}
+
+run "reject_empty_proxy_ports_when_cidrs_set" {
+  command = plan
+
+  variables {
+    controller_compute      = "external"
+    generator_compute       = "external"
+    application_proxy_cidrs = ["10.50.1.10/32"]
+    application_proxy_ports = []
+  }
+
+  expect_failures = [var.application_proxy_ports]
+}
+
+run "reject_link_local_firewall_ip" {
+  command = plan
+
+  variables {
+    controller_compute         = "external"
+    generator_compute          = "external"
+    egress_firewall_private_ip = "169.254.1.1"
+  }
+
+  expect_failures = [var.egress_firewall_private_ip]
+}
+
+run "reject_multicast_firewall_ip" {
+  command = plan
+
+  variables {
+    controller_compute         = "external"
+    generator_compute          = "external"
+    egress_firewall_private_ip = "224.0.0.1"
+  }
+
+  expect_failures = [var.egress_firewall_private_ip]
+}
+
+run "reject_broadcast_firewall_ip" {
+  command = plan
+
+  variables {
+    controller_compute         = "external"
+    generator_compute          = "external"
+    egress_firewall_private_ip = "255.255.255.255"
+  }
+
+  expect_failures = [var.egress_firewall_private_ip]
+}
+
+run "reject_udr_without_firewall_ip_on_managed_vnet" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute = "aks"
+    generator_compute  = "aks"
+    network_mode       = "private"
+    aks_outbound_type  = "userDefinedRouting"
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_manage_nsgs_with_app_routing_and_empty_inbound_cidrs" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute          = "aks"
+    generator_compute           = "aks"
+    network_mode                = "private"
+    aks_outbound_type           = "userDefinedRouting"
+    egress_firewall_private_ip  = "10.50.0.4"
+    aks_web_app_routing_enabled = true
+    inbound_source_cidrs        = []
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_outbound_none_with_firewall_ip" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute                  = "aks"
+    generator_compute                   = "aks"
+    network_mode                        = "private"
+    aks_private_cluster_enabled         = true
+    aks_web_app_routing_enabled         = false
+    aks_outbound_type                   = "none"
+    egress_firewall_private_ip          = "10.50.0.4"
+    aks_bootstrap_artifact_source       = "Cache"
+    aks_bootstrap_container_registry_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/reg-rg/providers/Microsoft.ContainerRegistry/registries/bootstrapacr"
+    acr_private_endpoint_enabled        = true
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_outbound_none_without_acr_pe" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute                  = "aks"
+    generator_compute                   = "aks"
+    network_mode                        = "private"
+    aks_private_cluster_enabled         = true
+    aks_web_app_routing_enabled         = false
+    aks_outbound_type                   = "none"
+    aks_bootstrap_artifact_source       = "Cache"
+    aks_bootstrap_container_registry_id = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/reg-rg/providers/Microsoft.ContainerRegistry/registries/bootstrapacr"
+    acr_private_endpoint_enabled        = false
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_cache_bootstrap_without_registry_id" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute            = "aks"
+    generator_compute             = "aks"
+    network_mode                  = "private"
+    aks_private_cluster_enabled   = true
+    aks_web_app_routing_enabled   = false
+    aks_outbound_type             = "none"
+    aks_bootstrap_artifact_source = "Cache"
+    acr_private_endpoint_enabled  = true
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "reject_custom_aks_zone_via_existing_dns_map_with_system_identity" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_kubernetes_cluster.main[0]]
+  }
+
+  variables {
+    controller_compute          = "aks"
+    generator_compute           = "aks"
+    network_mode                = "private"
+    aks_private_cluster_enabled = true
+    existing_private_dns_zone_ids = {
+      aks = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
+    }
+  }
+
+  expect_failures = [azurerm_kubernetes_cluster.main]
+}
+
+run "inbound_allow_generator_subnet_false_omits_generator_inbound_rule" {
+  command = plan
+
+  plan_options {
+    target = [
+      azurerm_kubernetes_cluster.main[0],
+      azurerm_network_security_group.aks_system[0],
+      azurerm_network_security_group.aks_generators[0],
+    ]
+  }
+
+  variables {
+    controller_compute             = "aks"
+    generator_compute              = "aks"
+    network_mode                   = "private"
+    aks_outbound_type              = "userDefinedRouting"
+    egress_firewall_private_ip     = "10.50.0.4"
+    aks_web_app_routing_enabled    = false
+    inbound_source_cidrs           = ["10.50.2.0/24"]
+    inbound_allow_generator_subnet = false
+  }
+
+  assert {
+    condition     = length(azurerm_network_security_rule.aks_system_allow_customer_inbound) == 1 && length(azurerm_network_security_rule.aks_generators_allow_customer_inbound) == 0
+    error_message = "inbound_allow_generator_subnet=false must keep system inbound rule while omitting generator inbound rule."
+  }
+}
+
+run "hub_links_include_acr_and_eventhubs_when_enabled" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_private_dns_zone_virtual_network_link.hub_links]
+  }
+
+  variables {
+    controller_compute           = "external"
+    generator_compute            = "external"
+    network_mode                 = "private"
+    acr_private_endpoint_enabled = true
+    eventhubs_enabled            = true
+    eventhubs_sku                = "Standard"
+    private_dns_vnet_link_ids = {
+      hub = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/virtualNetworks/dns-hub-vnet"
+    }
+  }
+
+  assert {
+    condition     = contains(keys(azurerm_private_dns_zone_virtual_network_link.hub_links), "acr:hub") && contains(keys(azurerm_private_dns_zone_virtual_network_link.hub_links), "eventhubs:hub")
+    error_message = "hub_links must include acr and eventhubs zones when enabled."
+  }
+}
+
+run "reject_non_canonical_inbound_source_cidr" {
+  command = plan
+
+  variables {
+    controller_compute   = "external"
+    generator_compute    = "external"
+    inbound_source_cidrs = ["10.50.2.1/24"]
+  }
+
+  expect_failures = [var.inbound_source_cidrs]
+}
+
+run "reject_mixed_address_families_in_inbound_source_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute   = "external"
+    generator_compute    = "external"
+    inbound_source_cidrs = ["10.50.2.0/24", "2001:db8::/32"]
+  }
+
+  expect_failures = [var.inbound_source_cidrs]
+}
+
+run "reject_non_canonical_application_proxy_cidr" {
+  command = plan
+
+  variables {
+    controller_compute      = "external"
+    generator_compute       = "external"
+    application_proxy_cidrs = ["10.50.1.10/24"]
+  }
+
+  expect_failures = [var.application_proxy_cidrs]
+}
+
+run "reject_mixed_address_families_in_application_proxy_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute      = "external"
+    generator_compute       = "external"
+    application_proxy_cidrs = ["10.50.1.10/32", "2001:db8::1/128"]
+  }
+
+  expect_failures = [var.application_proxy_cidrs]
+}
+
+run "reject_non_canonical_pe_allowed_source_cidr" {
+  command = plan
+
+  variables {
+    controller_compute                    = "external"
+    generator_compute                     = "external"
+    private_endpoint_allowed_source_cidrs = ["10.50.9.5/24"]
+  }
+
+  expect_failures = [var.private_endpoint_allowed_source_cidrs]
+}
+
+run "reject_mixed_address_families_in_pe_allowed_source_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute                    = "external"
+    generator_compute                     = "external"
+    private_endpoint_allowed_source_cidrs = ["10.50.9.0/24", "2001:db8::/48"]
+  }
+
+  expect_failures = [var.private_endpoint_allowed_source_cidrs]
+}
+
+run "reject_non_canonical_ipv6_inbound_source_cidr" {
+  command = plan
+
+  variables {
+    controller_compute   = "external"
+    generator_compute    = "external"
+    inbound_source_cidrs = ["2001:db8::1/32"]
+  }
+
+  expect_failures = [var.inbound_source_cidrs]
+}
+
+run "reject_leading_zero_ipv6_prefix_in_inbound_source_cidrs" {
+  command = plan
+
+  variables {
+    controller_compute   = "external"
+    generator_compute    = "external"
+    inbound_source_cidrs = ["2001:db8::/032"]
+  }
+
+  expect_failures = [var.inbound_source_cidrs]
+}
+
+run "allow_non_rfc5952_ipv6_and_null_cidr_lists" {
+  command = plan
+
+  variables {
+    controller_compute                    = "external"
+    generator_compute                     = "external"
+    inbound_source_cidrs                  = ["2001:0db8::/32", "2001:0db8:0:0:0:0:0:0/32"]
+    application_proxy_cidrs               = null
+    private_endpoint_allowed_source_cidrs = null
+  }
+
+  assert {
+    condition     = var.inbound_source_cidrs == tolist(["2001:0db8::/32", "2001:0db8:0:0:0:0:0:0/32"]) && length(var.application_proxy_cidrs) == 0 && length(var.private_endpoint_allowed_source_cidrs) == 0
+    error_message = "Valid non-RFC-5952/uncompressed IPv6 CIDRs must pass and explicit null CIDR lists must default to empty lists."
+  }
+}
+
+run "reject_hub_link_name_over_80_chars" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_private_dns_zone_virtual_network_link.hub_links]
+  }
+
+  variables {
+    controller_compute = "external"
+    generator_compute  = "external"
+    network_mode       = "private"
+    prefix             = "apexload"
+    environment        = "very-long-production-environment-name-for-test"
+    private_dns_vnet_link_ids = {
+      "hub-resolver-link-key-1234567890" = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/virtualNetworks/dns-hub-vnet"
+    }
+  }
+
+  expect_failures = [azurerm_private_dns_zone_virtual_network_link.hub_links]
 }

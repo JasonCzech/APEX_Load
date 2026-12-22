@@ -323,7 +323,7 @@ variable "private_dns_zone_names" {
 }
 
 variable "azure_files_private_endpoint_enabled" {
-  description = "Provision a file subresource Private Endpoint and Private DNS zone for the archive storage account in private mode (required by aks-ha shared import-assets volume)."
+  description = "Provision a file subresource Private Endpoint and Private DNS zone for the archive storage account in private mode (for custom/static SMB consumers; note shared_access_key_enabled=false prevents default key-based azurefile-csi dynamic mounts from using this storage account)."
   type        = bool
   default     = true
 }
@@ -527,15 +527,46 @@ variable "manage_nsgs" {
 }
 
 variable "inbound_source_cidrs" {
-  description = "Customer NGINX / load balancer source CIDRs allowed to reach AKS node subnets on inbound_destination_ports. Required when manage_nsgs is active with aks_web_app_routing_enabled=true."
+  description = "Customer NGINX / load balancer source CIDRs (CIDRs only; service tags like \"Internet\" are rejected by Azure source_address_prefixes) allowed to reach AKS node subnets on inbound_destination_ports. Required when manage_nsgs is active with aks_web_app_routing_enabled=true."
   type        = list(string)
   default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for c in var.inbound_source_cidrs :
+      can(cidrhost(c, 0)) && try(
+        strcontains(c, ":")
+        ? cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/128", 0) && split("/", c)[1] == tostring(tonumber(split("/", c)[1]))
+        : c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}",
+        false
+      )
+    ])
+    error_message = "inbound_source_cidrs entries must be valid canonical IPv4 or valid IPv6 CIDR blocks with no host bits set and no leading zeros in the prefix length (service tags are not accepted)."
+  }
+
+  validation {
+    condition = length(distinct([
+      for c in var.inbound_source_cidrs :
+      try(strcontains(c, ":"), false) ? "v6" : "v4"
+      if can(cidrhost(c, 0))
+    ])) <= 1
+    error_message = "inbound_source_cidrs cannot mix IPv4 and IPv6 CIDR blocks in a single Azure NSG rule."
+  }
+}
+
+variable "inbound_allow_generator_subnet" {
+  description = "When true (default for externalTrafficPolicy: Cluster safety), also apply inbound_source_cidrs/inbound_destination_ports to the aks-generators subnet NSG. Set false when loadgen is excluded from external Load Balancers or externalTrafficPolicy: Local is used."
+  type        = bool
+  default     = true
+  nullable    = false
 }
 
 variable "inbound_destination_ports" {
   description = "Destination ports (or ranges such as \"30000-32767\" for NodePorts) allowed from inbound_source_cidrs to AKS node subnets."
   type        = list(string)
   default     = ["80", "443"]
+  nullable    = false
 
   validation {
     condition     = length(var.inbound_source_cidrs) == 0 || length(var.inbound_destination_ports) > 0
@@ -547,12 +578,36 @@ variable "application_proxy_cidrs" {
   description = "Explicit corporate HTTP(S) proxy CIDRs allowed outbound from AKS node subnets when manage_nsgs is active."
   type        = list(string)
   default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for c in var.application_proxy_cidrs :
+      can(cidrhost(c, 0)) && try(
+        strcontains(c, ":")
+        ? cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/128", 0) && split("/", c)[1] == tostring(tonumber(split("/", c)[1]))
+        : c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}",
+        false
+      )
+    ])
+    error_message = "application_proxy_cidrs entries must be valid canonical IPv4 or valid IPv6 CIDR blocks with no host bits set and no leading zeros in the prefix length (service tags are not accepted)."
+  }
+
+  validation {
+    condition = length(distinct([
+      for c in var.application_proxy_cidrs :
+      try(strcontains(c, ":"), false) ? "v6" : "v4"
+      if can(cidrhost(c, 0))
+    ])) <= 1
+    error_message = "application_proxy_cidrs cannot mix IPv4 and IPv6 CIDR blocks in a single Azure NSG rule."
+  }
 }
 
 variable "application_proxy_ports" {
   description = "Destination TCP ports for application_proxy_cidrs outbound NSG rules."
   type        = list(string)
   default     = ["3128"]
+  nullable    = false
 
   validation {
     condition     = length(var.application_proxy_cidrs) == 0 || length(var.application_proxy_ports) > 0
@@ -564,6 +619,29 @@ variable "private_endpoint_allowed_source_cidrs" {
   description = "Optional operator/CI jumpbox CIDRs allowed inbound to the shared Private Endpoints subnet on TCP 5432 and 443 (covers all HTTPS PEs in the subnet: Key Vault, Blob, ACR, and Event Hubs) when manage_nsgs is active."
   type        = list(string)
   default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for c in var.private_endpoint_allowed_source_cidrs :
+      can(cidrhost(c, 0)) && try(
+        strcontains(c, ":")
+        ? cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/128", 0) && split("/", c)[1] == tostring(tonumber(split("/", c)[1]))
+        : c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}",
+        false
+      )
+    ])
+    error_message = "private_endpoint_allowed_source_cidrs entries must be valid canonical IPv4 or valid IPv6 CIDR blocks with no host bits set and no leading zeros in the prefix length (service tags are not accepted)."
+  }
+
+  validation {
+    condition = length(distinct([
+      for c in var.private_endpoint_allowed_source_cidrs :
+      try(strcontains(c, ":"), false) ? "v6" : "v4"
+      if can(cidrhost(c, 0))
+    ])) <= 1
+    error_message = "private_endpoint_allowed_source_cidrs cannot mix IPv4 and IPv6 CIDR blocks in a single Azure NSG rule."
+  }
 }
 
 variable "managed_prometheus_mode" {

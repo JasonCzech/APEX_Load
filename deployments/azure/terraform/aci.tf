@@ -66,6 +66,7 @@ resource "azurerm_container_group" "generator_template" {
     azurerm_role_assignment.generator_acr_pull,
     azurerm_private_endpoint.acr,
     azurerm_private_dns_zone_virtual_network_link.acr,
+    azurerm_private_dns_zone_virtual_network_link.hub_links,
   ]
 
   lifecycle {

@@ -23,7 +23,7 @@ location    = "eastus2"
 # trusted egress CIDRs. Empty keeps evaluation-mode public endpoints open.
 # public_network_allowed_cidrs = ["203.0.113.0/24"]
 
-# Customer network constraints (see docs/AKS_NETWORK_REQUIREMENTS.md, companion PR #598):
+# Customer network constraints (see docs/AKS_NETWORK_REQUIREMENTS.md):
 # 1) Hybrid Bastion UDR + pod-level HTTP proxy (leave aks_http_proxy_config = null
 #    so node/OS binary pulls stay on the UDR):
 # aks_outbound_type          = "userDefinedRouting"
@@ -56,6 +56,9 @@ location    = "eastus2"
 #   file     = "/subscriptions/.../privateDnsZones/privatelink.file.core.windows.net"
 #   keyvault = "/subscriptions/.../privateDnsZones/privatelink.vaultcore.azure.net"
 # }
+# private_dns_vnet_link_ids only links Terraform-managed zones; if all 5
+# default zones are listed above, hub links are created only when
+# acr_private_endpoint_enabled = true or eventhubs_enabled = true.
 # private_dns_vnet_link_ids = {
 #   hub = "/subscriptions/.../virtualNetworks/dns-hub-vnet"
 # }

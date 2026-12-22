@@ -13,7 +13,7 @@ import {
   actionTransactionMarker,
   actionTransactionName,
   containerChildSteps,
-  debugContainerKind,
+  outlineContainerKind,
   remapIndexAfterMarkerWrap,
   scriptActionsForPhase,
   setActionTransactionName,
@@ -21,10 +21,11 @@ import {
   wrapActionsInTransactionMarkers,
   type ScriptActionPhase,
 } from './scriptEditorWorkbench'
-import { authorFocusFromKey, readSiblingList, replaceSiblingList, siblingListOf } from './scriptEditorJsonModel'
+import { authorFocusFromKey, readSiblingList, replaceSiblingList, resolveNestedAction, siblingListOf } from './scriptEditorJsonModel'
 import { collectScriptTransactionNames } from './scriptEditorRuntimeSettingsModel'
 import { pruneTransactionSlaConfig } from './scriptTransactionSlaModel'
 import { outlineNodeRows, renameTransactionMarker, splitMeasureName, type OutlineGroup, type OutlineModel } from './scriptOutlineModel'
+import { MAX_HTTP_ASYNC_CALLBACK_STEPS } from './authorExperience'
 
 /** A step of the script: a phase's top-level step, or one inside a block. */
 export interface StepLocation {
@@ -148,6 +149,24 @@ function displayName(name: string): string {
   return name.includes('||') ? splitMeasureName(name).child : name
 }
 
+function callbackWrapStepLimitProblem(
+  script: ScriptDefinition,
+  target: Pick<Item, 'phase' | 'rootIndex' | 'parentPath'>,
+  currentLength: number,
+): string | null {
+  if (target.rootIndex === null || currentLength + 2 <= MAX_HTTP_ASYNC_CALLBACK_STEPS) return null
+  const root = scriptActionsForPhase(script, target.phase)[target.rootIndex]
+  const container = root ? resolveNestedAction(root, target.parentPath) : null
+  const containerType = (container?.type || '').trim().toLowerCase()
+  if (containerType === 'ws_on_message') {
+    return `A WebSocket message callback can hold at most ${MAX_HTTP_ASYNC_CALLBACK_STEPS} steps.`
+  }
+  if (containerType === 'http_async_start') {
+    return `An async conversation callback can hold at most ${MAX_HTTP_ASYNC_CALLBACK_STEPS} steps.`
+  }
+  return null
+}
+
 /**
  * What the outline rows `keys` (step, nested step, marker or transaction rows)
  * can be wrapped in: the span of one list they cover, or why not.
@@ -168,6 +187,8 @@ export function resolveWrapTarget(script: ScriptDefinition, model: OutlineModel,
   for (const item of items) for (let index = item.lo; index <= item.hi; index += 1) covered.add(index)
   const list = listOf(script, first)
   if (hi >= list.length) return { ok: false, reason: NOTHING }
+  const limitProblem = callbackWrapStepLimitProblem(script, first, list.length)
+  if (limitProblem) return { ok: false, reason: limitProblem }
   const crossing = spanCrossing(list, lo, hi)
   if (crossing) return { ok: false, reason: `The selection cuts across transaction “${displayName(crossing)}”. Include both its start and end, or select steps inside it.` }
   const memberPath = items.find(item => item.memberPath.length)?.memberPath || []
@@ -255,6 +276,9 @@ export function wrapInTransaction(script: ScriptDefinition, target: WrapTarget, 
       focus: locationIn(target, target.stepIndices[0] ?? target.lo),
     }
   }
+  if (callbackWrapStepLimitProblem(script, target, list.length)) {
+    return { script, remap: location => location, focus: null }
+  }
   return {
     script: withList(script, target, wrapActionsInTransactionMarkers(list, target.lo, target.hi, trimmed)),
     remap: listRemap(target, index => remapIndexAfterMarkerWrap(index, target.lo, target.hi)),
@@ -283,7 +307,7 @@ export function groupHasMarkers(group: OutlineGroup): boolean {
  */
 type ListMapper = (items: ScriptActionDefinition[], parentPath: string[], segmentAt: (index: number) => string) => ScriptActionDefinition[]
 function mapBlockLists(action: ScriptActionDefinition, parentPath: string[], fn: ListMapper): ScriptActionDefinition {
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   const control = action.control
   if (!kind || kind === 'http_sequence' || !control) return action
   const each = (items: ScriptActionDefinition[], segmentAt: (index: number) => string) =>
@@ -294,6 +318,8 @@ function mapBlockLists(action: ScriptActionDefinition, parentPath: string[], fn:
     if (control.else) next.else = each(control.else, index => `else[${index}]`)
   } else if (kind === 'control_loop') {
     if (control.steps) next.steps = each(control.steps, index => `loop[${index}]`)
+  } else if (kind === 'ws_on_message') {
+    if (control.steps) next.steps = each(control.steps, index => `then[${index}]`)
   } else if (kind === 'control_switch') {
     if (control.cases) next.cases = control.cases.map((item, caseIndex) => item.steps ? { ...item, steps: each(item.steps, index => `case[${caseIndex}][${index}]`) } : item)
     if (control.default) next.default = each(control.default, index => `default[${index}]`)
@@ -423,7 +449,7 @@ type BlockList = {
 
 /** A block's lists, each with how its steps are named and how to put it back. */
 function blockLists(action: ScriptActionDefinition): BlockList[] {
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   const control = action.control
   if (!kind || kind === 'http_sequence' || !control) return []
   const lists: BlockList[] = []
@@ -432,6 +458,8 @@ function blockLists(action: ScriptActionDefinition): BlockList[] {
     if (control.else) lists.push({ items: control.else, segmentAt: index => `else[${index}]`, required: false, put: (next, items) => { next.else = items } })
   } else if (kind === 'control_loop') {
     if (control.steps) lists.push({ items: control.steps, segmentAt: index => `loop[${index}]`, required: false, put: (next, items) => { next.steps = items } })
+  } else if (kind === 'ws_on_message') {
+    if (control.steps) lists.push({ items: control.steps, segmentAt: index => `then[${index}]`, required: true, put: (next, items) => { next.steps = items } })
   } else if (kind === 'control_switch') {
     ;(control.cases || []).forEach((item, caseIndex) => {
       if (item.steps) lists.push({ items: item.steps, segmentAt: index => `case[${caseIndex}][${index}]`, required: true, put: (next, items) => { next.cases = (next.cases || []).map((current, at) => at === caseIndex ? { ...current, steps: items } : current) } })
@@ -531,13 +559,13 @@ function walkTransaction(
       const closedInAll: Set<OpenMember>[] = []
       for (const list of lists) {
         const next = walkTransaction(list.items, { rootIndex, parentPath: path, segmentAt: list.segmentAt, offset: 0 }, own, family, rewrite, open, walk)
-        if (list.required && list.items.length && !next.items.length) walk.problem = 'Removing it would leave a switch case or parallel branch with no steps. Remove the markers inside that block first.'
+        if (list.required && list.items.length && !next.items.length) walk.problem = 'Removing it would leave a switch case, parallel branch, WebSocket callback, or async conversation callback with no steps. Remove the markers inside that block first.'
         leftovers.push(next.leftover)
         closedInAll.push(next.closed)
         list.put(control, next.items)
       }
       // A sub-transaction every list of the block closes is closed after it.
-      const kind = debugContainerKind(item)
+      const kind = outlineContainerKind(item)
       const everyPath = kind === 'control_loop' || (kind === 'control_if' && Array.isArray(item.control?.steps) && Array.isArray(item.control?.else))
       for (const member of closedInAll[0] || []) {
         if (everyPath && closedInAll.every(set => set.has(member))) {
@@ -612,7 +640,7 @@ function markerSpan(list: ScriptActionDefinition[], group: OutlineGroup, lo: num
     return blockLists(action).some(block => block.items.some(restarts))
   }
   // An if/else whose every branch ends it (`if (…) lr_end_…(LR_PASS); else lr_end_…(LR_FAIL);`) is where it ends.
-  const endsOnEveryPath = (action: ScriptActionDefinition) => debugContainerKind(action) === 'control_if'
+  const endsOnEveryPath = (action: ScriptActionDefinition) => outlineContainerKind(action) === 'control_if'
     && Array.isArray(action.control?.steps) && Array.isArray(action.control?.else)
     && [action.control!.steps!, action.control!.else!].every(branch => branch.some(item => {
       const marker = actionTransactionMarker(item)
@@ -644,7 +672,7 @@ function retagWhen(match: (tag: string) => boolean, to: string) {
   return (action: ScriptActionDefinition) => {
     const next = retag(action)
     const requests = (next.params as Record<string, unknown> | undefined)?.requests
-    if (debugContainerKind(next) !== 'http_sequence' || !Array.isArray(requests)) return next
+    if (outlineContainerKind(next) !== 'http_sequence' || !Array.isArray(requests)) return next
     const retagged = requests.map(request => request && typeof request === 'object' ? retag(request as ScriptActionDefinition) : request)
     return retagged.some((request, index) => request !== requests[index]) ? { ...next, params: { ...(next.params || {}), requests: retagged } } as ScriptActionDefinition : next
   }
@@ -923,41 +951,60 @@ export interface TransactionRemoval extends TransactionEdit {
   notice?: string
 }
 
-/** Enclosing ancestor transaction names (lower-cased) open around `group` at `lo` in `list`. */
-function enclosingTransactionNames(list: ScriptActionDefinition[], lo: number, group: OutlineGroup): Set<string> {
-  const counts = new Map<string, number>()
-  const visit = (action: ScriptActionDefinition, insideBlock = false) => {
+function advanceMayOpenTransactions(open: Set<string>, items: ScriptActionDefinition[], depth = 0): void {
+  const replaceWithUnion = (branches: Set<string>[]) => {
+    open.clear()
+    for (const branch of branches) for (const key of branch) open.add(key)
+  }
+  for (const action of items) {
     const marker = actionTransactionMarker(action)
     if (marker) {
       const key = lowerName(marker.name)
-      counts.set(key, (counts.get(key) || 0) + (marker.role === 'start' ? 1 : -1))
-      return
+      if (marker.role === 'start') open.add(key)
+      else open.delete(key)
+      continue
     }
-    if (!insideBlock) {
-      const lists = blockLists(action)
-      const kind = debugContainerKind(action)
-      if (kind === 'control_if' && Array.isArray(action.control?.steps) && Array.isArray(action.control?.else)) {
-        const endedInBranch = (branch: ScriptActionDefinition[]) => {
-          const names = new Set<string>()
-          for (const item of branch) {
-            const m = actionTransactionMarker(item)
-            if (m?.role === 'end') names.add(lowerName(m.name))
-          }
-          return names
-        }
-        const thenEnds = endedInBranch(action.control.steps)
-        const elseEnds = endedInBranch(action.control.else)
-        for (const key of thenEnds) {
-          if (elseEnds.has(key) && (counts.get(key) || 0) > 0) counts.set(key, counts.get(key)! - 1)
-        }
-        return
+    if (depth >= 32) continue
+    const kind = outlineContainerKind(action)
+    if (kind === 'control_if') {
+      const thenSteps = Array.isArray(action.control?.steps) ? action.control.steps : []
+      const elseSteps = Array.isArray(action.control?.else) ? action.control.else : []
+      const thenOpen = new Set(open)
+      const elseOpen = new Set(open)
+      advanceMayOpenTransactions(thenOpen, thenSteps, depth + 1)
+      advanceMayOpenTransactions(elseOpen, elseSteps, depth + 1)
+      replaceWithUnion([thenOpen, elseOpen])
+    } else if (kind === 'control_switch') {
+      const branches: Set<string>[] = []
+      const cases = Array.isArray(action.control?.cases) ? action.control.cases : []
+      for (const item of cases) {
+        const caseOpen = new Set(open)
+        advanceMayOpenTransactions(caseOpen, Array.isArray(item?.steps) ? item.steps : [], depth + 1)
+        branches.push(caseOpen)
       }
-      for (const block of lists) for (const child of block.items) visit(child, true)
+      const defaultSteps = Array.isArray(action.control?.default) ? action.control.default : []
+      const defaultOpen = new Set(open)
+      if (defaultSteps.length > 0) {
+        advanceMayOpenTransactions(defaultOpen, defaultSteps, depth + 1)
+      }
+      branches.push(defaultOpen)
+      replaceWithUnion(branches)
+    } else if (kind === 'control_loop') {
+      const loopSteps = Array.isArray(action.control?.steps) ? action.control.steps : []
+      if (loopSteps.length > 0) {
+        const loopOpen = new Set(open)
+        advanceMayOpenTransactions(loopOpen, loopSteps, depth + 1)
+        // A loop may execute 0 times, so union newly opened names without clearing incoming state.
+        for (const key of loopOpen) open.add(key)
+      }
     }
   }
-  for (const action of list.slice(0, lo)) visit(action)
+}
+
+/** Enclosing ancestor transaction names (lower-cased) open around `group` at `lo` in `list`. */
+function enclosingTransactionNames(list: ScriptActionDefinition[], lo: number, group: OutlineGroup): Set<string> {
   const out = new Set<string>()
-  for (const [name, count] of counts) if (count > 0) out.add(name)
+  advanceMayOpenTransactions(out, list.slice(0, lo))
   if (group.kind === 'subtransaction') {
     let cur = group.start ? subParentOf(group.start.action) : ''
     if (!cur && group.name.includes('||')) cur = splitMeasureName(group.name).parent
@@ -1183,7 +1230,7 @@ export function removeTransaction(script: ScriptDefinition, group: OutlineGroup,
     // A transparent concurrent group records no transaction of its own.
     const transparent = action.metadata?.transparent_request_group === true && (action.params as Record<string, unknown> | undefined)?.execution_mode === 'concurrent'
     const tag = actionTransactionName(action)
-    if (debugContainerKind(action) === 'http_sequence' && !transparent && tag && shouldClearTag(tag)) sequences.push(action.name || 'Request group')
+    if (outlineContainerKind(action) === 'http_sequence' && !transparent && tag && shouldClearTag(tag)) sequences.push(action.name || 'Request group')
     blockLists(action).forEach(block => block.items.forEach(noteSequences))
   }
   span.forEach(noteSequences)
@@ -1264,16 +1311,7 @@ export function nestedNameConflict(script: ScriptDefinition, target: Pick<WrapTa
   const message = 'A transaction with this name is already open around or inside these steps; the engine cannot start it twice. Choose another name.'
   const nameOf = (action: ScriptActionDefinition) => (actionTransactionMarker(action)?.name || '').toLowerCase()
   // Open around the span: before it in its list, and before each block that holds the list.
-  const openBefore = (items: ScriptActionDefinition[], index: number) => {
-    const open = new Map<string, number>()
-    for (const action of items.slice(0, index)) {
-      const marker = actionTransactionMarker(action)
-      if (!marker) continue
-      const key = marker.name.toLowerCase()
-      open.set(key, (open.get(key) || 0) + (marker.role === 'start' ? 1 : -1))
-    }
-    return (open.get(wanted) || 0) > 0
-  }
+  const openBefore = (items: ScriptActionDefinition[], index: number) => openBeforeInList(items, index, wanted)
   const phaseList = scriptActionsForPhase(script, target.phase)
   if (target.rootIndex === null) {
     if (openBefore(phaseList, target.lo)) return message
@@ -1294,6 +1332,81 @@ export function nestedNameConflict(script: ScriptDefinition, target: Pick<WrapTa
   }
   listOf(script, target).slice(target.lo, target.hi + 1).forEach(visit)
   return inside ? message : ''
+}
+
+function openBeforeInList(items: ScriptActionDefinition[], index: number, wanted: string): boolean {
+  const open = new Set<string>()
+  advanceMayOpenTransactions(open, items.slice(0, index))
+  return open.has(wanted)
+}
+
+/**
+ * Checks whether transaction `name` is already open around the insertion point
+ * where a new paired start/end transaction would be placed.
+ */
+export function openTransactionConflictAtInsert(
+  script: ScriptDefinition,
+  phase: ScriptActionPhase,
+  position: 'end' | 'before' | 'after' | 'inside',
+  anchor: { phase: ScriptActionPhase; actionIndex: number; stepPath?: string[] } | null | undefined,
+  insideSlot: string | undefined,
+  name: string,
+): string {
+  const wanted = name.trim().toLowerCase()
+  if (!wanted) return ''
+  const message = 'A transaction with this name is already open around these steps; the engine cannot start it twice. Choose another name.'
+  const openBefore = (items: ScriptActionDefinition[], index: number) => openBeforeInList(items, index, wanted)
+  const phaseList = scriptActionsForPhase(script, phase)
+  if (position === 'end' || !anchor || anchor.phase !== phase) {
+    return openBefore(phaseList, phaseList.length) ? message : ''
+  }
+  if (position !== 'inside' && !anchor.stepPath?.length) {
+    return openBefore(phaseList, anchor.actionIndex + (position === 'after' ? 1 : 0)) ? message : ''
+  }
+  const root = phaseList[anchor.actionIndex]
+  if (!root) return ''
+  if (openBefore(phaseList, anchor.actionIndex)) return message
+  const path = anchor.stepPath || []
+  const parentSteps = position === 'inside' ? path : path.slice(0, -1)
+  for (let depth = 0; depth < parentSteps.length; depth += 1) {
+    const sibling = siblingListOf(path.slice(0, depth + 1))
+    if (sibling && openBefore(readSiblingList(root, path.slice(0, depth + 1)) || [], sibling.index)) return message
+  }
+  if (position !== 'inside') {
+    const sibling = siblingListOf(path)
+    if (sibling && openBefore(readSiblingList(root, path) || [], sibling.index + (position === 'after' ? 1 : 0))) return message
+    return ''
+  }
+  const parent = resolveNestedAction(root, parentSteps)
+  if (!parent) return ''
+  const parentType = (parent.type || '').trim().toLowerCase()
+  const slot = insideSlot || (
+    parentType === 'control_loop'
+      ? 'loop'
+      : parentType === 'control_if' || parentType === 'ws_on_message'
+        ? 'then'
+        : parentType === 'control_switch'
+          ? (parent.control?.cases?.length ? 'case[0]' : 'default')
+          : parentType === 'control_parallel'
+            ? 'branches[0].steps'
+            : parentType === 'http_async_start'
+              ? 'on_response'
+              : ''
+  )
+  let slotItems: ScriptActionDefinition[] = []
+  if (slot === 'loop' || slot === 'then') slotItems = parent.control?.steps || []
+  else if (slot === 'else') slotItems = parent.control?.else || []
+  else if (slot === 'default') slotItems = parent.control?.default || []
+  else {
+    const caseMatch = /^case\[(\d+)\]$/.exec(slot)
+    const branchMatch = /^branches\[(\d+)\]\.steps$/.exec(slot)
+    if (caseMatch) slotItems = parent.control?.cases?.[Number(caseMatch[1])]?.steps || []
+    else if (branchMatch) slotItems = parent.control?.branches?.[Number(branchMatch[1])]?.steps || []
+    else if (['on_request', 'on_response', 'on_body_chunk'].includes(slot)) {
+      slotItems = parent.control?.branches?.find(branch => (branch.name || '').trim() === slot)?.steps || []
+    }
+  }
+  return openBefore(slotItems, slotItems.length) ? message : ''
 }
 
 /** A transaction group of the outline as a span of its phase's list (for nestedNameConflict when renaming). */
@@ -1354,7 +1467,7 @@ export function scriptTransactionNames(script: ScriptDefinition): Set<string> {
       if (!action) continue
       const name = actionTransactionMarker(action)?.name || actionTransactionName(action)
       if (name) names.add(name.toLowerCase())
-      const kind = debugContainerKind(action)
+      const kind = outlineContainerKind(action)
       if (kind) visit(containerChildSteps(action, kind).map(step => step.action))
     }
   }

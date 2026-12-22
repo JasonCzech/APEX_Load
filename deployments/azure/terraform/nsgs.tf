@@ -141,7 +141,7 @@ resource "azurerm_network_security_group" "aks_generators" {
 }
 
 resource "azurerm_network_security_rule" "aks_generators_allow_customer_inbound" {
-  count                       = local.manage_nsgs && local.create_aks_generator_subnet && length(var.inbound_source_cidrs) > 0 ? 1 : 0
+  count                       = local.manage_nsgs && local.create_aks_generator_subnet && var.inbound_allow_generator_subnet && length(var.inbound_source_cidrs) > 0 ? 1 : 0
   name                        = "allow-customer-inbound"
   priority                    = 100
   direction                   = "Inbound"
