@@ -1,0 +1,90 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Inject pod-level HTTP(S) proxy environment variables on controller and generator
+# containers (leaving AKS node-level http_proxy_config disabled so node/OS binary
+# pulls stay on the Bastion UDR). Patch the proxy URL and NO_PROXY list in your
+# overlay to match your corporate proxy and VNet CIDRs.
+patches:
+  - target:
+      kind: Deployment
+      name: apexload-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: HTTP_PROXY
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: http_proxy
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: HTTPS_PROXY
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: https_proxy
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NO_PROXY
+          value: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: no_proxy
+          value: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_INTEGRATION_PROXY
+          value: env
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_HTTP_PROXY_MODE_DEFAULT
+          value: none
+  - target:
+      kind: StatefulSet
+      labelSelector: app.kubernetes.io/component=generator
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: HTTP_PROXY
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: http_proxy
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: HTTPS_PROXY
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: https_proxy
+          value: http://proxy.corp.internal:3128
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: NO_PROXY
+          value: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: no_proxy
+          value: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: APEXLOAD_HTTP_PROXY_MODE_DEFAULT
+          value: none
