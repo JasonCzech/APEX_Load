@@ -13,6 +13,13 @@ resource "azurerm_eventhub_namespace" "main" {
   capacity                      = var.eventhubs_capacity
   public_network_access_enabled = !local.private_network_enabled
   tags                          = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = !(local.private_network_enabled && lower(var.eventhubs_sku) == "basic")
+      error_message = "Event Hubs Private Endpoints require eventhubs_sku to be Standard or Premium when network_mode=\"private\"."
+    }
+  }
 }
 
 resource "azurerm_eventhub" "main" {
@@ -56,7 +63,12 @@ resource "azurerm_key_vault_secret" "eventhubs_send" {
   key_vault_id = azurerm_key_vault.main.id
   tags         = local.tags
 
-  depends_on = [azurerm_role_assignment.deployer_keyvault_admin]
+  depends_on = [
+    azurerm_role_assignment.deployer_keyvault_admin,
+    azurerm_private_endpoint.keyvault,
+    azurerm_private_dns_zone_virtual_network_link.keyvault,
+    azurerm_private_dns_zone_virtual_network_link.hub_links,
+  ]
 }
 
 resource "azurerm_key_vault_secret" "eventhubs_listen" {
@@ -66,7 +78,12 @@ resource "azurerm_key_vault_secret" "eventhubs_listen" {
   key_vault_id = azurerm_key_vault.main.id
   tags         = local.tags
 
-  depends_on = [azurerm_role_assignment.deployer_keyvault_admin]
+  depends_on = [
+    azurerm_role_assignment.deployer_keyvault_admin,
+    azurerm_private_endpoint.keyvault,
+    azurerm_private_dns_zone_virtual_network_link.keyvault,
+    azurerm_private_dns_zone_virtual_network_link.hub_links,
+  ]
 }
 
 # AAD data-plane roles for connection-string-free auth (auth_type: aad). The
