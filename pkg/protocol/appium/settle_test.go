@@ -569,8 +569,12 @@ func TestStepSentWithoutAnAnswerIsNotRetried(t *testing.T) {
 			t.Fatal(err)
 		}
 		result := run(t, device, protocol.Action{Type: "appium_tap", Target: "Search", Params: params})
-		if result.Success || !result.NotRetryable || fake.taps != 1 || fake.dropClicks != 0 {
-			t.Fatalf("%v: success %v, not retryable %v, %d taps (%q)", params, result.Success, result.NotRetryable, fake.taps, result.ErrorMessage)
+		// The dropped click's handler may still be running: read under its lock.
+		fake.mu.Lock()
+		taps, dropClicks := fake.taps, fake.dropClicks
+		fake.mu.Unlock()
+		if result.Success || !result.NotRetryable || taps != 1 || dropClicks != 0 {
+			t.Fatalf("%v: success %v, not retryable %v, %d taps (%q)", params, result.Success, result.NotRetryable, taps, result.ErrorMessage)
 		}
 		if want := params["settle"] != SettleNone; result.DeviceTransition != want {
 			t.Fatalf("%v: transition %v, want %v", params, result.DeviceTransition, want)

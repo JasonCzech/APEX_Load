@@ -69,7 +69,8 @@ const WarningDeviceSampleTimedOut = protocol.WarningDeviceSampleTimedOut
 
 // deviceSampler samples the app and device between steps. Its state is
 // guarded by Appium.busy, which a step, an iteration start, a renewal and a
-// sample round each hold; only skipped is touched without it.
+// sample round each hold; only skipped, owedTick and canSample are touched
+// without it.
 //
 // A session's sources are found by a probe when it opens (findSources).
 // Each source the probe asks either works (kept for its metrics), fails or
@@ -124,7 +125,34 @@ type deviceSampler struct {
 	pending []protocol.DeviceSample
 	dropped int
 	count   int
+	// skipped counts the ticks that got no round: a tick whose owed round
+	// was never taken (another tick found the session held before it was,
+	// or the session was free at the next tick), or one while sampling was
+	// stalled.
 	skipped atomic.Int64
+	// owedTick is when the latest tick that found the session held (a step,
+	// an iteration start or a renewal had it) came, as a mark (tickMark:
+	// nanoseconds since epoch on the monotonic clock; 0: none owed). Such a
+	// tick takes no round; the next step or iteration start takes one for
+	// it (takeOwedRound). At most one round is owed: a tick that finds one
+	// already owed counts the earlier tick as skipped. A tick on a free
+	// session less than half an interval after a round began (one taken
+	// late at a step's start) is owed too.
+	owedTick atomic.Int64
+	// epoch is the sampler's start: owed tick marks count from it, so they
+	// compare on the monotonic clock and a wall-clock step changes nothing.
+	epoch time.Time
+	// canSample: a round could read something now (not halted, a session
+	// open, a source kept or waiting for a re-probe). A tick that finds the
+	// session held owes nothing while it is false, as a tick on a free
+	// session then takes no round. Kept by noteCanSample.
+	canSample atomic.Bool
+	// lastTick is the tick the latest round served: its own tick, the owed
+	// tick it was taken for, or, for the probe, its start. An owed tick
+	// less than half an interval after it is covered by that round. Rounds
+	// follow the ticks, not each other, so a round taken late at a step's
+	// start does not push the next one later.
+	lastTick time.Time
 	// stalled: a command a round (or the probe) gave up on may still hold
 	// the server. No round runs until a step's command has been answered,
 	// and that step carries WarningDeviceSampleTimedOut.
@@ -168,11 +196,31 @@ func newDeviceSampler(cfg metricsConfig, provider string) *deviceSampler {
 		interval: cfg.interval,
 		budget:   metricsRoundBudget,
 		local:    strings.EqualFold(strings.TrimSpace(provider), deviceprovider.Local),
+		epoch:    time.Now(),
 	}
 }
 
+// tickMark is a tick's owedTick mark: nanoseconds since the sampler's epoch
+// on the monotonic clock, never 0 (no tick owed).
+func (s *deviceSampler) tickMark(tick time.Time) int64 {
+	if mark := int64(tick.Sub(s.epoch)); mark != 0 {
+		return mark
+	}
+	return 1
+}
+
+// tickAt is the tick an owedTick mark stands for, with its monotonic
+// reading.
+func (s *deviceSampler) tickAt(mark int64) time.Time {
+	return s.epoch.Add(time.Duration(mark))
+}
+
 // startSampler starts the sampling loop: each tick takes a sample round if
-// no step holds the session, and is skipped otherwise, never queued.
+// no step holds the session. Otherwise the round is owed, never queued: the
+// next step (or iteration) start takes it before its clock starts
+// (takeOwedRound). So an observer whose steps run back to back is still
+// sampled once per tick, on average once per interval, and no round ever
+// runs inside a step. No two rounds start less than half an interval apart.
 func (a *Appium) startSampler() {
 	s := a.sampler
 	if s == nil || s.stop != nil {
@@ -186,27 +234,81 @@ func (a *Appium) startSampler() {
 		ticker := time.NewTicker(s.interval)
 		defer ticker.Stop()
 		for {
+			var tick time.Time
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case tick = <-ticker.C:
 			}
 			if !a.busy.TryLock() {
-				s.skipped.Add(1)
+				if !s.canSample.Load() {
+					// No round could read anything: nothing is owed.
+					continue
+				}
+				// Owed to the next step's start. Only one round is owed: an
+				// earlier tick still owed gets none.
+				if s.owedTick.Swap(s.tickMark(tick)) != 0 {
+					s.skipped.Add(1)
+				}
 				continue
 			}
-			if !a.guardedRound(ctx) {
+			ok := a.freeTick(ctx, tick)
+			a.busy.Unlock()
+			if !ok {
 				return
 			}
 		}
 	}()
 }
 
-// guardedRound takes one round with the session held. A panic in a source
-// or parser stops sampling for the virtual user, says why in the record,
-// and never takes the generator down.
-func (a *Appium) guardedRound(ctx context.Context) (ok bool) {
-	defer a.busy.Unlock()
+// freeTick handles a tick that found the session free; the caller holds
+// it. An earlier tick still owed got no round of its own and is skipped
+// (unless the latest round covers it). The tick takes its round now,
+// unless a round began less than half an interval ago (one taken late for
+// the previous tick, at a step's start): then its round is owed to a later
+// step, as a held tick's is. It reports false when a panic stopped sampling.
+func (a *Appium) freeTick(ctx context.Context, tick time.Time) bool {
+	s := a.sampler
+	possible := a.samplingPossible()
+	if owed := s.owedTick.Swap(0); owed != 0 && possible && !s.covers(s.tickAt(owed)) {
+		s.skipped.Add(1)
+	}
+	if !s.lastRound.IsZero() && tick.Sub(s.lastRound) < s.interval/2 {
+		if possible {
+			s.owedTick.Store(s.tickMark(tick))
+		}
+		return true
+	}
+	s.lastTick = tick
+	return a.safeRound(ctx)
+}
+
+// covers reports whether the latest round covers a tick: the tick came less
+// than half an interval after the tick that round served (or the probe).
+func (s *deviceSampler) covers(tick time.Time) bool {
+	return !s.lastTick.IsZero() && tick.Sub(s.lastTick) < s.interval/2
+}
+
+// samplingPossible reports whether a round could read anything now; the
+// caller holds the session.
+func (a *Appium) samplingPossible() bool {
+	s := a.sampler
+	return s != nil && !s.halted && a.session != "" && a.driver != nil && (len(s.chosen) > 0 || len(s.reprobe) > 0)
+}
+
+// noteCanSample publishes samplingPossible for the sampling loop, which
+// reads it without the session; the caller holds the session.
+func (a *Appium) noteCanSample() {
+	if a.sampler != nil {
+		a.sampler.canSample.Store(a.samplingPossible())
+	}
+}
+
+// safeRound takes one round; the caller holds the session. A panic in a
+// source or parser stops sampling for the virtual user, says why in the
+// record, and never takes the generator down.
+func (a *Appium) safeRound(ctx context.Context) (ok bool) {
+	defer a.noteCanSample()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			a.sampler.halt(fmt.Sprintf("the sampler stopped: %v", recovered))
@@ -215,6 +317,52 @@ func (a *Appium) guardedRound(ctx context.Context) (ok bool) {
 	}()
 	a.sampleRound(ctx)
 	return true
+}
+
+// takeOwedRound takes the round a tick owed because a step held the
+// session, at the start of the next step or iteration; the caller holds the
+// session, so no command of a step is in flight. It returns how long the
+// round took (0: none taken). The round runs even if ctx is cancelled
+// while it does (the round cap still bounds it), so a stopping run never
+// abandons a command mid-round; a ctx already done takes none and leaves
+// the round owed. The round is the owed tick's: an owed tick less than half
+// an interval after the tick the latest round served (or the probe) is
+// covered by that round and takes none. A round less than half an interval
+// after the latest one began waits for a later step (it stays owed). None
+// is taken once sampling has halted, with no session or nothing to read, or
+// while sampling is stalled (the owed tick is then skipped, as is a tick
+// that finds the session free while stalled).
+func (a *Appium) takeOwedRound(ctx context.Context) time.Duration {
+	s := a.sampler
+	if s == nil {
+		return 0
+	}
+	for {
+		owed := s.owedTick.Load()
+		if owed == 0 || ctx.Err() != nil {
+			return 0
+		}
+		tick := s.tickAt(owed)
+		possible, covered := a.samplingPossible(), s.covers(tick)
+		if possible && !s.stalled && !covered && !s.lastRound.IsZero() && time.Since(s.lastRound) < s.interval/2 {
+			return 0
+		}
+		if !s.owedTick.CompareAndSwap(owed, 0) {
+			// A later tick took its place (and counted this one skipped).
+			continue
+		}
+		switch {
+		case !possible || covered:
+			return 0
+		case s.stalled:
+			s.skipped.Add(1)
+			return 0
+		}
+		s.lastTick = tick
+		started := time.Now()
+		a.safeRound(context.WithoutCancel(ctx))
+		return time.Since(started)
+	}
 }
 
 // halt marks every metric unavailable for the rest of the virtual user's
@@ -234,6 +382,7 @@ func (s *deviceSampler) halt(reason string) {
 	s.reprobe = nil
 	s.halted = true
 	s.changed = true
+	s.canSample.Store(false)
 }
 
 // stopSampler ends the sampling loop and waits for a round in flight.
@@ -249,7 +398,8 @@ func (a *Appium) stopSampler() {
 }
 
 // lockSession takes the session for a step, waiting for a sample round in
-// flight; it returns how long it waited.
+// flight; it returns how long it waited. The step then takes any round owed
+// (takeOwedRound) before its clock starts.
 func (a *Appium) lockSession() time.Duration {
 	if a.busy.TryLock() {
 		return 0
@@ -345,6 +495,7 @@ func (a *Appium) probeMetrics(ctx context.Context, record *deviceprovider.Sessio
 	s.changed = false
 	record.AppPackage, record.AppPackageFrom = s.app, s.appFrom
 	record.MetricSources = s.metricSources()
+	a.noteCanSample()
 }
 
 // probeSources finds each metric's source for a new session. A new session
@@ -360,13 +511,17 @@ func (a *Appium) probeSources(ctx context.Context) {
 	s.readIn = map[string]time.Time{}
 	s.reprobe, s.stalled = nil, false
 	s.overRounds = 0
+	// The probe is a round: it settles a round a tick owed before it.
+	s.owedTick.Store(0)
 	ctx, cancel := context.WithTimeout(ctx, s.roundCap())
 	defer cancel()
 	platform := a.platform()
 	a.findApp(ctx, platform)
 	sample := protocol.DeviceSample{At: time.Now(), Values: map[string]float64{}, Sources: map[string]string{}}
-	// The session's first round: the next one's interval runs from here.
+	// The session's first round: the next one's interval runs from here,
+	// and it covers the ticks of the next half interval.
 	s.lastRound, s.prevRound = sample.At, time.Time{}
+	s.lastTick = sample.At
 	for _, cost := range a.findSources(ctx, platform, protocol.DeviceMetricNames, &sample) {
 		sample.RoundMs += milliseconds(cost)
 	}
@@ -559,13 +714,14 @@ func (a *Appium) sampleRound(parent context.Context) {
 	if s == nil || s.halted || a.session == "" || a.driver == nil {
 		return
 	}
+	if len(s.chosen) == 0 && len(s.reprobe) == 0 {
+		// Nothing to read: no round, and no tick counts as skipped.
+		return
+	}
 	if s.stalled {
 		// A command given up on may still hold the server: no more
 		// commands until a step's has been answered.
 		s.skipped.Add(1)
-		return
-	}
-	if len(s.chosen) == 0 && len(s.reprobe) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, s.roundCap())
