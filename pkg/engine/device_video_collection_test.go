@@ -23,6 +23,7 @@ var cloudVideos struct {
 	release            chan struct{}
 	waiting, collected atomic.Int64
 	stopped            atomic.Int64
+	executed           atomic.Int64
 }
 
 func (*cloudVideoProtocol) Name() string                               { return "cloud-video-test" }
@@ -30,13 +31,19 @@ func (*cloudVideoProtocol) Init(context.Context, map[string]any) error { return 
 func (*cloudVideoProtocol) Teardown(context.Context) error             { return nil }
 func (*cloudVideoProtocol) HealthCheck(context.Context) error          { return nil }
 func (*cloudVideoProtocol) Execute(_ context.Context, action *protocol.Action) (*protocol.Result, error) {
+	cloudVideos.executed.Add(1)
 	time.Sleep(5 * time.Millisecond)
 	return &protocol.Result{ActionName: action.Name, Success: true, Duration: time.Millisecond}, nil
 }
 func (*cloudVideoProtocol) BindDeviceEvidence(*protocol.DeviceEvidenceShare, protocol.DeviceArtifactHandoff) {
 }
-func (p *cloudVideoProtocol) BindRunHardStop(ctx context.Context)                { p.hardStop = ctx }
-func (p *cloudVideoProtocol) DeviceVideosWanted() (context.Context, bool)        { return p.hardStop, true }
+func (p *cloudVideoProtocol) BindRunHardStop(ctx context.Context) { p.hardStop = ctx }
+
+// DeviceVideosWanted follows the Appium observer: a session that was never
+// handed to its virtual user kept no evidence, so it has no video to wait for.
+func (p *cloudVideoProtocol) DeviceVideosWanted() (context.Context, bool) {
+	return p.hardStop, p.hardStop != nil
+}
 func (*cloudVideoProtocol) AdoptDeviceVideos(from protocol.DeviceVideoCollector) {}
 func (p *cloudVideoProtocol) CollectDeviceVideos(ctx context.Context) {
 	cloudVideos.mu.Lock()
@@ -63,6 +70,7 @@ func resetCloudVideos() chan struct{} {
 	cloudVideos.waiting.Store(0)
 	cloudVideos.collected.Store(0)
 	cloudVideos.stopped.Store(0)
+	cloudVideos.executed.Store(0)
 	return release
 }
 
@@ -187,7 +195,13 @@ func TestStoppingARunEndsItsVideoWait(t *testing.T) {
 		close(done)
 	}()
 	<-mge.Ready()
-	waitForActiveVUsers(t, mge, 1)
+	// Only a virtual user that ran has a video; an active one may not have
+	// started yet.
+	for deadline := time.Now().Add(10 * time.Second); cloudVideos.executed.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the virtual user ran no step")
+		}
+	}
 	mge.Stop()
 	<-done
 	mge.CollectDeviceVideos(context.Background())
