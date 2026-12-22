@@ -10,7 +10,11 @@ import {
   appendActionStep,
   buildScriptPhaseActionRows,
   buildDebugRailRenderRows,
+  buildTransactionMarkerPair,
+  debugRailItemMatchesFocus,
   debugSequenceKey,
+  outlineContainerKind,
+  resolveDebugRunToTarget,
   clampDebuggerPaneSize,
   codePathForDebugRow,
   resolveDebugRowForEvent,
@@ -434,7 +438,7 @@ describe('filterScriptPhaseActionRows', () => {
       expect(shortcutBreakpointTarget({ script: eventScript, workspaceTab: 'author', focus: { phase: 'init', actionIndex: 10 }, activeAction: null, firstRow })).toEqual({ phase: 'init', actionIndex: 10 })
       expect(shortcutBreakpointTarget({ script: eventScript, workspaceTab: 'author', focus: { phase: 'teardown', actionIndex: 1 }, activeAction: null, firstRow })).toEqual({ phase: 'teardown', actionIndex: 1 })
       expect(shortcutBreakpointTarget({ script: eventScript, workspaceTab: 'author', focus: { phase: 'action', actionIndex: 3, stepPath: ['requests[2]'] }, activeAction: null, firstRow })).toEqual({ phase: 'action', actionIndex: 3, requestIndex: 2 })
-      expect(shortcutBreakpointTarget({ script: eventScript, workspaceTab: 'debug', focus: { phase: 'action', actionIndex: 3, stepPath: ['then[0]', 'requests[1]'] }, activeAction: null, firstRow })).toEqual({ phase: 'action', actionIndex: 3, requestIndex: 1 })
+      expect(shortcutBreakpointTarget({ script: eventScript, workspaceTab: 'debug', focus: { phase: 'action', actionIndex: 3, stepPath: ['then[0]', 'requests[1]'] }, activeAction: null, firstRow })).toEqual({ phase: 'action', actionIndex: 3, stepPath: ['then[0]', 'requests[1]'] })
       expect(shortcutBreakpointTarget({ script: eventScript, workspaceTab: 'author', focus: { phase: 'action', actionIndex: 3, stepPath: ['then[0]'] }, activeAction: null, firstRow })).toEqual({ phase: 'action', actionIndex: 3, stepPath: ['then[0]'] })
     })
     it('sets no breakpoint on a selected nested block, which replay never pauses on', () => {
@@ -817,5 +821,182 @@ describe('filterScriptPhaseActionRows', () => {
     // O(n) build+filter over 10k rows is a few ms; a generous budget catches an
     // accidental O(n^2) regression without being flaky under load.
     expect(elapsed).toBeLessThan(1000)
+  })
+
+  it('handles shortcutBreakpointTarget for nested ws_on_message registration and callback steps', () => {
+    const nestedWs = {
+      name: 'Nested handler',
+      type: 'ws_on_message',
+      control: { steps: [{ name: 'Ack', type: 'ws_send', target: 'ack' }] },
+    } as unknown as ScriptActionDefinition
+    const ifRoot = {
+      name: 'If',
+      type: 'control_if',
+      control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [nestedWs] },
+    } as unknown as ScriptActionDefinition
+    const wsScript = script({ actions: [ifRoot] })
+
+    // Nested ws_on_message itself is a breakable leaf registration step during replay.
+    expect(shortcutBreakpointTarget({
+      script: wsScript,
+      workspaceTab: 'author',
+      focus: { phase: 'action', actionIndex: 0, stepPath: ['then[0]'], action: nestedWs },
+      activeAction: null,
+    })).toEqual({ phase: 'action', actionIndex: 0, stepPath: ['then[0]'] })
+
+    // Steps inside ws_on_message.control.steps execute in callback lifecycle with no debug controller.
+    expect(shortcutBreakpointTarget({
+      script: wsScript,
+      workspaceTab: 'author',
+      focus: { phase: 'action', actionIndex: 0, stepPath: ['then[0]', 'then[0]'], action: nestedWs.control!.steps![0] },
+      activeAction: null,
+    })).toBeNull()
+
+    // debugRailItemMatchesFocus ignores '#' vs '|' key differences and omitted focus.key.
+    const rail = buildDebugRailRenderRows(buildScriptPhaseActionRows(wsScript), new Set(['action:0', 'action:0|then[0]']))
+    const topIf = rail.find(item => item.kind === 'container' && item.depth === 0)!
+    const nestedWsRow = rail.find(item => item.kind === 'container' && item.depth === 1)!
+    const callbackRow = rail.find(item => item.kind === 'leaf')!
+    expect(nestedWsRow.key).toBe('action:0|then[0]')
+    expect(debugRailItemMatchesFocus(nestedWsRow, { phase: 'action', actionIndex: 0, stepPath: ['then[0]'] })).toBe(true)
+    expect(debugRailItemMatchesFocus(topIf, { phase: 'action', actionIndex: 0, stepPath: ['then[0]'] })).toBe(false)
+    expect(debugRailItemMatchesFocus(callbackRow, { phase: 'action', actionIndex: 0, stepPath: ['then[0]', 'then[0]'] })).toBe(true)
+    expect(debugRailItemMatchesFocus(nestedWsRow, { phase: 'action', actionIndex: 0, stepPath: ['then[0]', 'then[0]'] })).toBe(false)
+  })
+
+  it('resolveDebugRunToTarget never mixes selectedReplayEvent with stale authorCodeFocus coordinates', () => {
+    const nestedWs = {
+      name: 'Nested handler',
+      type: 'ws_on_message',
+      control: { steps: [{ name: 'Ack', type: 'ws_send', target: 'ack' }] },
+    } as unknown as ScriptActionDefinition
+    const ifRoot = {
+      name: 'If',
+      type: 'control_if',
+      control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [nestedWs] },
+    } as unknown as ScriptActionDefinition
+    const otherTop = { name: 'Other', type: 'GET', target: '/other' } as unknown as ScriptActionDefinition
+    const wsScript = script({ actions: [ifRoot, otherTop] })
+    const rows = buildScriptPhaseActionRows(wsScript)
+    const rail = buildDebugRailRenderRows(rows, new Set(['action:0', 'action:0|then[0]']))
+    const topIfRow = rail.find(item => item.kind === 'container' && item.depth === 0)!
+    const nestedWsRow = rail.find(item => item.kind === 'container' && item.depth === 1)!
+    const callbackRow = rail.find(item => item.kind === 'leaf')!
+
+    // Top-level replay event on action:1 must ignore stale nested authorCodeFocus on action:0.
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: { phase: 'action', action_index: 1 },
+      selectedEventFromCurrentDraft: true,
+      selectedDebugRow: rows[1],
+      authorCodeFocus: { phase: 'action', actionIndex: 0, stepPath: ['then[0]'] },
+      debugSelectedItem: nestedWsRow,
+    })).toEqual({ phase: 'action', action_index: 1 })
+
+    // Nested replay event uses its own coordinates.
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: { phase: 'action', action_index: 0, step_path: ['then[0]'] },
+      selectedEventFromCurrentDraft: true,
+      selectedDebugRow: rows[0],
+      authorCodeFocus: null,
+    })).toEqual({ phase: 'action', action_index: 0, step_path: ['then[0]'] })
+
+    // Omitted or false selectedEventFromCurrentDraft fails closed.
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: { phase: 'action', action_index: 1 },
+      selectedDebugRow: rows[1],
+      authorCodeFocus: null,
+    })).toBeNull()
+
+    // Without selectedReplayEvent, nested ws_on_message works even when parent container is collapsed.
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: null,
+      selectedDebugRow: null,
+      authorCodeFocus: { phase: 'action', actionIndex: 0, stepPath: ['then[0]'] },
+      debugSelectedItem: undefined,
+    })).toEqual({ phase: 'action', action_index: 0, step_path: ['then[0]'] })
+
+    // Callback step inside ws_on_message returns null.
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: null,
+      selectedDebugRow: rows[0],
+      authorCodeFocus: { phase: 'action', actionIndex: 0, stepPath: ['then[0]', 'then[0]'] },
+      debugSelectedItem: callbackRow,
+    })).toBeNull()
+
+    // Nested non-ws_on_message container returns null even with stale debugSelectedRow.
+    const nestedIfScript = script({
+      actions: [{
+        name: 'Outer',
+        type: 'control_loop',
+        control: { count: 2, steps: [ifRoot] },
+      } as unknown as ScriptActionDefinition],
+    })
+    const nestedIfRows = buildScriptPhaseActionRows(nestedIfScript)
+    expect(resolveDebugRunToTarget({
+      script: nestedIfScript,
+      selectedReplayEvent: null,
+      selectedDebugRow: nestedIfRows[0],
+      authorCodeFocus: { phase: 'action', actionIndex: 0, stepPath: ['loop[0]'] },
+      debugSelectedItem: topIfRow,
+    })).toBeNull()
+
+    // Non-null selectedReplayEvent with null selectedDebugRow returns null (never falls back to debugSelectedItem).
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: { phase: 'action', action_index: 99 },
+      selectedDebugRow: null,
+      authorCodeFocus: { phase: 'action', actionIndex: 0, stepPath: ['then[0]'] },
+      debugSelectedItem: nestedWsRow,
+    })).toBeNull()
+
+    // Stale-draft selectedReplayEvent returns null even when selectedDebugRow exists.
+    expect(resolveDebugRunToTarget({
+      script: wsScript,
+      selectedReplayEvent: { phase: 'action', action_index: 0, step_path: ['then[0]'] },
+      selectedEventFromCurrentDraft: false,
+      selectedDebugRow: rows[0],
+      authorCodeFocus: null,
+    })).toBeNull()
+
+    // shortcutBreakpointTarget rejects a selectedEvent inside a ws_on_message callback even on the current draft.
+    expect(shortcutBreakpointTarget({
+      script: wsScript,
+      workspaceTab: 'debug',
+      selectedEvent: { phase: 'action', action_index: 0, step_path: ['then[0]', 'then[0]'] },
+      selectedEventFromCurrentDraft: true,
+      focus: null,
+      activeAction: null,
+    })).toBeNull()
+  })
+
+  it('gives sibling nested http_sequence requests distinct step-path keys and scopes outlineContainerKind for http_async_start', () => {
+    const seq = (name: string) => ({ name, type: 'http_sequence', params: { requests: [{ name: `${name} R1`, type: 'GET', method: 'GET', target: `/${name}` }] } })
+    const ifScript = script({
+      actions: [{
+        name: 'Branch',
+        type: 'control_if',
+        control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [seq('ThenSeq')], else: [seq('ElseSeq')] },
+      } as unknown as ScriptActionDefinition],
+    })
+    const rail = buildDebugRailRenderRows(buildScriptPhaseActionRows(ifScript), new Set(['action:0', 'action:0|then[0]', 'action:0|else[0]']))
+    const leaves = rail.filter((item): item is Extract<typeof item, { kind: 'leaf' }> => item.kind === 'leaf')
+    expect(leaves.map(l => [l.key, l.requestIndex, l.stepPath])).toEqual([
+      ['action:0#then[0]/requests[0]', undefined, ['then[0]', 'requests[0]']],
+      ['action:0#else[0]/requests[0]', undefined, ['else[0]', 'requests[0]']],
+    ])
+
+    const bareAsync = { name: 'BareAsync', type: 'http_async_start', params: { id: 'a' } } as unknown as ScriptActionDefinition
+    const cbAsync = { name: 'CbAsync', type: 'http_async_start', params: { id: 'b' }, control: { branches: [{ name: 'on_response', steps: [{ name: 'Log', type: 'source_message' }] }] } } as unknown as ScriptActionDefinition
+    expect(outlineContainerKind(bareAsync)).toBe('')
+    expect(outlineContainerKind(cbAsync)).toBe('http_async_start')
+
+    const [start, end] = buildTransactionMarkerPair(' Pay ')
+    expect(start).toMatchObject({ type: 'source_transaction', params: { function: 'lr_start_transaction', args: ['Pay'] } })
+    expect(end).toMatchObject({ type: 'source_transaction', params: { function: 'lr_end_transaction', args: ['Pay', 'LR_AUTO'] } })
   })
 })

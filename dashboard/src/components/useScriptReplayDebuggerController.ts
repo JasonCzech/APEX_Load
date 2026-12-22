@@ -83,7 +83,8 @@ export function buildEventIndexByLocation(events: BrowserReplayEvent[]): Map<str
   const map = new Map<string, number>()
   events.forEach((event, index) => {
     if (typeof event.action_index !== 'number') return
-    map.set(debugBreakpointKey(event.phase, event.action_index, event.request_index), index)
+    const requestIndex = (event.step_path?.length ?? 0) > 1 ? undefined : event.request_index
+    map.set(debugBreakpointKey(event.phase, event.action_index, requestIndex), index)
   })
   return map
 }
@@ -249,7 +250,11 @@ export function useScriptReplayDebuggerController({
   )
   const currentDebugAction = replaying ? browserReplaySession?.current_action : undefined
   const currentDebugActionKey = currentDebugAction
-    ? debugBreakpointKey(currentDebugAction.phase, currentDebugAction.action_index, currentDebugAction.request_index)
+    ? debugBreakpointKey(
+        currentDebugAction.phase,
+        currentDebugAction.action_index,
+        (currentDebugAction.step_path?.length ?? 0) > 1 ? undefined : currentDebugAction.request_index,
+      )
     : null
   const currentDebugStepKey = currentDebugAction && (currentDebugAction.step_path?.length ?? 0) > 0
     ? debugStepPathKey(currentDebugAction.phase, currentDebugAction.action_index, currentDebugAction.step_path ?? [])

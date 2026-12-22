@@ -581,15 +581,16 @@ const REMOVED_STEP: StepRemovalOutcome = { actions: [], relocate: () => null }
 // parallel branch is dropped first, as neither may be empty.
 function normalizeAfterStepRemoval(container: ScriptActionDefinition, list: StepList, relocate: NestedStepRelocation): StepRemovalOutcome {
   const kept: StepRemovalOutcome = { actions: [container], relocate }
+  const containerType = (container.type || '').trim().toLowerCase()
   if ((readStepList(container, list) || []).length > 0) return kept
   switch (list.key) {
     case 'requests':
       return REMOVED_STEP
     case 'steps':
-      if (container.type === 'control_if') return container.control?.else?.length ? kept : REMOVED_STEP
-      return container.type === 'control_loop' || container.type === 'ws_on_message' ? REMOVED_STEP : kept
+      if (containerType === 'control_if') return container.control?.else?.length ? kept : REMOVED_STEP
+      return containerType === 'control_loop' || containerType === 'ws_on_message' ? REMOVED_STEP : kept
     case 'else':
-      return container.type === 'control_if' && !container.control?.steps?.length ? REMOVED_STEP : kept
+      return containerType === 'control_if' && !container.control?.steps?.length ? REMOVED_STEP : kept
     case 'default':
       return kept
     case 'case': {
@@ -625,7 +626,17 @@ function normalizeAfterStepRemoval(container: ScriptActionDefinition, list: Step
     case 'branch': {
       const group = list.group!
       const branches = (container.control?.branches || []).filter((_, index) => index !== group)
-      if (branches.length === 0) return REMOVED_STEP
+      if (branches.length === 0) {
+        // Removing the last callback branch leaves http_async_start valid without control.
+        if (containerType === 'http_async_start') {
+          delete container.control
+          return {
+            actions: [container],
+            relocate: path => (path.length === 0 ? { index: 0, stepPath: [] } : null),
+          }
+        }
+        return REMOVED_STEP
+      }
       const shifted: NestedStepRelocation = path => {
         const moved = relocate(path)
         const parsed = moved?.stepPath.length ? parseActionStepSegment(moved.stepPath[0]) : null
@@ -633,7 +644,7 @@ function normalizeAfterStepRemoval(container: ScriptActionDefinition, list: Step
         if (parsed.branchIndex === group) return null
         return { index: moved.index, stepPath: [stepSegmentAt(parsed, parsed.index, parsed.branchIndex - 1), ...moved.stepPath.slice(1)] }
       }
-      if (branches.length > 1 || container.type !== 'control_parallel') {
+      if (branches.length > 1 || containerType !== 'control_parallel') {
         container.control = { ...container.control, branches }
         return { actions: [container], relocate: shifted }
       }
@@ -688,7 +699,8 @@ export function removeNestedAction(root: ScriptActionDefinition, stepPath: strin
 // The step paths of every http_sequence in `action` (the root itself is []),
 // at any depth, in outline order.
 export function sequenceStepPaths(action: ScriptActionDefinition, prefix: string[] = [], out: string[][] = []): string[][] {
-  if (action.type === 'http_sequence') {
+  const actionType = (action.type || '').trim().toLowerCase()
+  if (actionType === 'http_sequence') {
     out.push(prefix)
     return out
   }
@@ -696,7 +708,7 @@ export function sequenceStepPaths(action: ScriptActionDefinition, prefix: string
   if (!control) return out
   const visit = (steps: ScriptActionDefinition[] | undefined, segment: (index: number) => string) =>
     (steps || []).forEach((child, index) => { if (child) sequenceStepPaths(child, [...prefix, segment(index)], out) })
-  visit(control.steps, index => `${action.type === 'control_loop' ? 'loop' : 'then'}[${index}]`)
+  visit(control.steps, index => `${actionType === 'control_loop' ? 'loop' : 'then'}[${index}]`)
   visit(control.else, index => `else[${index}]`)
   ;(control.cases || []).forEach((switchCase, caseIndex) => visit(switchCase.steps, index => `case[${caseIndex}][${index}]`))
   visit(control.default, index => `default[${index}]`)
@@ -704,23 +716,12 @@ export function sequenceStepPaths(action: ScriptActionDefinition, prefix: string
   return out
 }
 
-const isPathPrefix = (prefix: readonly string[], path: readonly string[]) =>
-  prefix.length <= path.length && prefix.every((segment, index) => path[index] === segment)
-
-// Where a `request_index` breakpoint now points. The outline, F9 and the
-// engine give a request of any http_sequence in the root action, nested ones
-// included, the same root-level request_index, so the breakpoint is on request
-// N of each sequence that has one: it follows the sequence the removal
-// changed, else the first sequence whose request N is still there.
+// Where a bare `request_index` breakpoint now points. Matching Go's
+// hasBreakpointLocked invariant (len(StepPath) <= 1), bare `request_index`
+// targets only a top-level http_sequence child; nested sequence requests carry
+// their full `step_path`.
 function relocateRequestBreakpoint(removal: NestedActionRemoval, requestIndex: number): { index: number; stepPath: string[] } | null {
-  const segment = `requests[${requestIndex}]`
-  const candidates = sequenceStepPaths(removal.root)
-    .filter(path => rawHttpSequenceRequest(resolveNestedAction(removal.root, path)!, requestIndex))
-    .map(path => ({ sequence: path, moved: removal.relocate([...path, segment]) }))
-  if (!candidates.length) return removal.relocate([segment])
-  const affected = candidates.find(candidate => isPathPrefix(candidate.sequence, removal.removedPath) || isPathPrefix(removal.removedPath, candidate.sequence))
-  if (affected?.moved) return affected.moved
-  return candidates.find(candidate => candidate.moved)?.moved ?? null
+  return removal.relocate([`requests[${requestIndex}]`])
 }
 
 /**
@@ -728,8 +729,9 @@ function relocateRequestBreakpoint(removal: NestedActionRemoval, requestIndex: n
  * `actionIndex`: one on the removed step (or a container that went with it)
  * is dropped, one on a later sibling follows it to its new index, and later
  * actions of the phase shift when a parallel block unwrapped into its steps.
- * A breakpoint on one request of a sequence, top-level or nested, keeps its
- * `request_index` form.
+ * A breakpoint on a top-level sequence request keeps its `request_index`
+ * form; a nested sequence request keeps its `step_path` until unwrapped to
+ * top level.
  */
 export function remapBreakpointsAfterNestedRemoval(
   breakpoints: ScriptDebugBreakpoint[],
@@ -747,10 +749,9 @@ export function remapBreakpointsAfterNestedRemoval(
     const next: ScriptDebugBreakpoint = { ...bp, action_index: actionIndex + moved.index }
     delete next.request_index
     delete next.step_path
-    // A request breakpoint keeps its request_index form wherever its sequence
-    // now sits, as the outline keys nested sequence requests that way too.
+    // Only a top-level sequence request (path length 1) uses bare request_index.
     const last = moved.stepPath[moved.stepPath.length - 1]
-    const request = last && (byRequest || moved.stepPath.length === 1) ? /^requests\[(\d+)\]$/.exec(last) : null
+    const request = last && moved.stepPath.length === 1 ? /^requests\[(\d+)\]$/.exec(last) : null
     if (request) next.request_index = Number(request[1])
     else if (moved.stepPath.length) next.step_path = moved.stepPath
     return [next]
@@ -836,7 +837,7 @@ export function stepPathForJsonSubPath(root: ScriptActionDefinition | undefined,
     const segment = request !== undefined ? `requests[${request}]`
       : branch !== undefined ? `branches[${branch}].steps[${branchStep}]`
       : switchCase !== undefined ? `case[${switchCase}][${caseStep}]`
-      : list === 'steps' ? `${current.type === 'control_loop' ? 'loop' : 'then'}[${listStep}]`
+      : list === 'steps' ? `${(current.type || '').trim().toLowerCase() === 'control_loop' ? 'loop' : 'then'}[${listStep}]`
       : `${list}[${listStep}]`
     current = resolveNestedAction(current, [segment])
     stepPath.push(segment)
@@ -956,7 +957,7 @@ function extractAllActionParameterReferences(action: ScriptActionDefinition): st
 
 function actionHasWait(action: ScriptActionDefinition): boolean {
   return Boolean(action.wait_for?.type || action.wait_for?.value || action.wait_for?.timeout_ms)
-    || action.type === 'browser_wait'
+    || (action.type || '').trim().toLowerCase() === 'browser_wait'
 }
 
 function phaseLabel(phase: ScriptActionPhase): string {
