@@ -849,6 +849,27 @@ func (a *Appium) beforeStep(ctx context.Context, action *protocol.Action) time.D
 	return took
 }
 
+// placeStep names the step's place in its device session on its timing
+// evidence: the session's recording and the step's order in it, the keys
+// the video index and the screenshots use, so the run report can seek a
+// recording to the step. A step that sent no command still gets them.
+func (a *Appium) placeStep(result *protocol.Result) {
+	e := a.evidence
+	if e.recording == "" || e.steps <= 0 {
+		return
+	}
+	if result.ProtocolEvidence == nil {
+		result.ProtocolEvidence = map[string]any{}
+	}
+	evidence, _ := result.ProtocolEvidence[DeviceStepEvidence].(map[string]any)
+	if evidence == nil {
+		evidence = map[string]any{}
+		result.ProtocolEvidence[DeviceStepEvidence] = evidence
+	}
+	evidence[DeviceStepRecordingKey] = e.recording
+	evidence[DeviceStepOrderKey] = e.steps
+}
+
 // afterStep runs after a step's clock stopped: it marks the step's pixels
 // safe, keeps the screenshot it took, takes one of a failed step when video
 // is on, and notes a failed step in the index. It returns the time it took.
@@ -860,6 +881,7 @@ func (a *Appium) afterStep(ctx context.Context, action *protocol.Action, result 
 	started := time.Now()
 	kept := e.pixelsKept()
 	result.DevicePixelsSafe = kept
+	a.placeStep(result)
 	if e.active != nil && result.ErrorMessage != "" && len(e.active.index) > 0 && e.active.index[len(e.active.index)-1].Step == e.steps {
 		e.active.index[len(e.active.index)-1].Failed = true
 	}

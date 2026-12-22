@@ -1699,14 +1699,24 @@ video of each device session in the run archive.
   still being copied off the device (counted as stopped with the run); the
   device session is still closed, but sessions lost earlier in the run are
   not retried.
-- **Where to find it.** For now the evidence is reached through the API
-  only; the device timeline in the run results (MP4.2) will show it. `GET
+- **Where to find it.** The run report's **Device** area shows it (see
+  the run report areas below). Through the API, `GET
   /api/v1/tests/{id}/archive/device/sessions` lists each session's
   segments, step positions and screenshots, and says why anything is
   missing; anyone who can see the run can call it. `GET
   /api/v1/tests/{id}/archive/device/artifacts/{artifact}` downloads one
   video or screenshot and needs editor access to the project; videos
-  support range requests, so a player can seek. When run archives are kept
+  support range requests, so a player can seek. `GET
+  /api/v1/tests/{id}/archive/device/sessions/{session}/steps` lists one
+  device observer's steps (start time, UI time, command time, hub round
+  trip, resolution, outcome, screenshot, crash excerpt, launch, and the
+  video step it maps to, and how long after the step's start its command
+  was sent); `{session}` is the `session_key` the report's
+  `device_sessions` or `device_sessions_unopened` list gives. Anyone who
+  can see the run can call it; like other archive drill-downs, two calls
+  per user at once (more are refused with 429 and can be retried; the
+  Device area retries once after the time the server asks for).
+  When run archives are kept
   in object storage, opening a run's report does not download its videos:
   each one is downloaded and checked the first time someone opens it.
   Because of that, checking such an archive's integrity reports
@@ -2414,6 +2424,35 @@ The report is arranged as questions, one section each:
   the run's environment, or its first target ("Target: host:port") when no environment
   was recorded.
 - **Browser** — shown for runs with browser evidence.
+- **Device** — shown for runs with a device observer session or an Appium group. The
+  run's VUsers, response time and errors come first, then one lane per device in
+  device-label order on the same time axis, with one cursor across them all. A lane
+  draws a bar per step, as long as its UI time, coloured by outcome (passed, failed,
+  crashed); a bar timed from its command starts when the command was sent, after the
+  element lookup or a launch's preparation (older archives: at the step's start).
+  Markers show launches, crashes and not-responding events (also drawn on the graphs
+  above); CPU and memory sparklines (battery or frames from **Lane metrics**) follow,
+  with a note when the device was too busy with steps to be sampled; and a network
+  profile strip when steps ran under one. A session with many steps shows one block
+  per iteration; select a block to show its steps (an iteration with more than 500
+  steps in view shows its first 500; zoom in for the rest). Steps load two lanes at a
+  time; a lane whose steps could not be loaded offers **Retry**. Selecting a step
+  shows its UI time, command time, hub round trip, resolution, time before the
+  command, screenshot and crash excerpt, and **Play from here** opens the session's
+  screen video at the step. In the desktop app a video segment loads only when you
+  press **Play from here** or **Load video**. Video and screenshots need editor
+  access; a viewer sees the lanes and timings. Step times are on the load generator's
+  clock, the clock the load uses; no device clock offset is recorded, so times read
+  from the device log (in a crash excerpt) are the device's own. When an Appium
+  VUser's device session does not open, the run records one failed **Device session**
+  step with the error. Each VUser of an Appium group with no device session record,
+  no passed step and no step that reached the device gets a lane that reads "No
+  device session record" with its first error (reports from before this list show
+  one empty lane per group with no session). One lane is one VUser: a VUser whose
+  parallel branches drive devices of their own shows every branch's steps in one
+  lane. The **Device** graphs (UI time, CPU, memory) can also be added to any
+  timeline from **Graphs**, and a running test's graph wall gets a **Device** tab
+  once a device reports CPU or memory, which stays for the run.
 
 A **Compare bar** under the header reads "Compare with: none" until you choose a
 baseline with **Add baseline**. With a baseline it names the run and shows a

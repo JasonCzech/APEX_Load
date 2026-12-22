@@ -2,6 +2,7 @@ import { LiveMetrics, MetricsHistoryPoint } from '../types'
 import { resourceImpactHistoryValues } from './generatorImpact'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
 import { groupTransactionTpsSeriesKey, transactionChartSeriesKey } from './transactionChartSeries'
+import { deviceHistoryValues } from './deviceHistorySeries'
 
 export type { ExecutionChartSummary } from './testExecutionArchiveChartModel'
 
@@ -263,6 +264,7 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
       Object.assign(point, routeLatencySeriesValuesForTarget(target))
     })
   }
+  if (metric.device) Object.assign(point, deviceHistoryValues(metric.device))
 
   return point
 }

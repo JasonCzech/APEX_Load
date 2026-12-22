@@ -430,6 +430,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
+	// Where the step's measured time starts: its command went out after the
+	// element lookup and any launch preparation.
+	noteSentOffset(result, timing.sent)
 	// A step meant to move to a new screen is a transition once its command
 	// reached the device, whether or not the screen came: a sent command
 	// whose screen never came is a missed transition. A step that failed

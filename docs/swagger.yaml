@@ -16873,6 +16873,8 @@ paths:
                             type: string
                           screen:
                             type: string
+                          session_key:
+                            type: string
                           vuser_id:
                             type: integer
                             format: int64
@@ -16880,6 +16882,29 @@ paths:
                       type: integer
                       format: int64
                     device_sessions_stale:
+                      type: integer
+                      format: int64
+                    device_sessions_unopened:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          failed_steps:
+                            type: integer
+                            format: int64
+                          failure_reason:
+                            type: string
+                          group:
+                            type: string
+                          session_key:
+                            type: string
+                          steps:
+                            type: integer
+                            format: int64
+                          vuser_id:
+                            type: integer
+                            format: int64
+                    device_sessions_unopened_omitted:
                       type: integer
                       format: int64
                     dynatrace_evidence:
@@ -542762,6 +542787,241 @@ paths:
       tags:
         - Tests
       x-handler: handleListRunArchiveDeviceSessions
+  /api/v1/tests/{id}/archive/device/sessions/{session}/steps:
+    get:
+      summary: Get Run Archive Device Session Steps
+      description: '**Access Control:** Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      operationId: handleGetRunArchiveDeviceSessionSteps
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clock:
+                    type: string
+                  failure_reason:
+                    type: string
+                  group:
+                    type: string
+                  session_key:
+                    type: string
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        background_crash:
+                          type: string
+                        command_ms:
+                          type: number
+                          format: double
+                          nullable: true
+                        crash:
+                          type: object
+                          properties:
+                            app:
+                              type: string
+                            detected_before_step:
+                              type: boolean
+                            events:
+                              type: integer
+                              format: int64
+                            exception:
+                              type: string
+                            frames:
+                              type: array
+                              items:
+                                type: string
+                            kind:
+                              type: string
+                            lines:
+                              type: array
+                              items:
+                                type: string
+                            message:
+                              type: string
+                            note:
+                              type: string
+                            process:
+                              type: string
+                            reason:
+                              type: string
+                            source:
+                              type: string
+                            timestamp:
+                              type: string
+                          nullable: true
+                        duration_ms:
+                          type: number
+                          format: double
+                        error:
+                          type: string
+                        event_id:
+                          type: string
+                        has_crash:
+                          type: boolean
+                        hub_rtt_ms:
+                          type: number
+                          format: double
+                          nullable: true
+                        iteration:
+                          type: integer
+                          format: int64
+                        launch:
+                          type: object
+                          properties:
+                            counted_as:
+                              type: string
+                            launch_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            mode:
+                              type: string
+                            os_state:
+                              type: string
+                          nullable: true
+                        name:
+                          type: string
+                        network_profile:
+                          type: string
+                        recording:
+                          type: string
+                        resolution_ms:
+                          type: number
+                          format: double
+                          nullable: true
+                        screenshot:
+                          type: string
+                        sent_offset_ms:
+                          type: number
+                          format: double
+                          nullable: true
+                        settle:
+                          type: string
+                        started_at:
+                          type: string
+                          format: date-time
+                        step:
+                          type: integer
+                          format: int64
+                        success:
+                          type: boolean
+                        transition:
+                          type: string
+                        ui_ms:
+                          type: number
+                          format: double
+                          nullable: true
+                      required:
+                        - duration_ms
+                        - event_id
+                        - name
+                        - success
+                  test_id:
+                    type: string
+                  total:
+                    type: integer
+                    format: int64
+                  truncated:
+                    type: boolean
+                  unreadable_rows:
+                    type: integer
+                    format: int64
+                  version:
+                    type: integer
+                    format: int64
+                  vuser_id:
+                    type: integer
+                    format: int64
+                required:
+                  - clock
+                  - group
+                  - session_key
+                  - steps
+                  - test_id
+                  - total
+                  - version
+                  - vuser_id
+                nullable: true
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: session
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRunArchiveDeviceSessionSteps
   /api/v1/tests/{id}/archive/exemplars:
     get:
       summary: Get Run Archive Exemplars
@@ -570562,17 +570822,49 @@ paths:
                           type: string
                         screen:
                           type: string
+                        session_key:
+                          type: string
                         vuser_id:
                           type: integer
                           format: int64
                       required:
                         - group
                         - provider
+                        - session_key
                         - vuser_id
                   device_sessions_omitted:
                     type: integer
                     format: int64
                   device_sessions_stale:
+                    type: integer
+                    format: int64
+                  device_sessions_unopened:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        failed_steps:
+                          type: integer
+                          format: int64
+                        failure_reason:
+                          type: string
+                        group:
+                          type: string
+                        session_key:
+                          type: string
+                        steps:
+                          type: integer
+                          format: int64
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - failed_steps
+                        - group
+                        - session_key
+                        - steps
+                        - vuser_id
+                  device_sessions_unopened_omitted:
                     type: integer
                     format: int64
                   dynatrace_evidence:

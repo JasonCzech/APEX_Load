@@ -106,6 +106,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	auraActions := newArchiveAuraActionAccumulator()
 	browserVersionSkews := newArchiveBrowserVersionSkewAccumulator()
 	deviceSessions := newArchiveDeviceSessionAccumulator()
+	if manifest != nil {
+		deviceSessions.watchAppiumGroups(manifest.Provenance.Groups)
+	}
 	browserEvidenceWithheld := newArchiveBrowserEvidenceWithheldAccumulator()
 	authoredPages := newArchiveAuthoredPageAccumulator()
 	browserIterations := newArchiveBrowserIterationAccumulator()
@@ -649,6 +652,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.DeviceSessions = deviceSessions.result()
 	report.DeviceSessionsOmitted = deviceSessions.omittedCount()
 	report.DeviceSessionsStale = deviceSessions.staleCount()
+	report.DeviceSessionsUnopened, report.DeviceSessionsUnopenedOmitted = deviceSessions.unopened()
 	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()

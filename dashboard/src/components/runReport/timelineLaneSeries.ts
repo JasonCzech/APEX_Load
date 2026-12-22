@@ -1,7 +1,9 @@
 import type { TimelineCountBasis } from './metricVocabulary'
 import { transactionChartSeriesKey, transactionChartSeriesPresentation } from '../transactionChartSeries'
 import { shortAutomaticName } from './transactionCollapseModel'
+import { deviceLabelText, deviceSeriesKey } from '../deviceHistorySeries'
 import {
+  deviceGraphLabels,
   graphSupportsTransactions,
   groupTimelineSeriesKey,
   timelineSeriesName,
@@ -51,6 +53,14 @@ export function resolveLaneSeries({
   showBaseline?: boolean
   countBasis?: TimelineCountBasis
 }): ResolvedLaneSeries {
+  if (lane.series.some(item => item.deviceMetric)) {
+    // A device graph draws one line per device, whatever the scope: device
+    // samples belong to no transaction or group.
+    const series = lane.series.flatMap(item => item.deviceMetric
+      ? deviceGraphLabels(metricKeys, item.deviceMetric).map((label, index) => ({ key: deviceSeriesKey(item.deviceMetric!, label), name: deviceLabelText(label), color: seriesColor(index) }))
+      : [])
+    return { series, hasPerTxSeries: false, hasPerGroupSeries: false }
+  }
   if (!filterMode) {
     const series = lane.series.flatMap((item, index) => {
       if (transactionScoped) {

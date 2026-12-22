@@ -7717,6 +7717,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/tests/{id}/archive/device/sessions/{session}/steps",
+      "operationId": "handleGetRunArchiveDeviceSessionSteps",
+      "summary": "Get Run Archive Device Session Steps",
+      "category": "Test Execution",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/tests/{id}/archive/exemplars",
       "operationId": "handleGetRunArchiveExemplars",
       "summary": "Get Run Archive Exemplars",

@@ -6099,10 +6099,20 @@ export interface operations {
               "provider"?: string;
               "provider_ref"?: string;
               "screen"?: string;
+              "session_key"?: string;
               "vuser_id"?: number;
             }>;
             "device_sessions_omitted"?: number;
             "device_sessions_stale"?: number;
+            "device_sessions_unopened"?: Array<{
+              "failed_steps"?: number;
+              "failure_reason"?: string;
+              "group"?: string;
+              "session_key"?: string;
+              "steps"?: number;
+              "vuser_id"?: number;
+            }>;
+            "device_sessions_unopened_omitted"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -100230,6 +100240,124 @@ export interface operations {
       };
     };
   };
+  "handleGetRunArchiveDeviceSessionSteps": {
+    parameters: {
+      "path": {
+        "id": string;
+        "session": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "clock": string;
+            "failure_reason"?: string;
+            "group": string;
+            "session_key": string;
+            "steps": Array<{
+              "background_crash"?: string;
+              "command_ms"?: (number) | null;
+              "crash"?: ({
+                "app"?: string;
+                "detected_before_step"?: boolean;
+                "events"?: number;
+                "exception"?: string;
+                "frames"?: Array<string>;
+                "kind"?: string;
+                "lines"?: Array<string>;
+                "message"?: string;
+                "note"?: string;
+                "process"?: string;
+                "reason"?: string;
+                "source"?: string;
+                "timestamp"?: string;
+              }) | null;
+              "duration_ms": number;
+              "error"?: string;
+              "event_id": string;
+              "has_crash"?: boolean;
+              "hub_rtt_ms"?: (number) | null;
+              "iteration"?: number;
+              "launch"?: ({
+                "counted_as"?: string;
+                "launch_ms"?: (number) | null;
+                "mode"?: string;
+                "os_state"?: string;
+              }) | null;
+              "name": string;
+              "network_profile"?: string;
+              "recording"?: string;
+              "resolution_ms"?: (number) | null;
+              "screenshot"?: string;
+              "sent_offset_ms"?: (number) | null;
+              "settle"?: string;
+              "started_at"?: string;
+              "step"?: number;
+              "success": boolean;
+              "transition"?: string;
+              "ui_ms"?: (number) | null;
+            }>;
+            "test_id": string;
+            "total": number;
+            "truncated"?: boolean;
+            "unreadable_rows"?: number;
+            "version": number;
+            "vuser_id": number;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRunArchiveExemplars": {
     parameters: {
       "path": {
@@ -108549,10 +108677,20 @@ export interface operations {
               "provider": string;
               "provider_ref"?: string;
               "screen"?: string;
+              "session_key": string;
               "vuser_id": number;
             }>;
             "device_sessions_omitted"?: number;
             "device_sessions_stale"?: number;
+            "device_sessions_unopened"?: Array<{
+              "failed_steps": number;
+              "failure_reason"?: string;
+              "group": string;
+              "session_key": string;
+              "steps": number;
+              "vuser_id": number;
+            }>;
+            "device_sessions_unopened_omitted"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -270110,6 +270248,9 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/device/sessions": {
     "get": operations["handleListRunArchiveDeviceSessions"];
+  };
+  "/api/v1/tests/{id}/archive/device/sessions/{session}/steps": {
+    "get": operations["handleGetRunArchiveDeviceSessionSteps"];
   };
   "/api/v1/tests/{id}/archive/exemplars": {
     "get": operations["handleGetRunArchiveExemplars"];

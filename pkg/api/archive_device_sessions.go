@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
@@ -16,14 +17,24 @@ import (
 // (protocol_evidence.device_observer). The run report lists the latest
 // record of each group's VUser: which provider ran it and which device.
 
-// maxDeviceSessions bounds the device sessions a run reports.
-const maxDeviceSessions = 256
+// maxDeviceSessions bounds the device sessions a run reports, and
+// maxDeviceSessionsUnopened the Appium VUsers it lists with no session.
+const (
+	maxDeviceSessions         = 256
+	maxDeviceSessionsUnopened = 256
+	// maxDeviceSessionAttempts bounds the Appium VUsers the report follows
+	// while it reads the transactions.
+	maxDeviceSessionAttempts = 1 << 16
+)
 
 // DeviceSession is one device observer VUser's latest session record
 // (deviceprovider.SessionRecord): which provider ran it and which device.
 type DeviceSession struct {
-	Group           string `json:"group"`
-	VUserID         int    `json:"vuser_id"`
+	Group   string `json:"group"`
+	VUserID int    `json:"vuser_id"`
+	// SessionKey names the session in the steps route
+	// (GET /api/v1/tests/{id}/archive/device/sessions/{session}/steps).
+	SessionKey      string `json:"session_key"`
 	Provider        string `json:"provider"`
 	ProviderRef     string `json:"provider_ref,omitempty"`
 	DashboardURL    string `json:"dashboard_url,omitempty"`
@@ -47,6 +58,32 @@ type DeviceSession struct {
 	MetricSources map[string]deviceprovider.MetricSource `json:"metric_sources,omitempty"`
 }
 
+// DeviceSessionUnopened is a VUser of an Appium group that wrote rows but
+// has no device session record, no successful row and no row that reached
+// the device (device_step evidence): usually its session did not open (the
+// engine writes one failed "Device session" row when an Appium VUser's
+// Init fails), though a dropped record looks the same. FailureReason is
+// its first error.
+type DeviceSessionUnopened struct {
+	Group   string `json:"group"`
+	VUserID int    `json:"vuser_id"`
+	// SessionKey names the VUser in the steps route, which returns its rows
+	// and, when none reached the device, its failure reason.
+	SessionKey    string `json:"session_key"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	Steps         int64  `json:"steps"`
+	FailedSteps   int64  `json:"failed_steps"`
+}
+
+// deviceSessionAttempt is what an Appium group's VUser wrote: its step
+// rows, the failed ones, its first error, and whether any row succeeded or
+// reached the device (device_step evidence), which shows its session opened.
+type deviceSessionAttempt struct {
+	steps, failed int64
+	reason        string
+	opened        bool
+}
+
 type deviceSessionKey struct {
 	group string
 	vuser int
@@ -68,20 +105,135 @@ type archiveDeviceSessionAccumulator struct {
 	// generators' windows of one interval): newer than any step's record,
 	// so that VUser's listed session, if any, is older.
 	flushDropped int64
+	// appiumGroups are the run's Appium groups (from the archive's
+	// provenance); attempts follows their VUsers' step rows, so the report
+	// can list those whose session never opened. attemptsDropped holds the
+	// VUsers past maxDeviceSessionAttempts and whether a row showed their
+	// session opened (at most maxDeviceSessionAttempts of them;
+	// attemptsOverflow notes any more).
+	appiumGroups     map[string]struct{}
+	attempts         map[deviceSessionKey]*deviceSessionAttempt
+	attemptsDropped  map[deviceSessionKey]bool
+	attemptsOverflow bool
 }
 
 func newArchiveDeviceSessionAccumulator() *archiveDeviceSessionAccumulator {
-	return &archiveDeviceSessionAccumulator{rows: map[deviceSessionKey]deviceSessionRow{}, omitted: map[deviceSessionKey]struct{}{}}
+	return &archiveDeviceSessionAccumulator{rows: map[deviceSessionKey]deviceSessionRow{}, omitted: map[deviceSessionKey]struct{}{}, attempts: map[deviceSessionKey]*deviceSessionAttempt{}}
+}
+
+// watchAppiumGroups names the run's Appium groups, whose VUsers with no
+// session record the report lists (archives without group provenance list
+// none).
+func (a *archiveDeviceSessionAccumulator) watchAppiumGroups(groups []TestGroup) {
+	for _, group := range groups {
+		if !strings.EqualFold(strings.TrimSpace(group.Protocol), "appium") {
+			continue
+		}
+		if a.appiumGroups == nil {
+			a.appiumGroups = map[string]struct{}{}
+		}
+		a.appiumGroups[group.Name] = struct{}{}
+	}
 }
 
 // merge keeps the record a transaction carries; a later one for the same
-// VUser replaces it.
+// VUser replaces it. A step row of an Appium group counts toward its
+// VUser's attempt.
 func (a *archiveDeviceSessionAccumulator) merge(tx TransactionEvent) {
+	a.attempt(tx)
 	raw, present := tx.ProtocolEvidence[deviceprovider.EvidenceKey]
 	if !present {
 		return
 	}
 	a.keep(tx.Group, tx.VUserID, tx.Timestamp, raw)
+}
+
+func (a *archiveDeviceSessionAccumulator) attempt(tx TransactionEvent) {
+	if _, appium := a.appiumGroups[tx.Group]; !appium || tx.BusinessTransaction || tx.Population == "transaction" {
+		return
+	}
+	key := deviceSessionKey{group: tx.Group, vuser: tx.VUserID}
+	_, reachedDevice := tx.ProtocolEvidence[deviceStepEvidenceKey]
+	opened := tx.Success || reachedDevice
+	attempt := a.attempts[key]
+	if attempt == nil {
+		if len(a.attempts) >= maxDeviceSessionAttempts {
+			a.dropAttempt(key, opened)
+			return
+		}
+		attempt = &deviceSessionAttempt{}
+		a.attempts[key] = attempt
+	}
+	attempt.steps++
+	attempt.opened = attempt.opened || opened
+	if !tx.Success {
+		attempt.failed++
+		if attempt.reason == "" && tx.ErrorMessage != "" {
+			attempt.reason = truncateRunes(tx.ErrorMessage, maxDeviceStepErrorRunes)
+		}
+	}
+}
+
+// dropAttempt notes a VUser past maxDeviceSessionAttempts: one with no
+// sign that its session opened counts once toward the omitted unopened
+// VUsers; once a row shows it opened it never counts, whatever its later
+// rows say.
+func (a *archiveDeviceSessionAccumulator) dropAttempt(key deviceSessionKey, opened bool) {
+	if wasOpened, seen := a.attemptsDropped[key]; seen {
+		if opened && !wasOpened {
+			a.attemptsDropped[key] = true
+		}
+		return
+	}
+	if len(a.attemptsDropped) >= maxDeviceSessionAttempts {
+		a.attemptsOverflow = true
+		return
+	}
+	if a.attemptsDropped == nil {
+		a.attemptsDropped = map[deviceSessionKey]bool{}
+	}
+	a.attemptsDropped[key] = opened
+}
+
+// unopened lists the Appium groups' VUsers that wrote rows but have no
+// session record, no successful row and no row that reached the device,
+// by group then VUser, at most maxDeviceSessionsUnopened; omitted counts
+// the rest (a lower bound once attemptsOverflow is set).
+func (a *archiveDeviceSessionAccumulator) unopened() (out []DeviceSessionUnopened, omitted int) {
+	for key, attempt := range a.attempts {
+		if attempt.opened {
+			continue
+		}
+		if _, listed := a.rows[key]; listed {
+			continue
+		}
+		if _, past := a.omitted[key]; past {
+			continue
+		}
+		out = append(out, DeviceSessionUnopened{Group: key.group, VUserID: key.vuser, SessionKey: DeviceSessionKey(key.group, key.vuser),
+			FailureReason: attempt.reason, Steps: attempt.steps, FailedSteps: attempt.failed})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Group != out[j].Group {
+			return out[i].Group < out[j].Group
+		}
+		return out[i].VUserID < out[j].VUserID
+	})
+	for key, opened := range a.attemptsDropped {
+		if opened {
+			continue
+		}
+		_, listed := a.rows[key]
+		_, past := a.omitted[key]
+		if !listed && !past {
+			omitted++
+		}
+	}
+	if len(out) > maxDeviceSessionsUnopened {
+		omitted += len(out) - maxDeviceSessionsUnopened
+		out = out[:maxDeviceSessionsUnopened:maxDeviceSessionsUnopened]
+	}
+	return out, omitted
 }
 
 // mergeFlushed keeps the records a window's device summary carries: those
@@ -158,7 +310,7 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 	for key, row := range a.rows {
 		record := row.record
 		out = append(out, DeviceSession{
-			Group: key.group, VUserID: key.vuser,
+			Group: key.group, VUserID: key.vuser, SessionKey: DeviceSessionKey(key.group, key.vuser),
 			Provider: record.Provider, ProviderRef: record.ProviderRef, DashboardURL: record.DashboardURL,
 			DeviceLabel: record.DeviceLabel, Platform: record.Platform, PlatformVersion: record.PlatformVersion,
 			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen, DeviceTag: record.DeviceTag,

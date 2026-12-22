@@ -13,7 +13,9 @@ type archiveReadCaches struct {
 	waterfalls        *boundedArchiveCache[archiveWaterfallResult]
 	// iterationWaterfalls holds rebuilt iteration replays.
 	iterationWaterfalls *boundedArchiveCache[ArchiveIterationWaterfall]
-	catalogReadSlots    chan struct{}
+	// deviceSteps holds device sessions' steps (the run report's lanes).
+	deviceSteps      *boundedArchiveCache[DeviceSessionSteps]
+	catalogReadSlots chan struct{}
 }
 
 func newArchiveReadCaches() *archiveReadCaches {
@@ -24,6 +26,7 @@ func newArchiveReadCaches() *archiveReadCaches {
 		sanitizedPlans:      newWeightedBoundedArchiveCache(runArchiveManifestCacheEntries, runArchiveManifestCacheBytes, sanitizedArchivePlanWeight),
 		waterfalls:          newArchiveWaterfallCache(),
 		iterationWaterfalls: newArchiveIterationWaterfallCache(),
+		deviceSteps:         newDeviceSessionStepsCache(),
 		catalogReadSlots:    make(chan struct{}, 2),
 	}
 }

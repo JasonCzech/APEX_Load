@@ -2594,6 +2594,7 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		mge.launchCtx,
 	)
 	prepared.cancelProtocol = cancelProtocol
+	initStartedAt := time.Now()
 	err = callProtocolInit(initCtx, vuProto, vuserConfig, group.RedactionConfig)
 	prepared.progress = mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig })
 	prepared.progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
@@ -2606,6 +2607,9 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 			groupLogger(group).Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+			}
+			if vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+				mge.recordDeviceSessionInitFailure(group, vuserConfig, prepared.runtimeID, initStartedAt, safeErr)
 			}
 		}
 		mge.abortPreparedVUser(prepared)
@@ -3251,6 +3255,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
 	}
 	openConfig := withDebugEvidenceProtoConfig(vuserProtoConfig(protoConfig, runtimeVUserID), group, identity.local)
+	initStartedAt := time.Now()
 	err = callProtocolInit(initCtx, vuProto, openConfig, group.RedactionConfig)
 	progress = mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig })
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
@@ -3263,6 +3268,9 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 			groupLogger(group).Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(runtimeVUserID, safeErr)
+			}
+			if vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+				mge.recordDeviceSessionInitFailure(group, openConfig, runtimeVUserID, initStartedAt, safeErr)
 			}
 		}
 		cancelVUser()

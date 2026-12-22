@@ -855,6 +855,12 @@ type RunArchiveReport struct {
 	DeviceSessions        []DeviceSession                        `json:"device_sessions,omitempty"`
 	DeviceSessionsOmitted int                                    `json:"device_sessions_omitted,omitempty"` // VUsers past the 256 listed, plus DeviceSessionsStale
 	DeviceSessionsStale   int                                    `json:"device_sessions_stale,omitempty"`   // session records flushed at a VUser's end (newer than its last step's) left out of the archived device summaries (protocol.DeviceSummary.SessionsDropped): past a window's 32 or shed for size on a generator, or past 32 when the controller merged the generators' windows of one interval; those VUsers' listed sessions may be older
+	// DeviceSessionsUnopened lists the Appium groups' VUsers that wrote rows
+	// but have no device session record, no successful row and no row that
+	// reached the device (usually their session did not open), with their
+	// first error; DeviceSessionsUnopenedOmitted counts those past 256.
+	DeviceSessionsUnopened        []DeviceSessionUnopened `json:"device_sessions_unopened,omitempty"`
+	DeviceSessionsUnopenedOmitted int                     `json:"device_sessions_unopened_omitted,omitempty"`
 	// DeviceMetrics is the run's device observer samples per device label,
 	// over the archived intervals in scope: each metric's average, maximum,
 	// latest value and sample count, and each device's sample, skipped-tick

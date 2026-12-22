@@ -2579,6 +2579,12 @@ export interface RunArchiveReport {
   // Session records flushed at a VUser's end (newer than its last step's)
   // that a generator window dropped: those VUsers may show an older record.
   device_sessions_stale?: number
+  // The Appium groups' VUsers that wrote rows but have no device session
+  // record, no successful row and no row that reached the device (usually
+  // their session did not open), with their first error; past 256 they are
+  // counted in device_sessions_unopened_omitted.
+  device_sessions_unopened?: DeviceSessionUnopened[]
+  device_sessions_unopened_omitted?: number
   browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
@@ -3080,6 +3086,9 @@ export interface BrowserVersionSkew {
 export interface DeviceSession {
   group: string
   vuser_id: number
+  // Names the session in GET .../archive/device/sessions/{session}/steps
+  // (absent in reports written before MP4.2).
+  session_key?: string
   provider: 'generic' | 'local' | string
   provider_ref?: string
   dashboard_url?: string
@@ -3095,6 +3104,139 @@ export interface DeviceSession {
   app_package?: string
   app_package_from?: 'capabilities' | 'current_package' | string
   metric_sources?: Record<string, DeviceMetricSource>
+}
+
+// An Appium group's VUser that wrote rows but whose device session record
+// never came: session_key reads its rows and failure reason from the steps
+// route.
+export interface DeviceSessionUnopened {
+  group: string
+  vuser_id: number
+  session_key: string
+  failure_reason?: string
+  steps: number
+  failed_steps: number
+}
+
+// A run archive's device sessions and their evidence (GET
+// /api/v1/tests/{id}/archive/device/sessions): video segments with their step
+// index and screenshots, per recording.
+export interface DeviceVideoIndexEntry {
+  step: number
+  action?: string
+  offset_ms: number
+  failed?: boolean
+}
+
+export interface DeviceEvidenceArtifactEntry {
+  name: string
+  kind: 'device_video' | 'device_screenshot' | string
+  sequence: number
+  bytes: number
+  started_at?: string
+  ended_at?: string
+  partial?: boolean
+  partial_reason?: string
+  step?: number
+  index?: DeviceVideoIndexEntry[]
+  index_truncated?: boolean
+  index_approximate?: boolean
+  index_error_ms?: number
+}
+
+export interface DeviceEvidenceSession {
+  recording: string
+  group?: string
+  vuser_id?: number
+  source_identity?: string
+  record?: Record<string, unknown>
+  artifacts?: DeviceEvidenceArtifactEntry[]
+  omitted?: Record<string, Record<string, number>>
+}
+
+export interface DeviceEvidenceList {
+  version: number
+  test_id: string
+  project_id?: string
+  sessions: DeviceEvidenceSession[]
+  incomplete: boolean
+  omitted?: Record<string, number>
+  pixels_opt_in_used?: boolean
+  expires_at?: string
+  expired?: boolean
+  download_role: string
+  can_download: boolean
+}
+
+// One device observer VUser's steps (GET
+// /api/v1/tests/{id}/archive/device/sessions/{session}/steps). started_at is
+// on the generator clock, the one the load metrics use.
+export interface DeviceStepCrash {
+  kind?: 'app_crash' | 'app_not_responding' | string
+  source?: string
+  app?: string
+  process?: string
+  exception?: string
+  message?: string
+  reason?: string
+  note?: string
+  // The device log's time, on the device clock.
+  timestamp?: string
+  detected_before_step?: boolean
+  events?: number
+  frames?: string[]
+  lines?: string[]
+}
+
+export interface DeviceStepLaunch {
+  mode?: string
+  counted_as?: string
+  launch_ms?: number
+  os_state?: string
+}
+
+export interface DeviceStepRow {
+  event_id: string
+  name: string
+  iteration?: number
+  // Absent for a row without a timestamp (the lane cannot place it).
+  started_at?: string
+  duration_ms: number
+  ui_ms?: number
+  // Time from started_at to the step's command being sent (element lookup,
+  // launch preparation); ui_ms and a launch's time count from there. Absent
+  // in older archives and for a step that sent no command.
+  sent_offset_ms?: number
+  command_ms?: number
+  hub_rtt_ms?: number
+  resolution_ms?: number
+  settle?: string
+  recording?: string
+  step?: number
+  success: boolean
+  error?: string
+  transition?: string
+  network_profile?: string
+  screenshot?: string
+  has_crash?: boolean
+  crash?: DeviceStepCrash
+  background_crash?: string
+  launch?: DeviceStepLaunch
+}
+
+export interface DeviceSessionSteps {
+  version: number
+  test_id: string
+  session_key: string
+  group: string
+  vuser_id: number
+  clock: 'generator' | string
+  steps: DeviceStepRow[]
+  total: number
+  truncated?: boolean
+  failure_reason?: string
+  // Lines of the session's group that could not be read (skipped).
+  unreadable_rows?: number
 }
 
 // How one device metric is read: the kept source and its scope, or why the

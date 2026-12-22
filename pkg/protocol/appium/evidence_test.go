@@ -277,6 +277,29 @@ func TestVideoIndexMapsStepsToOffsets(t *testing.T) {
 	}
 }
 
+// Each step's timing evidence names its recording and its order in the
+// session, the keys of its video index entry, so the run report can seek
+// the recording to it; a failed step that sent no command is placed too.
+func TestStepEvidencePlacesStepInItsRecording(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startRecordingDevice(t, fake, nil)
+	var results []*protocol.Result
+	for i := 0; i < 2; i++ {
+		results = append(results, run(t, device, quickStep))
+	}
+	results = append(results, run(t, device, protocol.Action{Name: "Missing", Type: "appium_execute"}))
+	videos := keptArtifacts(takeArtifacts(t, device), protocol.ArtifactDeviceVideo)
+	if len(videos) != 1 || len(videos[0].Index) != 3 {
+		t.Fatalf("segments %+v", videos)
+	}
+	for i, result := range results {
+		evidence, _ := result.ProtocolEvidence[DeviceStepEvidence].(map[string]any)
+		if evidence == nil || evidence[DeviceStepRecordingKey] != videos[0].Recording || evidence[DeviceStepOrderKey] != videos[0].Index[i].Step {
+			t.Fatalf("step %d evidence %v, index %+v", i+1, evidence, videos[0].Index[i])
+		}
+	}
+}
+
 func TestFailedStepKeepsAScreenshotWhenVideoIsOn(t *testing.T) {
 	fake := &fakeAppium{screenshot: base64.StdEncoding.EncodeToString(fakePNG(64))}
 	device := startRecordingDevice(t, fake, nil)
