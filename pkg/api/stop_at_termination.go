@@ -397,7 +397,7 @@ func (tr *TestRunner) shouldTriggerStopAtAtLoadCutoff(test *ManagedTest) bool {
 		return false
 	}
 	status := strings.ToUpper(strings.TrimSpace(test.Status))
-	if status == "STOPPING" {
+	if status == "STOPPING" || testLoadEndedLocked(test) {
 		return false
 	}
 	if dsl.CanonicalTerminationMode(test.TerminationMode) == dsl.TerminationIterations {
@@ -565,7 +565,7 @@ func (tr *TestRunner) shouldTriggerStopAtBackstop(test *ManagedTest) bool {
 		return false
 	}
 	status := strings.ToUpper(strings.TrimSpace(test.Status))
-	if status == "STOPPING" {
+	if status == "STOPPING" || testLoadEndedLocked(test) {
 		return false
 	}
 	if test.multiEngine != nil {

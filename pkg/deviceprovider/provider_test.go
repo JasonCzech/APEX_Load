@@ -11,7 +11,7 @@ import (
 )
 
 func TestProviderRegistryRejectsUnknownName(t *testing.T) {
-	if _, err := Lookup("kobiton-ish"); err == nil || !strings.Contains(err.Error(), "generic, local") {
+	if _, err := Lookup("kobiton-ish"); err == nil || !strings.Contains(err.Error(), "browserstack, generic, kobiton, local") {
 		t.Fatalf("err = %v", err)
 	}
 	for name, want := range map[string]string{"": Generic, " Local ": Local, "GENERIC": Generic, "\t\flocal\r\n": Local, " \n ": Generic} {

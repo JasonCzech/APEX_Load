@@ -839,6 +839,9 @@ func runtimeOverrideCredentials(o *cliRuntimeSettingsOverride) ([]string, error)
 		for key, value := range a.Capabilities {
 			walk("appium.capabilities."+key, key, value)
 		}
+		for key, value := range a.Provider.Options {
+			walk("appium.provider.options."+key, key, value)
+		}
 	}
 	for _, item := range entries {
 		if _, identity := identityPaths[item.path]; identity && len(strings.TrimSpace(item.value)) < engine.MinBareIdentityRedactionBytes && !cliSensitiveValue(item.value) {
@@ -1110,7 +1113,7 @@ func cliMetadataNameCarriesCredential(name string) bool {
 var cliCredentialCapabilityTails = map[string]bool{
 	"key": true, "accesskey": true, "apikey": true, "token": true, "accesstoken": true,
 	"authtoken": true, "secret": true, "password": true, "passwd": true, "pwd": true,
-	"unlockkey": true,
+	"unlockkey": true, "passcodekey": true, "llmapikey": true,
 }
 
 func cliCredentialCapabilityKey(key string) bool {

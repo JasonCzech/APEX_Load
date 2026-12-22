@@ -24299,6 +24299,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -74036,6 +74039,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -209265,6 +209271,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -212143,6 +212152,9 @@ paths:
                                 properties:
                                   name:
                                     type: string
+                                  options:
+                                    type: object
+                                    additionalProperties: {}
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -216763,6 +216775,9 @@ paths:
                                 properties:
                                   name:
                                     type: string
+                                  options:
+                                    type: object
+                                    additionalProperties: {}
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -223396,6 +223411,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -226273,6 +226291,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -230768,6 +230789,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -236134,6 +236158,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -258561,6 +258588,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -286006,6 +286036,9 @@ paths:
                               properties:
                                 name:
                                   type: string
+                                options:
+                                  type: object
+                                  additionalProperties: {}
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -297194,6 +297227,9 @@ paths:
                               properties:
                                 name:
                                   type: string
+                                options:
+                                  type: object
+                                  additionalProperties: {}
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -306116,6 +306152,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -312379,6 +312418,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -316868,6 +316910,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -336489,6 +336534,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -340238,6 +340286,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -367530,6 +367581,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -380437,6 +380491,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -384417,6 +384474,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -449119,6 +449179,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -452863,6 +452926,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -468233,6 +468299,9 @@ paths:
                               properties:
                                 name:
                                   type: string
+                                options:
+                                  type: object
+                                  additionalProperties: {}
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -471083,6 +471152,9 @@ paths:
                               properties:
                                 name:
                                   type: string
+                                options:
+                                  type: object
+                                  additionalProperties: {}
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -488223,6 +488295,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -511776,6 +511851,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -536181,6 +536259,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -627944,6 +628025,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -652188,6 +652272,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -655592,6 +655679,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -656997,6 +657087,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -658356,6 +658449,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -659715,6 +659811,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -661141,6 +661240,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -662505,6 +662607,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -686082,6 +686187,9 @@ paths:
                             properties:
                               name:
                                 type: string
+                              options:
+                                type: object
+                                additionalProperties: {}
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -724474,6 +724582,9 @@ paths:
                           properties:
                             name:
                               type: string
+                            options:
+                              type: object
+                              additionalProperties: {}
                         server_url:
                           type: string
                         session_timeout_ms:

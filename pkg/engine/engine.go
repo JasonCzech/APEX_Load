@@ -386,6 +386,8 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	drain := time.Duration(0)
 	// The explicit hard stop (Stop, or the caller aborting) is its own
 	// context: the duration's timeout below never cancels it.
+	// No archive is kept by a single-script engine, so nothing waits for a
+	// device cloud's recordings here.
 	runHardStopCtx, runHardStop := context.WithCancel(ctx)
 	defer runHardStop()
 	e.mu.Lock()

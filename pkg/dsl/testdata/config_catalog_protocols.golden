@@ -8,6 +8,7 @@ config.appium.evidence.video_segment_seconds	appium
 config.appium.metrics.enabled	appium
 config.appium.metrics.interval_ms	appium
 config.appium.provider.name	appium
+config.appium.provider.options	appium
 config.appium.server_url	appium
 config.appium.session_timeout_ms	appium
 config.appium.timing.hub_correction	appium

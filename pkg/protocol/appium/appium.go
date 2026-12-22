@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
@@ -145,6 +146,17 @@ type Appium struct {
 	outbox      evidenceOutbox
 	evidenceCut bool
 	runHardStop context.Context
+	// awaiting lists the ended sessions whose device cloud video is fetched
+	// once the virtual user is done (CollectDeviceVideos); a parallel
+	// branch's are added to it from the branch's goroutine, and branches
+	// lists those whose teardown was still running then. videosWanted is
+	// set when a Teardown starts that may leave such videos, tornDown when
+	// it finished with its evidence.
+	awaitingMu   sync.Mutex
+	awaiting     []endedSession
+	branches     []*Appium
+	videosWanted atomic.Bool
+	tornDown     atomic.Bool
 	// stepAttempt is the next step's attempt (BeginStepAttempt; 0: not
 	// told).
 	stepAttempt int
@@ -158,27 +170,37 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1}}
 }
+
+// lookupProvider finds a device provider by name (tests add their own).
+var lookupProvider = deviceprovider.Lookup
 
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
 func (a *Appium) Init(ctx context.Context, config map[string]any) error {
-	provider, err := deviceprovider.Lookup(protocol.ConfigString(config, "appium_provider"))
+	provider, err := lookupProvider(protocol.ConfigString(config, "appium_provider"))
 	if err != nil {
 		return err
 	}
-	capabilities, _ := config["appium_capabilities"].(map[string]any)
-	plan, err := provider.Plan(deviceprovider.SessionRequest{
-		ServerURL:    protocol.ConfigString(config, "appium_server_url"),
-		Capabilities: capabilities,
-	})
+	request := deviceprovider.RequestFromConfig(config)
+	if option := deviceprovider.UnresolvedOption(request.Options); option != "" {
+		return fmt.Errorf("device provider option %s holds a reference the run could not resolve", option)
+	}
+	plan, err := provider.Plan(request)
 	if err != nil {
 		return err
 	}
-	a.provider = provider
 	serverURL := plan.ServerURL
 	policyHosts := protocol.TargetPolicyHosts(config)
+	if binder, ok := provider.(deviceprovider.Binder); ok {
+		if provider, err = binder.Bind(request, policyHosts); err != nil {
+			return err
+		}
+	}
+	a.provider = provider
+	a.tornDown.Store(false)
+	a.videosWanted.Store(false)
 	driver, err := newWebDriver(serverURL, policyHosts)
 	if err != nil {
 		return err
@@ -215,6 +237,52 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	return nil
 }
 
+// completeRecordTimeout bounds asking a device cloud's API about a session
+// that just opened, and completeRecordRetry spaces the asks while the API
+// does not list it yet.
+var (
+	completeRecordTimeout = 5 * time.Second
+	completeRecordRetry   = 500 * time.Millisecond
+)
+
+// completeRecord adds what the device cloud's API knows of the session.
+// Without an answer the record keeps what the session's own capabilities
+// said and, on the device the previous session had, that session's model
+// and OS version, so one device keeps one label.
+func (a *Appium) completeRecord(ctx context.Context, record, previous deviceprovider.SessionRecord) deviceprovider.SessionRecord {
+	completer, ok := a.provider.(deviceprovider.RecordCompleter)
+	if !ok {
+		return record
+	}
+	ctx, cancel := context.WithTimeout(ctx, completeRecordTimeout)
+	defer cancel()
+	for {
+		completed, err := completer.CompleteRecord(ctx, record)
+		if err == nil {
+			return completed
+		}
+		if !errors.Is(err, deviceprovider.ErrArtifactNotReady) {
+			break
+		}
+		timer := time.NewTimer(completeRecordRetry)
+		select {
+		case <-timer.C:
+			continue
+		case <-ctx.Done():
+			timer.Stop()
+		}
+		break
+	}
+	return record.WithDeviceOf(previous)
+}
+
+// allowsShell reports whether the named provider's sessions may be asked
+// for adb shell commands.
+func allowsShell(name string) bool {
+	provider, err := deviceprovider.Lookup(name)
+	return err == nil && deviceprovider.AllowsShell(provider)
+}
+
 // openSession starts the device session the script's capabilities describe.
 func (a *Appium) openSession(ctx context.Context) error {
 	sessionCtx, cancel := context.WithTimeout(ctx, a.sessionTimeout)
@@ -245,6 +313,9 @@ func (a *Appium) openSession(ctx context.Context) error {
 		// Crash detection reads and discards the log's backlog, so crashes
 		// from before the session are not this run's.
 		a.setupCrashWatch(ctx)
+		// Asked last, so a crash while a cloud's API is slow to answer is
+		// still in the log the first step reads.
+		a.record = a.completeRecord(ctx, a.record, previous)
 		if previous.Provider == "" || !a.record.Equal(previous) {
 			a.recordPending = true
 		}
@@ -812,7 +883,8 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	}
 	// The recording is stopped and its last segment pulled while the
 	// session still exists (stop_recording_screen needs it).
-	ended := a.closeEvidence(ctx)
+	a.videosWanted.Store(a.recordsAtProvider())
+	a.closeEvidence(ctx)
 	// Only an explicit hard stop or abort of the run counts: a virtual user
 	// shed at a duration end or a scale-down, or a teardown deadline that
 	// ran out, still deletes every session.
@@ -841,9 +913,10 @@ func (a *Appium) Teardown(ctx context.Context) error {
 		}
 	}
 	a.abandoned = nil
-	// Only now is the evidence handed off and a device cloud's own video
-	// fetched (ready only after the session went).
-	a.finishEvidence(ctx, ended)
+	// Only now is the evidence handed off. A device cloud's own video is
+	// ready only some time after the session went: it is left for
+	// CollectDeviceVideos, so waiting holds no teardown.
+	a.finishEvidence()
 	return errors.Join(errs...)
 }
 

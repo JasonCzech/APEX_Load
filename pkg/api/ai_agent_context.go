@@ -445,6 +445,7 @@ var aiAgentHandledConfigPaths = map[string]bool{
 	".Network.To":                                  true,
 	".Appium.ServerURL":                            true,
 	".Appium.Capabilities":                         true,
+	".Appium.Provider.Options":                     true,
 	".SAPGUI.ConnectionString":                     true,
 	".SAPGUI.Username":                             true,
 	".SAPGUI.Password":                             true,
@@ -919,17 +920,8 @@ func sanitizeConfigForAIAgent(cfg dsl.ScriptConfig) dsl.ScriptConfig {
 		out.Network.To = []string{aiAgentMaskedSecretSentinel}
 	}
 	out.Appium.ServerURL = maskURLForAIAgent(out.Appium.ServerURL)
-	if len(out.Appium.Capabilities) > 0 {
-		caps := make(map[string]any, len(out.Appium.Capabilities))
-		for k := range out.Appium.Capabilities {
-			safeKey := sanitizeFreeTextForAIAgent(k, 80)
-			if strings.TrimSpace(safeKey) == "" {
-				safeKey = "<key>"
-			}
-			caps[safeKey] = aiAgentPresentHeaderSentinel
-		}
-		out.Appium.Capabilities = caps
-	}
+	out.Appium.Capabilities = maskAnyMapForAIAgent(out.Appium.Capabilities)
+	out.Appium.Provider.Options = maskAnyMapForAIAgent(out.Appium.Provider.Options)
 
 	out.SAPGUI.ConnectionString = maskSetSecret(out.SAPGUI.ConnectionString)
 	out.SAPGUI.Username = maskSetSecret(out.SAPGUI.Username)
@@ -2477,4 +2469,21 @@ func buildMinimizedAIAgentContext(sourceScript *dsl.Script, page AIAgentPageCont
 		return "", aiAgentContextTooLargeError{SizeBytes: len(encoded)}
 	}
 	return string(encoded), nil
+}
+
+// maskAnyMapForAIAgent keeps a map's (sanitized) keys and says only that
+// each has a value; an empty map comes back as it is.
+func maskAnyMapForAIAgent(values map[string]any) map[string]any {
+	if len(values) == 0 {
+		return values
+	}
+	masked := make(map[string]any, len(values))
+	for key := range values {
+		safeKey := sanitizeFreeTextForAIAgent(key, 80)
+		if strings.TrimSpace(safeKey) == "" {
+			safeKey = "<key>"
+		}
+		masked[safeKey] = aiAgentPresentHeaderSentinel
+	}
+	return masked
 }

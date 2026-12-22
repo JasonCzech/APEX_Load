@@ -235,6 +235,22 @@ type DeviceEvidenceBinder interface {
 	BindDeviceEvidence(share *DeviceEvidenceShare, handoff DeviceArtifactHandoff)
 }
 
+// DeviceVideoCollector is a protocol whose device cloud records each session
+// itself and serves the recording only some time after the session ended.
+// Once the virtual user's last Teardown returned, or ran out of time, the
+// engine asks DeviceVideosWanted: whether recordings may be left to fetch,
+// and the run's hard-stop context the instance is bound to. If so it calls
+// CollectDeviceVideos once, in the background of that run and outside the
+// teardown's deadline and slot, so waiting holds neither a device nor the
+// virtual user; the implementation bounds the wait. ctx is cancelled when
+// the run is stopped; one whose deadline passed asks for nothing more. AdoptDeviceVideos takes over what a parallel branch's closed
+// instance still waits for; it is called from the branch's goroutine.
+type DeviceVideoCollector interface {
+	DeviceVideosWanted() (runHardStop context.Context, wanted bool)
+	CollectDeviceVideos(ctx context.Context)
+	AdoptDeviceVideos(from DeviceVideoCollector)
+}
+
 // DeviceArtifactAbandoner is implemented by a protocol that holds finished
 // device artifacts until its Teardown hands them off. When the teardown
 // cannot start at all, the engine calls AbandonDeviceArtifacts instead:

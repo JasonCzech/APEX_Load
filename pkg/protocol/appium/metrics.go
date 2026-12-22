@@ -85,8 +85,9 @@ type deviceSampler struct {
 	budget   time.Duration
 	// cap bounds one round (metricsRoundCap unless a test sets it).
 	cap time.Duration
-	// local: the provider is local, so shell sources may be tried.
-	local bool
+	// shell: the provider's sessions may run adb shell commands (local,
+	// kobiton), so shell sources may be tried.
+	shell bool
 	// app is the package the per-app metrics describe; appFrom says where
 	// it came from (capabilities or current_package). appCut: finding it
 	// ran out of the probe's time, so app sources wait for a re-probe.
@@ -195,7 +196,7 @@ func newDeviceSampler(cfg metricsConfig, provider string) *deviceSampler {
 	return &deviceSampler{
 		interval: cfg.interval,
 		budget:   metricsRoundBudget,
-		local:    strings.EqualFold(strings.TrimSpace(provider), deviceprovider.Local),
+		shell:    allowsShell(provider),
 		epoch:    time.Now(),
 	}
 }
@@ -440,7 +441,7 @@ func (a *Appium) giveUp(state *sourceState) {
 
 // hasLaterSource reports whether metric has a source after failed in its
 // list that this session may still try: not rejected, and not a shell
-// source without the local provider.
+// source with a provider that is not asked for adb shell.
 func (a *Appium) hasLaterSource(metric string, failed *metricSource) bool {
 	s := a.sampler
 	later := false
@@ -452,7 +453,7 @@ func (a *Appium) hasLaterSource(metric string, failed *metricSource) bool {
 		if !later {
 			continue
 		}
-		if _, rejected := s.rejected[source.id]; rejected || source.shell && !s.local {
+		if _, rejected := s.rejected[source.id]; rejected || source.shell && !s.shell {
 			continue
 		}
 		return true
@@ -595,8 +596,8 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 				s.chosen[metric] = state
 				break
 			}
-			if source.shell && !s.local {
-				reasons = append(reasons, source.id+": shell sources are tried only with the local provider")
+			if source.shell && !s.shell {
+				reasons = append(reasons, source.id+": this device provider is not asked for adb shell")
 				continue
 			}
 			if reason, ok := s.rejected[source.id]; ok {
@@ -1187,7 +1188,7 @@ func (s *deviceSampler) failureReason(err error) string {
 }
 
 // shellOffReason is the reason of a shell source the server refused.
-const shellOffReason = "mobile: shell is off on this Appium server; start it with --allow-insecure=uiautomator2:adb_shell"
+const shellOffReason = "mobile: shell is off on this Appium server (your own server needs --allow-insecure=uiautomator2:adb_shell)"
 
 func boundReason(reason string) string {
 	reason = strings.Join(strings.Fields(reason), " ")

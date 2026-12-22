@@ -8267,8 +8267,11 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "pattern": "^[ \\t\\n\\f\\r]*(?:|[gG][eE][nN][eE][rR][iI][cC]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[bB][rR][oO][wW][sS][eE][rR][sS][tT][aA][cC][kK]|[gG][eE][nN][eE][rR][iI][cC]|[kK][oO][bB][iI][tT][oO][nN]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
           "type": "string"
+        },
+        "options": {
+          "type": "object"
         }
       },
       "type": "object"

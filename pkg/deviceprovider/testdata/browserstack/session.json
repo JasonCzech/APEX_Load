@@ -1,0 +1,20 @@
+{
+  "automation_session": {
+    "name": "Checkout",
+    "duration": 42,
+    "os": "android",
+    "os_version": "14.0",
+    "browser_version": "app",
+    "browser": null,
+    "device": "Galaxy S24",
+    "status": "done",
+    "hashed_id": "44abfb18",
+    "reason": "CLIENT_STOPPED_SESSION",
+    "build_name": "412",
+    "project_name": "Shop",
+    "browser_url": "https://app-automate.browserstack.com/builds/b1/sessions/44abfb18?auth_token=private",
+    "public_url": "https://app-automate.browserstack.com/builds/b1/sessions/44abfb18?auth_token=public",
+    "video_url": "https://files.example/44abfb18/video?token=signed&source=api",
+    "app_details": {"app_url": "bs://app", "app_name": "com.example.shop", "app_version": "4.1.2", "app_custom_id": null, "uploaded_at": "2026-12-01 10:00:00 UTC"}
+  }
+}

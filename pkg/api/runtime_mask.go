@@ -141,8 +141,11 @@ func (r runtimeCredentialRule) freeTextKey(name string) bool {
 
 // capabilityKey reports an Appium capability credential name.
 func (r runtimeCredentialRule) capabilityKey(name string) bool {
-	if r == runtimeCredentialRuleStored && credentialCapabilityTail(name) == "unlockkey" {
-		return false
+	if r == runtimeCredentialRuleStored {
+		switch credentialCapabilityTail(name) {
+		case "unlockkey", "passcodekey", "llmapikey":
+			return false
+		}
 	}
 	return credentialCapabilityKey(name)
 }

@@ -279,6 +279,7 @@ func (tr *TestRunner) teardownActiveTestsAfterLeadershipLoss(ctx context.Context
 		test.remoteTransactionResponseTimeSLA = nil
 		test.remoteTransactionResponseTimeSLALegacyByTarget = nil
 		test.remoteTargetStates = nil
+		resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 		test.remoteGoalAcceptedErrorWindows = nil
 		test.remoteGoalPublishedErrorWindows = nil
 		test.remoteFinalizing = false

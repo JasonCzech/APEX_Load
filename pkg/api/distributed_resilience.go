@@ -2146,6 +2146,7 @@ func (b *distributedExecutionBackend) detachEvacuationResources(tr *TestRunner, 
 		test.remoteTransactionResponseTimeSLA = nil
 		test.remoteTransactionResponseTimeSLALegacyByTarget = nil
 		test.remoteTargetStates = nil
+		resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 		test.remoteActivated = false
 		test.remoteActivationPending = false
 		clearDistributedRunSecretSnapshotsLocked(test)

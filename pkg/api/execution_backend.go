@@ -229,12 +229,24 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	tr.publishFinalLocalMetrics(test, finalSnapshot, lastPublishedSnapshot, groupVUsers, artifacts)
 	tr.stopAndJoinLiveBrowserIntelligence(test, endTime)
 
+	// The load is over and measured: endTime is its end. A device cloud's own
+	// recordings may still be on their way; the archive waits for them, and
+	// a stop pressed meanwhile only ends that wait.
 	tr.mu.RLock()
 	testStatus := test.Status
 	testError := test.Error
 	tr.mu.RUnlock()
 	gracefulStopCompleted := mge.GracefulStopRequested() && !mge.HardStopRequested()
 	finalStatus, finalError := localExecutionFinalState(testStatus, testError, err, gracefulStopCompleted)
+	if mge.DeviceVideosPending() {
+		mge.CollectDeviceVideos(ctx)
+		tr.mu.RLock()
+		if isTerminalTestStatus(test.Status) {
+			// Aborted meanwhile: the archive says what the run says.
+			finalStatus, finalError = test.Status, test.Error
+		}
+		tr.mu.RUnlock()
+	}
 
 	// Released with defer, not manually: artifacts.finalize is the archive writer
 	// the run-driver panic backstop exists for, and that backstop terminalizes

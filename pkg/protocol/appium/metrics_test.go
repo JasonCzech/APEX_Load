@@ -279,7 +279,7 @@ func TestSamplerMarksUnavailableWithReason(t *testing.T) {
 		t.Fatalf("cpu_pct = %+v", cpu)
 	}
 	for _, metric := range []string{protocol.DeviceMetricJankyFramesPct, protocol.DeviceMetricFrameP90Ms, protocol.DeviceMetricBatteryTempC} {
-		if !strings.Contains(sources[metric].Unavailable, "only with the local provider") {
+		if !strings.Contains(sources[metric].Unavailable, "not asked for adb shell") {
 			t.Errorf("%s = %+v", metric, sources[metric])
 		}
 	}
@@ -1388,7 +1388,7 @@ func TestMemoryFallsBackToMeminfoByPid(t *testing.T) {
 	fake.metrics["mobile: getPerformanceData memoryinfo"] = failing(labMemoryUnparsable)
 	generic := startSampled(t, fake, androidSettings, map[string]any{"appium_provider": "generic", "appium_metrics_enabled": true})
 	reason := generic.sampler.metricSources()[protocol.DeviceMetricMemPSSMB].Unavailable
-	if !strings.Contains(reason, "Unable to parse memory data") || !strings.Contains(reason, pidSource+": shell sources are tried only with the local provider") {
+	if !strings.Contains(reason, "Unable to parse memory data") || !strings.Contains(reason, pidSource+": this device provider is not asked for adb shell") {
 		t.Fatalf("generic mem_pss_mb reason = %q", reason)
 	}
 	if fake.metrics["mobile: shell pidof"].calls != 0 {

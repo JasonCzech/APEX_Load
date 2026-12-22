@@ -1377,7 +1377,12 @@ Protocol behavior & session):
 
 - a device cloud's WebDriver hub, with its credentials as project-secret
   references, such as `https://{{secret.CLOUD_USER}}:{{secret.CLOUD_KEY}}@hub.example.com/wd/hub`;
-  the cloud's own capabilities (such as its device group) go in the capabilities;
+  the cloud's own capabilities (such as its device group) go in the capabilities.
+  For BrowserStack App Automate and Kobiton, choose the cloud under **Device
+  provider** and set the device, OS version and session name in **Device cloud
+  options**. Both are built from the clouds' public documentation and have not
+  been run on a live account yet; see
+  [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md);
 - or, for development, Appium on a Mac driving an iOS simulator
   (`http://127.0.0.1:4723`, `appium:automationName` `XCUITest`, and the simulator's
   `appium:udid`).
@@ -1537,11 +1542,11 @@ network and frame values cover: a source that did not answer in the previous sam
 (it failed, was cut off or was resting) gives no network or frame value in the next
 one, only a new starting point. Runtime settings ›
 Protocol behavior & session › **Device metrics** turns it on or off
-(`config.appium.metrics.enabled`); left unset it is on for the **Local** provider and
-off for **Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
+(`config.appium.metrics.enabled`); left unset it is on for every provider but
+**Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
 is how often a sample is due: every 5 seconds by default, from 1000 to 600000 ms (at
 most once a second, at least once every 10 minutes). A
-script that samples (metrics on, or left unset with the Local provider) needs
+script that samples (metrics on, or left unset with any provider but Generic) needs
 generators that advertise `device_metrics_v1`, so every virtual user of the run
 samples alike; one with metrics turned off does not.
 
@@ -1567,8 +1572,8 @@ samples alike; one with metrics turned off does not.
   over `dumpsys cpuinfo`'s window of several minutes, not per interval, and 0 while
   the app runs but is idle); frames come from `dumpsys
   gfxinfo` and the battery temperature from `dumpsys thermalservice`. Those three run
-  through `mobile: shell`, which APEX sends **only with the Local provider**, and which
-  works only when Appium was started with
+  through `mobile: shell`, which APEX sends **only with the Local and Kobiton
+  providers**; a local Appium must be started with
   `--allow-insecure=uiautomator2:adb_shell`. Memory, CPU and frames are the app's own
   (the app in `appium:appPackage`, else the app in front when the session opened);
   battery and network are the whole device's. Network bytes come from Android's
@@ -1577,7 +1582,7 @@ samples alike; one with metrics turned off does not.
 - **What is missing, and why.** The session's device record (`device_observer`
   evidence on its first step) lists `metric_sources`: each metric's source and whether
   it is the app's or the device's, or why the device could not supply it (for example
-  "shell sources are tried only with the local provider", or the start flag above).
+  "this device provider is not asked for adb shell", or the start flag above).
   iOS reports almost nothing through Appium, so on iOS most metrics say so. A source
   that fails three samples in a row is not tried again. A sample's commands may take
   500 ms (not counting `top`'s own 250 ms measuring window, or the server round
@@ -1770,10 +1775,19 @@ video of each device session in the run archive.
   tries lists it under `ignored_runtime_fields`). The session records the
   option; once a secret does reach the device under it, the session and the
   run archive record that the option was used.
-- **Device clouds.** For now video is recorded through Appium with the
-  generic and local providers. Fetching a cloud provider's own recording
-  (after each session ends) arrives with the Kobiton and BrowserStack
-  providers.
+- **Device clouds.** With the BrowserStack or Kobiton provider the cloud
+  records the session itself, and the run downloads that recording when the
+  virtual user ends, waiting up to two minutes for all its sessions together.
+  A recording that is not ready by then, or is larger than one video segment
+  may be, is listed as omitted. The virtual user counts as finished
+  meanwhile. The run shows as running until its last recording is settled, up
+  to two minutes after its load ended; its end time, duration and rates stop
+  where the load did. **Stop** cuts that wait to a few seconds, and recordings
+  not ready by then are omitted; a run whose load had already ended still
+  completes, unless its controller fails over before that stop is finished:
+  the run then ends aborted. The cloud keeps its own copy even when the run withholds the video because a
+  secret reached the device. Neither provider has been run on a live account
+  yet.
 
 - **Limits.** iOS logs are not read yet (the crash format is unverified), so
   only the "app not running after a failed step" check applies there. If the
@@ -1803,7 +1817,7 @@ whole device log in the run archive. The generator needs feature
   bracketed by the command's send and answer, to measure how far the
   device clock is from the load generator's (the offset, its error bound
   and the read used are kept with the log). On a local Appium server that
-  allows `adb_shell`, the time is read to the nanosecond with `date`
+  allows `adb_shell`, and on Kobiton, the time is read to the nanosecond with `date`
   (`shell_date`), so the error is about half the round trip; otherwise
   Appium's device time is used (`device_time`, whole seconds, so the error
   is up to a second). With it, every line is placed on the run's timeline.

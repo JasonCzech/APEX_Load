@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -449,6 +450,10 @@ func TestProviderVideoNotReadyIsOmittedWithReason(t *testing.T) {
 	if err := device.Teardown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if source.asks != 0 {
+		t.Fatal("the teardown waited for the provider")
+	}
+	device.CollectDeviceVideos(context.Background())
 	artifacts := takeArtifacts(t, device)
 	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedNotReady {
 		t.Fatalf("omissions %v", reasons)
@@ -459,7 +464,7 @@ func TestProviderVideoNotReadyIsOmittedWithReason(t *testing.T) {
 }
 
 // The device cloud's video of every session, the ones a renewal replaced
-// included, is fetched once the session ended, within the teardown's time.
+// included, is fetched once the virtual user's last session was deleted.
 func TestProviderVideoFetchedPerSessionAfterItEnds(t *testing.T) {
 	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
 	fake := &fakeAppium{}
@@ -489,6 +494,7 @@ func TestProviderVideoFetchedPerSessionAfterItEnds(t *testing.T) {
 	if err := device.Teardown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	device.CollectDeviceVideos(context.Background())
 	videos := keptArtifacts(takeArtifacts(t, device), protocol.ArtifactDeviceVideo)
 	if len(videos) != 2 || videos[0].Recording != first || videos[1].Recording != second || !videos[0].IndexApproximate || videos[1].Bytes != 512 {
 		t.Fatalf("provider videos %+v", videos)
@@ -496,19 +502,211 @@ func TestProviderVideoFetchedPerSessionAfterItEnds(t *testing.T) {
 	if !source.deletedFirst || fake.recordStarts != 1 {
 		t.Fatalf("fetched after the delete %v; %d Appium recordings", source.deletedFirst, fake.recordStarts)
 	}
-	// A hard stop bounds the fetch.
-	source.ready = nil
-	stopped, cancel := context.WithCancel(context.Background())
-	cancel()
-	device.evidence.ended = []endedSession{{recording: first, record: device.record}}
-	started := time.Now()
-	device.fetchProviderVideos(stopped, endedSession{})
-	if time.Since(started) > time.Second {
-		t.Fatal("a cancelled teardown still waited for the provider")
+	// Collected once.
+	asks := source.asks
+	device.CollectDeviceVideos(context.Background())
+	if source.asks != asks {
+		t.Fatal("the videos were asked for again")
 	}
 }
 
-// The teardown hands each device cloud video off as soon as it is fetched:
+// A hard stop ends the wait for device cloud videos at once, before it and
+// during it, and each is counted run_stopped.
+func TestHardStopEndsTheWaitForProviderVideos(t *testing.T) {
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	for _, late := range []bool{false, true} {
+		fake := &fakeAppium{}
+		source := &notReadySource{Provider: generic, fake: fake}
+		device := startRecordingDevice(t, fake, nil)
+		device.provider = source
+		device.evidence.active = nil
+		stopped, stop := context.WithCancel(context.Background())
+		if err := device.Teardown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if late {
+			time.AfterFunc(50*time.Millisecond, stop)
+		} else {
+			stop()
+		}
+		started := time.Now()
+		device.CollectDeviceVideos(stopped)
+		stop()
+		if time.Since(started) > 5*time.Second {
+			t.Fatalf("late %v: the collection still waited %s", late, time.Since(started))
+		}
+		if reasons := omittedReasons(takeArtifacts(t, device), protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedRunStopped {
+			t.Fatalf("late %v: omissions %v", late, reasons)
+		}
+	}
+}
+
+// One session's late video does not keep another's ready one from being
+// fetched, and what is not a video is asked for again.
+func TestProviderVideosAreAskedForInTurn(t *testing.T) {
+	previousTimeout, previousPoll := providerVideoFetchTimeout, providerVideoPoll
+	providerVideoFetchTimeout, providerVideoPoll = 200*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { providerVideoFetchTimeout, providerVideoPoll = previousTimeout, previousPoll })
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	device := startBoundDevice(t, &fakeAppium{}, ipad, nil, map[string]any{"appium_evidence_video": true})
+	if err := device.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	takeArtifacts(t, device)
+	device.provider = perSessionSource{Provider: generic, videos: map[string][]byte{"ready": fakeMP4(512), "page": []byte("<html>still processing</html>")}}
+	session := func(ref string) endedSession {
+		return endedSession{recording: ref, record: deviceprovider.SessionRecord{Provider: "generic", ProviderRef: ref}}
+	}
+	device.awaiting = []endedSession{session("never"), session("page"), session("ready")}
+	device.CollectDeviceVideos(context.Background())
+	artifacts := takeArtifacts(t, device)
+	if videos := keptArtifacts(artifacts, protocol.ArtifactDeviceVideo); len(videos) != 1 || videos[0].Recording != "ready" {
+		t.Fatalf("kept %+v", videos)
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedNotReady, protocol.DeviceEvidenceOmittedNotReady}) {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
+type perSessionSource struct {
+	deviceprovider.Provider
+	videos map[string][]byte
+}
+
+func (s perSessionSource) SessionVideo(_ context.Context, record deviceprovider.SessionRecord, w io.Writer, _ int64) (int64, error) {
+	video, ok := s.videos[record.ProviderRef]
+	if !ok {
+		return 0, deviceprovider.ErrArtifactNotReady
+	}
+	n, err := w.Write(video)
+	return int64(n), err
+}
+
+// The virtual user's instance takes over what a parallel branch's instance
+// waits for, at once or, when the branch's teardown is still running, once
+// that is done; what was never settled is counted.
+func TestAdoptDeviceVideosFromABranch(t *testing.T) {
+	previousTimeout := providerVideoFetchTimeout
+	providerVideoFetchTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { providerVideoFetchTimeout = previousTimeout })
+	newBranch := func(name string) *Appium {
+		branch := &Appium{awaiting: []endedSession{{recording: name}}}
+		branch.videosWanted.Store(true)
+		return branch
+	}
+	parent := &Appium{}
+	var omitted []protocol.DeviceArtifact
+	parent.evidenceHandoff = func(artifacts []protocol.DeviceArtifact) { omitted = append(omitted, artifacts...) }
+	done, late := newBranch("done"), newBranch("late")
+	done.tornDown.Store(true)
+	parent.AdoptDeviceVideos(done)
+	parent.AdoptDeviceVideos(done)
+	parent.AdoptDeviceVideos(&Appium{})
+	parent.AdoptDeviceVideos(late)
+	if len(parent.awaiting) != 1 || len(done.awaiting) != 0 || len(late.awaiting) != 1 || len(parent.branches) != 1 {
+		t.Fatalf("parent %d and %d branches, done %d, late %d", len(parent.awaiting), len(parent.branches), len(done.awaiting), len(late.awaiting))
+	}
+	if dropped := parent.awaitVideos(make([]endedSession, maxEndedProviderSessions)...); len(parent.awaiting) != maxEndedProviderSessions || len(dropped) != 1 || dropped[0].recording != "done" {
+		t.Fatalf("waiting %d, dropped %+v", len(parent.awaiting), dropped)
+	}
+	// The parent's own teardown never finished: everything it knows of is
+	// counted and nothing of its evidence is touched.
+	parent.CollectDeviceVideos(context.Background())
+	if len(omitted) != maxEndedProviderSessions+1 || omitted[0].OmittedReason != protocol.DeviceEvidenceOmittedNotReady || len(late.awaiting) != 0 || len(parent.branches) != 0 {
+		t.Fatalf("omitted %d, the late branch still holds %d", len(omitted), len(late.awaiting))
+	}
+	// So is what a branch holds when the parent is abandoned.
+	omitted = nil
+	parent.AdoptDeviceVideos(newBranch("abandoned"))
+	parent.AbandonDeviceArtifacts()
+	if len(omitted) != 1 || omitted[0].Recording != "abandoned" || omitted[0].OmittedReason != protocol.DeviceEvidenceOmittedRunStopped {
+		t.Fatalf("abandoned %+v", omitted)
+	}
+}
+
+// A branch whose teardown hangs costs only its own videos: the others are
+// fetched meanwhile, and one that settles in time is fetched too.
+func TestAHungBranchHoldsUpOnlyItsOwnVideos(t *testing.T) {
+	previousTimeout, previousPoll := providerVideoFetchTimeout, providerVideoPoll
+	providerVideoFetchTimeout, providerVideoPoll = 500*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { providerVideoFetchTimeout, providerVideoPoll = previousTimeout, previousPoll })
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	device := startRecordingDevice(t, &fakeAppium{}, nil)
+	device.provider = perSessionSource{Provider: generic, videos: map[string][]byte{"own": fakeMP4(512), "late": fakeMP4(512), "hung": fakeMP4(512)}}
+	device.evidence.active = nil
+	device.evidence.noted = device.evidence.recording
+	session := func(name string) endedSession {
+		return endedSession{recording: name, record: deviceprovider.SessionRecord{Provider: "fake", ProviderRef: name}}
+	}
+	if err := device.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	takeArtifacts(t, device)
+	late, hung := &Appium{awaiting: []endedSession{session("late")}}, &Appium{awaiting: []endedSession{session("hung")}}
+	device.awaiting, device.branches = []endedSession{session("own")}, []*Appium{hung, late}
+	time.AfterFunc(50*time.Millisecond, func() { late.tornDown.Store(true) })
+	device.CollectDeviceVideos(context.Background())
+	var kept []string
+	artifacts := takeArtifacts(t, device)
+	for _, video := range keptArtifacts(artifacts, protocol.ArtifactDeviceVideo) {
+		kept = append(kept, video.Recording)
+	}
+	if !slices.Equal(kept, []string{"own", "late"}) || len(hung.awaiting) != 0 {
+		t.Fatalf("kept %v, the hung branch holds %d", kept, len(hung.awaiting))
+	}
+	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); !slices.Equal(reasons, []string{protocol.DeviceEvidenceOmittedNotReady}) {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
+// A session lost and never renewed is the one that shows the failure: its
+// device cloud video is fetched too, once.
+func TestProviderVideoOfALostSessionIsFetched(t *testing.T) {
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	fake := &fakeAppium{}
+	source := &notReadySource{Provider: generic, fake: fake, ready: fakeMP4(512)}
+	device := startRecordingDevice(t, fake, nil)
+	device.provider = source
+	device.evidence.active = nil
+	device.markSessionLost(errors.New("the phone went away"))
+	for range 2 {
+		if err := device.Teardown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, wanted := device.DeviceVideosWanted(); !wanted {
+			t.Fatal("no video is wanted")
+		}
+		device.CollectDeviceVideos(context.Background())
+	}
+	if videos := keptArtifacts(takeArtifacts(t, device), protocol.ArtifactDeviceVideo); len(videos) != 1 {
+		t.Fatalf("videos %+v", videos)
+	}
+}
+
+// A teardown that could not start counts the device cloud's video too, and
+// a run without one waits for nothing.
+func TestAbandonedTeardownCountsProviderVideos(t *testing.T) {
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	device := startRecordingDevice(t, &fakeAppium{}, nil)
+	if err := device.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, wanted := device.DeviceVideosWanted(); wanted {
+		t.Fatal("a provider that records nothing is waited for")
+	}
+	device = startRecordingDevice(t, &fakeAppium{}, nil)
+	device.provider = &notReadySource{Provider: generic}
+	device.evidence.active = nil
+	device.AbandonDeviceArtifacts()
+	if _, wanted := device.DeviceVideosWanted(); wanted {
+		t.Fatal("an abandoned teardown is waited for")
+	}
+	if reasons := omittedReasons(takeArtifacts(t, device), protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedRunStopped {
+		t.Fatalf("omissions %v", reasons)
+	}
+}
+
+// Each device cloud video is handed off as soon as it is fetched:
 // once the archive's room refused one, the next session's video is omitted
 // as archive_quota without being downloaded.
 func TestProviderVideoRefusalStopsTheNextFetch(t *testing.T) {
@@ -544,8 +742,9 @@ func TestProviderVideoRefusalStopsTheNextFetch(t *testing.T) {
 	}
 	device.BindDeviceEvidence(share, refusing)
 	device.stopEvidenceLoop(context.Background())
-	device.evidence.ended = []endedSession{{recording: "first", record: device.record}, {recording: "second", record: device.record}}
-	device.fetchProviderVideos(context.Background(), endedSession{})
+	device.awaiting = []endedSession{{recording: "first", record: device.record}, {recording: "second", record: device.record}}
+	device.tornDown.Store(true)
+	device.CollectDeviceVideos(context.Background())
 	if source.asks != 1 {
 		t.Fatalf("%d cloud videos were fetched after the archive refused the first", source.asks)
 	}
@@ -553,6 +752,159 @@ func TestProviderVideoRefusalStopsTheNextFetch(t *testing.T) {
 	defer mu.Unlock()
 	if len(handed) != 2 || handed[0].Recording != "first" || handed[0].OmittedReason != "" || handed[1].Recording != "second" || handed[1].OmittedReason != protocol.DeviceEvidenceOmittedArchiveQuota {
 		t.Fatalf("handed off %+v", handed)
+	}
+}
+
+// cloudAPI is a device cloud as Init meets one: bound to the run's
+// account, with an API that completes records and serves recordings.
+type cloudAPI struct {
+	deviceprovider.Provider
+	mu       sync.Mutex
+	bound    deviceprovider.SessionRequest
+	answers  []error // for each ask about a session; the last one stays
+	asked    int
+	delay    time.Duration
+	video    []byte
+	videoErr error
+}
+
+func (c *cloudAPI) Bind(request deviceprovider.SessionRequest, _ []string) (deviceprovider.Provider, error) {
+	c.bound = request
+	return c, nil
+}
+
+func (c *cloudAPI) Plan(request deviceprovider.SessionRequest) (deviceprovider.SessionPlan, error) {
+	return deviceprovider.SessionPlan{ServerURL: request.ServerURL, Capabilities: request.Capabilities}, nil
+}
+
+func (c *cloudAPI) CompleteRecord(ctx context.Context, record deviceprovider.SessionRecord) (deviceprovider.SessionRecord, error) {
+	c.mu.Lock()
+	err := c.answers[min(c.asked, len(c.answers)-1)]
+	c.asked++
+	c.mu.Unlock()
+	select {
+	case <-time.After(c.delay):
+	case <-ctx.Done():
+		return record, deviceprovider.ErrArtifactNotReady
+	}
+	if err == nil {
+		record.Model, record.DashboardURL = "Galaxy S24", "https://dashboard.example/s/1"
+	}
+	return record, err
+}
+
+func (c *cloudAPI) SessionVideo(_ context.Context, _ deviceprovider.SessionRecord, w io.Writer, _ int64) (int64, error) {
+	if c.videoErr != nil {
+		return 0, c.videoErr
+	}
+	n, err := w.Write(c.video)
+	return int64(n), err
+}
+
+// A device cloud run from Init to its video: the provider is bound to the
+// run, the session record completed (outside every step's time), again
+// after a renewal, and each session's video kept.
+func TestDeviceCloudFromInitToVideo(t *testing.T) {
+	evidenceTestDefaults(t)
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	cloud := &cloudAPI{Provider: generic, answers: []error{deviceprovider.ErrArtifactNotReady, nil}, delay: 100 * time.Millisecond, video: fakeMP4(512)}
+	previousLookup, previousRetry := lookupProvider, completeRecordRetry
+	lookupProvider, completeRecordRetry = func(string) (deviceprovider.Provider, error) { return cloud, nil }, 10*time.Millisecond
+	t.Cleanup(func() { lookupProvider, completeRecordRetry = previousLookup, previousRetry })
+	fake := &fakeAppium{}
+	device := startBoundDevice(t, fake, ipad, nil, map[string]any{"appium_evidence_video": true, "appium_provider_options": map[string]any{"device": "Galaxy"}})
+	if cloud.bound.Options["device"] != "Galaxy" || !cloud.bound.Video || cloud.bound.ServerURL == "" {
+		t.Fatalf("bound with %+v", cloud.bound)
+	}
+	result := run(t, device, quickStep)
+	if record, ok := deviceprovider.RecordFromEvidence(result.ProtocolEvidence[deviceprovider.EvidenceKey]); !ok || record.Model == "" || record.DashboardURL == "" {
+		t.Fatalf("the first step carries %+v", record)
+	}
+	if result.Duration > 90*time.Millisecond {
+		t.Fatalf("the step's time %s holds the API's", result.Duration)
+	}
+	fake.mu.Lock()
+	fake.ended = true
+	fake.mu.Unlock()
+	run(t, device, quickStep)
+	if err := device.RenewSession(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if cloud.asked != 3 || device.record.DashboardURL == "" {
+		t.Fatalf("asked %d times, record %+v", cloud.asked, device.record)
+	}
+	if err := device.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	device.CollectDeviceVideos(context.Background())
+	if videos := keptArtifacts(takeArtifacts(t, device), protocol.ArtifactDeviceVideo); len(videos) != 2 {
+		t.Fatalf("videos %+v", videos)
+	}
+	unresolved := map[string]any{"appium_server_url": "http://127.0.0.1:1", "appium_capabilities": ipad, "appium_provider_options": map[string]any{"device": "{{secret.GONE}}"}}
+	if err := (&Appium{}).Init(context.Background(), unresolved); err == nil || !strings.Contains(err.Error(), "option device holds a reference") {
+		t.Fatalf("an unresolved option: %v", err)
+	}
+}
+
+// A cloud API that fails, or is slower than its time, leaves the record as
+// the session gave it, with the model of the same device's last session.
+func TestDeviceCloudRecordWithoutTheAPI(t *testing.T) {
+	previousTimeout, previousRetry := completeRecordTimeout, completeRecordRetry
+	completeRecordTimeout, completeRecordRetry = 100*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { completeRecordTimeout, completeRecordRetry = previousTimeout, previousRetry })
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	record := deviceprovider.SessionRecord{Provider: "generic", DeviceTag: "a1b2c3"}
+	last := deviceprovider.SessionRecord{Model: "Galaxy S24", DeviceTag: "a1b2c3"}
+	for name, cloud := range map[string]*cloudAPI{
+		"refused":   {answers: []error{errors.New("HTTP 401")}},
+		"not ready": {answers: []error{deviceprovider.ErrArtifactNotReady}},
+		"slow":      {answers: []error{nil}, delay: time.Minute},
+	} {
+		cloud.Provider = generic
+		device := &Appium{provider: cloud}
+		started := time.Now()
+		if got := device.completeRecord(context.Background(), record, deviceprovider.SessionRecord{}); !got.Equal(record) {
+			t.Errorf("%s: record %+v", name, got)
+		}
+		if got := device.completeRecord(context.Background(), record, last); got.Model != "Galaxy S24" {
+			t.Errorf("%s: record %+v", name, got)
+		}
+		if time.Since(started) > 5*time.Second {
+			t.Errorf("%s: took %s", name, time.Since(started))
+		}
+		if name == "refused" && cloud.asked != 2 {
+			t.Errorf("a refusal was asked again: %d", cloud.asked)
+		}
+	}
+	for name, want := range map[string]bool{"": false, "generic": false, " Local ": true, "kobiton": true, "browserstack": false, "nope": false} {
+		if allowsShell(name) != want {
+			t.Errorf("shell for %q = %v", name, !want)
+		}
+	}
+}
+
+// A recording over the segment limit is too_large; over what is left of the
+// virtual user's budget, run_byte_limit.
+func TestDeviceCloudVideoOverALimit(t *testing.T) {
+	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
+	for _, tc := range []struct {
+		remaining int64
+		want      string
+	}{{0, protocol.DeviceEvidenceOmittedTooLarge}, {segmentByteLimit / 2, protocol.DeviceEvidenceOmittedRunBytes}} {
+		share := protocol.NewDeviceEvidenceShare()
+		device := startBoundDevice(t, &fakeAppium{}, ipad, share, map[string]any{"appium_evidence_video": true})
+		device.stopEvidenceLoop(context.Background())
+		takeArtifacts(t, device)
+		if tc.remaining > 0 && !share.Use(share.Remaining()-tc.remaining) {
+			t.Fatal("the budget could not be used up")
+		}
+		source := &cloudAPI{Provider: generic, videoErr: deviceprovider.ErrArtifactTooLarge}
+		if !device.fetchProviderVideo(context.Background(), source, endedSession{recording: "cloud", record: device.record}) {
+			t.Fatal("a recording over the limit is asked for again")
+		}
+		if reasons := omittedReasons(takeArtifacts(t, device), protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != tc.want {
+			t.Fatalf("omissions %v, want %s", reasons, tc.want)
+		}
 	}
 }
 
@@ -711,7 +1063,7 @@ func TestVideoSegmentLengthIsClamped(t *testing.T) {
 // secret in it withholds pixels like any other capability; a device
 // cloud's access key still does not.
 func TestUnlockKeySecretWithholdsPixels(t *testing.T) {
-	for _, name := range []string{"appium:unlockKey", "unlockKey", "appium:unlockType", "appium:unlockStrategy"} {
+	for _, name := range []string{"appium:unlockKey", "unlockKey", "appium:unlockType", "appium:unlockStrategy", "kobiton:passcodeKey"} {
 		if credentialCapability(name) {
 			t.Errorf("%s is exempt as a credential", name)
 		}
@@ -1397,7 +1749,7 @@ func TestCredentialExemptionOnlyWhereCloudsTakeThem(t *testing.T) {
 	}
 }
 
-// A device cloud fetch cut short by the teardown's deadline is not_ready,
+// A device cloud fetch cut short by the end of its wait is not_ready,
 // not a failed recording; a closing session starts no loop.
 func TestProviderFetchPastItsDeadlineIsNotReady(t *testing.T) {
 	generic, _ := deviceprovider.Lookup(deviceprovider.Generic)
@@ -1405,11 +1757,12 @@ func TestProviderFetchPastItsDeadlineIsNotReady(t *testing.T) {
 	device := startRecordingDevice(t, fake, nil)
 	device.provider = &blockingSource{Provider: generic}
 	device.evidence.active = nil
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	if err := device.Teardown(ctx); err != nil {
+	if err := device.Teardown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	device.CollectDeviceVideos(ctx)
 	artifacts := takeArtifacts(t, device)
 	if reasons := omittedReasons(artifacts, protocol.ArtifactDeviceVideo); len(reasons) != 1 || reasons[0] != protocol.DeviceEvidenceOmittedNotReady {
 		t.Fatalf("omissions %v", reasons)

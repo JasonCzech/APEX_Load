@@ -220,7 +220,7 @@ func catalogCrossFieldIssue(issue string) bool {
 // "pac") or offering a rejected one fails. TestConfigCatalogClosedSelects-
 // HaveVocabulary requires a row here for every closed select.
 var catalogClosedSelectVocabulary = map[string][]string{
-	"config.appium.provider.name":                          {"generic", "local"},
+	"config.appium.provider.name":                          {"generic", "local", "browserstack", "kobiton"},
 	"config.appium.timing.settle":                          {"auto", "stable", "none"},
 	"config.appium.timing.probe":                           {"source", "screenshot"},
 	"config.think_time.type":                               {"none", "fixed", "recorded", "random_percentage", "gaussian", "normal", "uniform", "exponential"},

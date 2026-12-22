@@ -592,7 +592,8 @@ type AppiumConfig struct {
 	ElementTimeoutMs int `json:"element_timeout_ms,omitempty"`
 	// Provider is where the device lives (pkg/deviceprovider): generic, the
 	// default, opens the session as written; local marks a lab device or
-	// emulator next to the generator. omitzero keeps the digest of a script
+	// emulator next to the generator; browserstack and kobiton are device
+	// clouds. omitzero keeps the digest of a script
 	// that names none.
 	Provider AppiumProviderConfig `json:"provider,omitzero"`
 	// Timing is how a step's time is measured: until the next screen is
@@ -680,18 +681,21 @@ func (t AppiumTimingConfig) IsZero() bool {
 	return t.Settle == "" && t.StableMs == 0 && t.Probe == "" && t.HubCorrection == nil
 }
 
-// AppiumProviderConfig names a device provider. The device cloud adapters
-// add their options here.
+// AppiumProviderConfig names a device provider and sets its options.
 type AppiumProviderConfig struct {
 	// Name is a deviceprovider registry name; empty means generic. Lookup
 	// trims and folds case, so the schema does too (x-apex-enum-fold); its
 	// values mirror deviceprovider.Names() (a schemagen test checks).
-	Name string `json:"name,omitempty" jsonschema:"enum=,enum=generic,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+	Name string `json:"name,omitempty" jsonschema:"enum=,enum=browserstack,enum=generic,enum=kobiton,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+	// Options are the device cloud's session settings (device, os_version,
+	// name and more; each adapter lists its own and refuses any
+	// other). generic and local take none.
+	Options map[string]any `json:"options,omitempty"`
 }
 
 // IsZero reports a provider block the script did not set.
 func (p AppiumProviderConfig) IsZero() bool {
-	return p.Name == ""
+	return p.Name == "" && len(p.Options) == 0
 }
 
 type SAPGUIConfig struct {

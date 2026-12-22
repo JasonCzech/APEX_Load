@@ -258,6 +258,10 @@ type MultiGroupEngine struct {
 	// or a scale-down. Virtual users' device evidence keys on it.
 	runHardStopCtx context.Context
 	runHardStop    context.CancelFunc
+	// deviceVideos holds the waits for device cloud recordings.
+	deviceVideos *deviceVideoCollections
+	// loadEnded is set once a run returned its result.
+	loadEnded bool
 }
 
 type GroupResult struct {
@@ -964,7 +968,23 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	// The explicit hard stop has its own context: the duration end cancels
 	// baseCtx after its ramp-down, this one never. It is left to the
 	// caller's context once Run returns (every virtual user is done then).
-	runHardStopCtx, runHardStop := context.WithCancel(ctx)
+	collectionsCtx, collections := withDeviceVideoCollections(ctx)
+	runHardStopCtx, runHardStop := context.WithCancel(collectionsCtx)
+	releaseCollections := collections.follow(runHardStopCtx)
+	defer func() {
+		if runResult == nil || runHardStopCtx.Err() != nil {
+			// Stopped hard, or a run with no result: nothing is worth
+			// waiting for.
+			collections.cancel()
+			return
+		}
+		// The run is over; its caller may cancel its context now without
+		// ending the waits (CollectDeviceVideos does).
+		releaseCollections()
+		mge.mu.Lock()
+		mge.loadEnded = true
+		mge.mu.Unlock()
+	}()
 	loopCtx, loopCancel := context.WithCancel(baseCtx)
 	launchCtx, launchCancel := context.WithCancel(loopCtx)
 	arrivalCtx, arrivalCancel := context.WithCancel(baseCtx)
@@ -988,6 +1008,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.gracefulCancel = gracefulCancel
 	mge.cancel = baseCancel
 	mge.runHardStopCtx, mge.runHardStop = runHardStopCtx, runHardStop
+	mge.deviceVideos = collections
 	mge.softStop = explicitGracefulStop
 	preRunHardStopRequested := mge.hardStopRequested
 	preRunGracefulStopRequested := mge.gracefulStopRequested && !preRunHardStopRequested
@@ -4176,6 +4197,9 @@ func (mge *MultiGroupEngine) stop(hard bool) {
 	if hard {
 		mge.hardStopRequested = true
 		runHardStop = mge.runHardStop
+		if mge.deviceVideos != nil {
+			mge.deviceVideos.cancel()
+		}
 	}
 	mge.releaseQuotaPausesLocked()
 	cancel := mge.cancel

@@ -8,6 +8,43 @@ export function appiumProviderFor(name: string): AppiumProviderConfig | undefine
   return name ? { name } : undefined
 }
 
+/** The device clouds a script may name, with the options each takes. */
+export const APPIUM_DEVICE_CLOUDS: Record<string, { label: string; hub: string; options: string[] }> = {
+  browserstack: {
+    label: 'BrowserStack App Automate',
+    hub: 'hub-cloud.browserstack.com',
+    options: ['device', 'os_version', 'project', 'build', 'name', 'video', 'device_logs', 'network_logs', 'idle_timeout_seconds'],
+  },
+  kobiton: {
+    label: 'Kobiton',
+    hub: 'api.kobiton.com',
+    options: ['device', 'os_version', 'device_group', 'runtime', 'name', 'description'],
+  },
+}
+
+/** The device cloud a (lower-case) provider name means, if it is one. */
+export function appiumDeviceCloud(name: string) {
+  return Object.entries(APPIUM_DEVICE_CLOUDS).find(([key]) => key === name)?.[1]
+}
+
+/**
+ * The options to start a device cloud with: the ones it had before in this
+ * editor, else those of the previous cloud it also takes.
+ */
+export function appiumOptionsForCloud(name: string, remembered: Record<string, unknown> | undefined, previous: Record<string, unknown> | undefined): Record<string, unknown> {
+  const cloud = appiumDeviceCloud(name)
+  if (!cloud) return {}
+  return remembered || Object.fromEntries(Object.entries(previous || {}).filter(([key]) => cloud.options.includes(key)))
+}
+
+/** The provider block with other options; an empty map is left out. */
+export function appiumProviderWithOptions(provider: AppiumProviderConfig | undefined, options: Record<string, unknown>): AppiumProviderConfig | undefined {
+  const next: AppiumProviderConfig = { ...provider, options }
+  if (Object.keys(options).length === 0) delete next.options
+  if (!next.name) delete next.name
+  return Object.keys(next).length > 0 ? next : undefined
+}
+
 /** The stable screen window the generator uses when none is set. */
 export const APPIUM_DEFAULT_STABLE_MS = 500
 export const APPIUM_MAX_STABLE_MS = 60000
@@ -33,7 +70,7 @@ export const APPIUM_MAX_METRICS_INTERVAL_MS = 600000
 
 /**
  * The metrics block after one change: an unset switch follows the provider
- * (on for local, off for generic), the default interval is left out, and a
+ * (off for generic, on for any other), the default interval is left out, and a
  * block with nothing set is none at all.
  */
 export function appiumMetricsWith(metrics: AppiumMetricsConfig | undefined, change: Partial<AppiumMetricsConfig>): AppiumMetricsConfig | undefined {
@@ -54,7 +91,8 @@ export function appiumMetricsOn(config?: AppiumConfig): boolean {
 export function appiumDeviceSummary(config?: AppiumConfig): string {
   const capabilities = config?.capabilities || {}
   const platform = typeof capabilities.platformName === 'string' ? capabilities.platformName : ''
-  const device = typeof capabilities['appium:deviceName'] === 'string' ? capabilities['appium:deviceName'] : ''
+  const option = config?.provider?.options?.device
+  const device = typeof capabilities['appium:deviceName'] === 'string' ? capabilities['appium:deviceName'] : typeof option === 'string' ? option : ''
   const where = config?.server_url ? serverHost(config.server_url) : 'server pending'
   return [platform, device, where].filter(Boolean).join(' · ')
 }

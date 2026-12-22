@@ -739,6 +739,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Appium', group: 'Transport & connections', path: 'config.appium.session_timeout_ms' },
  { category: 'Appium', group: 'Transport & connections', path: 'config.appium.element_timeout_ms' },
  { category: 'Appium', group: 'Target & identity', path: 'config.appium.provider.name' },
+ { category: 'Appium', group: 'Target & identity', path: 'config.appium.provider.options' },
  { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.timing.settle' },
  { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.timing.stable_ms' },
  { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.timing.probe' },

@@ -26,7 +26,7 @@ func processorPauseTargetsLocked(test *ManagedTest) (map[string]bool, error) {
 	assignedGroups := make(map[string]bool)
 	for _, shard := range shards {
 		assignedGroups[shard.Group] = true
-		if remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[shard.Target]) || isTerminalRemoteLifecycle(test.remoteTargetStates[shard.Target]) {
+		if remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[shard.Target]) || remoteTargetLoadEndedLocked(test, shard.Target) {
 			continue
 		}
 		if shard.RuntimeResourceClaim != nil && !generatorrpc.ValidRuntimeResourceClaim(shard.RuntimeResourceClaim) {
@@ -58,7 +58,7 @@ func processorPauseTargetsLocked(test *ManagedTest) (map[string]bool, error) {
 	knownGroups := make(map[string]bool)
 	for _, shard := range shards {
 		knownGroups[shard.Group] = true
-		if remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[shard.Target]) || isTerminalRemoteLifecycle(test.remoteTargetStates[shard.Target]) {
+		if remoteTargetStateIntentionallyRemoved(test.remoteTargetStates[shard.Target]) || remoteTargetLoadEndedLocked(test, shard.Target) {
 			continue
 		}
 		claim := shard.RuntimeResourceClaim
@@ -94,7 +94,7 @@ func activePauseTargetsLocked(test *ManagedTest, targets []string) []string {
 	active := make([]string, 0, len(targets))
 	for _, target := range targets {
 		state := test.remoteTargetStates[target]
-		if !remoteTargetStateIntentionallyRemoved(state) && !isTerminalRemoteLifecycle(state) {
+		if !remoteTargetStateIntentionallyRemoved(state) && !remoteTargetLoadEndedLocked(test, target) {
 			active = append(active, target)
 		}
 	}
@@ -105,7 +105,7 @@ func (tr *TestRunner) pauseTargetActive(test *ManagedTest, target string) bool {
 	tr.mu.RLock()
 	defer tr.mu.RUnlock()
 	state := test.remoteTargetStates[target]
-	return !remoteTargetStateIntentionallyRemoved(state) && !isTerminalRemoteLifecycle(state)
+	return !remoteTargetStateIntentionallyRemoved(state) && !remoteTargetLoadEndedLocked(test, target)
 }
 
 // Probe only approved control-plane peers, before any participant is mutated.

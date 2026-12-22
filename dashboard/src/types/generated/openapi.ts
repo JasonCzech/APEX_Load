@@ -8856,6 +8856,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -29342,6 +29343,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -30943,6 +30945,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -39644,6 +39647,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -53940,6 +53944,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -54995,6 +55000,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -56564,6 +56570,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -59438,6 +59445,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -66669,6 +66677,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -76316,6 +76325,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -115535,6 +115545,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -128787,6 +128798,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -129752,6 +129764,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -130302,6 +130315,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -130837,6 +130851,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -131372,6 +131387,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -162629,6 +162645,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -195119,6 +195136,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -196550,6 +196568,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -204731,6 +204750,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -215045,6 +215065,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -216606,6 +216627,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -219648,6 +219670,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -221854,6 +221877,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -224196,6 +224220,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -226718,6 +226743,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -229236,6 +229262,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -231758,6 +231785,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -246884,6 +246912,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -253886,6 +253915,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -254939,6 +254969,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -256553,6 +256584,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -263537,6 +263569,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -264095,6 +264128,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -265144,6 +265178,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
@@ -266966,6 +267001,7 @@ export interface operations {
               };
               "provider"?: {
                 "name"?: string;
+                "options"?: Record<string, unknown>;
               };
               "server_url"?: string;
               "session_timeout_ms"?: number;
@@ -268023,6 +268059,7 @@ export interface operations {
                 };
                 "provider"?: {
                   "name"?: string;
+                  "options"?: Record<string, unknown>;
                 };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;

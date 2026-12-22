@@ -72,12 +72,15 @@ func runProtocolTeardown(p interface {
 	if p == nil {
 		return nil
 	}
-	ctx, cancel := teardownContext()
-	defer cancel()
-	err := callProtocolTeardown(ctx, p, currentRedactionConfig(providers...))
+	err := func() error {
+		ctx, cancel := teardownContext()
+		defer cancel()
+		return callProtocolTeardown(ctx, p, currentRedactionConfig(providers...))
+	}()
 	if err != nil {
 		slog.Warn("protocol teardown failed", "error", err)
 	}
+	collectDeviceVideos(p)
 	return err
 }
 

@@ -853,14 +853,17 @@ export interface AppiumEvidenceConfig {
 }
 
 export interface AppiumMetricsConfig {
-  // enabled: unset, on for the local provider and off for generic.
+  // enabled: unset, on for every provider but generic.
   enabled?: boolean
   // interval_ms: 5000 when unset, from 1000 to 600000.
   interval_ms?: number
 }
 
 export interface AppiumProviderConfig {
+  // name: generic (default, absent), local, browserstack or kobiton.
   name?: string
+  // options: the device cloud's session settings (device, os_version, name, ...).
+  options?: Record<string, unknown>
 }
 
 export interface AppiumTimingConfig {

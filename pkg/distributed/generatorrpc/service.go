@@ -1120,6 +1120,7 @@ type Service struct {
 	metricsBroker        *metricsBroker
 	archiveManager       *archiveManager
 	cleanFinalizing      map[terminalBatchKey]bool
+	deviceVideoWaits     deviceVideoWaits
 }
 
 func (s *Service) SetDraining(draining bool) {
@@ -1381,6 +1382,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	s.SetDraining(true)
+	s.deviceVideoWaits.close()
 	var failures []error
 	epochQuiesced := true
 	s.mu.RLock()
@@ -1546,6 +1548,8 @@ func (s *Service) finishStoppedTest(testID string, assignment assignedTest, writ
 // every one of its executions ended; each caller guarantees both. Until the
 // terminal outcome is published the run is therefore marked finalizing.
 func (s *Service) finishStoppedTestWithState(testID string, assignment assignedTest, writer *archiveRecorder, finalState string, finalError string) (string, string) {
+	// Runs after completeStoppingTest: no stop can be noted for the run then.
+	defer s.deviceVideoWaits.forget(testID, assignment.executionGeneration)
 	defer s.completeStoppingTest(testID, assignment.executionGeneration)
 	s.mu.Lock()
 	s.markRunFinalizingLocked(testID, assignment)
@@ -1555,6 +1559,9 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		gate(testID)
 	}
 	archiveFinalized := true
+	// The load is over; what the archive still waits for is not part of it.
+	completedAt := time.Now()
+	loadEndedUnixMs := int64(0)
 	assignment = s.lifecycleCoordinator.finish(assignment)
 	finalState = strings.ToUpper(strings.TrimSpace(finalState))
 	if finalState == "" {
@@ -1570,8 +1577,11 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		// Retain this explicit phase for subscribers/reconnects so the final
 		// collection is not mistaken for a stalled running generator while
 		// archive finalization is pending. Its collection identity is unchanged.
-		s.metricsBroker.publishFinalizing(s.metricsBatchForAssignment(testID, assignment, MetricsLifecycleFinalizing, ""), s.metricsBatchIsCurrent)
-		err := s.finalizeArchiveWriter(writer, finalState, time.Now(), finalError)
+		finalizing := s.metricsBatchForAssignment(testID, assignment, MetricsLifecycleFinalizing, "")
+		loadEndedUnixMs = finalizing.GetTimestampUnixMs()
+		s.metricsBroker.publishFinalizing(finalizing, s.metricsBatchIsCurrent)
+		s.collectDeviceVideos(testID, assignment, finalState)
+		err := s.finalizeArchiveWriter(writer, finalState, completedAt, finalError)
 		if err != nil {
 			archiveFinalized = false
 			finalState = "FAILED"
@@ -1583,6 +1593,11 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		}
 	}
 	batch = s.metricsBatchForAssignment(testID, assignment, finalState, finalError)
+	if loadEndedUnixMs > 0 {
+		// The terminal batch repeats the last collection. It is a point of
+		// the load's end, not of the moment the archive was closed.
+		batch.TimestampUnixMs = loadEndedUnixMs + 1
+	}
 	key := terminalBatchKey{testID: testID, generation: assignment.executionGeneration}
 	s.metricsBroker.lockPublication()
 	s.mu.Lock()
@@ -3257,6 +3272,9 @@ func (s *Service) completeExecutionCallbacks(testID string, groupName string, ex
 		<-exec.publisherDone
 	}
 	s.publishExecutionSnapshot(testID, groupName, exec)
+	s.mu.Lock()
+	s.deviceVideoWaits.add(testID, exec)
+	s.mu.Unlock()
 	s.finishExecutionInstance(testID, groupName, exec, err)
 	// done is the reuse barrier: every callback holding this execution identity
 	// has completed before stop/fence waiters are allowed to clear stoppingTests.

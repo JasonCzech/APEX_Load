@@ -927,6 +927,7 @@ func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *test
 		"config.appium.session_timeout_ms":             "120000",
 		"config.appium.element_timeout_ms":             "20000",
 		"config.appium.provider.name":                  `"local"`,
+		"config.appium.provider.options":               `{"device":"Samsung Galaxy S24","os_version":"14.0","project":"Shop","build":"412","name":"Checkout","device_logs":true,"idle_timeout_seconds":300}`,
 		"config.appium.timing.settle":                  `"stable"`,
 		"config.appium.timing.stable_ms":               "800",
 		"config.appium.timing.probe":                   `"screenshot"`,
@@ -980,6 +981,11 @@ func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *test
 			for _, category := range categories {
 				script := settingsTestScript()
 				script.Protocol = protocol
+				if field.Path == "config.appium.provider.options" {
+					// Only a device cloud takes options.
+					script.Config.Appium.Provider.Name = "browserstack"
+					script.Config.Appium.ServerURL = "https://{{secret.U}}:{{secret.K}}@hub-cloud.browserstack.com/wd/hub"
+				}
 				updated, errs := applyImportSettings(script, category, []ImportSettingsChange{settingChange(field.Path, sample)})
 				if len(errs) != 0 || updated == nil {
 					t.Errorf("%s under %q: errs=%v", field.Path, category, errs)

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -69,7 +68,7 @@ type deviceLogs struct {
 	// dropped counts closed logs given up past maxClosedDeviceLogEntries
 	// (not even counted in the archive).
 	dropped int
-	// localShell: the provider is local, so the device time may be read
+	// localShell: the provider allows adb shell, so the device time may be read
 	// with date through mobile: shell (as the shell metric sources are
 	// sent only then); shellOff: the server refused mobile: shell, so it is
 	// not asked again.
@@ -101,7 +100,7 @@ type sessionLog struct {
 
 func parseDeviceLogConfig(config map[string]any, provider string) *deviceLogs {
 	on, _ := config["appium_evidence_device_log"].(bool)
-	return &deviceLogs{enabled: on, localShell: strings.EqualFold(strings.TrimSpace(provider), deviceprovider.Local)}
+	return &deviceLogs{enabled: on, localShell: allowsShell(provider)}
 }
 
 // beginDeviceLog starts a new session's log as the session opens: the
@@ -342,7 +341,7 @@ func (a *Appium) noteDeviceLogReadFailed() {
 
 // measureDeviceClock reads the device's time once, bracketed by the
 // command's send and answer: the offset is the device time minus the
-// command's midpoint. On an Android session of the local provider whose
+// command's midpoint. On an Android session whose provider allows adb shell and whose
 // server runs shell commands, date +%s.%N%z through mobile: shell gives the
 // time to the nanosecond (error: half the round trip plus a millisecond).
 // Otherwise, or when the shell is refused or its answer has no fraction
@@ -396,8 +395,8 @@ func deviceClockFrom(device, sent, answered time.Time, resolutionError time.Dura
 }
 
 // measureShellClock reads the device time with date +%s.%N%z through
-// mobile: shell, when the server may run it: an Android session of the
-// local provider (the shell metric sources' rule) whose server has not
+// mobile: shell, when the server may run it: an Android session whose
+// provider allows it (the shell metric sources' rule) and whose server has not
 // refused the shell, in this session's metric probe or an earlier clock
 // read. A refusal is remembered; an answer without nanoseconds (a date
 // without %N prints the letter) falls back to getDeviceTime.

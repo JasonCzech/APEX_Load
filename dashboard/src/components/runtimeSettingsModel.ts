@@ -1126,7 +1126,7 @@ export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
   AppiumConfig: 'capabilities:* element_timeout_ms evidence:AppiumEvidenceConfig metrics:AppiumMetricsConfig provider:AppiumProviderConfig server_url session_timeout_ms timing:AppiumTimingConfig',
   AppiumEvidenceConfig: 'device_log keep_pixels_after_sensitive_input relaunch_after_crash video video_segment_seconds',
   AppiumMetricsConfig: 'enabled interval_ms',
-  AppiumProviderConfig: 'name',
+  AppiumProviderConfig: 'name options:*',
   AppiumTimingConfig: 'hub_correction probe settle stable_ms',
   AuthConfig: 'domain hosts password token type username',
   BrowserCacheSimulationConfig: 'cache_content_urls check_newer_versions clear_cache_for_new_user download_non_html_resources new_user_each_iteration simulate_cache simulate_prefetch',

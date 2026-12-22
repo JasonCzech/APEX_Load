@@ -64,8 +64,8 @@ const (
 	partialLimit     = "session_byte_limit"
 )
 
-// providerVideoFetchTimeout bounds the wait for a device cloud's own video
-// (evidence fetch time); providerVideoPoll spaces the asks.
+// providerVideoFetchTimeout bounds the wait for the device cloud's own
+// videos at the virtual user's end; providerVideoPoll spaces the asks.
 var (
 	providerVideoFetchTimeout = 120 * time.Second
 	providerVideoPoll         = 2 * time.Second
@@ -102,8 +102,8 @@ const scratchGrowth = int64(4 << 20)
 // errScratchFull is a pull the generator's scratch space could not hold.
 var errScratchFull = errors.New("the generator's device evidence scratch space is full")
 
-// maxEndedProviderSessions bounds the renewed-away sessions whose device
-// cloud video is fetched at teardown.
+// maxEndedProviderSessions bounds the ended sessions of a virtual user whose
+// device cloud video is fetched once it is done.
 const maxEndedProviderSessions = 64
 
 // deviceEvidence is a device session's evidence state; what the virtual
@@ -146,9 +146,9 @@ type deviceEvidence struct {
 	// tentative is a failed step's screenshot, kept only once the step is
 	// known not to be retried.
 	tentative *protocol.DeviceArtifact
-	// ended lists the sessions a renewal replaced, whose device cloud video
-	// is fetched at teardown.
-	ended   []endedSession
+	// noted is the recording of the last session noted for its device cloud
+	// video (noteEndedSession).
+	noted   string
 	pending []protocol.DeviceArtifact
 	// commands counts the recording commands sent (a step's evidence work
 	// is left out of its time only when it sent one).
@@ -301,14 +301,15 @@ func newRecordingName() string {
 // credentialCapability reports a capability that carries a credential (a
 // device cloud's user name or access key): a secret in it never reaches the
 // screen. The device unlock capabilities (appium:unlockKey with
-// unlockType, unlockStrategy and the rest) are never one: Appium enters
-// the unlock PIN, password or pattern on the device's lock screen.
+// unlockType, unlockStrategy and the rest, and kobiton:passcodeKey) are
+// never one: the server enters the unlock PIN, password or pattern on the
+// device's lock screen.
 func credentialCapability(name string) bool {
 	lower := strings.ToLower(name)
 	if cut := strings.LastIndexByte(lower, ':'); cut >= 0 {
 		lower = lower[cut+1:]
 	}
-	if strings.HasPrefix(lower, "unlock") {
+	if strings.HasPrefix(lower, "unlock") || strings.HasPrefix(lower, "passcode") {
 		return false
 	}
 	for _, word := range []string{"password", "passwd", "secret", "token", "credential", "auth"} {
@@ -436,11 +437,7 @@ func (a *Appium) beginEvidenceSession(ctx context.Context) {
 	if e == nil {
 		return
 	}
-	if e.recording != "" && e.record.Provider != "" && len(e.ended) < maxEndedProviderSessions {
-		if _, ok := a.providerRecords(); ok {
-			e.ended = append(e.ended, endedSession{recording: e.recording, record: e.record, withheld: !e.pixelsKept()})
-		}
-	}
+	a.noteEndedSession()
 	a.publishTentative()
 	e.recording = newRecordingName()
 	e.steps, e.videoSeq, e.videoBytes, e.shotSeq, e.shotsKept = 0, 0, 0, 0, 0
@@ -1221,6 +1218,18 @@ func (a *Appium) AbandonDeviceArtifacts() {
 	a.stopEvidenceLoop(stopped)
 	a.busy.Lock()
 	a.publishTentative()
+	a.noteEndedSession()
+	abandoned := a.takeAwaiting()
+	for _, branch := range a.takeBranches() {
+		abandoned = append(abandoned, branch.takeAwaiting()...)
+	}
+	if a.evidence == nil {
+		a.handOffOmitted(abandoned, protocol.DeviceEvidenceOmittedRunStopped)
+		abandoned = nil
+	}
+	for _, session := range abandoned {
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRunStopped)
+	}
 	a.outbox.put(a.takePending())
 	batches := a.outbox.take()
 	dir := ""
@@ -1360,121 +1369,266 @@ func (a *Appium) FinishDeviceArtifacts(ctx context.Context) {
 	a.busy.Unlock()
 }
 
-// fetchProviderVideos fetches a device cloud's own recordings of the
-// virtual user's sessions once they ended: the sessions a renewal replaced
-// and the last one. Each video is handed off as soon as it is fetched, so
-// the archive's refusal of one (DeviceEvidenceShare.StopVideo) is seen
-// before the next is fetched: the rest are then omitted as archive_quota
-// without being downloaded. ctx (the teardown's) bounds the whole.
-func (a *Appium) fetchProviderVideos(ctx context.Context, last endedSession) {
-	e := a.evidence
+// CollectDeviceVideos fetches a device cloud's own recordings of the
+// virtual user's sessions, which are ready only some time after each ended
+// (protocol.DeviceVideoCollector): the engine calls it once, after the last
+// Teardown returned. Every video still missing is asked for in turn until
+// providerVideoFetchTimeout has passed since the call, all sessions
+// together; one not ready by then is omitted as not_ready (the session
+// record keeps the provider's dashboard link). The run's stop, ctx's
+// cancellation, ends the wait (run_stopped). Each video is handed off as soon as it is fetched, so the
+// archive's refusal of one (DeviceEvidenceShare.StopVideo) is seen before
+// the next is fetched: the rest are then omitted as archive_quota without
+// being downloaded.
+func (a *Appium) CollectDeviceVideos(ctx context.Context) {
+	fetchCtx, cancel := context.WithTimeout(ctx, providerVideoFetchTimeout)
+	defer cancel()
+	unfetched := func() string {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return protocol.DeviceEvidenceOmittedRunStopped
+		}
+		return protocol.DeviceEvidenceOmittedNotReady
+	}
+	// A teardown that ran out of time may still be running; until it is
+	// done, its evidence is not ours to touch.
+	settled := a.waitTornDown(fetchCtx)
+	sessions, branches := a.takeAwaiting(), a.takeBranches()
 	source, ok := a.providerRecords()
-	if e == nil || !ok || !e.video || e.handoff == nil {
+	if !settled || a.evidence == nil || !ok {
+		for _, branch := range branches {
+			sessions = append(sessions, branch.takeAwaiting()...)
+		}
+		a.handOffOmitted(sessions, unfetched())
 		return
 	}
-	sessions := e.ended
-	e.ended = nil
-	if last.recording != "" && last.record.Provider != "" {
-		sessions = append(sessions, last)
+	for len(sessions) > 0 || len(branches) > 0 {
+		// A branch still being torn down holds up only its own videos.
+		var unsettled []*Appium
+		for _, branch := range branches {
+			if !branch.tornDown.Load() && fetchCtx.Err() == nil {
+				unsettled = append(unsettled, branch)
+				continue
+			}
+			sessions = append(sessions, branch.takeAwaiting()...)
+		}
+		branches = unsettled
+		var missing []endedSession
+		for _, session := range sessions {
+			if fetchCtx.Err() != nil || !a.fetchProviderVideo(fetchCtx, source, session) {
+				missing = append(missing, session)
+			}
+			deliver(a.takePending())
+		}
+		sessions = missing
+		if len(sessions) == 0 && len(branches) == 0 {
+			break
+		}
+		if fetchCtx.Err() != nil {
+			for _, branch := range branches {
+				sessions = append(sessions, branch.takeAwaiting()...)
+			}
+			a.handOffOmitted(sessions, unfetched())
+			break
+		}
+		timer := time.NewTimer(providerVideoPoll)
+		select {
+		case <-timer.C:
+		case <-fetchCtx.Done():
+			timer.Stop()
+		}
 	}
+	a.removeEvidenceDir()
+}
+
+// tornDownPoll is how often a collection looks whether a teardown that ran
+// out of time finished.
+const tornDownPoll = 50 * time.Millisecond
+
+// waitTornDown waits for a Teardown still running past its deadline.
+func (a *Appium) waitTornDown(ctx context.Context) bool {
+	for !a.tornDown.Load() {
+		select {
+		case <-time.After(tornDownPoll):
+		case <-ctx.Done():
+			return a.tornDown.Load()
+		}
+	}
+	return true
+}
+
+// DeviceVideosWanted reports whether the teardown may have left device
+// cloud videos to fetch, and the run they belong to
+// (protocol.DeviceVideoCollector).
+func (a *Appium) DeviceVideosWanted() (context.Context, bool) {
+	return a.runHardStop, a.videosWanted.Load()
+}
+
+// AdoptDeviceVideos takes over the recordings a parallel branch's instance
+// still waits for (protocol.DeviceVideoCollector), so the branch need not.
+// A branch whose teardown is still running is asked when the virtual user
+// ends.
+func (a *Appium) AdoptDeviceVideos(from protocol.DeviceVideoCollector) {
+	other, ok := from.(*Appium)
+	if !ok || other == a || !other.videosWanted.Load() {
+		return
+	}
+	if !other.tornDown.Load() {
+		a.awaitingMu.Lock()
+		held := len(a.branches) < maxEndedProviderSessions
+		if held {
+			a.branches = append(a.branches, other)
+		}
+		a.awaitingMu.Unlock()
+		if held {
+			return
+		}
+	}
+	a.handOffOmitted(a.awaitVideos(other.takeAwaiting()...), protocol.DeviceEvidenceOmittedNotReady)
+}
+
+// awaitVideos notes ended sessions whose device cloud video is fetched at
+// the virtual user's end. Past maxEndedProviderSessions the oldest go: they
+// are returned, for the caller to count.
+func (a *Appium) awaitVideos(sessions ...endedSession) (dropped []endedSession) {
+	a.awaitingMu.Lock()
+	defer a.awaitingMu.Unlock()
+	a.awaiting = append(a.awaiting, sessions...)
+	if over := len(a.awaiting) - maxEndedProviderSessions; over > 0 {
+		dropped = append(dropped, a.awaiting[:over]...)
+		a.awaiting = append([]endedSession(nil), a.awaiting[over:]...)
+	}
+	return dropped
+}
+
+func (a *Appium) takeBranches() []*Appium {
+	a.awaitingMu.Lock()
+	defer a.awaitingMu.Unlock()
+	branches := a.branches
+	a.branches = nil
+	return branches
+}
+
+func (a *Appium) takeAwaiting() []endedSession {
+	a.awaitingMu.Lock()
+	defer a.awaitingMu.Unlock()
+	sessions := a.awaiting
+	a.awaiting = nil
+	return sessions
+}
+
+// handOffOmitted counts sessions whose device cloud video is not fetched.
+func (a *Appium) handOffOmitted(sessions []endedSession, reason string) {
+	if len(sessions) == 0 || a.evidenceHandoff == nil {
+		return
+	}
+	omitted := make([]protocol.DeviceArtifact, 0, len(sessions))
 	for _, session := range sessions {
-		a.fetchProviderVideo(ctx, source, session)
-		deliver(a.takePending())
+		omitted = append(omitted, session.omission(reason))
+	}
+	deliver(omitted, a.evidenceHandoff)
+}
+
+// recordsAtProvider reports a session whose device cloud's own recording
+// the run is to keep.
+func (a *Appium) recordsAtProvider() bool {
+	_, ok := a.providerRecords()
+	return ok && a.evidence != nil && a.evidence.video && a.evidence.handoff != nil
+}
+
+// noteEndedSession notes the session that ends for its device cloud video,
+// once: a renewal replaces it, or the instance is torn down, whether or not
+// the session was lost before. It runs under busy or in the teardown.
+func (a *Appium) noteEndedSession() {
+	e := a.evidence
+	if !a.recordsAtProvider() || e.recording == "" || e.record.Provider == "" || e.noted == e.recording {
+		return
+	}
+	e.noted = e.recording
+	for _, dropped := range a.awaitVideos(endedSession{recording: e.recording, record: e.record, withheld: !e.pixelsKept()}) {
+		a.omitProviderVideo(dropped, protocol.DeviceEvidenceOmittedNotReady)
 	}
 }
 
-// fetchProviderVideo fetches one session's device cloud video, waiting up
-// to providerVideoFetchTimeout (and no longer than ctx) for it to be ready;
-// one not ready in time is omitted as not_ready (the session record keeps
-// the provider's dashboard link). Its index offsets are approximate.
-func (a *Appium) fetchProviderVideo(ctx context.Context, source deviceprovider.ArtifactSource, session endedSession) {
+func (session endedSession) artifact() protocol.DeviceArtifact {
+	return protocol.DeviceArtifact{Kind: protocol.ArtifactDeviceVideo, Recording: session.recording, Sequence: 1, ContentType: protocol.DeviceArtifactContentType(protocol.ArtifactDeviceVideo), Session: session.record.Evidence()}
+}
+
+func (session endedSession) omission(reason string) protocol.DeviceArtifact {
+	omitted := session.artifact()
+	omitted.Sequence, omitted.OmittedReason = 0, reason
+	return omitted
+}
+
+func (a *Appium) omitProviderVideo(session endedSession, reason string) {
+	a.evidence.pending = append(a.evidence.pending, session.omission(reason))
+}
+
+// fetchProviderVideo asks once for one session's device cloud video and
+// keeps it, or counts why not. It reports false for one to ask for again:
+// it is not ready, or what came is not a video. The index offsets are
+// approximate.
+func (a *Appium) fetchProviderVideo(ctx context.Context, source deviceprovider.ArtifactSource, session endedSession) bool {
 	e := a.evidence
-	artifact := protocol.DeviceArtifact{Kind: protocol.ArtifactDeviceVideo, Recording: session.recording, Sequence: 1, ContentType: protocol.DeviceArtifactContentType(protocol.ArtifactDeviceVideo), Session: session.record.Evidence()}
-	omit := func(reason string) {
-		omitted := artifact
-		omitted.Sequence, omitted.OmittedReason = 0, reason
-		e.pending = append(e.pending, omitted)
-	}
 	if session.withheld {
-		omit(protocol.DeviceEvidenceOmittedSecretWithheld)
-		return
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedSecretWithheld)
+		return true
 	}
 	if e.share.VideoStopped() {
 		// The archive's room already refused this virtual user's video.
-		omit(protocol.DeviceEvidenceOmittedArchiveQuota)
-		return
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedArchiveQuota)
+		return true
 	}
 	limit := min(segmentByteLimit, e.share.Remaining())
 	if limit < minSegmentPull {
-		omit(protocol.DeviceEvidenceOmittedRunBytes)
-		return
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRunBytes)
+		return true
 	}
 	reserved := protocol.ReserveDeviceScratch(minSegmentPull)
 	if reserved < minSegmentPull {
 		protocol.ReleaseDeviceScratch(reserved)
-		omit(protocol.DeviceEvidenceOmittedRunBytes)
-		return
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRunBytes)
+		return true
 	}
-	fetchCtx, cancel := context.WithTimeout(ctx, providerVideoFetchTimeout)
-	defer cancel()
-	for {
-		scratch := &scratchWriter{reserved: reserved}
-		path, size, err := a.writeScratch("video", func(file io.Writer) (int64, error) {
-			scratch.dst = file
-			return source.SessionVideo(fetchCtx, session.record, scratch, limit)
-		})
-		reserved = scratch.reserved
-		switch {
-		case err == nil && size > 0 && e.share.Use(size):
-			protocol.ReleaseDeviceScratch(reserved - size)
-			artifact.Path, artifact.Bytes, artifact.ScratchReserved, artifact.IndexApproximate = path, size, size, true
-			e.pending = append(e.pending, artifact)
-			return
-		case err == nil && size > 0:
-			removeScratch(path)
-			protocol.ReleaseDeviceScratch(reserved)
-			omit(protocol.DeviceEvidenceOmittedRunBytes)
-			return
-		case err == nil, errors.Is(err, deviceprovider.ErrArtifactNotReady):
-			removeScratch(path)
-		case fetchCtx.Err() != nil:
-			// The wait ran out while the video was still on its way.
-			removeScratch(path)
-			protocol.ReleaseDeviceScratch(reserved)
-			omit(protocol.DeviceEvidenceOmittedNotReady)
-			return
-		case errors.Is(err, errScratchFull):
-			removeScratch(path)
-			protocol.ReleaseDeviceScratch(reserved)
-			omit(protocol.DeviceEvidenceOmittedRunBytes)
-			return
-		default:
-			removeScratch(path)
-			protocol.ReleaseDeviceScratch(reserved)
-			omit(protocol.DeviceEvidenceOmittedRecordingFailed)
-			return
-		}
-		timer := time.NewTimer(providerVideoPoll)
-		select {
-		case <-fetchCtx.Done():
-			timer.Stop()
-			protocol.ReleaseDeviceScratch(reserved)
-			omit(protocol.DeviceEvidenceOmittedNotReady)
-			return
-		case <-timer.C:
-		}
+	scratch := &scratchWriter{reserved: reserved}
+	path, size, err := a.writeScratch("video", func(file io.Writer) (int64, error) {
+		scratch.dst = file
+		return source.SessionVideo(ctx, session.record, scratch, limit)
+	})
+	reserved = scratch.reserved
+	if err == nil && size > 0 && scratchStartsWith(path, protocol.LooksLikeMP4) && e.share.Use(size) {
+		protocol.ReleaseDeviceScratch(reserved - size)
+		artifact := session.artifact()
+		artifact.Path, artifact.Bytes, artifact.ScratchReserved, artifact.IndexApproximate = path, size, size, true
+		e.pending = append(e.pending, artifact)
+		return true
 	}
+	isVideo := err == nil && size > 0 && scratchStartsWith(path, protocol.LooksLikeMP4)
+	removeScratch(path)
+	protocol.ReleaseDeviceScratch(reserved)
+	switch {
+	case isVideo:
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRunBytes)
+	case err == nil, errors.Is(err, deviceprovider.ErrArtifactNotReady), ctx.Err() != nil:
+		return false
+	case errors.Is(err, errScratchFull), errors.Is(err, deviceprovider.ErrArtifactTooLarge) && limit < segmentByteLimit:
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRunBytes)
+	case errors.Is(err, deviceprovider.ErrArtifactTooLarge):
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedTooLarge)
+	default:
+		a.omitProviderVideo(session, protocol.DeviceEvidenceOmittedRecordingFailed)
+	}
+	return true
 }
 
 // closeEvidence stops the evidence before the session is deleted: the
 // loop ends, a recording still running is stopped and kept (dropped when
 // the run keeps no evidence), and the session that ends is noted for its
-// device cloud video. It returns that session.
-func (a *Appium) closeEvidence(ctx context.Context) endedSession {
+// device cloud video.
+func (a *Appium) closeEvidence(ctx context.Context) {
 	a.stopEvidenceLoop(ctx)
 	e := a.evidence
 	if e == nil {
-		return endedSession{}
+		return
 	}
 	e.closing = true
 	a.publishTentative()
@@ -1484,26 +1638,23 @@ func (a *Appium) closeEvidence(ctx context.Context) endedSession {
 	} else {
 		a.discardRecording(ctx, "")
 	}
-	if a.session == "" {
-		// Torn down already: its video was fetched then.
-		return endedSession{}
-	}
-	return endedSession{recording: e.recording, record: e.record, withheld: !e.pixelsKept()}
+	a.noteEndedSession()
 }
 
-// finishEvidence runs after the session was deleted: the device cloud's
-// videos are fetched, everything left is handed off, and the scratch
-// directory is removed.
-func (a *Appium) finishEvidence(ctx context.Context, last endedSession) {
+// finishEvidence runs after the session was deleted: everything finished is
+// handed off and the scratch directory is removed.
+func (a *Appium) finishEvidence() {
 	a.outbox.deliverAll()
-	e := a.evidence
-	if e == nil {
+	defer a.tornDown.Store(true)
+	if a.evidence == nil {
 		return
 	}
-	a.fetchProviderVideos(ctx, last)
-	artifacts, handoff := a.takePending()
-	deliver(artifacts, handoff)
-	if e.dir != "" {
+	deliver(a.takePending())
+	a.removeEvidenceDir()
+}
+
+func (a *Appium) removeEvidenceDir() {
+	if e := a.evidence; e.dir != "" {
 		_ = os.RemoveAll(e.dir)
 		e.dir, e.dirInfo = "", nil
 	}

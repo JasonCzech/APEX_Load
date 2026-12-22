@@ -192,7 +192,7 @@ func (a *Appium) sessionApp() string {
 }
 
 // resolveOpenedApp looks, as a session opens, for the app a session that
-// only installs one (appium:app, no package or bundle id) opened with, for
+// only installs one (appium:app or kobiton:app, no package or bundle id) opened with, for
 // a script with a launch step: the package the device sampler resolved
 // (a.record.AppPackage), else the app in front just after the session
 // opened (mobile: getCurrentPackage on Android, mobile: activeAppInfo on
@@ -202,7 +202,7 @@ func (a *Appium) sessionApp() string {
 // is looked for again as each later session opens, and once found it is
 // kept for the virtual user's sessions.
 func (a *Appium) resolveOpenedApp(ctx context.Context) {
-	if !a.launchSteps || a.openedApp != "" || a.capabilityString("appium:app", "app") == "" ||
+	if !a.launchSteps || a.openedApp != "" || a.capabilityString("appium:app", "app", "kobiton:app") == "" ||
 		a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != "" ||
 		a.autoLaunchOff() {
 		return

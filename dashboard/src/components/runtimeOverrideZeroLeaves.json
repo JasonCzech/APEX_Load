@@ -4,6 +4,7 @@
   "appium.evidence.video_segment_seconds": "number",
   "appium.metrics.interval_ms": "number",
   "appium.provider.name": "string",
+  "appium.provider.options": "map",
   "appium.server_url": "string",
   "appium.session_timeout_ms": "number",
   "appium.timing.probe": "string",

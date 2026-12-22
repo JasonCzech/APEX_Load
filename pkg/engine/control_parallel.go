@@ -418,6 +418,13 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 				result.nonCutoffFailure = true
 			}
 		}
+		// A device cloud's video of the branch's session is fetched when
+		// the virtual user ends, with its own sessions'.
+		if parent, ok := vu.Proto.(protocol.DeviceVideoCollector); ok {
+			if branch, ok := instance.(protocol.DeviceVideoCollector); ok {
+				parent.AdoptDeviceVideos(branch)
+			}
+		}
 	}()
 	if source, ok := vu.Proto.(protocol.VerificationSnapshotter); ok {
 		if destination, ok := instance.(protocol.VerificationController); ok {
@@ -507,9 +514,7 @@ var (
 // never eats the teardown's, and the session is then closed under a fresh
 // one. A hard stop cuts the evidence short; the session is still closed
 // under its own deadline. Evidence never fails the branch; only the
-// teardown's error is returned. A device cloud's own video, fetched after the session closed,
-// has what is left of the teardown's time, so for a branch it is mostly
-// counted not_ready.
+// teardown's error is returned.
 func (vu *VUser) closeBranchProtocol(ctx context.Context, instance interface {
 	Teardown(context.Context) error
 }) error {

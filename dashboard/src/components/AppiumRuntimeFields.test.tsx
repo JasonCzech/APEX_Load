@@ -68,6 +68,50 @@ describe('AppiumRuntimeFields', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
+  it('sets a device cloud and its options, and drops them with the cloud', async () => {
+    let config: AppiumConfig = { server_url: 'https://{{secret.U}}:{{secret.K}}@hub-cloud.browserstack.com/wd/hub', capabilities: { platformName: 'Android' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => act(async () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />))
+    const options = () => container.querySelector('[data-catalog-path="config.appium.provider.options"] textarea') as HTMLTextAreaElement | null
+    const choose = async (name: string) => {
+      const select = container.querySelector('[data-catalog-path="config.appium.provider.name"] select') as HTMLSelectElement
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, name)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await render()
+    }
+    await render()
+    expect(options()).toBeNull()
+    await choose('browserstack')
+    expect(container.textContent).toContain('hub-cloud.browserstack.com')
+    expect(container.textContent).toContain('not yet run against a live account')
+    await act(async () => setValue(options()!, '{"device": '))
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Device cloud options must be valid JSON.')
+    await act(async () => setValue(options()!, '{"device": "Samsung Galaxy S24"}'))
+    await render()
+    expect(config.provider).toEqual({ name: 'browserstack', options: { device: 'Samsung Galaxy S24' } })
+    expect(appiumDeviceSummary(config)).toContain('Samsung Galaxy S24')
+    // Another cloud keeps the options it also takes; coming back finds the rest.
+    await act(async () => setValue(options()!, '{"device": "Samsung Galaxy S24", "project": "Shop"}'))
+    await render()
+    await choose('kobiton')
+    expect(container.textContent).toContain('device_group')
+    expect(config.provider).toEqual({ name: 'kobiton', options: { device: 'Samsung Galaxy S24' } })
+    await choose('')
+    expect(config.provider).toBeUndefined()
+    expect(options()).toBeNull()
+    await choose('browserstack')
+    expect(config.provider).toEqual({ name: 'browserstack', options: { device: 'Samsung Galaxy S24', project: 'Shop' } })
+    await act(async () => setValue(options()!, '{}'))
+    await render()
+    expect(config.provider).toEqual({ name: 'browserstack' })
+    // Cleared options stay cleared.
+    await choose('')
+    await choose('browserstack')
+    expect(config.provider).toEqual({ name: 'browserstack' })
+  })
+
   it('picks the device provider, leaving the default out of the script', async () => {
     let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
     const onChange = vi.fn((next: AppiumConfig) => { config = next })

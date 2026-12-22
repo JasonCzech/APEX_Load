@@ -468,3 +468,44 @@ func TestVideoSegmentSecondsBoundsAreTheProtocols(t *testing.T) {
 		}
 	}
 }
+
+// A device cloud script is checked for all the run would refuse when it
+// opens the session, and needs a generator that has the adapters.
+func TestAppiumDeviceCloudScript(t *testing.T) {
+	cloud := func() *Script {
+		script := appiumObserverScript()
+		script.Config.Appium.ServerURL = "https://{{secret.BS_USER}}:{{secret.BS_KEY}}@hub-cloud.browserstack.com/wd/hub"
+		script.Config.Appium.Provider = AppiumProviderConfig{Name: "BrowserStack", Options: map[string]any{"device": "Samsung Galaxy S24", "name": "{{secret.RELEASE}}"}}
+		return script
+	}
+	script := cloud()
+	if issues := validateAppiumScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("issues = %v", issues)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Contains(features, FeatureDeviceCloudV1) || !slices.Contains(features, FeatureDeviceObserverV1) {
+		t.Fatalf("features = %v", features)
+	}
+	video := true
+	for _, tc := range []struct {
+		name   string
+		change func(*AppiumConfig)
+		want   string
+	}{
+		{"unknown option", func(c *AppiumConfig) { c.Provider.Options["os"] = "14" }, `config.appium.provider.options: the browserstack device provider has no option "os"`},
+		{"unresolvable reference", func(c *AppiumConfig) { c.Provider.Options["build"] = "{{env.BUILD}}" }, "config.appium.provider.options: browserstack option build holds a reference that is not resolved here"},
+		{"another host", func(c *AppiumConfig) { c.ServerURL = "https://{{secret.U}}:{{secret.K}}@hub.example.com/wd/hub" }, "config.appium.provider: the browserstack server_url must be on"},
+		{"video off but kept", func(c *AppiumConfig) { c.Provider.Options["video"] = false; c.Evidence.Video = &video }, "config.appium.provider: browserstack is told not to record the session"},
+		{"options without a provider", func(c *AppiumConfig) { c.Provider.Name = "" }, "config.appium.provider.options: the generic device provider takes no options"},
+	} {
+		script := cloud()
+		tc.change(&script.Config.Appium)
+		if issues := validateAppiumScriptIssues(script); len(issues) != 1 || !strings.HasPrefix(issues[0], tc.want) {
+			t.Errorf("%s: issues = %v", tc.name, issues)
+		}
+	}
+	local := appiumObserverScript()
+	local.Config.Appium.Provider.Name = "local"
+	if features := RequiredAppiumRuntimeFeatures(local); slices.Contains(features, FeatureDeviceCloudV1) {
+		t.Fatalf("a local script needs the cloud feature: %v", features)
+	}
+}

@@ -11,6 +11,10 @@ import (
 // program's config.appium keys (deviceprovider.FeatureDeviceObserverV1).
 const FeatureDeviceObserverV1 = deviceprovider.FeatureDeviceObserverV1
 
+// FeatureDeviceCloudV1 is the runtime feature of a generator with the device
+// cloud adapters (deviceprovider.FeatureDeviceCloudV1).
+const FeatureDeviceCloudV1 = deviceprovider.FeatureDeviceCloudV1
+
 // FeatureDeviceTimingV1 is the generator feature for settle timing:
 // config.appium.timing and a step's params.settle, params.ready and
 // params.ready_using.
@@ -47,7 +51,8 @@ const FeatureDeviceLogV1 = appiumprotocol.FeatureDeviceLogV1
 
 // RequiredAppiumRuntimeFeatures lists the features a device observer
 // script needs from its generator, so a generator that would ignore a key
-// refuses the script: device_observer_v1 once it names a provider, and
+// refuses the script: device_observer_v1 once it names a provider,
+// device_cloud_v1 when that is a device cloud or sets provider options, and
 // device_timing_v1 once any step settles (by default every tap does) or the script sets timing, so one run never mixes steps timed
 // as commands with steps timed as screens, and device_metrics_v1 whenever
 // it samples device metrics, so every virtual user of a run samples (and
@@ -63,6 +68,9 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	var features []string
 	if !script.Config.Appium.Provider.IsZero() {
 		features = append(features, FeatureDeviceObserverV1)
+	}
+	if provider := script.Config.Appium.Provider; deviceprovider.IsCloud(provider.Name) || len(provider.Options) > 0 {
+		features = append(features, FeatureDeviceCloudV1)
 	}
 	if appiumScriptSetsTiming(script) {
 		features = append(features, FeatureDeviceTimingV1)

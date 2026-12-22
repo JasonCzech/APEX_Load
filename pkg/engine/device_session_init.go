@@ -65,8 +65,7 @@ func deviceSessionDependencyTarget(config map[string]any) string {
 	if err != nil {
 		return ""
 	}
-	capabilities, _ := config["appium_capabilities"].(map[string]any)
-	plan, err := provider.Plan(deviceprovider.SessionRequest{ServerURL: protocol.ConfigString(config, "appium_server_url"), Capabilities: capabilities})
+	plan, err := provider.Plan(deviceprovider.RequestFromConfig(config))
 	if err != nil {
 		return ""
 	}

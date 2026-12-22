@@ -275,7 +275,7 @@ func appiumLaunchAppIssues(script *Script) []string {
 	// An app-only session (appium:app) launches the app it opened with,
 	// found in front as it opens: not with appium:autoLaunch false, which
 	// opens it without starting the app.
-	installed := appiumCapability(capabilities, "appium:app", "app") != "" && !appiumAutoLaunchOff(capabilities)
+	installed := appiumCapability(capabilities, "appium:app", "app", "kobiton:app") != "" && !appiumAutoLaunchOff(capabilities)
 	sessionApp := named || installed
 	appPackage := appiumCapability(capabilities, "appium:appPackage", "appPackage")
 	platform := strings.ToLower(appiumCapability(capabilities, "platformName", "appium:platformName"))
@@ -353,8 +353,17 @@ func validateAppiumScriptIssues(script *Script) []string {
 	issues = append(issues, appiumTimeoutIssue("config.appium", "session_timeout_ms", appiumIntValue(cfg.SessionTimeoutMs))...)
 	issues = append(issues, appiumTimeoutIssue("config.appium", "element_timeout_ms", appiumIntValue(cfg.ElementTimeoutMs))...)
 	if !cfg.Provider.IsZero() {
-		if _, err := deviceprovider.Lookup(cfg.Provider.Name); err != nil {
+		provider, err := deviceprovider.Lookup(cfg.Provider.Name)
+		if err != nil {
 			issues = append(issues, "config.appium.provider.name: "+err.Error())
+		} else if err := provider.ValidateOptions(cfg.Provider.Options); err != nil {
+			issues = append(issues, "config.appium.provider.options: "+err.Error())
+		} else if server != "" {
+			// The rest of what the run would refuse when it opens the session.
+			video := cfg.Evidence.Video != nil && *cfg.Evidence.Video
+			if _, err := provider.Plan(deviceprovider.SessionRequest{ServerURL: server, Capabilities: cfg.Capabilities, Options: cfg.Provider.Options, Video: video}); err != nil {
+				issues = append(issues, "config.appium.provider: "+err.Error())
+			}
 		}
 	}
 	if seconds := cfg.Evidence.VideoSegmentSeconds; seconds != 0 && (seconds < minAppiumVideoSegmentSeconds || seconds > maxAppiumVideoSegmentSeconds) {

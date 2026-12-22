@@ -3579,6 +3579,7 @@ func (tr *TestRunner) stopTestWithContextAndCIReasonAndActorModeAttempt(ctx cont
 	case "RUNNING", "PAUSED":
 		// Reserve the transition before any blocking backend call. Concurrent
 		// pause/resume/start requests now observe STOPPING and cannot overwrite it.
+		latchRemoteLoadEndedLocked(test)
 		test.Status = "STOPPING"
 		if err := tr.saveManagedTestRecord(test); err != nil {
 			test.Status = status
@@ -4135,7 +4136,7 @@ func (tr *TestRunner) updateGoalTargetTPSPersist(id string, groupName string, ta
 		tr.mu.Unlock()
 		return nil, nil, fmt.Errorf("test not found: %s", id)
 	}
-	if test.remoteFinalizing {
+	if test.remoteFinalizing || testLoadEndedLocked(test) {
 		tr.mu.Unlock()
 		return nil, nil, fmt.Errorf("test is finalizing and cannot adjust goal targets")
 	}
@@ -4361,7 +4362,7 @@ func (tr *TestRunner) startVUserScaleRampLockedScaleQuotaWithOptions(parent cont
 		tr.mu.Unlock()
 		return nil, err
 	}
-	if test.remoteFinalizing {
+	if test.remoteFinalizing || testLoadEndedLocked(test) {
 		tr.mu.Unlock()
 		return nil, fmt.Errorf("test is finalizing and cannot be scaled")
 	}
@@ -5627,7 +5628,7 @@ func (tr *TestRunner) buildVUserScaleProposalLocked(test *ManagedTest, groupName
 	if !tr.isExecutionLeader() {
 		return nil, errNotExecutionLeader
 	}
-	if test.remoteFinalizing {
+	if test.remoteFinalizing || testLoadEndedLocked(test) {
 		return nil, fmt.Errorf("test is finalizing and cannot be scaled")
 	}
 	if test.Status != "RUNNING" {
@@ -6204,7 +6205,7 @@ func (tr *TestRunner) adjustDurationInternalWithPreReservedWindow(id string, new
 		if test.StopAt != nil && !test.StopAt.IsZero() {
 			return nil, fmt.Errorf("test duration is pinned to stop_at (%s) and cannot be adjusted", test.StopAt.UTC().Format(time.RFC3339))
 		}
-		if test.remoteFinalizing {
+		if test.remoteFinalizing || testLoadEndedLocked(test) {
 			return nil, fmt.Errorf("test is finalizing and cannot adjust duration")
 		}
 		if test.Status != "RUNNING" {
@@ -6576,7 +6577,7 @@ func (tr *TestRunner) PauseTest(id string) error {
 		return err
 	}
 	status := test.Status
-	finalizing := test.remoteFinalizing
+	finalizing := test.remoteFinalizing || testLoadEndedLocked(test)
 	multiEngine := test.multiEngine
 	backend := tr.resolveBackend(test)
 	activationErr := tr.distributedActivationErrorLocked(test)
@@ -6763,7 +6764,7 @@ func (tr *TestRunner) ResumeTest(id string) error {
 	}
 
 	buildResumeProposalLocked := func(test *ManagedTest) (*ManagedTest, time.Duration, error) {
-		if test.remoteFinalizing {
+		if test.remoteFinalizing || testLoadEndedLocked(test) {
 			return nil, 0, fmt.Errorf("test is finalizing and cannot be resumed")
 		}
 		if !testexec.AllowsLifecycleControl(test.Status, testexec.ControlResume) {

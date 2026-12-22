@@ -156,6 +156,48 @@ func DescribeDevice(returned map[string]any) SessionRecord {
 	return record
 }
 
+// WithDeviceOf fills in the model and OS version from another session's
+// record when both ran on the same device (one device tag). A server that
+// names no device udid gives no tag, so nothing says the device is the same.
+func (r SessionRecord) WithDeviceOf(other SessionRecord) SessionRecord {
+	if r.DeviceTag == "" || r.DeviceTag != other.DeviceTag {
+		return r
+	}
+	return r.fillDevice(other.Model, other.PlatformVersion)
+}
+
+// fillDevice sets the device model and OS version from the provider's API
+// where the session's own answer named none, and relabels the device.
+func (r SessionRecord) fillDevice(model, platformVersion string) SessionRecord {
+	if r.Model == "" {
+		r.Model = cleanField(model)
+	}
+	if r.PlatformVersion == "" {
+		r.PlatformVersion = cleanField(platformVersion)
+	}
+	r.DeviceLabel = deviceLabel(r)
+	return r
+}
+
+// providerDashboardURL keeps a provider's session link when it is https on
+// the provider's own domain, without its query and fragment, which may hold
+// an access token.
+func providerDashboardURL(raw, domain string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.User != nil {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != domain && !strings.HasSuffix(host, "."+domain) {
+		return ""
+	}
+	parsed.RawQuery, parsed.Fragment, parsed.RawFragment, parsed.ForceQuery = "", "", "", false
+	if link := parsed.String(); safeDashboardURL(link) {
+		return link
+	}
+	return ""
+}
+
 // deviceTag is the short tag of the device's udid, or empty when the server
 // reported none. The deviceUDID the server resolved wins over the udid,
 // which may only echo what the script asked for; a blank or "auto" value

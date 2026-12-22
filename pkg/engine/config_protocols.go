@@ -3,6 +3,7 @@ package engine
 import (
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/dslwalk"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -482,6 +483,10 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	}
 	if appiumCfg.Provider.Name != "" {
 		cfg["appium_provider"] = appiumCfg.Provider.Name
+	}
+	if len(appiumCfg.Provider.Options) > 0 {
+		// Resolved like the capabilities.
+		cfg[deviceprovider.ConfigOptionsKey] = appiumCfg.Provider.Options
 	}
 	timing := appiumCfg.Timing
 	if timing.Settle != "" {

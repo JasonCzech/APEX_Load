@@ -1248,11 +1248,16 @@ type distributedTestRuntime struct {
 	remoteTargetStates                             map[string]string
 	remoteFinalizing                               bool
 	remoteWorkloadCompleted                        bool
-	remoteLifecycleCtx                             context.Context
-	remoteLifecycleCancel                          context.CancelFunc
-	remoteStopFinalizerRunning                     bool
-	remoteMetricsLastPublishedAt                   time.Time
-	remoteMetricsFlushScheduled                    bool
+	// remoteLoadEndedAt is when each target reported that its executions
+	// had all ended (finalizing, or terminal); remoteLoadEndedBeforeStop is
+	// set as a stop is taken when all had.
+	remoteLoadEndedAt            map[string]time.Time
+	remoteLoadEndedBeforeStop    bool
+	remoteLifecycleCtx           context.Context
+	remoteLifecycleCancel        context.CancelFunc
+	remoteStopFinalizerRunning   bool
+	remoteMetricsLastPublishedAt time.Time
+	remoteMetricsFlushScheduled  bool
 	// remoteMetricsStoredRevisionByTarget is the accepted revision of each
 	// target's latest stored window, and remoteMetricsGateRevision the
 	// accepted revision at the gate's last publication: a target has a new
