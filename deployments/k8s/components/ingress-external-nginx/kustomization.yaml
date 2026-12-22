@@ -1,0 +1,62 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Expose only HTTP port 8080 through an internal Azure LoadBalancer Service for
+# an external NGINX appliance, move metrics port 9091 to a dedicated ClusterIP
+# Service, restrict controller ingress to the external NGINX ipBlock CIDR, and
+# drop the Kubernetes Ingress. Patch the CIDR and subnet/IP annotations in your
+# overlay to match your environment.
+# Note: in non-scale-out HA mode (`aks-ha` without `aks-scaleout`), this Service
+# balances across all replicas while `apexload-controller-active` stays ClusterIP;
+# use a single controller or route leader-only paths separately to
+# `apexload-controller-active`. In `aks-scaleout` mode with the Ingress deleted,
+# peer forwarding does NOT cover `/api/v1/generator-gateway` or
+# `/api/v1/generator-gateway/slots/{slot}` and the Ingress `/internal` block is
+# gone: expose `apexload-controller-active` and each active
+# `apexload-controller-slot-<n>` via separate internal LB Services with
+# `externalTrafficPolicy: Cluster` (segment-bounded slot matching), block
+# `/internal` in external NGINX, and follow the mixed `Local`+`Cluster`
+# NetworkPolicy/NSG guidance in `docs/AKS_NETWORK_REQUIREMENTS.md#ingress-options`.
+resources:
+  - controller-metrics-service.yaml
+patches:
+  - target:
+      kind: Ingress
+      name: apexload-controller
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: apexload-controller
+  - target:
+      kind: Service
+      name: apexload-controller
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: apexload-controller
+        annotations:
+          service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+      spec:
+        type: LoadBalancer
+        externalTrafficPolicy: Local
+  - target:
+      kind: Service
+      name: apexload-controller
+    patch: |-
+      - op: replace
+        path: /spec/ports
+        value:
+          - name: http
+            port: 8080
+            targetPort: http
+  - target:
+      kind: NetworkPolicy
+      name: apexload-controller-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from
+        value:
+          - ipBlock:
+              cidr: 10.42.100.0/24

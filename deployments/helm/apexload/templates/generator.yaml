@@ -65,6 +65,7 @@ spec:
 {{- end }}
     spec:
       serviceAccountName: {{ $root.Values.generator.serviceAccountName }}
+      {{- with (include "apexload.imagePullSecrets" $root) }}{{ . | nindent 6 }}{{- end }}
       terminationGracePeriodSeconds: 120
       automountServiceAccountToken: false
 {{- if $root.Values.javaVuser.enabled }}
@@ -118,6 +119,8 @@ spec:
             - name: APEXLOAD_GENERATOR_ABANDON_DRAIN
               value: {{ $root.Values.generator.runSupervision.abandonDrain | quote }}
 {{ include "apexload.http3Env" $root | indent 12 }}
+{{- with (include "apexload.trustedCAEnv" $root) }}{{ . | nindent 12 }}{{- end }}
+{{- with (include "apexload.proxyEnv" (list $root "generator")) }}{{ . | nindent 12 }}{{- end }}
             - name: APEXLOAD_JAVA_VUSER_RUNNER_ENABLED
               value: {{ $root.Values.javaVuser.enabled | quote }}
 {{- if $root.Values.javaVuser.enabled }}
@@ -220,6 +223,7 @@ spec:
             - name: grpc-tls
               mountPath: /etc/apexload/grpc-tls
               readOnly: true
+{{- with (include "apexload.trustedCAMount" $root) }}{{ . | nindent 12 }}{{- end }}
 
           ports:
             - name: grpc
@@ -325,6 +329,7 @@ spec:
         - name: grpc-tls
           secret:
             secretName: {{ $root.Values.generator.grpcTlsSecretName }}
+{{- with (include "apexload.trustedCAVolume" $root) }}{{ . | nindent 8 }}{{- end }}
 
 {{- if $root.Values.javaVuser.enabled }}
         - name: java-vuser-runner-tmp
