@@ -105,7 +105,8 @@ type Appium struct {
 	// busy serializes the session: a WebDriver session takes one command
 	// at a time, so a step, an iteration start and a renewal hold it for
 	// their whole length, and a sample round (metrics.go) takes it only
-	// when it is free. sampler is nil when config.appium.metrics is off.
+	// when it is free, or runs at a step's or iteration's start when a tick
+	// found it held. sampler is nil when config.appium.metrics is off.
 	busy    sync.Mutex
 	sampler *deviceSampler
 	// launchStateLimit, when set, replaces launchStateWait (tests).
@@ -280,10 +281,14 @@ func configDuration(config map[string]any, key string, fallback time.Duration) t
 
 // Execute runs one step on the device.
 func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protocol.Result, error) {
-	// A sample round in flight finishes first; the step's clock starts
-	// after it, so the wait is not part of the step's time.
+	// A sample round in flight finishes first, and a round a tick owed
+	// while an earlier step held the session is taken now; the step's clock
+	// starts after both, so the wait is not part of the step's time.
 	waited := a.lockSession()
 	defer a.busy.Unlock()
+	// Whether a round could read anything follows the step (a lost session).
+	defer a.noteCanSample()
+	waited += a.takeOwedRound(ctx)
 	var answeredBefore int64
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
