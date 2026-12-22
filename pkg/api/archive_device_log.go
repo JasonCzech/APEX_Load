@@ -310,10 +310,22 @@ func parseDeviceLogQuery(r *http.Request) (deviceLogQuery, string) {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		return n, err == nil && n >= lo && n <= hi
 	}
+	// parseSmall reads a value that becomes an int: parsed at 32 bits so the
+	// conversion can never truncate, then held to [lo, hi].
+	parseSmall := func(raw string, lo, hi int) (int, bool) {
+		if raw == "" || len(raw) > 10 {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || n < int64(lo) || n > int64(hi) {
+			return 0, false
+		}
+		return int(n), true
+	}
 	if query.Has("log") {
 		raw := query.Get("log")
-		if n, valid := parseInt(raw, 1, protocol.MaxDeviceArtifactsPerRun); valid && strings.Trim(raw, "0123456789") == "" {
-			page.logIndex = int(n)
+		if n, valid := parseSmall(raw, 1, protocol.MaxDeviceArtifactsPerRun); valid && strings.Trim(raw, "0123456789") == "" {
+			page.logIndex = n
 		} else if kind, _, _, ok := protocol.ParseDeviceArtifactName(raw); ok && kind == protocol.ArtifactDeviceLog {
 			page.logName = raw
 		} else {
@@ -389,11 +401,11 @@ func parseDeviceLogQuery(r *http.Request) (deviceLogQuery, string) {
 		page.cursor = n
 	}
 	if raw := query.Get("limit"); raw != "" {
-		n, valid := parseInt(raw, 1, maxDeviceLogPageRows)
+		n, valid := parseSmall(raw, 1, maxDeviceLogPageRows)
 		if !valid {
 			return page, "invalid limit: from 1 to 2000"
 		}
-		page.limit = int(n)
+		page.limit = n
 	}
 	return page, ""
 }
