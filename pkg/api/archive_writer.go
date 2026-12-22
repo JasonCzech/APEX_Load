@@ -21,6 +21,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/hostnet"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -287,17 +288,19 @@ func captureAPEXLoadEnv() map[string]string {
 	// credentials by name: connection URLs and provider-specific variables can
 	// carry credentials without containing words such as "secret" or "token".
 	allowed := map[string]struct{}{
-		"APEXLOAD_ARCHIVE_BACKEND": {},
-		"APEXLOAD_BUILD_TIME":      {},
-		"APEXLOAD_CACHE_BACKEND":   {},
-		"APEXLOAD_COMMIT":          {},
-		"APEXLOAD_CONTROLLER_HA":   {},
-		"APEXLOAD_ENV":             {},
-		"APEXLOAD_ENVIRONMENT":     {},
-		"APEXLOAD_PUBLIC_REGION":   {},
-		"APEXLOAD_REGION":          {},
-		"APEXLOAD_TIER":            {},
-		"APEXLOAD_VERSION":         {},
+		"APEXLOAD_ARCHIVE_BACKEND":         {},
+		"APEXLOAD_BUILD_TIME":              {},
+		"APEXLOAD_CACHE_BACKEND":           {},
+		"APEXLOAD_COMMIT":                  {},
+		"APEXLOAD_CONTROLLER_HA":           {},
+		"APEXLOAD_ENV":                     {},
+		"APEXLOAD_ENVIRONMENT":             {},
+		"APEXLOAD_HTTP_PROXY_MODE_DEFAULT": {},
+		"APEXLOAD_INTEGRATION_PROXY":       {},
+		"APEXLOAD_PUBLIC_REGION":           {},
+		"APEXLOAD_REGION":                  {},
+		"APEXLOAD_TIER":                    {},
+		"APEXLOAD_VERSION":                 {},
 	}
 	env := make(map[string]string)
 	for _, entry := range os.Environ() {
@@ -307,6 +310,23 @@ func captureAPEXLoadEnv() map[string]string {
 		}
 		if _, ok := allowed[key]; !ok {
 			continue
+		}
+		if key == netpolicy.IntegrationProxyEnv {
+			mode, valid := netpolicy.IntegrationProxyMode()
+			if !valid {
+				value = "invalid"
+			} else {
+				value = mode
+			}
+		} else if key == "APEXLOAD_HTTP_PROXY_MODE_DEFAULT" {
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "", "none":
+				value = "none"
+			case "system":
+				value = "system"
+			default:
+				value = "invalid"
+			}
 		}
 		// Keep the manifest line-oriented and bounded even if a deployment
 		// descriptor was supplied from an untrusted environment source.
