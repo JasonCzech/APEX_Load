@@ -19,9 +19,15 @@ image:
 # corporate proxy root CA) mounted read-only at /etc/apexload/extra-ca on
 # controller and generator containers with SSL_CERT_DIR and NODE_EXTRA_CA_CERTS.
 # Chromium browser VUsers use their own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md.
+# The processes read the bundle once at startup and the chart does not own
+# the ConfigMap, so it cannot detect a rotation: after replacing the CA,
+# change `revision` (any short label, for example a date) to roll the
+# controller and generator pods, or restart them yourself. Quote it: an
+# all-digit value such as 20261222 is otherwise read as a number.
 trustedCA:
   configMap: ""
   key: ca.crt
+  revision: ""
 
 # Optional pod-level HTTP(S) proxy settings for explicit-proxy environments.
 # Prefer pod-level injection over AKS node-level http_proxy_config when node/OS
@@ -150,7 +156,21 @@ controller:
   # NetworkPolicy/NSG guidance in docs/AKS_NETWORK_REQUIREMENTS.md#ingress-options.
   service:
     type: ClusterIP
+    # Required when type is LoadBalancer: true adds the Azure internal load
+    # balancer annotation (private frontend on the cluster VNet); false asks
+    # for a PUBLIC frontend. Left unset, a LoadBalancer render fails instead
+    # of silently publishing the controller's plain-HTTP port.
+    internal: null
+    # With controller.ha.enabled (scale-out off), a LoadBalancer Service, or
+    # a NodePort Service with ingress.enabled=false, is refused unless this
+    # is true, because it balances leader-only API calls onto followers. Set it only after the external proxy routes
+    # the leader-only paths to Service/apexload-controller-active.
+    haLeaderRoutingHandled: false
     annotations: {}
+    # Required with networkPolicy.enabled for a LoadBalancer Service, and
+    # for a NodePort Service when ingress.enabled=false. Local
+    # keeps the client address, so networkPolicy.ingressFrom lists the NGINX
+    # or client CIDRs. Cluster rewrites it to a node address.
     externalTrafficPolicy: ""
     loadBalancerIP: ""
     loadBalancerSourceRanges: []

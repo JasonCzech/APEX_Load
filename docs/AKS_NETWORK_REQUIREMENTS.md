@@ -149,9 +149,19 @@ Required setup:
     **before** PVC creation (or recreate the PVC, because
     `spec.storageClassName` is immutable). This creates a dedicated Storage
     Account and Private Endpoint and requires the AKS cluster identity to hold
-    `Network Contributor` on the VNet/subnet and `Private DNS Zone Contributor`
-    on `privatelink.file.core.windows.net` (plus `Storage Account Contributor`
-    or `Contributor` if `resourceGroup` is overridden outside `MC_*`).
+    `Network Contributor` on the **resource group that holds the VNet** (the
+    driver creates the Private Endpoint there; a role scoped only to the VNet
+    or subnet is not enough) and `Private DNS Zone Contributor` on
+    `privatelink.file.core.windows.net`, or on its resource group if the
+    driver has to create the zone (plus `Storage Account Contributor` or
+    `Contributor` if `resourceGroup` is overridden outside `MC_*`). The driver
+    expects a VNet link named `<vnetName>-vnetlink`; if the zone is already
+    linked to the VNet under another name, set `vnetLinkName` to that name.
+    Do not add the `nobrl` mount option: the controllers rely on file locks
+    across nodes on this share.
+    The Kustomize component
+    `deployments/k8s/components/azurefile-private-endpoint` provides this
+    StorageClass (`apexload-azurefile-private`) and points the PVC at it.
   - **Pre-provisioned / static (BYOS):** Provision a dedicated Storage Account
     with a `file` Private Endpoint and `privatelink.file.core.windows.net`, then
     bind the PVC to a static PV. (Note that the repository Terraform's
@@ -619,8 +629,11 @@ Allow only the integrations enabled by your team:
 > turns `env` on; Helm leaves it off unless `proxy.integrationProxy` is set.
 
 For pod-level egress allow-listing inside the cluster, the Helm chart has an
-opt-in `networkPolicy.egress` profile; see
-`deployments/helm/apexload/examples/aks-egress-locked.yaml`.
+opt-in `networkPolicy.egress` profile. Two examples are provided:
+`deployments/helm/apexload/examples/aks-egress-locked.yaml` sends HTTP(S)
+load traffic through the proxy (except targets that match `noProxy`), and
+`aks-egress-locked-direct-targets.yaml` (applied after it) lets generators
+reach listed internal target CIDRs directly.
 
 ---
 
@@ -658,6 +671,11 @@ opt-in `networkPolicy.egress` profile; see
      Playwright Node driver). **Concatenate both PEM root CAs into the single
      `ca.crt` file** when both layers inspect TLS, because
      `NODE_EXTRA_CA_CERTS` reads only one file path.
+   - **Rotation:** the controller and generators read the CA bundle once at
+     startup. After replacing the ConfigMap, restart them: with Helm change
+     `trustedCA.revision` (a quoted string, for example `"2026-12-22"`); with
+     Kustomize run `kubectl rollout restart` on the controller Deployment and
+     the generator StatefulSets.
    - **Java VUser limitation:** the JVM in the Java VUser runner uses its own
      truststore (`cacerts`), not `SSL_CERT_DIR`. Java scripts that call
      TLS-inspected targets need the CA imported into the runner image's JDK
@@ -797,16 +815,22 @@ NGINX appliance in front of an internal load balancer has to set them itself:
 
 - The Service must carry
   `service.beta.kubernetes.io/azure-load-balancer-internal: "true"`. The
-  Kustomize `ingress-external-nginx` component sets it. The Helm chart does
-  **not** add it for you: with `controller.service.type: LoadBalancer`, put
-  the annotation in `controller.service.annotations`, or Azure creates a
-  **public** load balancer.
+  Kustomize `ingress-external-nginx` component sets it. In the Helm chart set
+  `controller.service.internal: true`; a `LoadBalancer` render fails until
+  `internal` is `true` or `false`, because Azure creates a **public** load
+  balancer when the annotation is absent.
 - The AKS cluster identity needs `Network Contributor` on the VNet (or
   read/join on the subnet); see "Other connections and platform requirements".
 - `NetworkPolicy/apexload-controller-ingress` must admit the NGINX source
   (`networkPolicy.ingressFrom` with `externalTrafficPolicy: Local`). The
-  chart default admits only the managed-NGINX namespace, which drops all
-  traffic arriving through the load balancer.
+  chart default admits only the managed-NGINX namespace, which would drop all
+  traffic arriving through the load balancer, so the chart refuses a
+  `LoadBalancer` Service (and a `NodePort` Service when the Ingress is
+  disabled) without `ingressFrom` and an explicit `externalTrafficPolicy`.
+- With `controller.ha.enabled`, the chart refuses a `LoadBalancer` Service
+  (and a `NodePort` Service when the Ingress is disabled) unless `controller.service.haLeaderRoutingHandled: true`
+  confirms that the external proxy routes leader-only paths to
+  `apexload-controller-active`.
 
 ---
 

@@ -59,9 +59,16 @@ spec:
 {{- if $root.Values.workloadIdentity.enabled }}
         azure.workload.identity/use: "true"
 {{- end }}
-{{- if and $root.Values.workloadIdentity.enabled $root.Values.javaVuser.enabled }}
+{{- $skipJavaRunner := and $root.Values.workloadIdentity.enabled $root.Values.javaVuser.enabled }}
+{{- $caRevision := (include "apexload.trustedCA" $root | fromJson).revision }}
+{{- if or $skipJavaRunner $caRevision }}
       annotations:
+{{- if $skipJavaRunner }}
         azure.workload.identity/skip-containers: "java-vuser-runner"
+{{- end }}
+{{- if $caRevision }}
+        apexload.io/trusted-ca-revision: {{ $caRevision | quote }}
+{{- end }}
 {{- end }}
     spec:
       serviceAccountName: {{ $root.Values.generator.serviceAccountName }}

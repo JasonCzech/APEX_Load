@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# For the HA overlays (`aks-ha`, `aks-scaleout`): provision the shared
+# ReadWriteMany import-assets share behind a Private Endpoint. The built-in
+# `azurefile-csi` class creates a storage account with a public endpoint in
+# the node resource group, which a locked-down network cannot reach.
+#
+# The Azure Files CSI driver creates the storage account, its Private Endpoint
+# and the DNS record itself. The Private Endpoint is created in the VNet's
+# resource group, so the AKS cluster (control-plane) identity needs
+# `Network Contributor` on the **resource group that holds the VNet** (a role
+# scoped only to the VNet or subnet is not enough), and
+# `Private DNS Zone Contributor` on `privatelink.file.core.windows.net` (on
+# the zone's resource group if the driver has to create the zone).
+# Set `vnetResourceGroup`/`vnetName`/`subnetName`,
+# `privateDnsZoneResourceGroup` and `vnetLinkName` in storageclass.yaml (or
+# patch them in your overlay) when the Private Endpoint subnet, the DNS zone
+# or its VNet link is not the driver's default.
+#
+# `spec.storageClassName` is immutable: apply this before the PVC exists, or
+# delete and recreate the PVC (its share is deleted with it).
+resources:
+  - storageclass.yaml
+patches:
+  - target:
+      kind: PersistentVolumeClaim
+      name: apexload-controller-import-assets
+    patch: |-
+      - op: add
+        path: /spec/storageClassName
+        value: apexload-azurefile-private
