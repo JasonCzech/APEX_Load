@@ -119,9 +119,11 @@ func (h *HTTP) initializeHTTPPolicyPools(ctx context.Context, config map[string]
 	}
 	h.httpVersion = version
 	applyNetworkSimulation(baseline, config)
-	if err := applyProxy(baseline, config); err != nil {
+	proxyMode, err := applyProxy(baseline, config)
+	if err != nil {
 		return err
 	}
+	h.proxyMode = proxyMode
 	if len(h.allowedTargetHosts) > 0 {
 		baseline.Proxy = protocol.NewTargetPolicyProxy(baseline.Proxy, h.allowedTargetHosts)
 	}

@@ -119,8 +119,12 @@ func (c Config) Validate() error {
 		return errors.New("Azure managed profile requires Azure authentication")
 	}
 	if c.BackendProfile == BackendAzureManaged {
-		host := strings.ToLower(u.Hostname())
-		if u.Scheme != "https" || u.Port() != "" && u.Port() != "443" || !strings.HasSuffix(host, ".prometheus.monitor.azure.com") || strings.Count(host, ".") < 5 || c.ContextPath != "" {
+		_, _, suffix, _, err := azureCloudConfigFromEnv()
+		if err != nil {
+			return err
+		}
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if u.Scheme != "https" || u.Port() != "" && u.Port() != "443" || suffix == "" || !strings.HasSuffix(host, suffix) || strings.Count(host, ".") < 5 || c.ContextPath != "" {
 			return errors.New("Azure managed endpoint must be the workspace query origin")
 		}
 		switch c.AzureCredentialMode {

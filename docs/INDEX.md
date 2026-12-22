@@ -41,6 +41,7 @@ kept for planning or audit context only.
 | [deployments/k8s/local/README.md](../deployments/k8s/local/README.md) | Local and kind Kubernetes overlays |
 | [deployments/k8s/onprem/README.md](../deployments/k8s/onprem/README.md) | Production on-premises Kubernetes overlay, mTLS, and manifest rendering |
 | [deployments/k8s/aks/README.md](../deployments/k8s/aks/README.md) | Production Azure AKS overlay and Azure Terraform (`AKS`, `ACI`, `Event Hubs`, `PostgreSQL`, `Redis`, `Blob`, `Key Vault`) |
+| [AKS_NETWORK_REQUIREMENTS.md](AKS_NETWORK_REQUIREMENTS.md) | AKS network requirements under customer egress, proxy, TLS-inspection, private-endpoint, registry, and NGINX constraints |
 | [deployments/k8s/eks/README.md](../deployments/k8s/eks/README.md) | Production AWS EKS overlay and AWS Terraform (`EKS`, `ECS Fargate`, `RDS`, `ElastiCache`, `S3`, `EFS`, `KMS`) |
 | [deployments/k8s/aks-scaleout/README.md](../deployments/k8s/aks-scaleout/README.md) | Multi-controller scale-out overlay on `aks-ha`: peer key ring and peer TLS Secrets, fixed-mode slots and standbys, per-slot generator KEDA |
 | [deployments/k8s/eks-scaleout/README.md](../deployments/k8s/eks-scaleout/README.md) | Multi-controller scale-out overlay on `eks-ha`: peer key ring and peer TLS Secrets, fixed-mode slots and standbys, per-slot generator KEDA |

@@ -467,6 +467,9 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		return nil, errors.New("Confluence connection is required")
 	}
 	deployment := c.DeploymentType
+	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
+		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	}
 	if deployment == "" {
 		deployment = storage.ConfluenceDeploymentCloud
 	}
@@ -570,6 +573,19 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		timeout = defaultConfluenceTimeoutSeconds * time.Second
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	allowConfluenceIP := func(ip netip.Addr) bool {
+		if len(connPrefixes) > 0 {
+			if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, connPrefixes, allowLoopbackForTest) {
+				return false
+			}
+			unmapped := ip.Unmap()
+			if !unmapped.IsLoopback() && !slices.ContainsFunc(connPrefixes, func(p netip.Prefix) bool { return p.Contains(unmapped) }) {
+				return false
+			}
+			return true
+		}
+		return confluenceAllowedAddr(ip, deployment, hostAllowlisted, globalPrefixes, allowLoopbackForTest)
+	}
 	transport := &http.Transport{
 		Proxy:                 nil,
 		TLSClientConfig:       tlsConfig,
@@ -591,17 +607,7 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 				return nil, errors.New("Confluence destination host could not be resolved")
 			}
 			for _, ip := range resolved {
-				if len(connPrefixes) > 0 {
-					if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, connPrefixes, allowLoopbackForTest) {
-						return nil, errors.New("Confluence destination is outside approved network policy")
-					}
-					unmapped := ip.Unmap()
-					if !unmapped.IsLoopback() && !slices.ContainsFunc(connPrefixes, func(p netip.Prefix) bool { return p.Contains(unmapped) }) {
-						return nil, errors.New("Confluence destination is outside approved network policy")
-					}
-					continue
-				}
-				if !confluenceAllowedAddr(ip, deployment, hostAllowlisted, globalPrefixes, allowLoopbackForTest) {
+				if !allowConfluenceIP(ip) {
 					return nil, errors.New("Confluence destination is outside approved network policy")
 				}
 			}
@@ -619,9 +625,20 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 			return nil, errors.New("Confluence destination is unreachable")
 		},
 	}
+	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		CheckTargetHost: func(dialHost string) error {
+			if !strings.EqualFold(dialHost, host) && !allowLoopbackForTest {
+				return errors.New("Confluence destination host mismatch")
+			}
+			return nil
+		},
+		AllowTargetAddr: func(_ string, ip netip.Addr) bool {
+			return allowConfluenceIP(ip)
+		},
+	})
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     transport,
+		Transport:     rt,
 		CheckRedirect: confluenceRedirectPolicy(u, deployment),
 	}, nil
 }
