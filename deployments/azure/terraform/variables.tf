@@ -201,9 +201,15 @@ variable "managed_redis_private_dns_zone_name" {
 }
 
 variable "acr_sku" {
-  description = "Azure Container Registry SKU."
+  description = "Azure Container Registry SKU. Automatically promoted to Premium when acr_private_endpoint_enabled=true."
   type        = string
   default     = "Standard"
+}
+
+variable "acr_private_endpoint_enabled" {
+  description = "Disable public access on ACR (in private mode), force Premium SKU, and create a registry Private Endpoint + privatelink.azurecr.io DNS zone."
+  type        = bool
+  default     = false
 }
 
 variable "eventhubs_enabled" {
@@ -219,9 +225,14 @@ variable "eventhubs_name" {
 }
 
 variable "eventhubs_sku" {
-  description = "Event Hubs namespace SKU (Basic, Standard, Premium)."
+  description = "Event Hubs namespace SKU (Basic, Standard, Premium). Private Endpoints in network_mode=\"private\" require Standard or Premium."
   type        = string
   default     = "Standard"
+
+  validation {
+    condition     = contains(["Basic", "Standard", "Premium"], var.eventhubs_sku)
+    error_message = "eventhubs_sku must be Basic, Standard, or Premium."
+  }
 }
 
 variable "eventhubs_capacity" {
@@ -292,16 +303,344 @@ variable "container_apps_subnet_prefixes" {
 variable "private_dns_zone_names" {
   description = "Private DNS zone names used by Azure private endpoints."
   type = object({
-    postgres = string
-    redis    = string
-    blob     = string
-    keyvault = string
+    postgres  = optional(string, "privatelink.postgres.database.azure.com")
+    redis     = optional(string, "privatelink.redis.cache.windows.net")
+    blob      = optional(string, "privatelink.blob.core.windows.net")
+    file      = optional(string, "privatelink.file.core.windows.net")
+    keyvault  = optional(string, "privatelink.vaultcore.azure.net")
+    acr       = optional(string, "privatelink.azurecr.io")
+    eventhubs = optional(string, "privatelink.servicebus.windows.net")
   })
   default = {
-    postgres = "privatelink.postgres.database.azure.com"
-    redis    = "privatelink.redis.cache.windows.net"
-    blob     = "privatelink.blob.core.windows.net"
-    keyvault = "privatelink.vaultcore.azure.net"
+    postgres  = "privatelink.postgres.database.azure.com"
+    redis     = "privatelink.redis.cache.windows.net"
+    blob      = "privatelink.blob.core.windows.net"
+    file      = "privatelink.file.core.windows.net"
+    keyvault  = "privatelink.vaultcore.azure.net"
+    acr       = "privatelink.azurecr.io"
+    eventhubs = "privatelink.servicebus.windows.net"
+  }
+}
+
+variable "azure_files_private_endpoint_enabled" {
+  description = "Provision a file subresource Private Endpoint and Private DNS zone for the archive storage account in private mode (for custom/static SMB consumers; note shared_access_key_enabled=false prevents default key-based azurefile-csi dynamic mounts from using this storage account)."
+  type        = bool
+  default     = true
+}
+
+variable "aks_outbound_type" {
+  description = "AKS outbound egress type: loadBalancer (default), userDefinedRouting (Bastion/NVA UDR), or none (network-isolated cluster with private API server and ACR Cache bootstrap)."
+  type        = string
+  default     = "loadBalancer"
+
+  validation {
+    condition     = contains(["loadBalancer", "userDefinedRouting", "none"], var.aks_outbound_type)
+    error_message = "aks_outbound_type must be loadBalancer, userDefinedRouting, or none."
+  }
+}
+
+variable "egress_firewall_private_ip" {
+  description = "Private IPv4 address of the customer Bastion/NVA firewall next hop. When set on managed AKS subnets with aks_outbound_type=\"userDefinedRouting\", creates a 0.0.0.0/0 -> VirtualAppliance route table and associates it with managed AKS subnets."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.egress_firewall_private_ip == null ? true : (
+      can(regex("^(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$", var.egress_firewall_private_ip)) &&
+      !contains(["0.0.0.0", "255.255.255.255"], var.egress_firewall_private_ip) &&
+      !startswith(var.egress_firewall_private_ip, "127.") &&
+      !startswith(var.egress_firewall_private_ip, "169.254.") &&
+      try(tonumber(split(".", var.egress_firewall_private_ip)[0]) >= 1 && tonumber(split(".", var.egress_firewall_private_ip)[0]) < 224, false)
+    )
+    error_message = "egress_firewall_private_ip must be null or a valid unicast non-loopback, non-link-local, non-multicast/reserved IPv4 address."
+  }
+}
+
+variable "aks_http_proxy_config" {
+  description = "Optional AKS node-level http_proxy_config. Leave null for the hybrid Bastion UDR + pod-level HTTP proxy architecture so node/OS binary pulls stay on the UDR. trusted_ca accepts raw PEM (auto-base64 encoded) or pre-encoded base64."
+  type = object({
+    http_proxy  = optional(string)
+    https_proxy = optional(string)
+    no_proxy    = optional(list(string), [])
+    trusted_ca  = optional(string)
+  })
+  default   = null
+  sensitive = true
+
+  validation {
+    condition = (
+      var.aks_http_proxy_config == null ||
+      try(trimspace(var.aks_http_proxy_config.http_proxy), "") != "" ||
+      try(trimspace(var.aks_http_proxy_config.https_proxy), "") != ""
+    )
+    error_message = "aks_http_proxy_config requires http_proxy or https_proxy to be set when non-null (and Azure AKS requires a proxy URL whenever trusted_ca is provided)."
+  }
+}
+
+variable "aks_private_cluster_enabled" {
+  description = "Provision AKS as a private cluster (omits api_server_access_profile.authorized_ip_ranges)."
+  type        = bool
+  default     = false
+}
+
+variable "aks_private_dns_zone_id" {
+  description = "Private DNS zone setting for a private AKS cluster (\"System\" or \"None\" with SystemAssigned identity; custom zone IDs require switching AKS to a UserAssigned identity with Private DNS Zone Contributor)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.aks_private_dns_zone_id == null || trimspace(var.aks_private_dns_zone_id) != ""
+    error_message = "aks_private_dns_zone_id must be null or a non-empty string."
+  }
+}
+
+variable "aks_web_app_routing_enabled" {
+  description = "Enable the managed NGINX (Web Application Routing) AKS add-on. Set false when using customer-managed NGINX in kube-system or an external NGINX appliance."
+  type        = bool
+  default     = true
+}
+
+variable "aks_bootstrap_artifact_source" {
+  description = "AKS bootstrap artifact source: Direct (MCR) or Cache (ACR Artifact Cache for network-isolated clusters)."
+  type        = string
+  default     = "Direct"
+
+  validation {
+    condition     = contains(["Direct", "Cache"], var.aks_bootstrap_artifact_source)
+    error_message = "aks_bootstrap_artifact_source must be Direct or Cache."
+  }
+}
+
+variable "aks_bootstrap_container_registry_id" {
+  description = "Pre-configured ACR resource ID (with MCR/MAR cache rules, a Private Endpoint, and anonymous pull enabled for bootstrap; using a pre-assigned UserAssigned kubelet identity with AcrPull instead requires editing aks.tf away from SystemAssigned) required for AKS bootstrap_profile when aks_bootstrap_artifact_source=\"Cache\"."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.aks_bootstrap_container_registry_id == null || trimspace(var.aks_bootstrap_container_registry_id) != ""
+    error_message = "aks_bootstrap_container_registry_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_vnet_id" {
+  description = "Bring-your-own VNet resource ID. When set, skips creating the managed VNet and requires existing subnet IDs for enabled components."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_vnet_id == null || trimspace(var.existing_vnet_id) != ""
+    error_message = "existing_vnet_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_aks_system_subnet_id" {
+  description = "Bring-your-own AKS system node pool subnet resource ID."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_aks_system_subnet_id == null || trimspace(var.existing_aks_system_subnet_id) != ""
+    error_message = "existing_aks_system_subnet_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_aks_generator_subnet_id" {
+  description = "Bring-your-own AKS generator node pool subnet resource ID."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_aks_generator_subnet_id == null || trimspace(var.existing_aks_generator_subnet_id) != ""
+    error_message = "existing_aks_generator_subnet_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_private_endpoints_subnet_id" {
+  description = "Bring-your-own Private Endpoints subnet resource ID."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_private_endpoints_subnet_id == null || trimspace(var.existing_private_endpoints_subnet_id) != ""
+    error_message = "existing_private_endpoints_subnet_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_aca_infra_subnet_id" {
+  description = "Bring-your-own Container Apps infrastructure subnet resource ID."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_aca_infra_subnet_id == null || trimspace(var.existing_aca_infra_subnet_id) != ""
+    error_message = "existing_aca_infra_subnet_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_aci_generator_subnet_id" {
+  description = "Bring-your-own delegated Container Instances subnet resource ID."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_aci_generator_subnet_id == null || trimspace(var.existing_aci_generator_subnet_id) != ""
+    error_message = "existing_aci_generator_subnet_id must be null or a non-empty resource ID."
+  }
+}
+
+variable "existing_private_dns_zone_ids" {
+  description = "Map of centrally managed Private DNS zone IDs to reuse instead of creating zones/default links. Recognized keys: postgres, redis, blob, file, keyvault (or vault), acr, eventhubs, aks (custom aks zone IDs require UserAssigned AKS identity)."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.existing_private_dns_zone_ids :
+      contains(["postgres", "redis", "blob", "file", "keyvault", "vault", "acr", "eventhubs", "aks"], k) && trimspace(v) != ""
+      ]) && !(
+      contains(keys(var.existing_private_dns_zone_ids), "keyvault") &&
+      contains(keys(var.existing_private_dns_zone_ids), "vault") &&
+      lookup(var.existing_private_dns_zone_ids, "keyvault", "") != lookup(var.existing_private_dns_zone_ids, "vault", "")
+    )
+    error_message = "existing_private_dns_zone_ids keys must be one of postgres, redis, blob, file, keyvault, vault, acr, eventhubs, aks with non-empty values, and keyvault/vault must not conflict."
+  }
+}
+
+variable "private_dns_vnet_link_ids" {
+  description = "Additional hub or DNS-resolver VNet resource IDs (static map keys -> VNet IDs) to link to Terraform-managed Private DNS zones."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.private_dns_vnet_link_ids :
+      can(regex("^[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,38}[a-zA-Z0-9_])?$", k)) && trimspace(v) != ""
+    ])
+    error_message = "private_dns_vnet_link_ids keys must be 1-40 Azure-safe characters ([a-zA-Z0-9_.-], starting alphanumeric, ending alphanumeric or underscore) and values must be non-empty VNet resource IDs."
+  }
+}
+
+variable "manage_nsgs" {
+  description = "Manage NSGs on Terraform-created AKS and Private Endpoints subnets. Null enables NSGs automatically for network_mode=\"private\" on managed subnets when aks_outbound_type is userDefinedRouting or none, and keeps them disabled on default loadBalancer clusters (preserving existing ingress) and BYO VNets."
+  type        = bool
+  default     = null
+}
+
+variable "inbound_source_cidrs" {
+  description = "Customer NGINX / load balancer source CIDRs (CIDRs only; service tags like \"Internet\" are rejected by Azure source_address_prefixes) allowed to reach AKS node subnets on inbound_destination_ports. Required when manage_nsgs is active with aks_web_app_routing_enabled=true."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for c in var.inbound_source_cidrs :
+      can(cidrhost(c, 0)) && try(
+        strcontains(c, ":")
+        ? cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/128", 0) && split("/", c)[1] == tostring(tonumber(split("/", c)[1]))
+        : c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}",
+        false
+      )
+    ])
+    error_message = "inbound_source_cidrs entries must be valid canonical IPv4 or valid IPv6 CIDR blocks with no host bits set and no leading zeros in the prefix length (service tags are not accepted)."
+  }
+
+  validation {
+    condition = length(distinct([
+      for c in var.inbound_source_cidrs :
+      try(strcontains(c, ":"), false) ? "v6" : "v4"
+      if can(cidrhost(c, 0))
+    ])) <= 1
+    error_message = "inbound_source_cidrs cannot mix IPv4 and IPv6 CIDR blocks in a single Azure NSG rule."
+  }
+}
+
+variable "inbound_allow_generator_subnet" {
+  description = "When true (default for externalTrafficPolicy: Cluster safety), also apply inbound_source_cidrs/inbound_destination_ports to the aks-generators subnet NSG. Set false when loadgen is excluded from external Load Balancers or externalTrafficPolicy: Local is used."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "inbound_destination_ports" {
+  description = "Destination ports (or ranges such as \"30000-32767\" for NodePorts) allowed from inbound_source_cidrs to AKS node subnets."
+  type        = list(string)
+  default     = ["80", "443"]
+  nullable    = false
+
+  validation {
+    condition     = length(var.inbound_source_cidrs) == 0 || length(var.inbound_destination_ports) > 0
+    error_message = "inbound_destination_ports must be non-empty when inbound_source_cidrs is set."
+  }
+}
+
+variable "application_proxy_cidrs" {
+  description = "Explicit corporate HTTP(S) proxy CIDRs allowed outbound from AKS node subnets when manage_nsgs is active."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for c in var.application_proxy_cidrs :
+      can(cidrhost(c, 0)) && try(
+        strcontains(c, ":")
+        ? cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/128", 0) && split("/", c)[1] == tostring(tonumber(split("/", c)[1]))
+        : c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}",
+        false
+      )
+    ])
+    error_message = "application_proxy_cidrs entries must be valid canonical IPv4 or valid IPv6 CIDR blocks with no host bits set and no leading zeros in the prefix length (service tags are not accepted)."
+  }
+
+  validation {
+    condition = length(distinct([
+      for c in var.application_proxy_cidrs :
+      try(strcontains(c, ":"), false) ? "v6" : "v4"
+      if can(cidrhost(c, 0))
+    ])) <= 1
+    error_message = "application_proxy_cidrs cannot mix IPv4 and IPv6 CIDR blocks in a single Azure NSG rule."
+  }
+}
+
+variable "application_proxy_ports" {
+  description = "Destination TCP ports for application_proxy_cidrs outbound NSG rules."
+  type        = list(string)
+  default     = ["3128"]
+  nullable    = false
+
+  validation {
+    condition     = length(var.application_proxy_cidrs) == 0 || length(var.application_proxy_ports) > 0
+    error_message = "application_proxy_ports must be non-empty when application_proxy_cidrs is set."
+  }
+}
+
+variable "private_endpoint_allowed_source_cidrs" {
+  description = "Optional operator/CI jumpbox CIDRs allowed inbound to the shared Private Endpoints subnet on TCP 5432 and 443 (covers all HTTPS PEs in the subnet: Key Vault, Blob, ACR, and Event Hubs) when manage_nsgs is active."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for c in var.private_endpoint_allowed_source_cidrs :
+      can(cidrhost(c, 0)) && try(
+        strcontains(c, ":")
+        ? cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/128", 0) && split("/", c)[1] == tostring(tonumber(split("/", c)[1]))
+        : c == "${cidrhost(c, 0)}/${tonumber(split("/", c)[1])}",
+        false
+      )
+    ])
+    error_message = "private_endpoint_allowed_source_cidrs entries must be valid canonical IPv4 or valid IPv6 CIDR blocks with no host bits set and no leading zeros in the prefix length (service tags are not accepted)."
+  }
+
+  validation {
+    condition = length(distinct([
+      for c in var.private_endpoint_allowed_source_cidrs :
+      try(strcontains(c, ":"), false) ? "v6" : "v4"
+      if can(cidrhost(c, 0))
+    ])) <= 1
+    error_message = "private_endpoint_allowed_source_cidrs cannot mix IPv4 and IPv6 CIDR blocks in a single Azure NSG rule."
   }
 }
 
@@ -360,9 +699,9 @@ variable "generator_compute" {
 }
 
 variable "container_instances_subnet_prefixes" {
-  description = "Address prefixes for the delegated Container Instances subnet. Direct connectivity requires it; without a delegated subnet ACI groups receive public addresses."
+  description = "Address prefixes for the delegated Container Instances subnet. Must sit inside vnet_address_space when using the Terraform-managed VNet."
   type        = list(string)
-  default     = ["10.60.5.0/24"]
+  default     = ["10.42.16.0/24"]
 }
 
 variable "controller_image" {
