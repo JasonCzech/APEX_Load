@@ -1,6 +1,8 @@
 package deviceprovider
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
@@ -26,6 +28,19 @@ const (
 	maxLabelRunes = 96
 )
 
+// deviceTagPrefix is hashed ahead of the udid for a device tag, so the tag
+// is not the plain SHA-256 of a serial.
+const deviceTagPrefix = "apexload-device-label:"
+
+// deviceTagBytes is how much of the SHA-256 a device tag keeps: 3 bytes, 6
+// hex characters (24 bits); two devices can, rarely, share one. The udid is
+// not stored and a long one cannot be recovered from its tag, but one from a
+// small, predictable set (emulator-5554, a wireless adb ip:port) can be
+// guessed by hashing the candidates. An emulator serial is unique only on
+// its host, so the first emulator on every Appium host shares a tag; a
+// wireless adb serial changes port on reconnect, and the tag with it.
+const deviceTagBytes = 3
+
 // SessionRecord says which provider ran a device session and which device
 // it got. It never holds a credential, a device serial number or a
 // pre-signed URL. Later work packages add the app, timing, metric and
@@ -37,7 +52,10 @@ type SessionRecord struct {
 	ProviderRef  string `json:"provider_ref,omitempty"`
 	DashboardURL string `json:"dashboard_url,omitempty"`
 	// DeviceLabel keys per-device results: model, platform and OS version,
-	// from what the server reported; a missing part is left out.
+	// from what the server reported, a missing part left out, then DeviceTag
+	// when there is one, so two devices of one model and OS version (two
+	// emulators of one image, two phones of one model) keep apart; with
+	// none of model, platform and version reported it starts "device".
 	DeviceLabel     string `json:"device_label,omitempty"`
 	Platform        string `json:"platform,omitempty"`
 	PlatformVersion string `json:"platform_version,omitempty"`
@@ -82,6 +100,11 @@ type SessionRecord struct {
 	// recorded before it ended (the recorder would not start, again and
 	// again).
 	VideoUnavailable string `json:"video_unavailable,omitempty"`
+	// DeviceTag names one device without its serial: the first 6 hex
+	// characters of SHA-256 over deviceTagPrefix and the udid the server
+	// reported; empty when it reported none. See deviceTagBytes for what
+	// it does and does not hide.
+	DeviceTag string `json:"device_tag,omitempty"`
 }
 
 // MetricSource is how one device metric is read: the source that worked,
@@ -113,9 +136,13 @@ const (
 const maxReasonRunes = 240
 
 // DescribeDevice reads the device from the capabilities an Appium server
-// answered with. Servers report the model as deviceModel (Android) or only
-// a deviceName (iOS simulators); a capability may carry the appium: prefix.
-// Nothing missing is guessed.
+// answered with; a capability may carry the appium: prefix. The model comes
+// only from deviceModel. deviceName is never read: drivers set it to the
+// device serial (the adb serial on Android, often the UDID on iOS) or to a
+// personal name such as "Jane's iPhone", so a server that reports no model
+// leaves Model empty. The device is named by a short tag of its udid
+// (DeviceTag) whenever the server reports one; the udid itself is never
+// kept. Nothing missing is guessed.
 func DescribeDevice(returned map[string]any) SessionRecord {
 	record := SessionRecord{
 		Platform:        platformLabel(capabilityString(returned, "platformName")),
@@ -124,14 +151,43 @@ func DescribeDevice(returned map[string]any) SessionRecord {
 		Manufacturer:    capabilityString(returned, "deviceManufacturer"),
 		Screen:          capabilityString(returned, "deviceScreenSize"),
 	}
-	if record.Model == "" {
-		record.Model = capabilityString(returned, "deviceName")
-	}
+	record.DeviceTag = deviceTag(returned)
 	record.DeviceLabel = deviceLabel(record)
 	return record
 }
 
-// deviceLabel is "<model> · <platform> <version>", from the parts present.
+// deviceTag is the short tag of the device's udid, or empty when the server
+// reported none. The deviceUDID the server resolved wins over the udid,
+// which may only echo what the script asked for; a blank or "auto" value
+// names no device.
+func deviceTag(returned map[string]any) string {
+	for _, key := range []string{"deviceUDID", "appium:deviceUDID", "udid", "appium:udid"} {
+		udid, _ := returned[key].(string)
+		if udid = strings.TrimSpace(udid); udid != "" && !strings.EqualFold(udid, "auto") {
+			sum := sha256.Sum256([]byte(deviceTagPrefix + udid))
+			return hex.EncodeToString(sum[:deviceTagBytes])
+		}
+	}
+	return ""
+}
+
+// validDeviceTag accepts a tag as deviceTag writes it: 6 lowercase hex
+// characters.
+func validDeviceTag(tag string) bool {
+	if len(tag) != 2*deviceTagBytes {
+		return false
+	}
+	for _, char := range tag {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// deviceLabel is "<model> · <platform> <version> · <tag>", from the parts
+// present; "device" stands in when none of model, platform and version is.
+// A long label is cut ahead of the tag, never through it.
 func deviceLabel(record SessionRecord) string {
 	system := strings.TrimSpace(record.Platform + " " + record.PlatformVersion)
 	parts := make([]string, 0, 2)
@@ -140,7 +196,15 @@ func deviceLabel(record SessionRecord) string {
 			parts = append(parts, part)
 		}
 	}
-	return truncateRunes(strings.Join(parts, " · "), maxLabelRunes)
+	if len(parts) == 0 {
+		parts = append(parts, "device")
+	}
+	label := strings.Join(parts, " · ")
+	if record.DeviceTag != "" {
+		suffix := " · " + record.DeviceTag
+		return truncateRunes(label, maxLabelRunes-utf8.RuneCountInString(suffix)) + suffix
+	}
+	return truncateRunes(label, maxLabelRunes)
 }
 
 func platformLabel(name string) string {
@@ -226,6 +290,7 @@ func (r SessionRecord) Evidence() map[string]any {
 		"pixels_withheld":       r.PixelsWithheld,
 		"pixels_kept_despite":   r.PixelsKeptAfterSecret,
 		"video_unavailable":     r.VideoUnavailable,
+		"device_tag":            r.DeviceTag,
 	} {
 		if value != "" {
 			out[key] = value
@@ -301,6 +366,9 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 	if raw, _ := fields["dashboard_url"].(string); safeDashboardURL(raw) {
 		record.DashboardURL = raw
 	}
+	if tag, _ := fields["device_tag"].(string); validDeviceTag(tag) {
+		record.DeviceTag = tag
+	}
 	record.DeviceLabel = deviceLabel(record)
 	return record, true
 }
@@ -344,7 +412,9 @@ func metricSourcesFromEvidence(value any) map[string]MetricSource {
 	return out
 }
 
-// Equal reports whether two records hold the same fields.
+// Equal reports whether two records hold the same fields, the device tag
+// included, so a renewal onto another device of the same model and OS
+// version is a change.
 func (r SessionRecord) Equal(other SessionRecord) bool {
 	flat := func(record SessionRecord) map[string]any {
 		evidence := record.Evidence()

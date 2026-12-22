@@ -5,7 +5,7 @@ import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
 import {
-  APPIUM_DEFAULT_METRICS_INTERVAL_MS, APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_STABLE_MS, APPIUM_MIN_METRICS_INTERVAL_MS,
+  APPIUM_DEFAULT_METRICS_INTERVAL_MS, APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_METRICS_INTERVAL_MS, APPIUM_MAX_STABLE_MS, APPIUM_MIN_METRICS_INTERVAL_MS,
   APPIUM_DEFAULT_VIDEO_SEGMENT_SECONDS, APPIUM_MAX_VIDEO_SEGMENT_SECONDS, APPIUM_MIN_VIDEO_SEGMENT_SECONDS,
   appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith,
 } from './appiumRuntimeModel'
@@ -222,6 +222,7 @@ export default function AppiumRuntimeFields({
               valueMs={metrics.interval_ms}
               fallbackMs={APPIUM_DEFAULT_METRICS_INTERVAL_MS}
               min={APPIUM_MIN_METRICS_INTERVAL_MS}
+              max={APPIUM_MAX_METRICS_INTERVAL_MS}
               disabled={!appiumMetricsOn(current)}
               onChangeMs={value => setMetrics({ interval_ms: value || undefined })}
             />

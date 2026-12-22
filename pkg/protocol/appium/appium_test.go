@@ -73,7 +73,10 @@ type fakeAppium struct {
 	// by metricKey; a command it has no answer for is an ordinary mobile
 	// command.
 	metrics map[string]*fakeMetric
-	// clickDelay slows every click.
+	// dropClicks is how many clicks are carried out and then get no answer:
+	// the connection closes, as when a hub resets it after the request.
+	dropClicks int
+	// clickDelay holds every click's answer (the tap carried out first).
 	clickDelay time.Duration
 	// step tags the commands logged in events with the step the test is
 	// running (0: none).
@@ -187,7 +190,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			f.sessions++
 			f.ended = false
-			answered := map[string]any{"deviceName": "iPad (10th generation)"}
+			answered := map[string]any{"deviceName": "iPad (10th generation)", "deviceModel": "iPad (10th generation)"}
 			for key, value := range f.capabilities {
 				answered[key] = value
 			}
@@ -242,17 +245,27 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			reply(404, map[string]any{"error": "no such element", "message": "An element could not be located"})
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/click":
-			if f.clickDelay > 0 {
-				f.mu.Unlock()
-				time.Sleep(f.clickDelay)
-				f.mu.Lock()
-			}
 			if f.staleClicks > 0 {
 				f.staleClicks--
 				reply(404, map[string]any{"error": "stale element reference", "message": "The element is no longer attached"})
 				return
 			}
 			f.taps++
+			if f.dropClicks > 0 {
+				f.dropClicks--
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Errorf("hijack: %v", err)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			if f.clickDelay > 0 {
+				f.mu.Unlock()
+				time.Sleep(f.clickDelay)
+				f.mu.Lock()
+			}
 			reply(200, nil)
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/clear":
 			f.clears++

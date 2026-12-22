@@ -324,6 +324,7 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 			requiredRuntimeFeatureKnown:     true,
 			BrowserDocumentCaptureRequested: groupRequestsBrowserDocumentCapture(group),
 			browserHARCaptureRequested:      groupRequestsBrowserHARCapture(group),
+			NoDeviceTransitionTransactions:  groupCannotEmitDeviceTransitionTransaction(group),
 		}
 	}
 	return &ManagedTest{
@@ -4039,6 +4040,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	testGroup.browserAuthoredDefinition = authoredDefinition
 	testGroup.script = &scriptCopy
+	testGroup.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(&scriptCopy)
 	// Shard validation and the archive report read the goals the group will
 	// execute, so snapshot them after runtime overrides and schedule authority.
 	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)

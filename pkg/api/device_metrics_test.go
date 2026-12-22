@@ -90,9 +90,11 @@ func TestDeviceMetricsMergeAcrossGenerators(t *testing.T) {
 	if !strings.Contains(string(encoded), `"device":{"sample_count":4`) {
 		t.Fatalf("live payload = %s", encoded)
 	}
-	// A terminal batch without a window keeps the prior window's series.
+	// A terminal batch without a window does not take on the prior
+	// window's device series: that window was published once already
+	// (TestDistributedDeviceWindowsPublishOnceAfterAGeneratorFinishes).
 	merged := mergeTerminalRemoteMetricsBatchWithPrior(generatorrpc.MetricsBatch{TestID: "run"}, batches["gen-a"])
-	if merged.Device == nil || merged.Device.SampleCount != 1 {
+	if merged.Device != nil {
 		t.Fatalf("terminal merge = %+v", merged.Device)
 	}
 }
@@ -516,5 +518,47 @@ func TestLocalBroadcasterPublishesEveryDeviceSampleOnce(t *testing.T) {
 	}
 	if published+remainder != sampled.Load() {
 		t.Fatalf("published %d + left %d samples, sampled %d", published, remainder, sampled.Load())
+	}
+}
+
+// Flushed session records a window left out (past 32, here the last
+// VUser's, newer than its last step's record) are counted in the report's
+// omitted sessions and named as stale: that VUser's listed session is the
+// older record its step carried.
+func TestArchiveReportCountsDroppedFlushedSessionRecords(t *testing.T) {
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendFilesystem)
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	window := deviceWindow("Pixel 8", at, 0, 0, 10)
+	for vuser := 1; vuser <= protocol.MaxDeviceSummarySessions+1; vuser++ {
+		window.AddSession("pixel", vuser, at.Add(time.Minute), map[string]any{"provider": "local", "model": "Pixel 8", "platform": "Android"})
+	}
+	if len(window.Sessions) != protocol.MaxDeviceSummarySessions || window.SessionsDropped != 1 {
+		t.Fatalf("window kept %d session records, dropped %d", len(window.Sessions), window.SessionsDropped)
+	}
+	writer, err := newRunArchiveWriter(&ManagedTest{ID: "device-stale", Name: "Device"}, RunArchiveProvenance{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.RecordIntervalSummary(&LiveMetrics{Timestamp: at, TotalTx: 1, Device: window}); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := writer.Finalize("COMPLETE", at.Add(time.Second), "", false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := buildRunArchiveReport(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.DeviceSessions) != protocol.MaxDeviceSummarySessions || report.DeviceSessionsOmitted != 1 || report.DeviceSessionsStale != 1 {
+		t.Fatalf("report: %d sessions, %d omitted, %d stale", len(report.DeviceSessions), report.DeviceSessionsOmitted, report.DeviceSessionsStale)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"device_sessions_omitted":1,"device_sessions_stale":1`) {
+		t.Fatal("the report JSON does not name the stale session records")
 	}
 }

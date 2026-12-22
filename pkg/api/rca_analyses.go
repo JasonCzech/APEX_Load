@@ -69,7 +69,7 @@ const (
 // browser group must belong to both workloads; baseline IDs are canonical.
 // archive.9: latest-compatible admission freezes its selection/rejection receipt.
 // archive.11: distributed browser clock envelopes project multi-generator steady spans and document windows.
-// archive.12: device crash and not-responding running totals per device label.
+// archive.12: device crash and not-responding counts per interval window per device label.
 const rcaArchiveAdapterVersion = "archive.12"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row

@@ -253,8 +253,9 @@ evidence.
   read as "stayed within its baseline", the hypothesis carries the
   limitation "app_crash partly cut in the symptom's window", and a
   signature lacking the kind for that reason says "app_crash partly cut",
-  not "not measured". The running totals MP7.2's crash SLA reads
-  stay in the device summary and the report.
+  not "not measured". The device summary and the report hold only these
+  per-interval counts; running totals (for MP7.2's crash SLA) are derived
+  from them.
   Device series rank with dependency timing in the series budget, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
 - **Levels.** Only buckets inside a steady load level are judged: the same

@@ -1440,7 +1440,9 @@ bar showing a level, such as a storage bar, is part of the screen like any other
 content, so a page-load bar that pauses for the stable window settles the step there;
 use `params.ready` for such screens too. A
 screen that never stops changing (a carousel, an animation) fails the step as a
-timeout, which a step retry does not repeat, since the tap was carried out. A step
+timeout, which a step retry does not repeat, since the tap was carried out; nor does
+it repeat a tap that was sent but got no answer, which the device may have carried
+out. A step
 with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
 second for its screen. With `params.ready`, name an element only the next screen has:
 one already on the old screen is found at once. The Appium server's round trip, measured at the start of each
@@ -1449,15 +1451,24 @@ Finding the element and confirming the screen is overhead and is left out of the
 and of any transaction around it, in load runs and debug runs alike. Typing and mobile
 commands are timed as before unless they set `params.settle` or name a ready element
 (`params.ready`, which times them until it is found); waits,
-screenshots and closing the app always time the whole step. A new Appium script makes
-each step its own transaction (**Auto transactions: per action**), so each step's time
-is reported on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
+screenshots and closing the app always time the whole step. Choosing the Appium
+protocol for a script in the script editor makes each step its own transaction
+(**Auto transactions: per action**), so each step's time is reported on its own. A
+script created any other way (through the API, an import, AI authoring or `apexctl`)
+does not get this: set `config.run_logic.auto_transactions` to `"per_action"` in it
+yourself; otherwise its only transactions are the iteration and any you mark, so no
+step's perceived time is judged on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
 the default: **The whole step, as before** restores the earlier timing. Each settled
 step's evidence (`device_step`) shows the perceived time, the server's command time,
-the round trip subtracted and the timing's resolution. A step's transaction, and a
-transaction block containing one screen change, carry the dimension
-`device_transition: true`; a block containing two or more carries
-`device_transition: multiple`. On Android, the driver's
+the round trip subtracted and the timing's resolution. A stable step whose screen could
+not be read before its tap, even on a second try, is marked `baseline_unavailable`: the
+check that the screen changed was skipped, so the step may have settled on the old
+screen, and its time is unverified. A step timed to its next screen, including a step
+whose tap was carried out but whose screen never came, carries the dimension
+`device_transition: true`, as does a transaction block containing one such step; a block
+containing two or more carries `device_transition: multiple`. A step that failed before
+its tap was sent (its element never found) or whose tap the server refused is not
+marked. On Android, the driver's
 wait for the app to go idle is switched off while the screen is watched (it would add
 its quiet time to every step) and put back afterwards. iOS has not been checked yet;
 its driver also waits for the app to be idle and may add the same delay. With the
@@ -1486,8 +1497,11 @@ share as with any transaction SLA, so the target needs nothing written in the sc
 per-step transactions (**Auto transactions: per action**, the default for new Appium
 scripts) or transaction blocks around its steps; an older script with neither has only
 its iteration transaction, and the built-in judges nothing: no SLA row appears, the
-charts show no SLA line, and the run's verdict is **Not assessed** rather than
-inconclusive. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
+live view and the charts show no SLA line, and the run's verdict is **Not assessed** rather than
+inconclusive. The run setup then shows, in place of the built-in row, a note that the
+group has no per-step transactions and to set **Auto transactions** to **Per action**.
+While a run with per-step transactions is under way, the live SLA line starts with the
+first judged transition. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
 
 - **Turn it off or replace it** by setting a default target of your own
   (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group
@@ -1508,15 +1522,22 @@ inconclusive. For a CI run with **require SLA**, the built-in counts as the scri
   transaction); that keeps the built-in target.
 
 **Device metrics.** While the session runs, APEX samples the app and the device:
-CPU (`cpu_pct`, the app's share of the whole device), memory (`mem_pss_mb`, the app's
-proportional set size), battery level and temperature (`battery_pct`,
-`battery_temp_c`), network bytes received and sent (`net_rx_bytes`, `net_tx_bytes`,
-the change since the previous sample) and frames (`janky_frames_pct` and
-`frame_p90_ms`, over the frames drawn since the previous sample). Runtime settings ›
+CPU (`cpu_pct`, the app's share of the whole device in percent: 100 means every core
+is busy, not one core, so an app keeping one of four cores busy shows 25), memory
+(`mem_pss_mb`, the app's proportional set size in MiB), battery level and temperature
+(`battery_pct`, `battery_temp_c`), network bytes received and sent (`net_rx_bytes`,
+`net_tx_bytes`, the change since the previous sample) and frames (`janky_frames_pct`
+and `frame_p90_ms`, over the frames drawn since the previous sample; the first frame
+values of a session cover the frames since it opened). Each sample also carries
+`interval_ms`, the time since the session's previous sample, which is the span its
+network and frame values cover: a source that did not answer in the previous sample
+(it failed, was cut off or was resting) gives no network or frame value in the next
+one, only a new starting point. Runtime settings ›
 Protocol behavior & session › **Device metrics** turns it on or off
 (`config.appium.metrics.enabled`); left unset it is on for the **Local** provider and
 off for **Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
-is how often a sample is due: every 5 seconds by default, at most once a second. A
+is how often a sample is due: every 5 seconds by default, from 1000 to 600000 ms (at
+most once a second, at least once every 10 minutes). A
 script that samples (metrics on, or left unset with the Local provider) needs
 generators that advertise `device_metrics_v1`, so every virtual user of the run
 samples alike; one with metrics turned off does not.
@@ -1556,7 +1577,8 @@ samples alike; one with metrics turned off does not.
   app); when three samples in a row go over, the slowest source of the third (never
   memory) is dropped for the rest of the session, and several slow sources are shed
   one at a time; a sample under the budget starts the count over. If memory alone takes longer, nothing is
-  dropped and the record notes it until memory is fast again. A sample is cut off
+  dropped and the record notes it until memory is fast again; such samples have no
+  500 ms limit (only the 5-second cut-off below). A sample is cut off
   after 5 seconds: the source still running is blamed only if it used at least half
   of that itself (it is then not asked again, memory after three such samples), and
   sampling pauses until the next step's command has been answered; that step
@@ -1583,8 +1605,21 @@ samples alike; one with metrics turned off does not.
   before it (`client_metrics.device`), each with its values, their sources and the
   generator's time; a step that was retried carries the samples, record and
   warning of its earlier attempts too. Each result's `skipped_ticks`
-  counts the ticks that fell inside a step or while sampling was paused. Samples taken after the virtual user's last step are not kept yet.
-  Charts and the run report do not show them yet.
+  counts the ticks that fell inside a step or while sampling was paused. Samples taken
+  after the virtual user's last step are handed over when it ends, before its session
+  closes. Each live interval sums the samples per device (by device label): each
+  metric's average, maximum and latest value with its source, and the sample,
+  skipped-tick and lost-sample counts. The live metrics and the saved history carry
+  this as `device`, the archive's interval summaries keep it, and the archived run
+  report sums it over the run (or the window you scope the report to) as
+  `device_metrics`. In a distributed run each generator's samples count once, in the
+  interval in which the controller receives them. If another controller takes over the
+  run (high availability), samples the old controller received but had not yet
+  published can be missing from the live metrics and history, or an interval it
+  already published can be counted again; the archived run report is unaffected. At
+  most 64 devices are kept apart; samples of further devices count under
+  `__other__`. The dashboard does not chart
+  them yet: read them from the run's metrics, history or report JSON.
 
 **Crashes and not-responding events.** APEX watches the app under test for
 crashes and "not responding" (ANR) events during every Appium session; nothing
@@ -1722,7 +1757,11 @@ video of each device session in the run archive.
   device cloud blocks the log command, the session record says the log is
   unavailable and only the app-state check applies. A crash that takes the
   Appium session down with it is reported as a lost session, not counted as a
-  crash.
+  crash. A session with no known app to watch watches nothing: this is common
+  on iOS device clouds whose capabilities only upload an app file
+  (`appium:app`) when the script never launches or activates an app. Such a
+  session claims no crash watch (the session record says why, in
+  `crash_watch_reason`), so its device's zero crashes is not a measured zero.
 
 **App launch timing.** One **appium_launch_app** step measures a cold or a warm launch
 of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that
@@ -1757,10 +1796,13 @@ step's time.
   A hot launch (Android brought the app's task back without starting an activity)
   usually reports none, an app started with `mobile: activateApp` and every iOS launch
   report none: `os_launch_ms` is then absent, never 0. `launch_ms` is always later than
-  the OS's figure: the first frame is not yet a usable app. On the lab emulator Contacts
-  showed its search bar 101-498 ms after its first frame (typically 220-285 ms), most of
-  it the app's UI thread still busy after that frame; an app idle after its first frame
-  (the camera) came within 89-200 ms.
+  the OS's figure: the first frame is not yet a usable app. On the lab's Android 16
+  emulator (not a real device), cold launches of Contacts measured `launch_ms` 604-848 ms
+  against an OS figure of 327-463 ms: the search bar showed a median 395 ms after the
+  first frame in one run and 450 ms in another, most of it the app's UI thread still busy
+  after that frame. That misses the 150 ms target for `launch_ms` against the OS's figure.
+  In an earlier run an app idle after its first frame (the camera) came within
+  89-200 ms. Warm launches of Contacts on the same emulator took 186-363 ms.
 - **Preparation that fails.** If the app is still in front after it was closed (cold)
   or sent to the background (warm), the step fails with
   `appium_launch_precondition_unmet`, naming the app state it saw (or saying the app is

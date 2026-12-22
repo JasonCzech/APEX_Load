@@ -826,10 +826,13 @@ const realContactsReady = "com.google.android.contacts:id/open_search_bar"
 // the first look for the ready element. Contacts keeps its UI thread busy
 // for ~400 ms after its first frame (a find takes ~7 ms on an idle screen,
 // ~380 ms right after the launch, and returns at the same moment whether
-// sent at once or 300 ms later), so its gap is ~200-400 ms: the app answers
-// nothing until then. An app idle after its first frame (the lab's camera2)
-// lands within ~150 ms. The first cold launch is a warm-up (first-run work
-// after an install) and is not judged.
+// sent at once or 300 ms later), so its gap is ~400 ms (median 395 and
+// 450 ms in two runs on the lab's Android 16 emulator, 12/21; launch_ms
+// 604-848 ms against TotalTime 327-463 ms): the app answers nothing until
+// then, and the 150 ms target is not met. An app idle after its first frame
+// (the lab's camera2) landed within ~150 ms in an earlier run. The first
+// cold launch is a warm-up (first-run work after an install) and is not
+// judged.
 func TestRealAppiumColdLaunch(t *testing.T) {
 	serverURL := strings.TrimSpace(os.Getenv(realAppiumServerEnv))
 	if serverURL == "" {

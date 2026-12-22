@@ -446,7 +446,7 @@ Waits until an element shows on the device, optionally with some text; the eleme
 |-------|------|----------|-------------|
 | `target` | string | yes | The element to wait for. Its accessibility id unless params.using names another locator. |
 | `params.using` | enum |  | Locator strategy; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
-| `params.timeout_ms` | int |  | How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen. |
+| `params.timeout_ms` | int |  | How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). |
 | `params.text` | string |  | Text the element must contain. |
 
 ## Protocol: browser

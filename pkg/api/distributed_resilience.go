@@ -1069,6 +1069,9 @@ sourceFenced:
 	delete(test.remoteClientsByTarget, target)
 	delete(test.remoteMetricsStreamsByTarget, target)
 	delete(test.remoteMetricsBatchesByTarget, target)
+	// Device windows it already delivered stay pending for the next point,
+	// as its joint evidence does: they were observed, and its partial
+	// archive reaches the report.
 	deleteDistributedTargetThroughputCapStateLocked(&test.distributedTestRuntime, target)
 	deleteRetiredGroupTargetsForEvacuatedTargetLocked(&test.distributedTestRuntime, target)
 	test.remoteGroupTargets = primaryTargetsFromShards(test.remoteGroupShards)
@@ -1702,6 +1705,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 						threshold, _ := effectiveTransactionResponseTimeSLAForTestGroup(managedTest, groupName)
 						return threshold
 					}(),
+					DeviceTransitionSLABuiltin: transactionSLADeviceTransitionBuiltinForTestGroup(managedTest, groupName),
 				})
 				cancel()
 				if assignErr != nil || !assignment.Accepted {
@@ -2137,6 +2141,7 @@ func (b *distributedExecutionBackend) detachEvacuationResources(tr *TestRunner, 
 		test.remoteGroupTargets = nil
 		test.remoteGroupShards = nil
 		test.remoteMetricsBatchesByTarget = nil
+		test.remoteDevicePendingByTarget = nil
 		clearDistributedThroughputCapStateLocked(&test.distributedTestRuntime)
 		test.remoteTransactionResponseTimeSLA = nil
 		test.remoteTransactionResponseTimeSLALegacyByTarget = nil

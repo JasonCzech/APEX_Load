@@ -394,6 +394,11 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		}
 	} else if err == nil {
 		a.applyCommandTiming(result, timing)
+	} else if timing.reached {
+		// The command failed without an answer after it was sent (the
+		// connection dropped, or no answer came in time): the device may
+		// have carried it out, and a retry would tap or type again.
+		result.NotRetryable = true
 	}
 	timing.finish(err)
 	if timing.launch != nil {
@@ -425,10 +430,15 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
-	// A step meant to move to a new screen is a transition whether or not
-	// the screen came: a failed one is a missed transition. An app launch
-	// is not one: it is counted as a launch (result.DeviceLaunch).
-	result.DeviceTransition = mode != SettleNone && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep)
+	// A step meant to move to a new screen is a transition once its command
+	// reached the device, whether or not the screen came: a sent command
+	// whose screen never came is a missed transition. A step that failed
+	// before its command was sent (its element never found, or the
+	// connection never made) or whose command the server refused moved
+	// nothing, and is not one; nor is one the run stopped (its command or
+	// its settle cut short), which says nothing about the screen. An app
+	// launch is not one: it is counted as a launch (result.DeviceLaunch).
+	result.DeviceTransition = mode != SettleNone && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && timing.reached && (err == nil || ctx.Err() == nil)
 	// Crash detection reads the device log in the gap after the step: its
 	// time is not the step's (Duration is already set) and is left out of
 	// the transactions around it, like the sample wait.

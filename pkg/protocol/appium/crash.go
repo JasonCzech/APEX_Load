@@ -165,9 +165,23 @@ type crashWatch struct {
 	// the script closed the app itself (a terminate step), so finding it
 	// not running is no crash.
 	down, closed map[string]bool
-	// announced: a result of this session carried the watch.
-	announced bool
-	changed   bool
+	// announced: a result of this session carried the watch;
+	// announcedWatch is the crash_watch it carried (detects).
+	announced      bool
+	announcedWatch bool
+	changed        bool
+}
+
+// detects reports whether the watch can find a crash in this session at
+// all. Both detections need a watched app: a readable log's lines count
+// only when their process is a watched app, and without a log (always on
+// iOS, whose syslog is not read) the failed-step app-state check asks
+// about the app expected in front. With no app watched (no capability app,
+// none found as the session opened, none a step brought forward) nothing
+// is looked for, so the session claims no crash_watch and its zero is no
+// measured zero.
+func (w *crashWatch) detects() bool {
+	return w.app != ""
 }
 
 // watchedApp is one app crash detection watches, and where it came from.
@@ -959,19 +973,28 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 
 // attachCrashCounts puts the watch and its running totals on the step's
 // device metrics: on every result that carries device metrics, and on the
-// first of each session and whenever a total changed even without a
-// sampler, so the device summary counts crashes per device label.
+// first of each session, whenever a total changed and whenever the watch
+// started or stopped detecting even without a sampler, so the device
+// summary counts crashes per device label. crash_watch is set only while
+// the watch can detect a crash (detects).
 func (a *Appium) attachCrashCounts(result *protocol.Result) {
 	w := a.crash
 	if w == nil {
 		return
 	}
+	watch := w.detects()
 	var device *protocol.DeviceMetrics
 	if result.ClientMetrics != nil {
 		device = result.ClientMetrics.Device
 	}
 	if device == nil {
-		if w.announced && !w.changed {
+		if w.announced && !w.changed && watch == w.announcedWatch {
+			return
+		}
+		if !watch && w.crashes == 0 && w.notResponding == 0 {
+			// Nothing is watched and nothing was counted: no device to
+			// announce.
+			w.announced, w.announcedWatch, w.changed = true, false, false
 			return
 		}
 		device = &protocol.DeviceMetrics{DeviceLabel: a.record.DeviceLabel, AppPackage: a.record.AppPackage}
@@ -988,10 +1011,10 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 		}
 		result.ClientMetrics.Device = device
 	}
-	device.CrashWatch = true
+	device.CrashWatch = watch
 	device.AppCrashes = w.crashes
 	device.AppNotResponding = w.notResponding
-	w.announced, w.changed = true, false
+	w.announced, w.announcedWatch, w.changed = true, watch, false
 }
 
 // flushCrashes reads the log once more when the virtual user ends: a crash
