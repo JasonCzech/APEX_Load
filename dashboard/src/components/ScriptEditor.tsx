@@ -51,7 +51,7 @@ import { buildOutlineModel, outlineGroupKeyAfterEdit, outlineNodeRows, renameTra
 import ContextMenu, { type ContextMenuItem } from './ux/ContextMenu'
 import TransactionNameDialog from './TransactionNameDialog'
 import TransactionRemoveDialog from './TransactionRemoveDialog'
-import { defaultWrapTransactionName, groupHasMarkers, groupSpan, nestedNameConflict, propagateTransactionSlaOnEdit, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransactionWithNotice, resolveWrapTarget, scriptTransactionNames, transactionChildSummary, wrapInTransaction, type LocationRemap, type RemoveSubTransactionsMode, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
+import { defaultTransactionName, defaultWrapTransactionName, groupHasMarkers, groupSpan, nestedNameConflict, openTransactionConflictAtInsert, propagateTransactionSlaOnEdit, remapLocationKey, removeTopLevelRows, removeTransaction, renameTransactionWithNotice, resolveWrapTarget, scriptTransactionNames, transactionChildSummary, wrapInTransaction, type LocationRemap, type RemoveSubTransactionsMode, type StepLocation, type TransactionTiming, type WrapTarget } from './outlineTransactionEdits'
 import {
   clearScriptTransactionSlaEntry,
   getScriptTransactionSlaEntry,
@@ -89,7 +89,7 @@ import { extractorUpdateBlocker } from './requestResponseInspectorModel'
 import { templateStepNames, type TemplateSpot } from './sharedDataTemplates'
 import { useDeferredScriptInspectorFocus } from './useDeferredScriptInspectorFocus'
 import { startPointerDrag } from './pointerDrag'
-import { actionBreadcrumb, dedupeAuthorIssues, insertAuthorAction, remapInsertedBreakpoints, changedDocumentLines, type InsertPosition } from './authorExperience'
+import { actionBreadcrumb, asyncCallbackStepCountProblem, dedupeAuthorIssues, humanActionType, insertAuthorAction, insertInsideSlotsForAction, isConcurrentHTTPSequenceSlot, isHTTPSequenceSlot, remapInsertedBreakpoints, validateActionSubtreeForInsertSlot, changedDocumentLines, type InsertPosition } from './authorExperience'
 import { captureScript, type DebugRunRecord } from './debuggerExperience'
 import { RuntimeCompanionRailContext } from './runtime-settings/RuntimeCompanionRailContext'
 import {
@@ -206,18 +206,10 @@ import {
   sanitizeDownloadName,
 } from './scriptEditorHelpers'
 import {
-  EMPTY_ACTION,
-  EMPTY_BROWSER_ACTION,
-  EMPTY_DATABASE_ACTION,
-  EMPTY_GRPC_ACTION,
+  emptyActionForProtocol,
   EMPTY_DATA_SOURCE,
-  EMPTY_JMS_ACTION,
-  EMPTY_NETWORK_ACTION,
-  EMPTY_APPIUM_ACTION,
   EMPTY_PARAMETER,
   EMPTY_SCRIPT,
-  EMPTY_SOAP_ACTION,
-  EMPTY_WEBSOCKET_ACTION,
   buildReplayStartPayload,
   buildReplayVariableDiffs,
   cloneDataSource,
@@ -247,6 +239,9 @@ import {
   SCRIPT_JSON_TAB_ID,
   buildScriptPhaseActionRows,
   buildDebugRailRenderRows,
+  debugRailItemMatchesFocus,
+  debugRailItemTakesBreakpoint,
+  resolveDebugRunToTarget,
   type DebugRailRenderRow,
   debugSequenceKey,
   debugStepPathKey,
@@ -1193,6 +1188,8 @@ const compactOutlineContainerBadge = (type: string, hasTxnMarker = false): strin
   if (type === 'control_switch') return 'CASE'
   if (type === 'control_loop') return 'LOOP'
   if (type === 'control_parallel') return 'PAR'
+  if (type === 'ws_on_message') return 'MSG'
+  if (type === 'http_async_start') return 'ASYNC'
   return type
 }
 
@@ -1235,6 +1232,8 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const [insertSeed, setInsertSeed] = useState<Action | null>(null)
   const [insertPhase, setInsertPhase] = useState<ScriptActionPhase>('action')
   const [insertPosition, setInsertPosition] = useState<InsertPosition>('end')
+  const [insertInsideSlot, setInsertInsideSlot] = useState('')
+  const [insertDialogError, setInsertDialogError] = useState('')
   // A replayed value about to replace its recorded copies in later steps, under review.
   const [recordingDiffCount, setRecordingDiffCount] = useState(0)
   const [correlationReview, setCorrelationReview] = useState<{
@@ -1769,11 +1768,6 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const isBrowserScript = script.protocol === 'browser'
   const isJmsScript = script.protocol.startsWith('jms')
   const isSoapScript = script.protocol === 'soap'
-  const isWebSocketScript = script.protocol === 'websocket'
-  const isGrpcScript = script.protocol === 'grpc'
-  const isDatabaseScript = script.protocol === 'database'
-  const isNetworkScript = script.protocol === 'network'
-  const isAppiumScript = script.protocol === 'appium'
   // A new draft's only step can be the one the protocol choice seeded; the
   // choice stays open until the author edits or adds a step.
   const canEditProtocol = !scriptId && !script.metadata?.import && (!scriptHasAuthoredActions(script) || isUntouchedProtocolSeed(script))
@@ -2532,12 +2526,17 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     () => latestJsonDirtyRef.current || currentAuthoringSourceRef.current.jsonDirty || currentAuthoringSourceRef.current.invalid,
     [],
   )
+  const structuralEditBlockMessage = useCallback(
+    () => (isSourceDraftPending() ? 'Apply or reset your Source changes first, then change the steps.' : null),
+    [isSourceDraftPending],
+  )
   // A structural edit rewrites the Source pane, which would lose an unapplied draft.
   const structuralEditBlocked = useCallback(() => {
-    if (!isSourceDraftPending()) return false
-    setError('Apply or reset your Source changes first, then change the steps.')
+    const message = structuralEditBlockMessage()
+    if (!message) return false
+    setError(message)
     return true
-  }, [isSourceDraftPending, setError])
+  }, [structuralEditBlockMessage, setError])
   // Serializing the whole editable draft is O(script size); memoize it so the
   // debug workspace does not re-stringify the entire script on every render
   // (replay progress events, keystrokes, breakpoint toggles).
@@ -4970,38 +4969,119 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     phase === 'init' ? 'Init' : phase === 'teardown' ? 'Teardown' : 'Action'
   )
 
+  const insertAnchorAction = useMemo(() => {
+    if (!authorCodeFocus || authorCodeFocus.phase !== insertPhase) return null
+    const root = phaseActionsForScript(script, insertPhase)[authorCodeFocus.actionIndex]
+    return resolveNestedAction(root, authorCodeFocus.stepPath)
+  }, [authorCodeFocus, insertPhase, script])
+  const insertAnchorLabel = useMemo(
+    () => (insertAnchorAction && authorCodeFocus ? actionBreadcrumb(script, authorCodeFocus) : undefined),
+    [insertAnchorAction, authorCodeFocus, script],
+  )
+  const insertInsideSlots = useMemo(
+    () => insertInsideSlotsForAction(insertAnchorAction),
+    [insertAnchorAction],
+  )
+  const insertDefaultTransactionName = useMemo(
+    () => (insertSeed ? defaultTransactionName(script) : undefined),
+    [insertSeed, script],
+  )
+  const effectiveInsertInsideSlot = insertInsideSlots.some(slot => slot.value === insertInsideSlot)
+    ? insertInsideSlot
+    : (insertInsideSlots[0]?.value || '')
+  const effectiveInsertPosition: InsertPosition = !insertAnchorAction
+    ? 'end'
+    : insertPosition === 'inside' && insertInsideSlots.length === 0
+      ? 'end'
+      : insertPosition
+
+  // Clear latched placement/slot state if the anchor disappears or loses container slots while open.
+  useEffect(() => {
+    if (!insertSeed) return
+    if (insertPosition !== effectiveInsertPosition) {
+      setInsertPosition(effectiveInsertPosition)
+      if (effectiveInsertPosition !== 'inside') setInsertInsideSlot('')
+    } else if (insertInsideSlot && effectiveInsertInsideSlot !== insertInsideSlot) {
+      setInsertInsideSlot(effectiveInsertInsideSlot)
+    }
+  }, [insertSeed, insertPosition, effectiveInsertPosition, insertInsideSlot, effectiveInsertInsideSlot])
+
+  const resolveLiveInsertPlacement = () => {
+    const liveScript = latestCommittedScriptRef.current
+    const liveFocus = authorCodeFocusRef.current
+    const root = liveFocus && liveFocus.phase === insertPhase
+      ? phaseActionsForScript(liveScript, insertPhase)[liveFocus.actionIndex]
+      : undefined
+    const anchor = root ? resolveNestedAction(root, liveFocus?.stepPath) : null
+    const slots = insertInsideSlotsForAction(anchor)
+    const position: InsertPosition = !anchor
+      ? 'end'
+      : insertPosition === 'inside' && slots.length === 0
+        ? 'end'
+        : insertPosition
+    const slot = position === 'inside'
+      ? (slots.some(candidate => candidate.value === insertInsideSlot) ? insertInsideSlot : (slots[0]?.value || ''))
+      : undefined
+    return { liveScript, liveFocus, root, position, slot }
+  }
+
+  const checkInsertSubtreeForSlot = (action: Action): string | null => {
+    const { liveFocus, root, position, slot } = resolveLiveInsertPlacement()
+    if (!root || position === 'end') return null
+    return validateActionSubtreeForInsertSlot(
+      action,
+      root,
+      position,
+      liveFocus?.stepPath,
+      slot,
+    )
+  }
+
+  const checkInsertActionForSlot = (actionType: string): string | null => (
+    checkInsertSubtreeForSlot({ name: '', type: actionType, target: '' })
+  )
+
+  const checkInsertBatchForSlot = (actions: Action[]): string | null => {
+    const { liveFocus, root, position, slot } = resolveLiveInsertPlacement()
+    if (!root || position === 'end') return null
+    return asyncCallbackStepCountProblem(root, position, liveFocus?.stepPath, slot, actions.length)
+  }
+
+  const reportInsertError = (message: string) => {
+    setInsertDialogError(message)
+    setError(message)
+  }
+
+  const isEmptyContainerForDefaultInside = (action: Action): boolean => {
+    switch ((action.type || '').trim().toLowerCase()) {
+      case 'control_if':
+        return !(action.control?.steps?.length || action.control?.else?.length)
+      case 'control_loop':
+      case 'ws_on_message':
+        return !action.control?.steps?.length
+      case 'control_switch':
+        return !(action.control?.cases?.some(switchCase => switchCase.steps?.length) || action.control?.default?.length)
+      case 'control_parallel':
+        return Boolean(action.control?.branches?.length) && !action.control!.branches!.some(branch => branch.steps?.length)
+      default:
+        return false
+    }
+  }
+
   // `at` places the new step next to a step chosen just now (the outline's
   // row menu), before the selection state has caught up with it.
   const addAction = (phase: ScriptActionPhase = 'action', at?: InsertPosition) => {
     if (structuralEditBlocked()) return
-    const template = isBrowserScript
-      ? EMPTY_BROWSER_ACTION
-      : isJmsScript
-        ? EMPTY_JMS_ACTION
-        : isSoapScript
-          ? EMPTY_SOAP_ACTION
-          : isWebSocketScript
-            ? EMPTY_WEBSOCKET_ACTION
-            : isGrpcScript
-              ? EMPTY_GRPC_ACTION
-              : isDatabaseScript
-                ? EMPTY_DATABASE_ACTION
-                : isNetworkScript
-                  ? EMPTY_NETWORK_ACTION
-                  : isAppiumScript
-                    ? EMPTY_APPIUM_ACTION
-                    : EMPTY_ACTION
     const currentActions = phaseActionsForScript(latestCommittedScriptRef.current, phase)
-    const a = JSON.parse(JSON.stringify({
-      ...template,
-      name: `${phaseActionNamePrefix(phase)}_${currentActions.length + 1}`,
-      extractors: template.extractors || [],
-      assertions: template.assertions || [],
-    })) as Action
+    const a = emptyActionForProtocol(script.protocol, `${phaseActionNamePrefix(phase)}_${currentActions.length + 1}`)
+    a.extractors = a.extractors || []
+    a.assertions = a.assertions || []
     setInsertPhase(phase)
+    setInsertDialogError('')
+    setInsertInsideSlot('')
     restoreInsertDialogFocusRef.current = true
     // A template's closing step takes the user's steps before it; an empty
-    // loop or if block selected is where the new step belongs.
+    // container block selected is where the new step belongs.
     const liveFocus = authorCodeFocusRef.current
     const focused = liveFocus?.phase === phase
       ? (resolveNestedAction(currentActions[liveFocus.actionIndex], liveFocus.stepPath) ?? undefined)
@@ -5011,69 +5091,124 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       setInsertSeed(a)
       return
     }
+    const defaultInside = focused && isEmptyContainerForDefaultInside(focused)
+    if (defaultInside) {
+      setInsertInsideSlot(insertInsideSlotsForAction(focused)[0]?.value || '')
+    }
     setInsertPosition(!focused ? 'end'
       : templateSpot && templateSpot.action === focused ? templateSpot.position
-        : ['control_if', 'control_loop'].includes(focused.type) && !focused.control?.steps?.length ? 'inside' : 'after')
+        : defaultInside ? 'inside' : 'after')
     setInsertSeed(a)
   }
 
   const restoreInsertDialogFocusRef = useRef(true)
 
   const insertPreparedAction = (action: Action) => {
-    if (structuralEditBlocked()) return
+    const blocked = structuralEditBlockMessage()
+    if (blocked) { reportInsertError(blocked); return }
+    const { liveScript, liveFocus, root, position, slot } = resolveLiveInsertPlacement()
+    const slotProblem = root && position !== 'end'
+      ? validateActionSubtreeForInsertSlot(action, root, position, liveFocus?.stepPath, slot)
+      : null
+    if (slotProblem) { reportInsertError(slotProblem); return }
+    if (isHTTPSequenceSlot(root, position, liveFocus?.stepPath, slot) && !(action.target || '').trim()) {
+      reportInsertError('HTTP sequence requests require a target.')
+      return
+    }
+    const preparedAction = isConcurrentHTTPSequenceSlot(root, position, liveFocus?.stepPath, slot)
+      ? { ...action, think_time_after: false }
+      : action
     try {
-      const result = insertAuthorAction(latestCommittedScriptRef.current, action, insertPhase, insertPosition, authorCodeFocusRef.current)
+      const result = insertAuthorAction(
+        liveScript,
+        preparedAction,
+        insertPhase,
+        position,
+        liveFocus,
+        slot,
+      )
       setScript(result.script)
-      remapStepLocations(previous => remapInsertedBreakpoints(previous, result.focus, result.script))
+      remapStepLocations(previous => remapInsertedBreakpoints(previous, result.focus))
       setAuthorCodeFocus(result.focus)
       setActiveAction(result.focus.phase === 'action' && !result.focus.stepPath?.length ? result.focus.actionIndex : null)
       restoreInsertDialogFocusRef.current = false
       setInsertSeed(null)
+      setInsertDialogError('')
       setAuthorOverview(false)
       setNarrowAuthorPane('editor')
       requestInspectorSection('request')
       openCenterTab(ACTION_LIST_TAB_ID)
-      setSuccess(`Inserted ${action.name}. Changes are not saved yet.`)
+      setSuccess(`Inserted ${preparedAction.name}. Changes are not saved yet.`)
       setError('')
       requestInspectorFocus(result.focus, panel => panel.querySelector('.action-editor-panel input[data-author-field="name"], .action-editor-panel input'), result.script)
-    } catch (error) { setError(getErrorMessage(error, 'Could not insert action.')) }
+    } catch (error) { reportInsertError(getErrorMessage(error, 'Could not insert action.')) }
   }
 
   // A linked template: its steps go in order at the chosen place, and the step
   // the user's own steps go beside is selected, so + Add Action puts them there.
   const insertPreparedActions = (actions: Action[], label: string, spot?: TemplateSpot) => {
-    if (structuralEditBlocked()) return
+    const blocked = structuralEditBlockMessage()
+    if (blocked) { reportInsertError(blocked); return }
+    const { liveScript, liveFocus, root, position, slot } = resolveLiveInsertPlacement()
+    const seqSlot = isHTTPSequenceSlot(root, position, liveFocus?.stepPath, slot)
+    const concurrentSeq = isConcurrentHTTPSequenceSlot(root, position, liveFocus?.stepPath, slot)
+    const asyncCountProblem = root && position !== 'end'
+      ? asyncCallbackStepCountProblem(root, position, liveFocus?.stepPath, slot, actions.length)
+      : null
+    if (asyncCountProblem) { reportInsertError(asyncCountProblem); return }
+    for (const action of actions) {
+      const slotProblem = root && position !== 'end'
+        ? validateActionSubtreeForInsertSlot(action, root, position, liveFocus?.stepPath, slot)
+        : null
+      if (slotProblem) { reportInsertError(slotProblem); return }
+      if (seqSlot && !(action.target || '').trim()) {
+        reportInsertError('HTTP sequence requests require a target.')
+        return
+      }
+    }
     try {
-      let next = latestCommittedScriptRef.current
-      let focus = authorCodeFocusRef.current
+      let next = liveScript
+      let focus = liveFocus
       let breakpoints = debugBreakpointsRef.current
       let spotFocus: typeof focus = null
-      const insertedAt: NonNullable<typeof focus>[] = []
+      const insertedAt: Array<{ focus: NonNullable<typeof focus>; script: ScriptDefinition }> = []
       for (const [index, action] of actions.entries()) {
-        const inserted = insertAuthorAction(next, action, insertPhase, index ? 'after' : insertPosition, focus)
+        const prepared = concurrentSeq ? { ...action, think_time_after: false } : action
+        const inserted = insertAuthorAction(
+          next,
+          prepared,
+          insertPhase,
+          index ? 'after' : position,
+          focus,
+          !index ? slot : undefined,
+        )
         next = inserted.script
         focus = inserted.focus
-        insertedAt.push(focus)
-        breakpoints = remapInsertedBreakpoints(breakpoints, focus, next)
+        insertedAt.push({ focus, script: next })
+        breakpoints = remapInsertedBreakpoints(breakpoints, focus)
         const within = (action.control?.steps || []).findIndex(step => step.name === spot?.name)
         if (spot && action.name === spot.name) spotFocus = focus
         else if (spot && within >= 0) {
-          const stepPath = [...(focus.stepPath || []), `then[${within}]`]
+          const stepPath = [...(focus.stepPath || []), `${action.type === 'control_loop' ? 'loop' : 'then'}[${within}]`]
           spotFocus = { phase: focus.phase, actionIndex: focus.actionIndex, stepPath, key: authorFocusKey({ ...focus, stepPath }), label: spot.name }
         }
       }
       const selected = spotFocus || focus
       replaceScriptWithHistory(next)
       setDebugBreakpoints(breakpoints)
-      auraEnvelopeDrafts.follow(locations => insertedAt.reduce((moved, at) => remapInsertedBreakpoints(moved, at), locations))
+      auraEnvelopeDrafts.follow(locations => insertedAt.reduce((moved, at) => remapInsertedBreakpoints(moved, at.focus), locations))
       if (selected) {
         setAuthorCodeFocus(selected)
         setActiveAction(selected.phase === 'action' && !selected.stepPath?.length ? selected.actionIndex : null)
       }
       const spotAction = spot && spotFocus ? resolveAuthorJsonScopeByKey(next, authorFocusKey(spotFocus))?.action : undefined
       setTemplateSpot(spotAction ? { action: spotAction, position: spot!.position } : null)
+      if (actions.length > 0 && actionTransactionMarker(actions[0])?.role === 'start' && insertedAt[0] && !insertedAt[0].focus.stepPath?.length) {
+        setOutlineReveal({ phase: insertedAt[0].focus.phase, actionIndex: insertedAt[0].focus.actionIndex, script: next })
+      }
       restoreInsertDialogFocusRef.current = !selected
       setInsertSeed(null)
+      setInsertDialogError('')
       setAuthorOverview(false)
       setNarrowAuthorPane('editor')
       requestInspectorSection('request')
@@ -5083,7 +5218,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (selected) {
         requestInspectorFocus(selected, panel => panel.querySelector('.action-editor-panel input[data-author-field="name"], .action-editor-panel [data-inspector-focus], .action-editor-panel input'), next)
       }
-    } catch (error) { setError(getErrorMessage(error, 'Could not insert the steps.')) }
+    } catch (error) { reportInsertError(getErrorMessage(error, 'Could not insert the steps.')) }
   }
 
   const addHTTPRuntimeAction = (type: HTTPRuntimeActionType) => {
@@ -8329,11 +8464,12 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
     else void toggleDebugBreakpoint(target.phase, target.actionIndex, target.requestIndex)
   }, [authorCodeFocusRef, currentEditableActionsKey, debugActionRows, effectiveReplayEditableActionsKey, latestStateRef, readLiveReplayShortcutRuntime, script, selectedReplayEvent, toggleDebugBreakpoint, toggleStepPathBreakpoint])
   // F9 and Cmd/Ctrl+B on a focused Author outline row: that row's step, keyed
-  // as Debug's gutter keys it (a sequence request by its request_index).
+  // as Debug's gutter keys it (a top-level sequence request by its request_index; nested requests by step_path).
   const toggleOutlineRowBreakpoint = (item: DebugRailRenderRow) => {
-    if (readLiveReplayShortcutRuntime().multi) return
+    if (readLiveReplayShortcutRuntime().multi || !debugRailItemTakesBreakpoint(item)) return
     const { phase, actionIndex } = item.row
     if (item.kind === 'leaf' && item.requestIndex == null) void toggleStepPathBreakpoint(phase, actionIndex, item.stepPath)
+    else if (item.kind === 'container' && item.stepPath.length > 0) void toggleStepPathBreakpoint(phase, actionIndex, item.stepPath)
     else void toggleDebugBreakpoint(phase, actionIndex, item.kind === 'leaf' ? item.requestIndex : undefined)
   }
   // The Debug run-modes menu (declared here so Escape's shortcut can close it
@@ -10082,13 +10218,30 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   }
 
   const insertAuthoringComponent = (component: AuthoringComponent) => {
-    if (structuralEditBlocked()) return
+    const blocked = structuralEditBlockMessage()
+    if (blocked) { reportInsertError(blocked); return }
     try {
       // A block keeps its declared init/teardown and data prerequisites. Main
       // actions follow the same explicit placement as individual insertions.
       // A saved block's table steps get result prefixes this script does not use yet.
-      const liveScript = latestCommittedScriptRef.current
+      const { liveScript, liveFocus, root, position, slot } = resolveLiveInsertPlacement()
       const lists = [component.init || [], component.actions || [], component.teardown || []]
+      const seqSlot = isHTTPSequenceSlot(root, position, liveFocus?.stepPath, slot)
+      const concurrentSeq = isConcurrentHTTPSequenceSlot(root, position, liveFocus?.stepPath, slot)
+      const asyncCountProblem = root && position !== 'end'
+        ? asyncCallbackStepCountProblem(root, position, liveFocus?.stepPath, slot, lists[1].length)
+        : null
+      if (asyncCountProblem) { reportInsertError(asyncCountProblem); return }
+      for (const action of lists[1]) {
+        const slotProblem = root && position !== 'end'
+          ? validateActionSubtreeForInsertSlot(action, root, position, liveFocus?.stepPath, slot)
+          : null
+        if (slotProblem) { reportInsertError(slotProblem); return }
+        if (seqSlot && !(action.target || '').trim()) {
+          reportInsertError('HTTP sequence requests require a target.')
+          return
+        }
+      }
       const { actions: renamed } = withUniqueResultPrefixes(lists.flat(), takenVariableNames(liveScript))
       const unique = { ...component, init: renamed.slice(0, lists[0].length), actions: renamed.slice(lists[0].length, lists[0].length + lists[1].length), teardown: renamed.slice(lists[0].length + lists[1].length) }
       const result = applyAuthoringComponentToScript(liveScript, unique, null)
@@ -10099,22 +10252,31 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         init: [...(liveScript.init || []), ...generated.slice(0, initCount)],
         teardown: [...(liveScript.teardown || []), ...generated.slice(initCount + mainCount)],
       }
-      let focus = authorCodeFocusRef.current
+      let focus = liveFocus
       let breakpoints = debugBreakpointsRef.current
-      const insertedAt: NonNullable<typeof focus>[] = []
+      const insertedAt: Array<{ focus: NonNullable<typeof focus>; script: ScriptDefinition }> = []
       for (const [index, action] of generated.slice(initCount, initCount + mainCount).entries()) {
-        const inserted = insertAuthorAction(next, action, insertPhase, index ? 'after' : insertPosition, focus)
+        const prepared = concurrentSeq ? { ...action, think_time_after: false } : action
+        const inserted = insertAuthorAction(
+          next,
+          prepared,
+          insertPhase,
+          index ? 'after' : position,
+          focus,
+          !index ? slot : undefined,
+        )
         next = { ...inserted.script, init: inserted.script.init || [], teardown: inserted.script.teardown || [] }
         focus = inserted.focus
-        insertedAt.push(focus)
-        breakpoints = remapInsertedBreakpoints(breakpoints, focus, next)
+        insertedAt.push({ focus, script: next })
+        breakpoints = remapInsertedBreakpoints(breakpoints, focus)
       }
       replaceScriptWithHistory(next)
       setDebugBreakpoints(breakpoints)
-      auraEnvelopeDrafts.follow(locations => insertedAt.reduce((moved, at) => remapInsertedBreakpoints(moved, at), locations))
+      auraEnvelopeDrafts.follow(locations => insertedAt.reduce((moved, at) => remapInsertedBreakpoints(moved, at.focus), locations))
       if (focus) { setAuthorCodeFocus(focus); setActiveAction(focus.phase === 'action' && !focus.stepPath?.length ? focus.actionIndex : null) }
       restoreInsertDialogFocusRef.current = !focus
       setInsertSeed(null)
+      setInsertDialogError('')
       setAuthorOverview(false)
       setNarrowAuthorPane('editor')
       requestInspectorSection('request')
@@ -10125,7 +10287,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       if (focus) {
         requestInspectorFocus(focus, panel => panel.querySelector('.action-editor-panel input[data-author-field="name"], .action-editor-panel [data-inspector-focus], .action-editor-panel input'), next)
       }
-    } catch (error) { setError(getErrorMessage(error, 'Could not insert block.')) }
+    } catch (error) { reportInsertError(getErrorMessage(error, 'Could not insert block.')) }
   }
 
   const toggleBlockSelection = (key: string) => {
@@ -11199,28 +11361,25 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
       onClick: () => { void topbarActionHandlersRef.current.stop() },
     },
   ], [activeReplaySessionId, browserReplaySession, canStopActiveReplay, isReplayPaused, multiVUserDisabledTitle, nativeReplayBusy, replaying, stepReplayDisabled, workspaceTab])
-  const debugSelectedActionKey = authorCodeFocus ? authorCodeFocus.key || `${authorCodeFocus.phase}:${authorCodeFocus.actionIndex}` : activeAction !== null ? `action:${activeAction}` : undefined
   const debugSelectedItem = useMemo(
-    () => buildDebugRailRenderRows(debugActionRows, replayDebuggerController.effectiveExpandedDebugSequences).find(item => item.key === debugSelectedActionKey),
-    [debugActionRows, debugSelectedActionKey, replayDebuggerController.effectiveExpandedDebugSequences],
+    () => buildDebugRailRenderRows(debugActionRows, replayDebuggerController.effectiveExpandedDebugSequences).find(item => (
+      authorCodeFocus
+        ? debugRailItemMatchesFocus(item, authorCodeFocus)
+        : activeAction !== null && item.row.phase === 'action' && item.row.actionIndex === activeAction && item.depth === 0
+    )),
+    [activeAction, authorCodeFocus, debugActionRows, replayDebuggerController.effectiveExpandedDebugSequences],
   )
-  const debugSelectedRow = selectedDebugRow || debugSelectedItem?.row
-  const debugRunToTarget = useMemo<ScriptDebugBreakpoint | null>(() => {
-    if (!debugSelectedRow) return null
-    return {
-      phase: debugSelectedRow.phase,
-      action_index: debugSelectedRow.actionIndex,
-      ...(selectedReplayEvent?.step_path?.length
-        ? { step_path: selectedReplayEvent.step_path }
-        : selectedReplayEvent?.request_index != null
-          ? { request_index: selectedReplayEvent.request_index }
-          : debugSelectedItem?.kind === 'leaf'
-            ? (debugSelectedItem.requestIndex != null
-              ? { request_index: debugSelectedItem.requestIndex }
-              : { step_path: debugSelectedItem.stepPath })
-            : {}),
-    }
-  }, [debugSelectedItem, debugSelectedRow, selectedReplayEvent])
+  const debugRunToTarget = useMemo<ScriptDebugBreakpoint | null>(
+    () => resolveDebugRunToTarget({
+      script,
+      selectedReplayEvent,
+      selectedEventFromCurrentDraft: effectiveReplayEditableActionsKey !== null && effectiveReplayEditableActionsKey === currentEditableActionsKey,
+      selectedDebugRow,
+      authorCodeFocus,
+      debugSelectedItem,
+    }),
+    [authorCodeFocus, currentEditableActionsKey, debugSelectedItem, effectiveReplayEditableActionsKey, script, selectedDebugRow, selectedReplayEvent],
+  )
   const debugRunDropdownNode = (!replaying || isReplayPaused) && !nativeReplayBusy && workspaceTab === 'debug' && (
     !replaying && replayGateButton.intent !== 'start' ? (
       <TopbarActionButton
@@ -11953,8 +12112,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
   const insertSharedData = useMemo((): InsertSharedData => ({
     usage: dataUsage,
     context: alias => {
-      const anchored = insertPosition !== 'end' && authorCodeFocus?.phase === insertPhase
-      const point: InsertionPoint = anchored ? { phase: insertPhase, position: insertPosition, anchor: { phase: insertPhase, actionIndex: authorCodeFocus!.actionIndex, stepPath: authorCodeFocus!.stepPath } } : { phase: insertPhase, position: 'end' }
+      const anchored = effectiveInsertPosition !== 'end' && Boolean(insertAnchorAction) && Boolean(authorCodeFocus)
+      const point: InsertionPoint = anchored
+        ? {
+            phase: insertPhase,
+            position: effectiveInsertPosition,
+            anchor: { phase: insertPhase, actionIndex: authorCodeFocus!.actionIndex, stepPath: authorCodeFocus!.stepPath },
+            ...(effectiveInsertPosition === 'inside' && effectiveInsertInsideSlot ? { insideSlot: effectiveInsertInsideSlot } : {}),
+          }
+        : { phase: insertPhase, position: 'end' }
       return {
         alias,
         columns: dataUsage.find(usage => usage.alias === alias)?.columns || [],
@@ -11964,7 +12130,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
         variables: earlierVariables(script, point),
       }
     },
-  }), [authorCodeFocus, dataUsage, insertPhase, insertPosition, script])
+  }), [authorCodeFocus, dataUsage, effectiveInsertInsideSlot, effectiveInsertPosition, insertAnchorAction, insertPhase, script])
   // A step the data panel names: select it in the action list.
   const focusDataStep = (step: DataAliasStep) => {
     const { phase, actionIndex, stepPath } = step.position
@@ -12002,7 +12168,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                           <strong>Reusable blocks</strong>
                           <small>
                             {authoringComponents.length} block{authoringComponents.length === 1 ? '' : 's'}
-                            {isEditingExisting ? ' · inserts after selected action' : ''}
+                            {` · inserts ${effectiveInsertPosition === 'end' ? `at end of ${insertPhase === 'action' ? 'Actions' : humanActionType(insertPhase)}` : effectiveInsertPosition === 'inside' ? (insertInsideSlots.length > 1 ? `inside selected block (${insertInsideSlots.find(slot => slot.value === effectiveInsertInsideSlot)?.label || insertInsideSlots[0].label})` : 'inside selected block') : `${effectiveInsertPosition} selected action`}`}
                           </small>
                         </span>
                       </button>
@@ -12149,14 +12315,15 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         // rows keep the full editing affordances below.
                         if (item.kind === 'leaf') {
                           const leafIndent = nestedNameIndent(item.depth)
+                          const leafBreakable = debugRailItemTakesBreakpoint(item)
                           const leafBpKey = item.requestIndex != null
                             ? debugBreakpointKey(phase, i, item.requestIndex)
                             : debugStepPathKey(phase, i, item.stepPath)
-                          const leafBpActive = debugBreakpointKeys.has(leafBpKey)
+                          const leafBpActive = leafBreakable && debugBreakpointKeys.has(leafBpKey)
                           const leafLabel = item.requestIndex != null ? `Request ${item.requestIndex + 1}` : humanizeStepSegment(item.stepPath[item.stepPath.length - 1] || '')
                           const requestIndex = item.requestIndex
                           const stepPath = item.stepPath
-                          const leafActive = authorCodeFocus?.key === item.key
+                          const leafActive = debugRailItemMatchesFocus(item, authorCodeFocus)
                           const leafBpHandler = () => requestIndex != null
                             ? void toggleDebugBreakpoint(phase, i, requestIndex)
                             : void toggleStepPathBreakpoint(phase, i, stepPath)
@@ -12175,16 +12342,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                   title="Select for 'Save as block'"
                                   onChange={() => toggleBlockSelection(item.key)}
                                 />
-                                <TooltipButton
-                                  type="button"
-                                  className={`action-breakpoint-button ${leafBpActive ? 'active' : ''}`}
-                                  disabled={Boolean(multiVUserDisabledTitle)}
-                                  aria-label={multiVUserDisabledTitle || `${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
-                                  title={multiVUserDisabledTitle || `${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
-                                  onClick={() => { leafBpHandler() }}
-                                >
-                                  <span aria-hidden="true" />
-                                </TooltipButton>
+                                {leafBreakable ? (
+                                  <TooltipButton
+                                    type="button"
+                                    className={`action-breakpoint-button ${leafBpActive ? 'active' : ''}`}
+                                    disabled={Boolean(multiVUserDisabledTitle)}
+                                    aria-label={multiVUserDisabledTitle || `${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
+                                    title={multiVUserDisabledTitle || `${leafBpActive ? 'Remove' : 'Set'} breakpoint on ${leafLabel}`}
+                                    onClick={() => { leafBpHandler() }}
+                                  >
+                                    <span aria-hidden="true" />
+                                  </TooltipButton>
+                                ) : (
+                                  <span className="action-breakpoint-spacer" aria-hidden="true" />
+                                )}
                               </div>
                               <button
                                 type="button"
@@ -12203,10 +12374,13 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                         if (item.kind === 'container' && item.depth > 0) {
                           const nameIndent = nestedNameIndent(item.depth)
                           const containerActive = expandedAuthorContainers.has(item.key)
-                          const containerSelected = authorCodeFocus?.key === item.key
+                          const containerSelected = debugRailItemMatchesFocus(item, authorCodeFocus)
+                          const containerBreakable = debugRailItemTakesBreakpoint(item)
+                          const containerBpKey = debugStepPathKey(phase, i, item.stepPath)
+                          const containerBpActive = containerBreakable && debugBreakpointKeys.has(containerBpKey)
                           const typeLabel = compactOutlineContainerBadge(item.containerType)
                           return (
-                            <div key={item.key} {...virtualRowProps} className={`action-item action-item-nested lifecycle-action ${containerSelected ? 'active' : ''}`}>
+                            <div key={item.key} {...virtualRowProps} className={`action-item action-item-nested lifecycle-action ${containerSelected ? 'active' : ''} ${containerBpActive ? 'has-breakpoint' : ''}`}>
                               <div className="action-cell action-cell-gutter">
                                 <input
                                   type="checkbox"
@@ -12216,7 +12390,20 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
                                   title="Select for 'Save as block'"
                                   onChange={() => toggleBlockSelection(item.key)}
                                 />
-                                <span className="action-breakpoint-spacer" aria-hidden="true" />
+                                {containerBreakable ? (
+                                  <TooltipButton
+                                    type="button"
+                                    className={`action-breakpoint-button ${containerBpActive ? 'active' : ''}`}
+                                    disabled={Boolean(multiVUserDisabledTitle)}
+                                    aria-label={multiVUserDisabledTitle || `${containerBpActive ? 'Remove' : 'Set'} breakpoint on ${item.name}`}
+                                    title={multiVUserDisabledTitle || `${containerBpActive ? 'Remove' : 'Set'} breakpoint on ${item.name}`}
+                                    onClick={() => { void toggleStepPathBreakpoint(phase, i, item.stepPath) }}
+                                  >
+                                    <span aria-hidden="true" />
+                                  </TooltipButton>
+                                ) : (
+                                  <span className="action-breakpoint-spacer" aria-hidden="true" />
+                                )}
                               </div>
                               <button
                                 type="button"
@@ -14597,7 +14784,7 @@ export default function ScriptEditor({ scriptId, initialScript, initialAuthoring
           />
         )
       })()}
-      {insertSeed && <LazyLoadBoundary dialog title="The step insertion dialog could not be loaded." onDismiss={() => setInsertSeed(null)}><Suspense fallback={null}><AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={insertPosition} anchorLabel={authorCodeFocus?.phase === insertPhase ? actionBreadcrumb(script, authorCodeFocus) : undefined} canInsertInside={Boolean(activeInspectorScope && ['control_loop', 'control_if'].includes(activeInspectorScope.action.type))} onPlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position) }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} shouldRestoreFocus={() => restoreInsertDialogFocusRef.current} onClose={() => { restoreInsertDialogFocusRef.current = true; setInsertSeed(null) }} onOpenThinkTime={() => { restoreInsertDialogFocusRef.current = false; setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think'); setNarrowAuthorPane('editor'); requestThinkTimeSectionFocus() }} library={renderActionLibrary()} /></Suspense></LazyLoadBoundary>}
+      {insertSeed && <LazyLoadBoundary dialog title="The step insertion dialog could not be loaded." onDismiss={() => { setInsertDialogError(''); setInsertSeed(null) }}><Suspense fallback={null}><AuthorInsertDialog protocol={script.protocol} seed={insertSeed} phase={insertPhase} position={effectiveInsertPosition} anchorLabel={insertAnchorLabel} canInsertInside={insertInsideSlots.length > 0} insideSlots={insertInsideSlots} insideSlot={effectiveInsertInsideSlot} onInsideSlotChange={slot => { setInsertDialogError(''); setInsertInsideSlot(slot) }} slotError={checkInsertActionForSlot} slotActionError={checkInsertSubtreeForSlot} slotBatchError={checkInsertBatchForSlot} defaultTransactionName={insertDefaultTransactionName} transactionNameError={name => { const { liveScript, liveFocus, position, slot } = resolveLiveInsertPlacement(); return openTransactionConflictAtInsert(liveScript, insertPhase, position, liveFocus, slot, name) || null }} externalError={insertDialogError} onClearExternalError={() => setInsertDialogError('')} onPlan={(phase, position) => { setInsertDialogError(''); setInsertPhase(phase); setInsertPosition(position); if (position !== 'inside') setInsertInsideSlot('') }} onReconcilePlan={(phase, position) => { setInsertPhase(phase); setInsertPosition(position); if (position !== 'inside') setInsertInsideSlot('') }} onInsert={insertPreparedAction} onInsertMany={insertPreparedActions} sharedData={insertSharedData} shouldRestoreFocus={() => restoreInsertDialogFocusRef.current} onClose={() => { restoreInsertDialogFocusRef.current = true; setInsertDialogError(''); setInsertSeed(null) }} onOpenThinkTime={() => { restoreInsertDialogFocusRef.current = false; setInsertDialogError(''); setInsertSeed(null); openCenterTab('runtime-settings'); selectRuntimeSettingsSection('think'); setNarrowAuthorPane('editor'); requestThinkTimeSectionFocus() }} library={renderActionLibrary()} /></Suspense></LazyLoadBoundary>}
       {correlationReview && (
         <CorrelationReviewDialog
           value={correlationReview.value}

@@ -395,6 +395,21 @@ func TestHasBreakpointLockedSubRequest(t *testing.T) {
 	if step.hasBreakpointLocked(engine.ReplayDebugAction{Phase: "action", ActionIndex: 0, StepPath: []string{"loop[1]"}}) {
 		t.Fatalf("step-path breakpoint must NOT match a different step")
 	}
+
+	// Sibling nested http_sequence requests must match independently by StepPath and not alias on RequestIndex.
+	nestedThen := engine.ReplayDebugAction{Phase: "action", ActionIndex: 0, RequestIndex: &ri0, StepPath: []string{"then[0]", "requests[0]"}}
+	nestedElse := engine.ReplayDebugAction{Phase: "action", ActionIndex: 0, RequestIndex: &ri0, StepPath: []string{"else[0]", "requests[0]"}}
+	topReq0 := &ScriptDebugSession{Breakpoints: []ScriptDebugBreakpoint{{Phase: "action", ActionIndex: 0, RequestIndex: &ri0}}}
+	if topReq0.hasBreakpointLocked(nestedThen) || topReq0.hasBreakpointLocked(nestedElse) {
+		t.Fatalf("top-level request_index breakpoint must NOT match nested sequence requests")
+	}
+	nestedOnly := &ScriptDebugSession{Breakpoints: []ScriptDebugBreakpoint{{Phase: "action", ActionIndex: 0, StepPath: []string{"then[0]", "requests[0]"}}}}
+	if !nestedOnly.hasBreakpointLocked(nestedThen) {
+		t.Fatalf("nested step-path breakpoint should match then[0]/requests[0]")
+	}
+	if nestedOnly.hasBreakpointLocked(nestedElse) {
+		t.Fatalf("nested step-path breakpoint must NOT match else[0]/requests[0]")
+	}
 }
 
 func TestScriptDebugManagerPrunesTerminalSessions(t *testing.T) {

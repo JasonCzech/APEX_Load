@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimelineStageBody-DLECUn0x.js";import{lt as t}from"./vendor-DTckC60E.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`time`})}export{r as default};

@@ -19,9 +19,11 @@ func validateJavaVuserActionIssues(index int, action Action) []string {
 func javaVuserActionSpecs() []ActionSpec {
 	return []ActionSpec{
 		{
-			Type:      "java_vuser_run",
-			Protocols: []string{"java_vuser"},
-			Summary:   "Runs a LoadRunner Java Vuser lifecycle through the governed JVM sidecar runner.",
+			Type:             "java_vuser_run",
+			Protocols:        []string{"java_vuser"},
+			Summary:          "Runs a LoadRunner Java Vuser lifecycle through the governed JVM sidecar runner.",
+			ExecutionPosture: "external_runner_required",
+			ExecutionNote:    "Authorable and importable, but execution requires an approved draft and a compatible governed JVM sidecar runner.",
 			Fields: []FieldSpec{
 				{Name: "target", Required: true, Kind: FieldKindString, Doc: "Java class name to load, usually Actions."},
 				{Name: "params.method", Kind: FieldKindEnum, Enum: []string{"init", "vuser_init", "initialize", "action", "run", "end", "vuser_end", "teardown", "full_lifecycle"}, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowEmpty: true, Doc: "Source lifecycle method name or legacy full lifecycle sequence to invoke."},

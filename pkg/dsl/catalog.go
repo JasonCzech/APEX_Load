@@ -131,7 +131,12 @@ type ActionSpec struct {
 	Type      string   `json:"type"`
 	Aliases   []string `json:"aliases,omitempty"`
 	Protocols []string `json:"protocols"`
-	Summary   string   `json:"summary"`
+	// EffectiveProtocols, when non-empty on an engine ("*") action, narrows
+	// which protocol families the action is effective or valid in for editor
+	// authoring and ActionSpecsForProtocol. Protocols stays ["*"] so
+	// EngineAction() and engine-lifecycle validation dispatch stay unchanged.
+	EffectiveProtocols []string `json:"effective_protocols,omitempty"`
+	Summary            string   `json:"summary"`
 	// ExecutionPosture describes whether the action can execute in the bundled
 	// runtime or needs an external runner. ExecutionNote carries the operator-
 	// facing qualification rendered by every generated catalog surface.
@@ -328,14 +333,24 @@ func AllActionSpecs() []ActionSpec {
 }
 
 // ActionSpecsForProtocol returns the specs usable in scripts of the given
-// protocol, sorted by canonical type. Engine actions are valid for every
-// protocol family and execute through the common engine lifecycle path.
+// protocol, sorted by canonical type. Engine actions execute through the common
+// engine lifecycle path; those with non-empty EffectiveProtocols are returned
+// only for the listed protocol families.
 func ActionSpecsForProtocol(protocol string) []ActionSpec {
 	family := ProtocolFamily(protocol)
 	var specs []ActionSpec
 	for _, spec := range actionCatalogList() {
 		if spec.EngineAction() {
-			specs = append(specs, *spec)
+			if len(spec.EffectiveProtocols) == 0 {
+				specs = append(specs, *spec)
+				continue
+			}
+			for _, candidate := range spec.EffectiveProtocols {
+				if candidate == family {
+					specs = append(specs, *spec)
+					break
+				}
+			}
 			continue
 		}
 		for _, candidate := range spec.Protocols {

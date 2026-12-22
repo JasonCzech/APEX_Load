@@ -141506,6 +141506,7 @@ export interface operations {
             "actions": Array<{
               "aliases"?: Array<string>;
               "discriminator"?: string;
+              "effective_protocols"?: Array<string>;
               "execution_note"?: string;
               "execution_posture"?: string;
               "fields"?: Array<{
