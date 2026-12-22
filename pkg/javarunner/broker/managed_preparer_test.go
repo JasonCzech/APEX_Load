@@ -204,3 +204,28 @@ func TestSupervisorEndpointRequiresExactBoundaryAndUnicastAddress(t *testing.T) 
 		})
 	}
 }
+
+func TestNewManagedKubernetesPreparerClonesImagePullSecrets(t *testing.T) {
+	s, epoch, _ := newStore(t)
+	ca, key := credentialCA(t)
+	brokerCA, _, brokerCertificate, _, _ := controlCertificates(t)
+	issuer, e := NewHostCredentialIssuer(ca, key, brokerCA, "apexload", "hosts.internal")
+	if e != nil {
+		t.Fatal(e)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ca)
+	tlsConfig := &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{brokerCertificate}}
+	k := kubeFixture(t, func(w http.ResponseWriter, req *http.Request) {}, &testAttestor{})
+	profile := managedProfile()
+	pullSecrets := []string{"jfrog.corp-pull"}
+	profile.Pod.ImagePullSecrets = pullSecrets
+	p, e := NewManagedKubernetesPreparer(s, k, epoch, issuer, tlsConfig, profile, []javarunner.DedicatedHostContext{managedContext()})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pullSecrets[0] = "mutated-after-init"
+	if got := p.profile.Pod.ImagePullSecrets; !reflect.DeepEqual(got, []string{"jfrog.corp-pull"}) {
+		t.Fatalf("ImagePullSecrets aliased caller slice: got %v, want [jfrog.corp-pull]", got)
+	}
+}
