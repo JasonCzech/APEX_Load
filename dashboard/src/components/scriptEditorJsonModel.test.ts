@@ -472,30 +472,51 @@ describe('removeNestedAction', () => {
     ])
   })
 
-  it('moves a request_index breakpoint on a request of a nested sequence', () => {
+  it('remaps nested sequence breakpoints by full step_path and leaves bare request_index untouched on nested removals', () => {
     const seq = (...names: string[]) => ({ name: 'Seq', type: 'http_sequence', params: { requests: names.map(name => step(name)) } }) as unknown as ScriptActionDefinition
-    const root = { name: 'If', type: 'control_if', control: { condition: 'x', steps: [seq('r0', 'r1', 'r2', 'r3')], else: [step('e0')] } } as unknown as ScriptActionDefinition
+    const root = { name: 'If', type: 'control_if', control: { condition: 'x', steps: [seq('r0', 'r1', 'r2', 'r3')], else: [seq('e0', 'e1', 'e2')] } } as unknown as ScriptActionDefinition
     const removal = removeNestedAction(root, ['then[0]', 'requests[1]'])!
-    // The outline and F9 store a nested sequence request by its root-level request_index.
+    // Nested sequence requests use step_path; sibling else[0] and bare request_index are unaffected.
     expect(remapBreakpointsAfterNestedRemoval([
+      { phase: 'action', action_index: 3, step_path: ['then[0]', 'requests[2]'] },
+      { phase: 'action', action_index: 3, step_path: ['then[0]', 'requests[1]'] },
+      { phase: 'action', action_index: 3, step_path: ['then[0]', 'requests[0]'] },
+      { phase: 'action', action_index: 3, step_path: ['else[0]', 'requests[2]'] },
       { phase: 'action', action_index: 3, request_index: 2 },
-      { phase: 'action', action_index: 3, request_index: 1 },
-      { phase: 'action', action_index: 3, request_index: 0 },
     ], 'action', 3, removal)).toEqual([
-      { phase: 'action', action_index: 3, request_index: 1 },
-      { phase: 'action', action_index: 3, request_index: 0 },
+      { phase: 'action', action_index: 3, step_path: ['then[0]', 'requests[1]'] },
+      { phase: 'action', action_index: 3, step_path: ['then[0]', 'requests[0]'] },
+      { phase: 'action', action_index: 3, step_path: ['else[0]', 'requests[2]'] },
+      { phase: 'action', action_index: 3, request_index: 2 },
     ])
 
-    // A removal outside the sequence leaves its request breakpoints alone, and
-    // one that unwraps a parallel block follows the sequence to its new index.
-    const outside = removeNestedAction(root, ['else[0]'])!
-    expect(remapBreakpointsAfterNestedRemoval([{ phase: 'action', action_index: 3, request_index: 2 }], 'action', 3, outside))
-      .toEqual([{ phase: 'action', action_index: 3, request_index: 2 }])
+    // Unwrapping a parallel block keeps nested sequence step_path form unless it becomes top-level.
     const par = { name: 'Par', type: 'control_parallel', control: { branches: [{ steps: [step('x')] }, { steps: [step('y'), seq('q0', 'q1', 'q2')] }] } } as unknown as ScriptActionDefinition
-    expect(remapBreakpointsAfterNestedRemoval([{ phase: 'action', action_index: 0, request_index: 2 }], 'action', 0, removeNestedAction(par, ['branches[0].steps[0]'])!))
+    expect(remapBreakpointsAfterNestedRemoval([{ phase: 'action', action_index: 0, step_path: ['branches[1].steps[1]', 'requests[2]'] }], 'action', 0, removeNestedAction(par, ['branches[0].steps[0]'])!))
       .toEqual([{ phase: 'action', action_index: 1, request_index: 2 }])
-    expect(remapBreakpointsAfterNestedRemoval([{ phase: 'action', action_index: 0, request_index: 2 }], 'action', 0, removeNestedAction(par, ['branches[1].steps[1]', 'requests[1]'])!))
-      .toEqual([{ phase: 'action', action_index: 0, request_index: 1 }])
+    expect(remapBreakpointsAfterNestedRemoval([{ phase: 'action', action_index: 0, step_path: ['branches[1].steps[1]', 'requests[2]'] }], 'action', 0, removeNestedAction(par, ['branches[1].steps[1]', 'requests[1]'])!))
+      .toEqual([{ phase: 'action', action_index: 0, step_path: ['branches[1].steps[1]', 'requests[1]'] }])
+  })
+
+  it('drops http_async_start.control when its last callback step is removed without deleting the conversation step', () => {
+    const asyncStep = {
+      name: 'Poll',
+      type: 'http_async_start',
+      target: '',
+      params: { id: 'poll_1', request: { name: 'Req', type: 'GET', method: 'GET', target: '/poll' } },
+      control: {
+        branches: [
+          { name: 'on_response', steps: [{ name: 'Log', type: 'source_message', target: '' }] },
+        ],
+      },
+    } as unknown as ScriptActionDefinition
+    const removal = removeNestedAction(asyncStep, ['branches[0].steps[0]'])!
+    expect(removal.replacement).toHaveLength(1)
+    expect(removal.replacement[0].type).toBe('http_async_start')
+    expect(removal.replacement[0].params?.id).toBe('poll_1')
+    expect(removal.replacement[0].control).toBeUndefined()
+    expect(removal.relocate([])).toEqual({ index: 0, stepPath: [] })
+    expect(removal.relocate(['branches[0].steps[0]'])).toBeNull()
   })
 })
 

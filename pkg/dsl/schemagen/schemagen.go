@@ -433,6 +433,9 @@ func writeActionSpec(b *strings.Builder, spec dsl.ActionSpec) {
 	if len(spec.Protocols) > 1 && !spec.EngineAction() {
 		fmt.Fprintf(b, "Protocols: %s\n\n", strings.Join(spec.Protocols, ", "))
 	}
+	if len(spec.EffectiveProtocols) > 0 {
+		fmt.Fprintf(b, "Effective protocols: %s\n\n", strings.Join(spec.EffectiveProtocols, ", "))
+	}
 	for _, group := range spec.RequireOneOf {
 		fmt.Fprintf(b, "Requires one of: `%s`\n\n", strings.Join(group, "`, `"))
 	}

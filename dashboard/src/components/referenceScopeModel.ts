@@ -117,19 +117,23 @@ function phaseActions(script: ScriptDefinition, phase: ReferencePhase): Action[]
 function childLists(action: Action): Array<{ branch: string; steps: Action[]; segment: (index: number) => string; conditional: boolean; lane: boolean }> {
   const control = action.control as Json | undefined
   if (!control) return []
-  const type = action.type
+  const type = (action.type || '').trim().toLowerCase()
   const lists: Array<{ branch: string; steps: Action[]; segment: (index: number) => string; conditional: boolean; lane: boolean }> = []
   const steps = (value: unknown) => Array.isArray(value) ? value as Action[] : []
   if (type === 'control_if') {
     lists.push({ branch: 'then', steps: steps(control.steps), segment: index => `then[${index}]`, conditional: true, lane: false })
     lists.push({ branch: 'else', steps: steps(control.else), segment: index => `else[${index}]`, conditional: true, lane: false })
-  } else if (type === 'control_loop' || type === 'ws_on_message') {
+  } else if (type === 'control_loop') {
     lists.push({ branch: 'loop', steps: steps(control.steps), segment: index => `loop[${index}]`, conditional: true, lane: false })
+  } else if (type === 'ws_on_message') {
+    lists.push({ branch: 'then', steps: steps(control.steps), segment: index => `then[${index}]`, conditional: true, lane: false })
   } else if (type === 'control_switch') {
     steps(control.cases).forEach((item, caseIndex) => lists.push({ branch: `case[${caseIndex}]`, steps: steps((item as unknown as Json).steps), segment: index => `case[${caseIndex}][${index}]`, conditional: true, lane: false }))
     lists.push({ branch: 'default', steps: steps(control.default), segment: index => `default[${index}]`, conditional: true, lane: false })
   } else if (type === 'control_parallel') {
     steps(control.branches).forEach((item, branchIndex) => lists.push({ branch: `branches[${branchIndex}]`, steps: steps((item as unknown as Json).steps), segment: index => `branches[${branchIndex}].steps[${index}]`, conditional: false, lane: true }))
+  } else if (type === 'http_async_start') {
+    steps(control.branches).forEach((item, branchIndex) => lists.push({ branch: `branches[${branchIndex}]`, steps: steps((item as unknown as Json).steps), segment: index => `branches[${branchIndex}].steps[${index}]`, conditional: true, lane: false }))
   }
   return lists
 }
@@ -168,7 +172,7 @@ function precedes(producer: Segment[], step: Segment[]): 'before' | 'maybe' | nu
 }
 
 /** Where a new step goes: at the end of a phase, or before, after or inside an existing step. */
-export interface InsertionPoint { phase: ReferencePhase; position: 'end' | 'before' | 'after' | 'inside'; anchor?: StepPosition }
+export interface InsertionPoint { phase: ReferencePhase; position: 'end' | 'before' | 'after' | 'inside'; anchor?: StepPosition; insideSlot?: string }
 
 const samePosition = (left: StepPosition, right: StepPosition) => left.phase === right.phase && left.actionIndex === right.actionIndex && (left.stepPath || []).join('/') === (right.stepPath || []).join('/')
 
@@ -188,8 +192,28 @@ export function stepsBefore(script: ScriptDefinition, point: InsertionPoint): Pl
     const phases: ReferencePhase[] = ['init', 'action', 'teardown']
     at = [{ branch: 'phase', index: phases.indexOf(point.phase) * 1_000_000 + 999_999, conditional: false, lane: false }]
   } else if (point.position === 'inside') {
-    // Inside a loop or an if: after its last step.
-    at = [...anchor.segments, { branch: `${anchor.segments.length}:${anchor.action.type === 'control_loop' ? 'loop' : 'then'}`, index: Number.MAX_SAFE_INTEGER, conditional: true, lane: false }]
+    // Inside a container slot (defaulting to the container's primary slot): after that slot's last step.
+    const anchorType = (anchor.action.type || '').trim().toLowerCase()
+    const defaultSlot = anchorType === 'http_sequence'
+      ? 'requests'
+      : anchorType === 'control_loop'
+        ? 'loop'
+        : anchorType === 'control_switch'
+          ? ((anchor.action.control?.cases?.length || 0) > 0 ? 'case[0]' : 'default')
+          : anchorType === 'control_parallel'
+            ? 'branches[0]'
+            : anchorType === 'http_async_start'
+              ? 'on_response'
+              : 'then'
+    const rawSlot = point.insideSlot || defaultSlot
+    let branch = rawSlot.replace(/\.steps$/, '')
+    if (anchorType === 'http_async_start' && ['on_request', 'on_response', 'on_body_chunk'].includes(rawSlot)) {
+      const branches = anchor.action.control?.branches || []
+      const branchIdx = branches.findIndex(item => (item.name || '').trim() === rawSlot)
+      branch = `branches[${branchIdx >= 0 ? branchIdx : branches.length}]`
+    }
+    const lane = anchorType === 'control_parallel'
+    at = [...anchor.segments, { branch: `${anchor.segments.length}:${branch}`, index: Number.MAX_SAFE_INTEGER, conditional: !lane, lane }]
   } else {
     const last = anchor.segments[anchor.segments.length - 1]
     at = [...anchor.segments.slice(0, -1), { ...last, index: last.index + (point.position === 'after' ? 0.5 : -0.5) }]
@@ -225,9 +249,14 @@ export function stepOutputs(action: Action): StepOutput[] {
 
 function computeStepOutputs(action: Action): StepOutput[] {
   const outputs: StepOutput[] = []
+  const actionType = (action.type || '').trim().toLowerCase()
   const params = isRecord(action.params) ? action.params : {}
-  // A sequence's requests save values too (an imported concurrent group's web_reg_save_param).
-  const requests = action.type === 'http_sequence' && Array.isArray(params.requests) ? params.requests.filter(isRecord) : []
+  // A sequence's requests (or an async conversation's request) save values too.
+  const requests = actionType === 'http_sequence' && Array.isArray(params.requests)
+    ? params.requests.filter(isRecord)
+    : actionType === 'http_async_start' && isRecord(params.request)
+      ? [params.request]
+      : []
   for (const owner of [action as unknown as Json, ...requests]) {
     for (const extractor of Array.isArray(owner.extractors) ? owner.extractors.filter(isRecord) : []) {
       const name = typeof extractor.name === 'string' ? extractor.name.trim() : ''
@@ -235,10 +264,10 @@ function computeStepOutputs(action: Action): StepOutput[] {
     }
   }
   const saved = (key: string) => typeof params[key] === 'string' && (params[key] as string).trim() ? (params[key] as string).trim() : ''
-  if (action.type === 'http_oauth2_token') outputs.push({ expression: `var.${saved('save_as') || 'access_token'}`, detail: 'The access token' })
-  if (['source_json', 'source_parameter', 'source_xml'].includes(action.type) && saved('save_param')) outputs.push({ expression: `var.${saved('save_param')}`, detail: 'Saved by the source call' })
+  if (actionType === 'http_oauth2_token') outputs.push({ expression: `var.${saved('save_as') || 'access_token'}`, detail: 'The access token' })
+  if (['source_json', 'source_parameter', 'source_xml'].includes(actionType) && saved('save_param')) outputs.push({ expression: `var.${saved('save_param')}`, detail: 'Saved by the source call' })
   const prefix = saved('result_prefix')
-  if (prefix && action.type === 'live_table') {
+  if (prefix && actionType === 'live_table') {
     for (const [field, detail] of [['status', 'The operation’s status'], ['revision', 'The table revision'], ['record_id', 'The row’s record ID'], ['record_version', 'The row’s version']] as const) {
       outputs.push({ expression: `var.${prefix}.${field}`, detail, ...(field === 'record_id' || field === 'record_version' ? { kind: field } : {}) })
     }
@@ -246,7 +275,7 @@ function computeStepOutputs(action: Action): StepOutput[] {
     if (Array.isArray(params.columns)) for (const column of params.columns) if (typeof column === 'string') columns.add(column)
     for (const key of ['values', 'expected']) if (isRecord(params[key])) for (const column of Object.keys(params[key] as Json)) columns.add(column)
     for (const column of columns) outputs.push({ expression: `var.${prefix}.values.${column}`, detail: `The row’s ${column}` })
-  } else if (prefix && action.type === 'native_javascript') {
+  } else if (prefix && actionType === 'native_javascript') {
     outputs.push({ expression: `var.${prefix}`, detail: 'Fields the script returns appear under this name' })
   }
   return outputs
@@ -359,7 +388,7 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
     current = placed.find(item => samePosition(item.position, { ...position, stepPath: path.length > 1 ? path.slice(0, -1) : undefined }))
     const sequence = current
     const params = isRecord(sequence?.action.params) ? sequence!.action.params : {}
-    const inOrder = params.execution_mode !== 'concurrent'
+    const inOrder = String(params.execution_mode || '').trim().toLowerCase() !== 'concurrent'
     const at = Number(request[1])
     if (sequence) (Array.isArray(params.requests) ? params.requests : []).forEach((child, index) => {
       if (index === at || !isRecord(child)) return
@@ -368,10 +397,29 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
   }
   const laterVariables = new Map<string, StepPosition & { name: string }>()
   const seen = new Map<string, ReferenceItem>()
+  // Inside an enclosing http_async_start's on_response/on_request branch, the
+  // conversation's params.request extractors have already run (on_response:
+  // before every callback; on_request: after a prior response).
+  const asyncExtractorOrder = (producer: PlacedStep): 'before' | 'maybe' | null => {
+    if (!current || (producer.action.type || '').trim().toLowerCase() !== 'http_async_start') return null
+    const ownerPath = producer.position.stepPath || []
+    const atPath = current.position.stepPath || []
+    if (producer.position.phase !== current.position.phase || producer.position.actionIndex !== current.position.actionIndex) return null
+    if (ownerPath.length >= atPath.length || !ownerPath.every((segment, index) => segment === atPath[index])) return null
+    const branchMatch = /^branches\[(\d+)\]\.steps\[\d+\]$/.exec(atPath[ownerPath.length] || '')
+    if (!branchMatch) return null
+    const branchName = (producer.action.control?.branches?.[Number(branchMatch[1])]?.name || '').trim()
+    if (branchName === 'on_response') return 'before'
+    if (branchName === 'on_request') {
+      const pattern = String((producer.action.params as Json | undefined)?.pattern || '').trim().toLowerCase()
+      return pattern === 'once' ? null : 'maybe'
+    }
+    return null
+  }
   // In execution order; a request's own sequence is its other requests, one by one.
   const producers = placed.flatMap((producer): Array<{ action: Action; position: StepPosition; order: 'before' | 'maybe' | null; self: boolean }> => producer === current && request
     ? siblings.map(sibling => ({ ...sibling, self: false }))
-    : [{ action: producer.action, position: producer.position, order: current ? precedes(producer.segments, current.segments) : 'before', self: producer === current }])
+    : [{ action: producer.action, position: producer.position, order: current ? (precedes(producer.segments, current.segments) ?? asyncExtractorOrder(producer)) : 'before', self: producer === current }])
   for (const producer of producers) {
     const outputs = stepOutputs(producer.action)
     if (!outputs.length) continue
@@ -402,7 +450,7 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
       seen.set(expression, item)
     }
     // The loop itself (its condition reads these) and every loop around the step, outermost first.
-    const loops = placed.filter(item => item.action.type === 'control_loop'
+    const loops = placed.filter(item => (item.action.type || '').trim().toLowerCase() === 'control_loop'
       && item.position.phase === at.phase && item.position.actionIndex === at.actionIndex
       && (item.position.stepPath || []).length <= atPath.length
       && (item.position.stepPath || []).every((segment, index) => segment === atPath[index]))
@@ -420,6 +468,26 @@ export function buildReferenceScope(script: ScriptDefinition, position: StepPosi
       // A scenario-bound alias lists only the columns the script names, so its full set is unknown.
       rowPrefixes.set(prefix, { source: sourceName, columns: scriptColumns || [] })
       for (const column of scriptColumns || aliasColumns || []) addLoopItem(`var.${prefix}.${column}`, `Column ${column} of the row the loop is on · ${loopName}`)
+    }
+    // Variables exposed by any enclosing http_async_start callback branch.
+    const asyncOwners = placed.filter(item => (item.action.type || '').trim().toLowerCase() === 'http_async_start'
+      && item.position.phase === at.phase && item.position.actionIndex === at.actionIndex
+      && (item.position.stepPath || []).length < atPath.length
+      && (item.position.stepPath || []).every((segment, index) => segment === atPath[index]))
+    for (const owner of asyncOwners) {
+      const asyncPath = owner.position.stepPath || []
+      const branchMatch = /^branches\[(\d+)\]\.steps\[\d+\]$/.exec(atPath[asyncPath.length] || '')
+      if (!branchMatch) continue
+      const branchName = (owner.action.control?.branches?.[Number(branchMatch[1])]?.name || '').trim()
+      const ownerName = owner.action.name || 'Async conversation'
+      addLoopItem('var.async_conversation_id', `ID of the background HTTP conversation · ${ownerName}`)
+      if (branchName === 'on_response') {
+        addLoopItem('var.async_response_status', `HTTP status code of the async response · ${ownerName}`)
+        addLoopItem('var.async_response_success', `Whether the async response succeeded · ${ownerName}`)
+        addLoopItem('var.async_response_body', `Body of the async response · ${ownerName}`)
+      } else if (branchName === 'on_body_chunk') {
+        addLoopItem('var.async_chunk', `Streamed chunk or response body · ${ownerName}`)
+      }
     }
   }
   for (const key of seen.keys()) laterVariables.delete(key)

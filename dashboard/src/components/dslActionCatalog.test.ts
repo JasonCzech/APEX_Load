@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   dslActionNeedsExplicitTarget,
+  dslActionTargetInfo,
   dslActionTypesForProtocol,
   dslActionUsesSelector,
   dslActionUsesValue,
+  dslLegacyProtocolAdvisory,
   dslProtocolFamily,
   dslSpecForActionType,
   setCachedDslActionCatalog,
@@ -158,5 +160,40 @@ describe('dslActionNeedsExplicitTarget', () => {
     expect(dslActionNeedsExplicitTarget('browser_press_key', fallback)).toBe(true)
     setCachedDslActionCatalog(testCatalog)
     expect(dslActionNeedsExplicitTarget('mystery_type', fallback)).toBe(false)
+  })
+})
+
+describe('effective_protocols, legacy HTTP spellings, and dslActionTargetInfo', () => {
+  it('filters engine actions by effective_protocols when present', () => {
+    setCachedDslActionCatalog({
+      ...testCatalog,
+      actions: [
+        ...testCatalog.actions,
+        { type: 'GET', protocols: ['http'], summary: 'HTTP GET.', fields: [{ name: 'target', required: true, kind: 'string' }] },
+        { type: 'http_async_start', protocols: ['*'], effective_protocols: ['http'], summary: 'Start async.', fields: [] },
+        { type: 'source_verification', protocols: ['*'], effective_protocols: ['http', 'soap'], summary: 'Check.', fields: [] },
+        { type: 'cookie_clear', protocols: ['*'], effective_protocols: ['http', 'soap', 'java_http'], summary: 'Clear cookies.', fields: [] },
+      ],
+    })
+    expect(dslActionTypesForProtocol('http').map(s => s.type)).toEqual(expect.arrayContaining(['http_async_start', 'source_verification', 'cookie_clear', 'GET']))
+    expect(dslActionTypesForProtocol('https').map(s => s.type)).toEqual(expect.arrayContaining(['http_async_start', 'source_verification', 'cookie_clear', 'GET']))
+    // dslProtocolFamily remains unchanged (mirrors Go ProtocolFamily).
+    expect(dslProtocolFamily('https')).toBe('https')
+    expect(dslLegacyProtocolAdvisory('https')).toContain('change the protocol to http')
+    expect(dslLegacyProtocolAdvisory('web_http')).toContain('not a runnable protocol')
+    expect(dslLegacyProtocolAdvisory('http')).toBeNull()
+    const kafkaTypes = dslActionTypesForProtocol('kafka').map(s => s.type)
+    expect(kafkaTypes).toContain('source_transaction')
+    expect(kafkaTypes).not.toContain('http_async_start')
+    expect(kafkaTypes).not.toContain('source_verification')
+    expect(kafkaTypes).not.toContain('cookie_clear')
+  })
+
+  it('distinguishes strictly required target from one-of target alternatives and no-target actions', () => {
+    expect(dslActionTargetInfo(testCatalog.actions.find(a => a.type === 'ws_connect'))).toEqual({ accepts: true, required: true, alternatives: [] })
+    expect(dslActionTargetInfo(testCatalog.actions.find(a => a.type === 'db_query'))).toEqual({ accepts: true, required: false, alternatives: ['body'] })
+    expect(dslActionTargetInfo(testCatalog.actions.find(a => a.type === 'jms_publish'))).toEqual({ accepts: true, required: false, alternatives: [] })
+    expect(dslActionTargetInfo(testCatalog.actions.find(a => a.type === 'source_transaction'))).toEqual({ accepts: false, required: false, alternatives: [] })
+    expect(dslActionTargetInfo(null)).toEqual({ accepts: true, required: false, alternatives: [] })
   })
 })
