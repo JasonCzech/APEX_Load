@@ -479,3 +479,55 @@ func TestRealAppiumMeminfoByPid(t *testing.T) {
 		t.Fatalf("a package without a process = %v; want errNoAppProcess", err)
 	}
 }
+
+// TestRealAppiumSamplerKeepsUpWithBackToBackSteps runs Settings steps back
+// to back for about 20 s, with no think time or pacing gap, sampling every
+// 2 s: the ticks fall inside steps, so each round is owed and taken at the
+// next step's start (before its clock). At least 6 rounds after the probe
+// must come back (about one per tick, 10 in 20 s, is expected), where a
+// sampler that only used gaps got almost none.
+func TestRealAppiumSamplerKeepsUpWithBackToBackSteps(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	config["appium_metrics_interval_ms"] = float64(2000)
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.sampler == nil {
+		t.Fatal("metrics are off for the local provider")
+	}
+	home := protocol.Action{Name: "Home", Type: "appium_wait", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+	open := protocol.Action{Name: "Open network", Type: "appium_tap", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+	back := protocol.Action{Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressKey", "args": map[string]any{"keycode": 4}, "settle": "none"}}
+	started := time.Now()
+	rounds, waited, skipped := 0, 0.0, 0
+	for time.Since(started) < 20*time.Second {
+		for _, action := range []protocol.Action{home, open, back} {
+			result := realStep(t, device, action)
+			metrics := result.ClientMetrics
+			if metrics == nil || metrics.Device == nil {
+				continue
+			}
+			for _, sample := range metrics.Device.Samples {
+				// The probe's sample has no interval; the rounds after it do.
+				if sample.IntervalMs > 0 {
+					rounds++
+				}
+				if result.StartTime.Before(sample.At) {
+					t.Errorf("a sample at %s is after its step's start %s", sample.At.Format(time.StampMilli), result.StartTime.Format(time.StampMilli))
+				}
+			}
+			waited += metrics.Device.StepWaitMs
+			skipped = max(skipped, metrics.Device.SkippedTicks)
+			if milliseconds(result.ExcludedTime) < metrics.Device.StepWaitMs {
+				t.Errorf("%s: excluded %s, less than its %.0f ms wait", action.Name, result.ExcludedTime, metrics.Device.StepWaitMs)
+			}
+		}
+	}
+	t.Logf("%d rounds after the probe in %s; steps waited %.0f ms in all; %d ticks skipped", rounds, time.Since(started).Round(time.Millisecond), waited, skipped)
+	if rounds < 6 {
+		t.Fatalf("only %d sample rounds in %s of back-to-back steps at a 2 s interval", rounds, time.Since(started).Round(time.Millisecond))
+	}
+}
