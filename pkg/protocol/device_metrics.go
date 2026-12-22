@@ -10,6 +10,13 @@ import (
 // session record (deviceprovider.EvidenceKey).
 const DeviceObserverEvidenceKey = "device_observer"
 
+// DeviceStepNoAnswerKey, on a failed step's device_step evidence, says that
+// the step's last command got no usable answer from the device server (it
+// was unreachable, hung, or could not reach the device), as against a step
+// that failed on a device still there. A device SLA reads it to tell a
+// device that finished its work from one that was lost.
+const DeviceStepNoAnswerKey = "no_answer"
+
 // WarningDeviceSampleTimedOut marks the first step after a device sample
 // round (or a session's metrics probe) ran past its cap: the server may
 // still have been finishing that command when the step's first command

@@ -44,6 +44,9 @@ type baselineComparisonRun struct {
 	achievedTPS    float64
 	// browserDocuments is the run's final document metric summary.
 	browserDocuments *protocolmetrics.BrowserDocumentSummary
+	// devices are the run's device observer rows by device and step, from
+	// its report's device experience (MP7.2).
+	devices []baselineDeviceEntry
 }
 
 func baselineRunInfo(t *ManagedTest) BaselineRunIdentity {
@@ -266,6 +269,22 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 	if err = s.readBaselineResources(ctx, record, r, started, p); err != nil {
 		return nil, err
 	}
+	if runHasDeviceObserver(manifestRunGroups(manifest)) {
+		// The report's device experience is the device rows' source, so a
+		// comparison shows the figures the run report shows.
+		if report, reportErr := s.archiveReadCaches().cachedRunArchiveReport(record); reportErr != nil || report == nil {
+			r.identity.DevicesUnavailable = "device observer rows are unavailable (the run report could not be read)"
+			r.warnings = append(r.warnings, "Device observer rows are unavailable: the run report could not be read")
+		} else {
+			r.devices = baselineDeviceMeasurements(report.DeviceExperience, func(group string) string {
+				if mapped := p.GroupMappings[t.ID+"/"+group]; mapped != "" {
+					return mapped
+				}
+				return group
+			})
+			r.warnings = append(r.warnings, baselineDeviceWarnings(report.DeviceExperience)...)
+		}
+	}
 	return r, nil
 }
 
@@ -426,6 +445,14 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 		out.Warnings = append(out.Warnings, "Browser document metrics compare the p75 of qualified final document measurements per tuple over each whole run (not the selected measurement windows or load range); they are not part of the regression verdict. Soft (same-document) navigations are not measured.")
 	}
 	out.MetricSLAs = compareBaselineMetricSLAs(current, baselines)
+	var devicesTruncated bool
+	out.Devices, devicesTruncated = compareBaselineDevices(current, baselines, qualifications)
+	if devicesTruncated {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Device rows exceed %d; the rest are not compared", maxBaselineDeviceRows))
+	}
+	if len(out.Devices) > 0 {
+		out.Warnings = append(out.Warnings, "Device observer rows compare each whole run (not the selected load windows), pairing devices by device label (with group and VUser when a label is shared) and steps by name; a device or step only one run has, and a row whose VUser drove several devices, is listed but not judged. device_ui_p90 and device_launch_p90 need 100 UI times on each side.")
+	}
 	buildBaselineFindings(out)
 	out.Verdict = evaluateBaselineRegression(out)
 	return out
@@ -678,6 +705,7 @@ func buildBaselineFindings(out *BaselineComparisonSnapshot) {
 	}
 	evaluate(out.Transactions, false)
 	evaluate(out.Resources, true)
+	out.Findings = append(out.Findings, baselineDeviceFindings(out)...)
 	sort.SliceStable(out.Findings, func(i, j int) bool {
 		rank := func(s string) int {
 			if s == "changed" {

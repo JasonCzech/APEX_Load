@@ -212,6 +212,10 @@ type DeviceExperienceFile struct {
 	Kind string `json:"kind"`
 }
 
+// deviceExperienceCommandOnly is a timing row's UIUnavailable for a step
+// none of whose successful runs settled on a screen.
+const deviceExperienceCommandOnly = "no run settled on a screen (a command-only step)"
+
 // DeviceExperienceTiming is one device and step: its UI times and the share
 // within the transition target.
 type DeviceExperienceTiming struct {
@@ -244,6 +248,13 @@ type DeviceExperienceTiming struct {
 	// the mode they counted as.
 	LaunchCold int64 `json:"launch_cold,omitempty"`
 	LaunchWarm int64 `json:"launch_warm,omitempty"`
+	// LaunchColdTimed and LaunchWarmTimed count those of them with a launch
+	// time: the launches the percentiles cover.
+	LaunchColdTimed int64 `json:"launch_cold_timed,omitempty"`
+	LaunchWarmTimed int64 `json:"launch_warm_timed,omitempty"`
+	// Launch marks an app launch step: a run of it carried launch evidence,
+	// which a failed launch does too, in neither count above.
+	Launch bool `json:"launch,omitempty"`
 }
 
 // DeviceExperienceResource is one device label's resource figures.
@@ -317,9 +328,12 @@ type deviceExperienceTimingAcc struct {
 	count, failed, noUI int64
 	// unmeasured counts the successful launches whose time was am's own
 	// wait (os_status set), which give no launch time.
-	unmeasured           int64
+	unmeasured int64
+	// launch is set once a run, failed or not, carried launch evidence.
+	launch               bool
 	ui                   *archiveQuantileAccumulator
 	cold, warm           int64
+	coldTimed, warmTimed int64
 	met, missed          int64
 	thresholdLo, thresHi float64
 }
@@ -511,9 +525,11 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		}
 	}
 
-	if !session.reached && !hasStep && !tx.Success {
+	if !session.reached && !hasStep && row.Launch == nil && !tx.Success {
 		// The session has not reached a device (its open failed so far):
-		// the failure waits, and opens a timing row only once it does.
+		// the failure waits, and opens a timing row only once it does. A
+		// launch that failed before its start command has no step timing,
+		// but its evidence shows an open session.
 		session.hold(tx.ActionName)
 		return
 	}
@@ -547,19 +563,27 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		return
 	}
 	timing.count++
+	timing.launch = timing.launch || row.Launch != nil
 	if !tx.Success {
 		timing.failed++
 		return
 	}
+	timed := value != nil && *value >= 0
 	if row.Launch != nil {
 		switch strings.ToLower(cmp.Or(row.Launch.CountedAs, row.Launch.Mode)) {
 		case "cold":
 			timing.cold++
+			if timed {
+				timing.coldTimed++
+			}
 		case "warm":
 			timing.warm++
+			if timed {
+				timing.warmTimed++
+			}
 		}
 	}
-	if value == nil || *value < 0 {
+	if !timed {
 		timing.noUI++
 		if unmeasured {
 			timing.unmeasured++
@@ -1191,7 +1215,7 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 	rows := make([]DeviceExperienceTiming, 0, len(keys))
 	for _, key := range keys {
 		acc := a.timings[key]
-		row := DeviceExperienceTiming{Device: names[key.session], SessionKey: DeviceSessionKey(key.session.group, key.session.vuser), Step: key.step, Count: acc.count, Failed: acc.failed, NoUITime: acc.noUI, LaunchCold: acc.cold, LaunchWarm: acc.warm}
+		row := DeviceExperienceTiming{Device: names[key.session], SessionKey: DeviceSessionKey(key.session.group, key.session.vuser), Step: key.step, Count: acc.count, Failed: acc.failed, NoUITime: acc.noUI, LaunchCold: acc.cold, LaunchWarm: acc.warm, LaunchColdTimed: acc.coldTimed, LaunchWarmTimed: acc.warmTimed, Launch: acc.launch}
 		if acc.ui.Count() > 0 {
 			p50, p90, p95 := acc.ui.Quantile(0.50), acc.ui.Quantile(0.90), acc.ui.Quantile(0.95)
 			row.UIP50Ms, row.UIP90Ms, row.UIP95Ms = &p50, &p90, &p95
@@ -1203,7 +1227,7 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 			case acc.unmeasured == acc.noUI:
 				row.UIUnavailable = "no launch time was measured (am waited out its own limit)"
 			default:
-				row.UIUnavailable = "no run settled on a screen (a command-only step)"
+				row.UIUnavailable = deviceExperienceCommandOnly
 			}
 		}
 		judged := acc.met + acc.missed

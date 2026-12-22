@@ -1297,8 +1297,11 @@ A scenario brings together:
 A transaction SLA judges response times. A **metric SLA** judges another measurement
 of the run against a limit: **Route latency** (the network probes a run makes to each
 endpoint it targets: latency, jitter, the DNS, connect, TLS and first-byte phases, and
-the probe success rate) or a **Monitored metric** (a series from an attached
-Prometheus, Dynatrace or Elastic source, or a host metric from a collector pack). Each
+the probe success rate), a **Monitored metric** (a series from an attached
+Prometheus, Dynatrace or Elastic source, or a host metric from a collector pack) or a
+**Device** metric (what a device observer reports about the phone or tablet it drives:
+app crashes, memory, CPU, battery and janky frames; see
+[Device SLAs, baselines and gates](#device-slas-baselines-and-gates)). Each
 one reads as a sentence, such as "Average route latency at most 100 ms": a statistic
 (**Average**, **Minimum** or **Maximum**), the metric, a comparison, a limit with its
 unit, and what a breach does (**Fail the run** or **Warning only**).
@@ -1630,7 +1633,8 @@ samples alike; one with metrics turned off does not.
 **Crashes and not-responding events.** APEX watches the app under test for
 crashes and "not responding" (ANR) events during every Appium session; nothing
 needs to be turned on, but the script needs a generator that advertises
-`device_crash_v1`.
+`device_crash_v1` and `device_no_answer_v1` (it marks steps the device server left
+unanswered, which device SLAs read).
 
 - **How it finds them.** After every step, in the gap before the next one, APEX
   reads the device log lines written since the previous step (Android logcat)
@@ -1672,8 +1676,8 @@ needs to be turned on, but the script needs a generator that advertises
 - **Counts.** Each device label counts its app crashes and not-responding
   events per interval, including the crashes of every watched app
   (companion apps and the fallback app included). The run totals are in
-  the run's device summary data; there is no dashboard panel for them yet,
-  and crash SLAs come with a later release (MP7.2). Root-cause analysis can
+  the run report's Device experience section, and a device metric SLA can
+  fail the run on them (**The crash gate**). Root-cause analysis can
   name **App crash on device** as a hypothesis when crashes happened in the
   failures' window.
 - **Device logs.** Turn on Protocol behavior & session › **Keep the device
@@ -1952,6 +1956,126 @@ A skipped iteration still counts toward an iteration limit and uses its data row
 
 A redirect from the Appium server is followed only to a host the project's runtime
 target policy allows.
+
+#### Device SLAs, baselines and gates
+
+**App launch time** is a step time, so an ordinary transaction SLA judges it: give the
+launch step's transaction (for example `Launch app`) a response-time SLA at P90, such as
+"P90 at most 1,500 ms". Screen transition times are judged by the Appium built-in
+target and by transaction SLAs on each step.
+
+**Device metric SLAs.** A metric SLA of the **Device** family judges the series a device
+observer reports, one series per device label. APEX Load builds the label from the
+device's model, platform version and a short tag, such as `Pixel 7 · Android 16 · 0a1b2c`;
+copy it from the run report's Device experience section. With no filter the SLA judges
+every device and fails when any device fails; the filter `device_label` judges one device.
+The metrics:
+
+| Metric | Unit | What it judges |
+| --- | --- | --- |
+| `app_crashes` | count | App crashes found by crash detection, as a running total from the start of the SLA window |
+| `app_not_responding` | count | Not-responding (ANR) events, as a running total |
+| `mem_pss_mb` | MiB | The app's memory (PSS) |
+| `mem_pss_growth_mb` | MiB | Memory growth: each reporting interval's memory minus the device's base level, the lower of the average and the last sample of its first interval in the window (the lower sample, when the interval held two) |
+| `cpu_pct` | percent | The app's CPU use, as a share of the whole device (100 = every core busy) |
+| `battery_drop_pct` | percent | Battery drop: the highest battery level of the device's first interval in the window minus each later level |
+| `janky_frames_pct` | percent | The share of janky frames |
+
+The stored device series keep each reporting interval's count, average, maximum and
+latest value, not a minimum, so a device SLA judges **Average** or **Maximum** only.
+Crash and not-responding counts are kept per reporting interval; the SLA adds them up per
+device, so a crash anywhere in the window, also one found after the last step, is
+counted. A device's counter covers every reporting interval once crash detection reports
+it, so it is never too sparse to judge. The sampled metrics are taken between steps
+(every 5 seconds by default), so a device SLA needs **60%** coverage unless you change
+it; coverage counts the stretches (30 seconds, or two reporting intervals when they are
+longer) that have at least one sample, from the device's first report in the window. It
+counts to the device's last report when its virtual user went on to another device or
+finished its work, so a device that joined late, finished early or was replaced is judged
+over the time it was there. A device that went silent while its virtual user ran on, or
+whose session or device server was lost, counts to the end of the window: a few early
+samples do not pass a run. A device that left and came back is counted across the gap.
+
+Growth and drop are derived per device label, not per session, so run each device with
+one virtual user. When two virtual users report the same label the SLA cannot derive
+growth or drop for it. A device with samples in only one interval has no growth or drop.
+A session restarted on the same device keeps the base level of the first session, so
+growth after a restart is measured from the earlier base.
+
+**The crash gate.** To fail a run on any crash, add a device SLA "Maximum `app_crashes`
+equal to 0" (or at most 0) that fails the run. A crashing step already fails its own
+transaction; the SLA also catches crashes between steps and gates CI on the count.
+
+What a device SLA cannot judge depends on where the SLA comes from, as for other metric
+SLAs. A scenario's own SLA that cannot judge a device reports it: a **Fail the run** SLA
+then makes the run **Inconclusive** (`sla_incomplete`; `apexctl` exits 1), a **Warning
+only** SLA never does. A system default (or a scenario's override of one) ignores what it
+cannot match. The exception is a device that reported the metric for too little of the
+window: as for every metric SLA, a default that fails the run is then not evaluated and
+the run is **Inconclusive**. The cases:
+
+- A run with no device observer group: a default is **Not applicable**; a scenario's own
+  SLA is not evaluated.
+- No device reported at all (the sessions never opened, or device metrics and crash
+  detection were off): a default is **Not applicable**; a scenario's own SLA is not
+  evaluated.
+- A device observer whose session never opened while other devices reported: a
+  scenario's own **Fail the run** SLA without a `device_label` filter counts that device
+  as unjudged; a default judges the devices that reported. The same holds for a device
+  whose session opened but which reported nothing (device metrics off, and no app to
+  watch for crashes).
+- A device that reported but has no source for the metric (crash detection off for a
+  crash gate, or a metric the device cannot sample: an iOS device samples only battery):
+  a scenario's own **Fail the run** SLA counts that device as unjudged; a warning or a
+  default leaves the device out (**Not applicable** when no device has the metric).
+- A filter naming a device label that never reported: a scenario's own SLA is not
+  evaluated; a default is **Not applicable**.
+- Growth and drop are not derived for a label two virtual users share, nor for
+  `__other__`, the series devices past the summary's 64 labels share: a scenario's own
+  **Fail the run** SLA counts that label as unjudged; a warning or a default leaves it out.
+
+Device SLAs are judged while the run is active too, on the controller's recorded
+intervals, as other metric SLAs are. Until a device reports, a device SLA is not
+evaluated, because its session may still be opening. The live view does not read each
+virtual user's steps, so three things are settled only when the run ends: a label two
+virtual users share (its live growth can be wrong), a device that never opened or never
+reported (a live crash gate can show **Pass**), and a device that was replaced (its live
+coverage keeps falling). A run can judge at most 128 metric SLAs and 256 series per SLA,
+enough for a matrix of 20 devices.
+
+**Device rows in a baseline comparison.** When the compared runs have device observers,
+**Baseline comparison** adds a **Devices** table read from each run report's Device
+experience: for each device and step the UI time P90 (the launch time P90 on a launch
+step), and for each device's whole run its memory maximum and crash counts. Rows pair by
+device label and step name; when the current run or a baseline gives one label to two
+devices (or a device has no label), their rows pair by label, group and virtual user
+instead. A device or step only one run has is listed, marked as absent from the other
+run, and left out of the verdict. When a virtual user drove more than one device (its
+session was renewed on another device, or parallel branches used others), its rows are
+marked **mix devices**, name the other devices, and get no verdict: a change could be the
+device's. Launch steps show how many of the timed launches were cold and how many warm.
+When the two runs were not mainly the same mode, or more than 5% of one run's launches
+were the other mode, the row is marked **mix cold and warm launches** and gets no
+verdict, because the operating system can change the mode and that alone moves the P90.
+The memory maximum belongs to the device label, so virtual users that share a label show
+the same figure, and the row says so. When crashes were not counted, the row gives the
+reason. The figures cover each whole run, not the selected load windows. Add **device ui
+p90** or **device launch p90** to the acceptance metrics to judge the step rows with the
+latency thresholds; acceptance groups select the device observer group. Each side needs
+100 UI times (launch times) of the step, and a step with fewer reports **Too few
+samples** instead of a verdict. A command-only step (one that never settles on a screen)
+has no UI time and is not judged. A launch step is judged only by **device launch p90**;
+when all its launches failed in one run it has no launch time there and is **Not
+evaluated**. Each baseline counts on its own: a requested device metric that no step
+could judge against one of them leaves the verdict **Not evaluated**, never passed, and
+the acceptance evidence names that baseline. The comparison's CSV and the report's
+baseline section list the device rows too. A device observer that runs one iteration a
+minute with five steps needs well over an hour and a half to time 100 runs of each step;
+size the observer's iterations or the run so each judged step runs 100 times.
+
+The app version and build are not recorded yet, so the comparison does not show which
+build a run tested. To check a new build against the last one, name each run or release
+after the build it tested.
 
 ### Sizing From A Goal
 
@@ -2699,6 +2823,8 @@ artifact integrity, and evidence-gap tables. The existing four-column CSV
 Pin a run as a **comparison baseline** for its release so future runs are measured
 against a known-good reference. A baseline plus the release trend is what turns "the
 API feels slower" into "checkout p95 moved from 420 ms to 890 ms between 4.2 and 4.3".
+Runs with device observers also compare their devices step by step; see
+[Device SLAs, baselines and gates](#device-slas-baselines-and-gates).
 
 ## Root-Cause Analysis
 

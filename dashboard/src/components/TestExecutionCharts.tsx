@@ -134,8 +134,10 @@ import {
   type ResponsePercentileKey,
   type ResponseTimeNetworkMode,
   type RouteLatencyMode,
+  DEVICE_CPU_CHART_ID,
+  DEVICE_MEMORY_CHART_ID,
 } from './testExecutionChartModel'
-import { deviceSeriesLabels, mergeDeviceSeriesLabels } from './deviceHistorySeries'
+import { deviceSeriesKey, deviceSeriesLabels, mergeDeviceSeriesLabels } from './deviceHistorySeries'
 import { carryForwardPositiveResponseTimes } from './testExecutionArchiveChartModel'
 import { hasGoalTarget } from './goalTargetComparisonModel'
 import {
@@ -145,7 +147,7 @@ import {
   routeLatencySeriesLabel,
   routeLatencyTargetLabelFromKey,
 } from './latencySeries'
-import { visibleMetricSlaChartLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import { visibleMetricSlaChartLines, visibleMetricSlaDeviceLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
 import { transactionChartSeriesKey, transactionChartSeriesName, transactionChartSeriesNames } from './transactionChartSeries'
 import {
   isExecutionChartClick,
@@ -231,6 +233,8 @@ interface Props {
   slaPoliciesByGroup?: TransactionSlaPolicyMap
   /** Metric SLA limits for the Route Latency chart, precomputed by the caller. */
   metricSlaLines?: readonly MetricSlaChartLine[]
+  /** Device SLA limits for the Device CPU and Device memory charts, precomputed by the caller. */
+  metricSlaDeviceLines?: readonly MetricSlaDeviceChartLine[]
   /**
    * Route latency series key → probed target name, from the run's history or archive, so a limit
    * pinned to a target by name still finds its series once live metrics are gone.
@@ -614,6 +618,7 @@ export default function TestExecutionCharts({
   liveRetention,
   slaPoliciesByGroup,
   metricSlaLines,
+  metricSlaDeviceLines,
   routeLatencyTargetNames,
   renderGoalComparison,
 }: Props) {
@@ -3969,6 +3974,11 @@ export default function TestExecutionCharts({
                   },
                 ).map(line => ({ ...line, label: chartTimeUnit === 'seconds' && line.labelSeconds ? line.labelSeconds : line.label }))
               : []
+            const deviceSlaMetric = chart.id === DEVICE_CPU_CHART_ID ? 'cpu_pct' : chart.id === DEVICE_MEMORY_CHART_ID ? 'mem_pss_mb' : undefined
+            // A device limit pinned to one device is drawn only while that device's series is shown.
+            const deviceSlaLines = deviceSlaMetric && metricSlaDeviceLines?.length
+              ? visibleMetricSlaDeviceLines(metricSlaDeviceLines, deviceSlaMetric, label => visibleMetricKeys.includes(deviceSeriesKey(deviceSlaMetric, label)))
+              : []
             const showDetails = expandedChart === chart.id || (commandCenterSurface ? showGraphTableRows : chartDensity === 'standard')
             const accessibleTableId = chartDomIdFor(chart.id, 'data-table')
             const visibleRowsForA11y = metricRows.filter(row => visibleMetricKeys.includes(row.key))
@@ -4417,6 +4427,17 @@ export default function TestExecutionCharts({
                 {renderChartGradientDefs(chart, metricRows, visibleMetricKeys)}
                 {chart.keys!.filter(key => showMetric(key.k)).map((key) => (
                   <Area key={key.k} yAxisId={metricAxisIdForChart} type="monotone" dataKey={displayMetricKey(key.k)} name={key.n} stroke={key.c} fill={chartGradientFill(chart, key.k)} fillOpacity={1} isAnimationActive={false} connectNulls={chart.type !== 'area-stacked'} shape={chart.type === 'area-stacked' ? <ContinuousStackedArea stackKeys={observedStackKeys.slice(0, observedStackKeys.indexOf(displayMetricKey(key.k)) + 1)} /> : undefined} stackId={chart.type === 'area-stacked' ? (chart.stackId ?? 'stack') : undefined} />
+                ))}
+                {deviceSlaLines.map((line, index) => (
+                  <ReferenceLine
+                    key={`device-sla-${line.key}`}
+                    yAxisId={metricAxisIdForChart}
+                    y={line.y}
+                    stroke="var(--warning)"
+                    strokeDasharray="4 3"
+                    ifOverflow="extendDomain"
+                    label={{ value: line.label, position: index % 2 === 0 ? 'insideTopRight' : 'insideBottomRight', fill: 'var(--text-secondary)', fontSize: 11 }}
+                  />
                 ))}
                 {renderOverlayLines(chart, visibleMetricKeys, displayMetricKey)}
                 {renderSelectedSeriesEmphasis(chart, metricRows, visibleMetricKeys, displayMetricKey, metricAxisIdForChart)}

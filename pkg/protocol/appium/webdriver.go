@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -75,6 +76,105 @@ type webdriver struct {
 	client *http.Client
 	// answered counts the commands the server answered (any status).
 	answered atomic.Int64
+	// exchanges is what became of the commands sent through call.
+	exchanges exchangeLog
+}
+
+// FeatureDeviceNoAnswerV1 is the runtime feature of marking a failed step
+// whose last command got no usable answer (protocol.DeviceStepNoAnswerKey).
+// A device SLA reads the mark, so a generator that would not write it must
+// refuse the script instead of a lost device passing for one that finished.
+const FeatureDeviceNoAnswerV1 = "device_no_answer_v1"
+
+// hungCommandWait is how long the server must have been silent before a
+// command cut off by its deadline counts as unanswered without asking the
+// server: longer than the 10 s UiAutomator2 may wait for an idle screen, so
+// one slow lookup is not a hung server.
+const hungCommandWait = 11 * time.Second
+
+// exchangeLog keeps whether the server's answers were usable: any
+// WebDriver answer is, an error about the element or the command included.
+type exchangeLog struct {
+	mu    sync.Mutex
+	state exchangeState
+}
+
+type exchangeState struct {
+	// sent counts the commands with an outcome.
+	sent int64
+	// failed and timedOut describe the last of them.
+	failed, timedOut bool
+	// silentSince is when the first command without a usable answer since
+	// the last usable one was sent; zero when the last answer was usable.
+	silentSince time.Time
+}
+
+func (l *exchangeLog) snapshot() exchangeState {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.state
+}
+
+// note records a command sent at sent; answered is false when no WebDriver
+// answer came back. A command the caller canceled says nothing.
+func (l *exchangeLog) note(sent time.Time, answered bool, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	var failure *webdriverError
+	usable := answered && (!errors.As(err, &failure) || !failure.deviceUnreachable())
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.state.sent++
+	l.state.failed = !usable
+	l.state.timedOut = !usable && errors.Is(err, context.DeadlineExceeded)
+	if usable {
+		l.state.silentSince = time.Time{}
+	} else if l.state.silentSince.IsZero() {
+		l.state.silentSince = sent
+	}
+}
+
+// noAnswerSince reports that the last command sent since before, a snapshot
+// taken at start, got no usable answer. unsure is set instead when that
+// command was only cut off by its deadline and the server had been silent
+// for less than hungAfter: a slow screen looks the same.
+func (l *exchangeLog) noAnswerSince(before exchangeState, start time.Time, hungAfter time.Duration) (noAnswer, unsure bool) {
+	now := l.snapshot()
+	if now.sent == before.sent || !now.failed {
+		return false, false
+	}
+	silentSince := now.silentSince
+	if silentSince.Before(start) {
+		// The time between two steps is not the server's silence.
+		silentSince = start
+	}
+	if !now.timedOut || time.Since(silentSince) >= hungAfter {
+		return true, false
+	}
+	return false, true
+}
+
+// deviceUnreachable reports an error answer that is not the device's: not a
+// WebDriver error at all (a gateway's), or Appium's report that it could not
+// reach the device or its automation server. Appium answers "unknown error"
+// for a command that ran and failed too, so only its connection texts count.
+// The iOS texts (a dead WebDriverAgent) are Appium's own, not seen in our
+// lab.
+func (e *webdriverError) deviceUnreachable() bool {
+	if e.code == "error" {
+		return true
+	}
+	if e.code != "unknown error" {
+		return false
+	}
+	message := strings.ToLower(e.message)
+	for _, text := range []string{"could not proxy command", "econnrefused", "econnreset", "socket hang up", "could not reach the device", "device offline"} {
+		if strings.Contains(message, text) {
+			return true
+		}
+	}
+	return strings.Contains(message, "device '") && strings.Contains(message, "' not found")
 }
 
 // maxWebDriverRedirects bounds the redirects one command may follow.
@@ -123,17 +223,25 @@ func (d *webdriver) endpoint(path string) string {
 // call sends one command and decodes the response's value into out (when
 // not nil). A server error comes back as a *webdriverError.
 func (d *webdriver) call(ctx context.Context, method, path string, body any, out any) error {
+	sent := time.Now()
+	answered, err := d.exchange(ctx, method, path, body, out)
+	d.exchanges.note(sent, answered, err)
+	return err
+}
+
+// exchange is call; answered reports that a WebDriver answer came back.
+func (d *webdriver) exchange(ctx context.Context, method, path string, body any, out any) (answered bool, err error) {
 	var payload io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return false, err
 		}
 		payload = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, d.endpoint(path), payload)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
@@ -145,16 +253,16 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("appium %s %s: %w", method, path, redactUserInfo(err))
+		return false, fmt.Errorf("appium %s %s: %w", method, path, redactUserInfo(err))
 	}
 	d.answered.Add(1)
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxWebDriverResponseBytes+1))
 	if err != nil {
-		return fmt.Errorf("appium %s %s: read response: %w", method, path, err)
+		return false, fmt.Errorf("appium %s %s: read response: %w", method, path, err)
 	}
 	if len(raw) > maxWebDriverResponseBytes {
-		return fmt.Errorf("appium %s %s: response exceeds %d bytes", method, path, maxWebDriverResponseBytes)
+		return true, fmt.Errorf("appium %s %s: response exceeds %d bytes", method, path, maxWebDriverResponseBytes)
 	}
 	var envelope struct {
 		SessionID string          `json:"sessionId"`
@@ -162,7 +270,7 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &envelope); err != nil {
-			return fmt.Errorf("appium %s %s: HTTP %d with a response that is not JSON", method, path, resp.StatusCode)
+			return false, fmt.Errorf("appium %s %s: HTTP %d with a response that is not JSON", method, path, resp.StatusCode)
 		}
 	}
 	if resp.StatusCode >= 400 || isWebDriverError(envelope.Value) {
@@ -174,19 +282,19 @@ func (d *webdriver) call(ctx context.Context, method, path string, body any, out
 		if failure.Error == "" {
 			failure.Error = "error"
 		}
-		return &webdriverError{status: resp.StatusCode, code: failure.Error, message: firstLine(failure.Message)}
+		return true, &webdriverError{status: resp.StatusCode, code: failure.Error, message: firstLine(failure.Message)}
 	}
 	if out == nil {
-		return nil
+		return true, nil
 	}
 	if session, ok := out.(*newSessionValue); ok && envelope.SessionID != "" {
 		// A JSON Wire server puts the session id beside the value.
 		session.SessionID = envelope.SessionID
 	}
 	if len(envelope.Value) == 0 || string(envelope.Value) == "null" {
-		return nil
+		return true, nil
 	}
-	return json.Unmarshal(envelope.Value, out)
+	return true, json.Unmarshal(envelope.Value, out)
 }
 
 func isWebDriverError(value json.RawMessage) bool {

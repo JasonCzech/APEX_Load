@@ -3200,6 +3200,11 @@ export interface DeviceExperienceTiming {
   target_unavailable?: string
   launch_cold?: number
   launch_warm?: number
+  /** Those of them with a launch time: the launches the percentiles cover. */
+  launch_cold_timed?: number
+  launch_warm_timed?: number
+  /** An app launch step: set by its launch evidence, also when every launch failed. */
+  launch?: boolean
 }
 
 export interface DeviceExperienceValue {

@@ -145,6 +145,16 @@ func boundDeviceSummaryLabel(label string) string {
 	return boundDeviceSummaryBytes(label, maxDeviceSummaryLabelBytes)
 }
 
+// DeviceSummaryLabel is the label a summary files a device's samples
+// under: trimmed and bounded, DeviceSummaryUnknownLabel when empty (before
+// the MaxDeviceSummaryLabels overflow).
+func DeviceSummaryLabel(label string) string {
+	if label = boundDeviceSummaryLabel(label); label != "" {
+		return label
+	}
+	return DeviceSummaryUnknownLabel
+}
+
 func boundDeviceSummaryBytes(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	if len(text) <= limit {
@@ -160,10 +170,7 @@ func boundDeviceSummaryBytes(text string, limit int) string {
 // device returns the label's entry, creating it (or the overflow entry
 // once MaxDeviceSummaryLabels labels exist).
 func (s *DeviceSummary) device(label string) *DeviceLabelSummary {
-	label = boundDeviceSummaryLabel(label)
-	if label == "" {
-		label = DeviceSummaryUnknownLabel
-	}
+	label = DeviceSummaryLabel(label)
 	if s.Devices == nil {
 		s.Devices = map[string]*DeviceLabelSummary{}
 	}
@@ -663,9 +670,9 @@ type DeviceCrashTotals struct {
 // in it or before, with its crashes and not-responding events up to the
 // window's end. A window without a summary (nil) keeps the totals so far; a
 // label not yet watched has no entry. Window counts merge across
-// generators; running totals are derived here, after the merge. It is the
-// derivation MP7.2's crash SLA is to use; nothing outside tests calls it
-// yet.
+// generators; running totals are derived here, after the merge. The device
+// crash SLAs keep their own totals (they start at the SLA's window and
+// read rows one at a time); nothing outside tests calls this.
 func DeviceCrashRunningTotals(windows []*DeviceSummary) []map[string]DeviceCrashTotals {
 	return deviceCrashCounts(windows, true)
 }

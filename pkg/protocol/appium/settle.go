@@ -310,6 +310,7 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 		if err == nil {
 			return settled{at: observed, lastPending: pending}, nil
 		}
+		lastErr = nil
 		if !errors.Is(err, errNoSuchElement) {
 			if !transientObservation(ctx, err) {
 				return settled{}, err
@@ -621,6 +622,11 @@ func noteSentOffset(result *protocol.Result, sent time.Time) {
 	if sent.IsZero() || result.StartTime.IsZero() {
 		return
 	}
+	mergeStepEvidence(result, DeviceStepSentOffsetKey, milliseconds(max(0, sent.Sub(result.StartTime))))
+}
+
+// mergeStepEvidence adds one value to the step's timing evidence.
+func mergeStepEvidence(result *protocol.Result, key string, value any) {
 	if result.ProtocolEvidence == nil {
 		result.ProtocolEvidence = map[string]any{}
 	}
@@ -629,7 +635,7 @@ func noteSentOffset(result *protocol.Result, sent time.Time) {
 		evidence = map[string]any{}
 		result.ProtocolEvidence[DeviceStepEvidence] = evidence
 	}
-	evidence[DeviceStepSentOffsetKey] = milliseconds(max(0, sent.Sub(result.StartTime)))
+	evidence[key] = value
 }
 
 func (a *Appium) attachStepEvidence(result *protocol.Result, evidence map[string]any) {

@@ -180,7 +180,7 @@ func TestDeviceExperienceAccumulator(t *testing.T) {
 	}
 	// The unmeasured launch adds no time (900, not 5000) and the failed one
 	// no mode.
-	if launch := byStep["Launch"]; launch.Count != 3 || launch.Failed != 1 || launch.NoUITime != 1 || launch.UIP95Ms == nil || *launch.UIP95Ms != 900 || launch.LaunchCold != 1 || launch.LaunchWarm != 1 {
+	if launch := byStep["Launch"]; launch.Count != 3 || launch.Failed != 1 || launch.NoUITime != 1 || launch.UIP95Ms == nil || *launch.UIP95Ms != 900 || launch.LaunchCold != 1 || launch.LaunchWarm != 1 || launch.LaunchColdTimed+launch.LaunchWarmTimed != 1 {
 		t.Fatalf("launch step: %+v", launch)
 	}
 	if len(out.Resources) != 2 || out.Resources[1].DeviceLabel != label {
@@ -499,6 +499,31 @@ func TestDeviceExperienceTimingsWaitForADevice(t *testing.T) {
 
 // With a share, a target that varied says so with its range, in every
 // format; never blank.
+// A step whose every launch failed is still a launch step (MP7.2 judges it
+// by its launch time), also when the launch failed before its start command,
+// which leaves launch evidence and no step timing.
+func TestDeviceExperienceMarksFailedLaunchSteps(t *testing.T) {
+	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	acc := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, nil)
+	for i := range 2 {
+		tx := deviceExperienceStep(0, "Launch app", at.Add(time.Duration(i)*time.Second), false, nil, nil)
+		tx.ProtocolEvidence[deviceLaunchEvidenceKey] = map[string]any{"mode": "cold", "counted_as": "cold"}
+		acc.merge(&tx)
+	}
+	login := deviceExperienceStep(0, "Login", at.Add(3*time.Second), true, map[string]any{"ui_ms": 300.0}, nil)
+	acc.merge(&login)
+	rows := acc.timingRows(map[deviceSessionKey]string{{group: "Mobile"}: "pixel-7"}, nil)
+	if len(rows) != 2 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if launch := rows[0]; launch.Step != "Launch app" || !launch.Launch || launch.Count != 2 || launch.Failed != 2 || launch.LaunchCold+launch.LaunchWarm != 0 || launch.UIP90Ms != nil {
+		t.Fatalf("failed launch step: %+v", launch)
+	}
+	if rows[1].Launch {
+		t.Fatalf("an ordinary step is no launch: %+v", rows[1])
+	}
+}
+
 func TestDeviceExperienceTargetThatVaried(t *testing.T) {
 	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	acc := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, map[string]*dsl.TransactionSLAJudge{"Mobile": dsl.NewTransactionSLAJudgeFromScriptConfig(nil, 2000)})

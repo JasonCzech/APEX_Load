@@ -158,7 +158,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceVideoV1, FeatureDeviceLogV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1}}
 }
 
 // Init opens the Appium session the script's capabilities describe; a device
@@ -365,8 +365,10 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// pixels, before the step's clock starts.
 	relaunched += a.beforeStep(ctx, action)
 	var answeredBefore int64
+	var exchangesBefore exchangeState
 	if a.driver != nil {
 		answeredBefore = a.driver.answered.Load()
+		exchangesBefore = a.driver.exchanges.snapshot()
 	}
 	start := time.Now()
 	result := &protocol.Result{
@@ -452,6 +454,12 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// Where the step's measured time starts: its command went out after the
 	// element lookup and any launch preparation.
 	noteSentOffset(result, timing.sent)
+	// Whether the step's own commands were answered is taken before the
+	// server is asked anything else (here, and by the log read below).
+	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
+	if err != nil && a.gotNoAnswer(ctx, result, exchangesBefore, start) {
+		mergeStepEvidence(result, protocol.DeviceStepNoAnswerKey, true)
+	}
 	// A step meant to move to a new screen is a transition once its command
 	// reached the device, whether or not the screen came: a sent command
 	// whose screen never came is a missed transition. A step that failed
@@ -464,9 +472,6 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// Crash detection reads the device log in the gap after the step: its
 	// time is not the step's (Duration is already set) and is left out of
 	// the transactions around it, like the sample wait.
-	// Whether the step's own commands were answered is taken before the
-	// log read, which the server answers too.
-	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
 	checked := time.Now()
 	var crash crashCheck
 	err, crash = a.checkCrashes(ctx, action, result, err, commandErr, timing.launch)
@@ -702,6 +707,26 @@ func (a *Appium) onElement(ctx context.Context, action *protocol.Action, act fun
 		case <-time.After(elementPollInterval):
 		}
 	}
+}
+
+// gotNoAnswer reports that a failed step's last command got no usable
+// answer. When the command was only cut off by a short wait, the server is
+// asked for its status, outside the step's time: one that answers was slow,
+// not lost.
+func (a *Appium) gotNoAnswer(ctx context.Context, result *protocol.Result, before exchangeState, start time.Time) bool {
+	if a.driver == nil {
+		return false
+	}
+	noAnswer, unsure := a.driver.exchanges.noAnswerSince(before, start, hungCommandWait)
+	if !unsure || errors.Is(ctx.Err(), context.Canceled) {
+		return noAnswer
+	}
+	asked := time.Now()
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hubProbeTimeout)
+	defer cancel()
+	_ = a.driver.status(probeCtx)
+	result.ExcludedTime += time.Since(asked)
+	return a.driver.exchanges.snapshot().failed
 }
 
 // waitTimeout is how long a step may wait for its element.

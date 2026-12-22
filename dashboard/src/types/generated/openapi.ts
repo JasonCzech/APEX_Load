@@ -2603,6 +2603,7 @@ export interface operations {
               "baselines"?: Array<{
                 "archive_available"?: boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id"?: string;
                 "name"?: string;
                 "peak_vusers"?: number;
@@ -2637,6 +2638,7 @@ export interface operations {
               "current"?: {
                 "archive_available"?: boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id"?: string;
                 "name"?: string;
                 "peak_vusers"?: number;
@@ -2647,6 +2649,19 @@ export interface operations {
                 "status"?: string;
                 "vusers"?: number;
               };
+              "devices"?: Array<{
+                "baselines"?: Record<string, Record<string, unknown>>;
+                "current"?: (Record<string, unknown>) | null;
+                "device"?: string;
+                "group"?: string;
+                "id"?: string;
+                "name"?: string;
+                "protocol"?: string;
+                "provider"?: (Record<string, unknown>) | null;
+                "source"?: string;
+                "unit"?: string;
+                "window"?: (Record<string, unknown>) | null;
+              }>;
               "findings"?: Array<{
                 "baseline_id"?: string;
                 "category"?: string;
@@ -2691,6 +2706,7 @@ export interface operations {
               "resources"?: Array<{
                 "baselines"?: Record<string, Record<string, unknown>>;
                 "current"?: (Record<string, unknown>) | null;
+                "device"?: string;
                 "group"?: string;
                 "id"?: string;
                 "name"?: string;
@@ -2735,6 +2751,7 @@ export interface operations {
               "transactions"?: Array<{
                 "baselines"?: Record<string, Record<string, unknown>>;
                 "current"?: (Record<string, unknown>) | null;
+                "device"?: string;
                 "group"?: string;
                 "id"?: string;
                 "name"?: string;
@@ -6114,8 +6131,11 @@ export interface operations {
                 "device"?: string;
                 "failed"?: number;
                 "judged"?: number;
+                "launch"?: boolean;
                 "launch_cold"?: number;
+                "launch_cold_timed"?: number;
                 "launch_warm"?: number;
+                "launch_warm_timed"?: number;
                 "no_ui_time"?: number;
                 "percentile_quality"?: string;
                 "session_key"?: string;
@@ -42500,6 +42520,7 @@ export interface operations {
             "baselines": Array<{
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -42534,6 +42555,7 @@ export interface operations {
             "current": {
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -42544,97 +42566,7 @@ export interface operations {
               "status": string;
               "vusers": number;
             };
-            "findings": Array<{
-              "baseline_id": string;
-              "category": string;
-              "message": string;
-              "metric": string;
-              "row_id": string;
-              "status": string;
-            }>;
-            "id": string;
-            "metric_slas"?: Array<{
-              "baselines": Record<string, {
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }>;
-              "current"?: ({
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }) | null;
-              "description": string;
-              "key": string;
-              "legacy"?: boolean;
-            }>;
-            "policy": {
-              "error_points": number;
-              "group_mappings"?: Record<string, string>;
-              "latency_ms": number;
-              "latency_pct": number;
-              "load_tolerance_pct": number;
-              "resource_mappings"?: Array<{
-                "absolute_threshold"?: number;
-                "aggregation": string;
-                "confirmed": boolean;
-                "group"?: string;
-                "identity": string;
-                "keys": Array<string>;
-                "kind": string;
-                "run_id": string;
-                "unit": string;
-              }>;
-              "resource_pct": number;
-              "revision": number;
-              "throughput_pct": number;
-            };
-            "project_id": string;
-            "request": {
-              "allow_other_scenarios": boolean;
-              "baseline_ids": Array<string>;
-              "maximum_load"?: number;
-              "minimum_load"?: number;
-              "policy"?: ({
-                "error_points": number;
-                "group_mappings"?: Record<string, string>;
-                "latency_ms": number;
-                "latency_pct": number;
-                "load_tolerance_pct": number;
-                "resource_mappings"?: Array<{
-                  "absolute_threshold"?: number;
-                  "aggregation": string;
-                  "confirmed": boolean;
-                  "group"?: string;
-                  "identity": string;
-                  "keys": Array<string>;
-                  "kind": string;
-                  "run_id": string;
-                  "unit": string;
-                }>;
-                "resource_pct": number;
-                "revision": number;
-                "throughput_pct": number;
-              }) | null;
-              "population": string;
-              "regression_groups"?: Array<string>;
-              "regression_identities"?: Array<string>;
-              "regression_metrics"?: Array<string>;
-              "regression_protocols"?: Array<string>;
-              "windows"?: Record<string, {
-                "end_seconds": number;
-                "start_seconds": number;
-              }>;
-            };
-            "resources": Array<{
+            "devices"?: Array<{
               "baselines": Record<string, {
                 "approximate": boolean;
                 "delta"?: (number) | null;
@@ -42646,6 +42578,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -43018,6 +42970,529 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
+              "group": string;
+              "id": string;
+              "name": string;
+              "protocol"?: string;
+              "provider"?: ({
+                "backend_profile": string;
+                "definition_hash": string;
+                "dimensions": Record<string, string>;
+                "display_labels"?: Record<string, string>;
+                "entity_ids": Record<string, string>;
+                "evaluation_step_seconds": number;
+                "name": string;
+                "query_id": string;
+                "statistic": string;
+              }) | null;
+              "source": string;
+              "unit": string;
+              "window"?: ({
+                "direction": string;
+                "end_seconds": number;
+                "group": string;
+                "load": number;
+                "mix": Record<string, number>;
+                "start_seconds": number;
+                "total_load": number;
+              }) | null;
+            }>;
+            "findings": Array<{
+              "baseline_id": string;
+              "category": string;
+              "message": string;
+              "metric": string;
+              "row_id": string;
+              "status": string;
+            }>;
+            "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
+            "policy": {
+              "error_points": number;
+              "group_mappings"?: Record<string, string>;
+              "latency_ms": number;
+              "latency_pct": number;
+              "load_tolerance_pct": number;
+              "resource_mappings"?: Array<{
+                "absolute_threshold"?: number;
+                "aggregation": string;
+                "confirmed": boolean;
+                "group"?: string;
+                "identity": string;
+                "keys": Array<string>;
+                "kind": string;
+                "run_id": string;
+                "unit": string;
+              }>;
+              "resource_pct": number;
+              "revision": number;
+              "throughput_pct": number;
+            };
+            "project_id": string;
+            "request": {
+              "allow_other_scenarios": boolean;
+              "baseline_ids": Array<string>;
+              "maximum_load"?: number;
+              "minimum_load"?: number;
+              "policy"?: ({
+                "error_points": number;
+                "group_mappings"?: Record<string, string>;
+                "latency_ms": number;
+                "latency_pct": number;
+                "load_tolerance_pct": number;
+                "resource_mappings"?: Array<{
+                  "absolute_threshold"?: number;
+                  "aggregation": string;
+                  "confirmed": boolean;
+                  "group"?: string;
+                  "identity": string;
+                  "keys": Array<string>;
+                  "kind": string;
+                  "run_id": string;
+                  "unit": string;
+                }>;
+                "resource_pct": number;
+                "revision": number;
+                "throughput_pct": number;
+              }) | null;
+              "population": string;
+              "regression_groups"?: Array<string>;
+              "regression_identities"?: Array<string>;
+              "regression_metrics"?: Array<string>;
+              "regression_protocols"?: Array<string>;
+              "windows"?: Record<string, {
+                "end_seconds": number;
+                "start_seconds": number;
+              }>;
+            };
+            "resources": Array<{
+              "baselines": Record<string, {
+                "approximate": boolean;
+                "delta"?: (number) | null;
+                "delta_pct"?: (number) | null;
+                "measurement"?: (Record<string, unknown>) | null;
+                "qualification": Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }>;
+              "current"?: ({
+                "available_statistics"?: Array<string>;
+                "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
+                "error_pct": number;
+                "errors": number;
+                "grpc"?: ({
+                  "call_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_budget_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_observed"?: number;
+                  "decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "first_message_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "method"?: string;
+                  "mixed_methods"?: boolean;
+                  "mode"?: string;
+                  "near_deadline"?: number;
+                  "receive_limit_reached": number;
+                  "request_bytes": number;
+                  "response_bytes": number;
+                  "samples": number;
+                  "status_counts": Array<number>;
+                  "unavailable_status": number;
+                }) | null;
+                "instances": number;
+                "java_http"?: ({
+                  "base64_decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_per_retained": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "base64_work": {
+                    "base64_ms": number;
+                    "enclosing_ms": number;
+                    "samples": number;
+                  };
+                  "contained_object_footprint"?: ({
+                    "codec_samples": number;
+                    "java_deserialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_reachable_graph_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "java_serialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_shallow_object_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "jvm_version"?: string;
+                    "max_depth": number;
+                    "max_nodes": number;
+                    "reachable_graph_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "reachable_graph_method": string;
+                    "retained_heap_note": string;
+                    "samples": number;
+                    "serialized_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_available_samples": number;
+                    "shallow_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_method": string;
+                    "traversal_exhausted_samples": number;
+                    "unavailable_reason"?: string;
+                    "unavailable_samples": number;
+                    "unique_objects": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                  }) | null;
+                  "decoded_per_encoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "enclosing_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "incomplete"?: boolean;
+                  "invalid_samples": number;
+                  "mode": string;
+                  "object_footprint": string;
+                  "population"?: number;
+                  "prepared_per_decoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "prepared_request_body": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_compression_deflate": number;
+                  "request_compression_gzip": number;
+                  "request_compression_none": number;
+                  "request_decoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_encoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_base64": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_discarded": number;
+                  "response_retained": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_unavailable": number;
+                  "response_window": number;
+                  "sample_limit_reached"?: boolean;
+                  "samples": number;
+                  "version": number;
+                }) | null;
+                "llm"?: ({
+                  "avg_e2e_ms"?: number;
+                  "avg_first_visible_token_ms"?: number;
+                  "avg_itl_ms"?: number;
+                  "avg_server_decode_ms"?: number;
+                  "avg_server_prefill_ms"?: number;
+                  "avg_server_queue_ms"?: number;
+                  "avg_tpot_ms"?: number;
+                  "avg_ttft_ms"?: number;
+                  "by_input_band"?: Record<string, (Record<string, unknown>) | null>;
+                  "cached_tokens"?: number;
+                  "completion_tokens"?: number;
+                  "content_filter_requests"?: number;
+                  "dialects"?: Record<string, number>;
+                  "e2e_sketch"?: (Record<string, unknown>) | null;
+                  "empty_output_requests"?: number;
+                  "failed_requests"?: number;
+                  "finish_reasons"?: Record<string, number>;
+                  "first_visible_token_sketch"?: (Record<string, unknown>) | null;
+                  "http_200_error_requests"?: number;
+                  "incomplete"?: boolean;
+                  "itl_ms"?: (Record<string, unknown>) | null;
+                  "min_ratelimit_remaining_requests"?: (number) | null;
+                  "min_ratelimit_remaining_tokens"?: (number) | null;
+                  "models"?: Record<string, number>;
+                  "p50_e2e_ms"?: number;
+                  "p50_first_visible_token_ms"?: number;
+                  "p50_itl_ms"?: number;
+                  "p50_tpot_ms"?: number;
+                  "p50_ttft_ms"?: number;
+                  "p90_e2e_ms"?: number;
+                  "p90_itl_ms"?: number;
+                  "p90_tpot_ms"?: number;
+                  "p90_ttft_ms"?: number;
+                  "p95_e2e_ms"?: number;
+                  "p95_first_visible_token_ms"?: number;
+                  "p95_itl_ms"?: number;
+                  "p95_tpot_ms"?: number;
+                  "p95_ttft_ms"?: number;
+                  "p99_e2e_ms"?: number;
+                  "p99_first_visible_token_ms"?: number;
+                  "p99_itl_ms"?: number;
+                  "p99_tpot_ms"?: number;
+                  "p99_ttft_ms"?: number;
+                  "prompt_tokens"?: number;
+                  "reasoning_tokens"?: number;
+                  "requests": number;
+                  "schema_failed_requests"?: number;
+                  "server_decode_samples"?: number;
+                  "server_decode_sum_ms"?: number;
+                  "server_prefill_samples"?: number;
+                  "server_prefill_sum_ms"?: number;
+                  "server_queue_samples"?: number;
+                  "server_queue_sum_ms"?: number;
+                  "streamed_requests"?: number;
+                  "successful_requests"?: number;
+                  "throttled_attempts"?: number;
+                  "throttled_requests"?: number;
+                  "tokens_estimated_requests"?: number;
+                  "tool_calls_count"?: number;
+                  "total_retry_wait_ms"?: number;
+                  "total_tokens"?: number;
+                  "tpot_sketch"?: (Record<string, unknown>) | null;
+                  "truncated_requests"?: number;
+                  "ttft_sketch"?: (Record<string, unknown>) | null;
+                }) | null;
+                "max": number;
+                "mean": number;
+                "mean_statistic"?: string;
+                "messaging"?: ({
+                  "dimensions": Array<Record<string, unknown>>;
+                  "incomplete"?: boolean;
+                }) | null;
+                "min": number;
+                "p50": number;
+                "p90": number;
+                "p95": number;
+                "p99": number;
+                "points"?: Array<Record<string, unknown>>;
+                "samples": number;
+                "sla"?: Array<Record<string, unknown>>;
+                "successes": number;
+                "successful_throughput": number;
+                "throughput": number;
+                "websocket"?: ({
+                  "abnormal_closes": number;
+                  "binary_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "bytes_received": number;
+                  "bytes_sent": number;
+                  "cancellations": number;
+                  "handshake_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "max_pending_writes": number;
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "normal_closes": number;
+                  "ping_rtt_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnect_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnects": number;
+                  "samples": number;
+                  "send_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "text_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "timeouts": number;
+                  "write_wait_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                }) | null;
+              }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -43280,6 +43755,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -43652,6 +44147,7 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -83501,6 +83997,7 @@ export interface operations {
             "baselines": Array<{
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -83535,6 +84032,7 @@ export interface operations {
             "current": {
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -83545,97 +84043,7 @@ export interface operations {
               "status": string;
               "vusers": number;
             };
-            "findings": Array<{
-              "baseline_id": string;
-              "category": string;
-              "message": string;
-              "metric": string;
-              "row_id": string;
-              "status": string;
-            }>;
-            "id": string;
-            "metric_slas"?: Array<{
-              "baselines": Record<string, {
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }>;
-              "current"?: ({
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }) | null;
-              "description": string;
-              "key": string;
-              "legacy"?: boolean;
-            }>;
-            "policy": {
-              "error_points": number;
-              "group_mappings"?: Record<string, string>;
-              "latency_ms": number;
-              "latency_pct": number;
-              "load_tolerance_pct": number;
-              "resource_mappings"?: Array<{
-                "absolute_threshold"?: number;
-                "aggregation": string;
-                "confirmed": boolean;
-                "group"?: string;
-                "identity": string;
-                "keys": Array<string>;
-                "kind": string;
-                "run_id": string;
-                "unit": string;
-              }>;
-              "resource_pct": number;
-              "revision": number;
-              "throughput_pct": number;
-            };
-            "project_id": string;
-            "request": {
-              "allow_other_scenarios": boolean;
-              "baseline_ids": Array<string>;
-              "maximum_load"?: number;
-              "minimum_load"?: number;
-              "policy"?: ({
-                "error_points": number;
-                "group_mappings"?: Record<string, string>;
-                "latency_ms": number;
-                "latency_pct": number;
-                "load_tolerance_pct": number;
-                "resource_mappings"?: Array<{
-                  "absolute_threshold"?: number;
-                  "aggregation": string;
-                  "confirmed": boolean;
-                  "group"?: string;
-                  "identity": string;
-                  "keys": Array<string>;
-                  "kind": string;
-                  "run_id": string;
-                  "unit": string;
-                }>;
-                "resource_pct": number;
-                "revision": number;
-                "throughput_pct": number;
-              }) | null;
-              "population": string;
-              "regression_groups"?: Array<string>;
-              "regression_identities"?: Array<string>;
-              "regression_metrics"?: Array<string>;
-              "regression_protocols"?: Array<string>;
-              "windows"?: Record<string, {
-                "end_seconds": number;
-                "start_seconds": number;
-              }>;
-            };
-            "resources": Array<{
+            "devices"?: Array<{
               "baselines": Record<string, {
                 "approximate": boolean;
                 "delta"?: (number) | null;
@@ -83647,6 +84055,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -84019,6 +84447,529 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
+              "group": string;
+              "id": string;
+              "name": string;
+              "protocol"?: string;
+              "provider"?: ({
+                "backend_profile": string;
+                "definition_hash": string;
+                "dimensions": Record<string, string>;
+                "display_labels"?: Record<string, string>;
+                "entity_ids": Record<string, string>;
+                "evaluation_step_seconds": number;
+                "name": string;
+                "query_id": string;
+                "statistic": string;
+              }) | null;
+              "source": string;
+              "unit": string;
+              "window"?: ({
+                "direction": string;
+                "end_seconds": number;
+                "group": string;
+                "load": number;
+                "mix": Record<string, number>;
+                "start_seconds": number;
+                "total_load": number;
+              }) | null;
+            }>;
+            "findings": Array<{
+              "baseline_id": string;
+              "category": string;
+              "message": string;
+              "metric": string;
+              "row_id": string;
+              "status": string;
+            }>;
+            "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
+            "policy": {
+              "error_points": number;
+              "group_mappings"?: Record<string, string>;
+              "latency_ms": number;
+              "latency_pct": number;
+              "load_tolerance_pct": number;
+              "resource_mappings"?: Array<{
+                "absolute_threshold"?: number;
+                "aggregation": string;
+                "confirmed": boolean;
+                "group"?: string;
+                "identity": string;
+                "keys": Array<string>;
+                "kind": string;
+                "run_id": string;
+                "unit": string;
+              }>;
+              "resource_pct": number;
+              "revision": number;
+              "throughput_pct": number;
+            };
+            "project_id": string;
+            "request": {
+              "allow_other_scenarios": boolean;
+              "baseline_ids": Array<string>;
+              "maximum_load"?: number;
+              "minimum_load"?: number;
+              "policy"?: ({
+                "error_points": number;
+                "group_mappings"?: Record<string, string>;
+                "latency_ms": number;
+                "latency_pct": number;
+                "load_tolerance_pct": number;
+                "resource_mappings"?: Array<{
+                  "absolute_threshold"?: number;
+                  "aggregation": string;
+                  "confirmed": boolean;
+                  "group"?: string;
+                  "identity": string;
+                  "keys": Array<string>;
+                  "kind": string;
+                  "run_id": string;
+                  "unit": string;
+                }>;
+                "resource_pct": number;
+                "revision": number;
+                "throughput_pct": number;
+              }) | null;
+              "population": string;
+              "regression_groups"?: Array<string>;
+              "regression_identities"?: Array<string>;
+              "regression_metrics"?: Array<string>;
+              "regression_protocols"?: Array<string>;
+              "windows"?: Record<string, {
+                "end_seconds": number;
+                "start_seconds": number;
+              }>;
+            };
+            "resources": Array<{
+              "baselines": Record<string, {
+                "approximate": boolean;
+                "delta"?: (number) | null;
+                "delta_pct"?: (number) | null;
+                "measurement"?: (Record<string, unknown>) | null;
+                "qualification": Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }>;
+              "current"?: ({
+                "available_statistics"?: Array<string>;
+                "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
+                "error_pct": number;
+                "errors": number;
+                "grpc"?: ({
+                  "call_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_budget_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_observed"?: number;
+                  "decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "first_message_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "method"?: string;
+                  "mixed_methods"?: boolean;
+                  "mode"?: string;
+                  "near_deadline"?: number;
+                  "receive_limit_reached": number;
+                  "request_bytes": number;
+                  "response_bytes": number;
+                  "samples": number;
+                  "status_counts": Array<number>;
+                  "unavailable_status": number;
+                }) | null;
+                "instances": number;
+                "java_http"?: ({
+                  "base64_decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_per_retained": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "base64_work": {
+                    "base64_ms": number;
+                    "enclosing_ms": number;
+                    "samples": number;
+                  };
+                  "contained_object_footprint"?: ({
+                    "codec_samples": number;
+                    "java_deserialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_reachable_graph_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "java_serialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_shallow_object_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "jvm_version"?: string;
+                    "max_depth": number;
+                    "max_nodes": number;
+                    "reachable_graph_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "reachable_graph_method": string;
+                    "retained_heap_note": string;
+                    "samples": number;
+                    "serialized_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_available_samples": number;
+                    "shallow_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_method": string;
+                    "traversal_exhausted_samples": number;
+                    "unavailable_reason"?: string;
+                    "unavailable_samples": number;
+                    "unique_objects": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                  }) | null;
+                  "decoded_per_encoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "enclosing_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "incomplete"?: boolean;
+                  "invalid_samples": number;
+                  "mode": string;
+                  "object_footprint": string;
+                  "population"?: number;
+                  "prepared_per_decoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "prepared_request_body": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_compression_deflate": number;
+                  "request_compression_gzip": number;
+                  "request_compression_none": number;
+                  "request_decoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_encoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_base64": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_discarded": number;
+                  "response_retained": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_unavailable": number;
+                  "response_window": number;
+                  "sample_limit_reached"?: boolean;
+                  "samples": number;
+                  "version": number;
+                }) | null;
+                "llm"?: ({
+                  "avg_e2e_ms"?: number;
+                  "avg_first_visible_token_ms"?: number;
+                  "avg_itl_ms"?: number;
+                  "avg_server_decode_ms"?: number;
+                  "avg_server_prefill_ms"?: number;
+                  "avg_server_queue_ms"?: number;
+                  "avg_tpot_ms"?: number;
+                  "avg_ttft_ms"?: number;
+                  "by_input_band"?: Record<string, (Record<string, unknown>) | null>;
+                  "cached_tokens"?: number;
+                  "completion_tokens"?: number;
+                  "content_filter_requests"?: number;
+                  "dialects"?: Record<string, number>;
+                  "e2e_sketch"?: (Record<string, unknown>) | null;
+                  "empty_output_requests"?: number;
+                  "failed_requests"?: number;
+                  "finish_reasons"?: Record<string, number>;
+                  "first_visible_token_sketch"?: (Record<string, unknown>) | null;
+                  "http_200_error_requests"?: number;
+                  "incomplete"?: boolean;
+                  "itl_ms"?: (Record<string, unknown>) | null;
+                  "min_ratelimit_remaining_requests"?: (number) | null;
+                  "min_ratelimit_remaining_tokens"?: (number) | null;
+                  "models"?: Record<string, number>;
+                  "p50_e2e_ms"?: number;
+                  "p50_first_visible_token_ms"?: number;
+                  "p50_itl_ms"?: number;
+                  "p50_tpot_ms"?: number;
+                  "p50_ttft_ms"?: number;
+                  "p90_e2e_ms"?: number;
+                  "p90_itl_ms"?: number;
+                  "p90_tpot_ms"?: number;
+                  "p90_ttft_ms"?: number;
+                  "p95_e2e_ms"?: number;
+                  "p95_first_visible_token_ms"?: number;
+                  "p95_itl_ms"?: number;
+                  "p95_tpot_ms"?: number;
+                  "p95_ttft_ms"?: number;
+                  "p99_e2e_ms"?: number;
+                  "p99_first_visible_token_ms"?: number;
+                  "p99_itl_ms"?: number;
+                  "p99_tpot_ms"?: number;
+                  "p99_ttft_ms"?: number;
+                  "prompt_tokens"?: number;
+                  "reasoning_tokens"?: number;
+                  "requests": number;
+                  "schema_failed_requests"?: number;
+                  "server_decode_samples"?: number;
+                  "server_decode_sum_ms"?: number;
+                  "server_prefill_samples"?: number;
+                  "server_prefill_sum_ms"?: number;
+                  "server_queue_samples"?: number;
+                  "server_queue_sum_ms"?: number;
+                  "streamed_requests"?: number;
+                  "successful_requests"?: number;
+                  "throttled_attempts"?: number;
+                  "throttled_requests"?: number;
+                  "tokens_estimated_requests"?: number;
+                  "tool_calls_count"?: number;
+                  "total_retry_wait_ms"?: number;
+                  "total_tokens"?: number;
+                  "tpot_sketch"?: (Record<string, unknown>) | null;
+                  "truncated_requests"?: number;
+                  "ttft_sketch"?: (Record<string, unknown>) | null;
+                }) | null;
+                "max": number;
+                "mean": number;
+                "mean_statistic"?: string;
+                "messaging"?: ({
+                  "dimensions": Array<Record<string, unknown>>;
+                  "incomplete"?: boolean;
+                }) | null;
+                "min": number;
+                "p50": number;
+                "p90": number;
+                "p95": number;
+                "p99": number;
+                "points"?: Array<Record<string, unknown>>;
+                "samples": number;
+                "sla"?: Array<Record<string, unknown>>;
+                "successes": number;
+                "successful_throughput": number;
+                "throughput": number;
+                "websocket"?: ({
+                  "abnormal_closes": number;
+                  "binary_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "bytes_received": number;
+                  "bytes_sent": number;
+                  "cancellations": number;
+                  "handshake_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "max_pending_writes": number;
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "normal_closes": number;
+                  "ping_rtt_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnect_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnects": number;
+                  "samples": number;
+                  "send_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "text_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "timeouts": number;
+                  "write_wait_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                }) | null;
+              }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -84281,6 +85232,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -84653,6 +85624,7 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -103996,6 +104968,7 @@ export interface operations {
               "baselines": Array<{
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id": string;
                 "name": string;
                 "peak_vusers": number;
@@ -104030,6 +105003,7 @@ export interface operations {
               "current": {
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id": string;
                 "name": string;
                 "peak_vusers": number;
@@ -104040,83 +105014,12 @@ export interface operations {
                 "status": string;
                 "vusers": number;
               };
-              "findings": Array<{
-                "baseline_id": string;
-                "category": string;
-                "message": string;
-                "metric": string;
-                "row_id": string;
-                "status": string;
-              }>;
-              "id": string;
-              "metric_slas"?: Array<{
-                "baselines": Record<string, Record<string, unknown>>;
-                "current"?: ({
-                  "comparator": string;
-                  "observed"?: (number) | null;
-                  "severity": string;
-                  "statistic": string;
-                  "status": string;
-                  "threshold": number;
-                  "unit": string;
-                }) | null;
-                "description": string;
-                "key": string;
-                "legacy"?: boolean;
-              }>;
-              "policy": {
-                "error_points": number;
-                "group_mappings"?: Record<string, string>;
-                "latency_ms": number;
-                "latency_pct": number;
-                "load_tolerance_pct": number;
-                "resource_mappings"?: Array<{
-                  "absolute_threshold"?: number;
-                  "aggregation": string;
-                  "confirmed": boolean;
-                  "group"?: string;
-                  "identity": string;
-                  "keys": Array<string>;
-                  "kind": string;
-                  "run_id": string;
-                  "unit": string;
-                }>;
-                "resource_pct": number;
-                "revision": number;
-                "throughput_pct": number;
-              };
-              "project_id": string;
-              "request": {
-                "allow_other_scenarios": boolean;
-                "baseline_ids": Array<string>;
-                "maximum_load"?: number;
-                "minimum_load"?: number;
-                "policy"?: ({
-                  "error_points": number;
-                  "group_mappings"?: Record<string, string>;
-                  "latency_ms": number;
-                  "latency_pct": number;
-                  "load_tolerance_pct": number;
-                  "resource_mappings"?: Array<Record<string, unknown>>;
-                  "resource_pct": number;
-                  "revision": number;
-                  "throughput_pct": number;
-                }) | null;
-                "population": string;
-                "regression_groups"?: Array<string>;
-                "regression_identities"?: Array<string>;
-                "regression_metrics"?: Array<string>;
-                "regression_protocols"?: Array<string>;
-                "windows"?: Record<string, {
-                  "end_seconds": number;
-                  "start_seconds": number;
-                }>;
-              };
-              "resources": Array<{
+              "devices"?: Array<{
                 "baselines": Record<string, Record<string, unknown>>;
                 "current"?: ({
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
+                  "device"?: (Record<string, unknown>) | null;
                   "error_pct": number;
                   "errors": number;
                   "grpc"?: ({
@@ -104421,6 +105324,415 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "device"?: string;
+                "group": string;
+                "id": string;
+                "name": string;
+                "protocol"?: string;
+                "provider"?: ({
+                  "backend_profile": string;
+                  "definition_hash": string;
+                  "dimensions": Record<string, string>;
+                  "display_labels"?: Record<string, string>;
+                  "entity_ids": Record<string, string>;
+                  "evaluation_step_seconds": number;
+                  "name": string;
+                  "query_id": string;
+                  "statistic": string;
+                }) | null;
+                "source": string;
+                "unit": string;
+                "window"?: ({
+                  "direction": string;
+                  "group": string;
+                  "load": number;
+                  "mix": Record<string, number>;
+                  "total_load": number;
+                }) | null;
+              }>;
+              "findings": Array<{
+                "baseline_id": string;
+                "category": string;
+                "message": string;
+                "metric": string;
+                "row_id": string;
+                "status": string;
+              }>;
+              "id": string;
+              "metric_slas"?: Array<{
+                "baselines": Record<string, Record<string, unknown>>;
+                "current"?: ({
+                  "comparator": string;
+                  "observed"?: (number) | null;
+                  "severity": string;
+                  "statistic": string;
+                  "status": string;
+                  "threshold": number;
+                  "unit": string;
+                }) | null;
+                "description": string;
+                "key": string;
+                "legacy"?: boolean;
+              }>;
+              "policy": {
+                "error_points": number;
+                "group_mappings"?: Record<string, string>;
+                "latency_ms": number;
+                "latency_pct": number;
+                "load_tolerance_pct": number;
+                "resource_mappings"?: Array<{
+                  "absolute_threshold"?: number;
+                  "aggregation": string;
+                  "confirmed": boolean;
+                  "group"?: string;
+                  "identity": string;
+                  "keys": Array<string>;
+                  "kind": string;
+                  "run_id": string;
+                  "unit": string;
+                }>;
+                "resource_pct": number;
+                "revision": number;
+                "throughput_pct": number;
+              };
+              "project_id": string;
+              "request": {
+                "allow_other_scenarios": boolean;
+                "baseline_ids": Array<string>;
+                "maximum_load"?: number;
+                "minimum_load"?: number;
+                "policy"?: ({
+                  "error_points": number;
+                  "group_mappings"?: Record<string, string>;
+                  "latency_ms": number;
+                  "latency_pct": number;
+                  "load_tolerance_pct": number;
+                  "resource_mappings"?: Array<Record<string, unknown>>;
+                  "resource_pct": number;
+                  "revision": number;
+                  "throughput_pct": number;
+                }) | null;
+                "population": string;
+                "regression_groups"?: Array<string>;
+                "regression_identities"?: Array<string>;
+                "regression_metrics"?: Array<string>;
+                "regression_protocols"?: Array<string>;
+                "windows"?: Record<string, {
+                  "end_seconds": number;
+                  "start_seconds": number;
+                }>;
+              };
+              "resources": Array<{
+                "baselines": Record<string, Record<string, unknown>>;
+                "current"?: ({
+                  "available_statistics"?: Array<string>;
+                  "coverage_pct": number;
+                  "device"?: (Record<string, unknown>) | null;
+                  "error_pct": number;
+                  "errors": number;
+                  "grpc"?: ({
+                    "call_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "deadline_budget_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "deadline_observed"?: number;
+                    "decode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "encode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "first_message_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "messages_received": number;
+                    "messages_sent": number;
+                    "method"?: string;
+                    "mixed_methods"?: boolean;
+                    "mode"?: string;
+                    "near_deadline"?: number;
+                    "receive_limit_reached": number;
+                    "request_bytes": number;
+                    "response_bytes": number;
+                    "samples": number;
+                    "status_counts": Array<number>;
+                    "unavailable_status": number;
+                  }) | null;
+                  "instances": number;
+                  "java_http"?: ({
+                    "base64_decode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "base64_encode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "base64_per_retained": {
+                      "denominator_bytes": number;
+                      "numerator_bytes": number;
+                      "overflow"?: boolean;
+                      "samples": number;
+                    };
+                    "base64_work": {
+                      "base64_ms": number;
+                      "enclosing_ms": number;
+                      "samples": number;
+                    };
+                    "contained_object_footprint"?: ({
+                      "codec_samples": number;
+                      "java_deserialization_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "java_reachable_graph_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "java_serialization_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "java_shallow_object_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "jvm_version"?: string;
+                      "max_depth": number;
+                      "max_nodes": number;
+                      "reachable_graph_fallback_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "reachable_graph_method": string;
+                      "retained_heap_note": string;
+                      "samples": number;
+                      "serialized_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "shallow_available_samples": number;
+                      "shallow_fallback_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "shallow_method": string;
+                      "traversal_exhausted_samples": number;
+                      "unavailable_reason"?: string;
+                      "unavailable_samples": number;
+                      "unique_objects": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                    }) | null;
+                    "decoded_per_encoded": {
+                      "denominator_bytes": number;
+                      "numerator_bytes": number;
+                      "overflow"?: boolean;
+                      "samples": number;
+                    };
+                    "enclosing_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "incomplete"?: boolean;
+                    "invalid_samples": number;
+                    "mode": string;
+                    "object_footprint": string;
+                    "population"?: number;
+                    "prepared_per_decoded": {
+                      "denominator_bytes": number;
+                      "numerator_bytes": number;
+                      "overflow"?: boolean;
+                      "samples": number;
+                    };
+                    "prepared_request_body": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "request_compression_deflate": number;
+                    "request_compression_gzip": number;
+                    "request_compression_none": number;
+                    "request_decoded": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "request_encoded": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "response_base64": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "response_discarded": number;
+                    "response_retained": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "response_unavailable": number;
+                    "response_window": number;
+                    "sample_limit_reached"?: boolean;
+                    "samples": number;
+                    "version": number;
+                  }) | null;
+                  "llm"?: (Record<string, unknown>) | null;
+                  "max": number;
+                  "mean": number;
+                  "mean_statistic"?: string;
+                  "messaging"?: (Record<string, unknown>) | null;
+                  "min": number;
+                  "p50": number;
+                  "p90": number;
+                  "p95": number;
+                  "p99": number;
+                  "points"?: Array<Record<string, unknown>>;
+                  "samples": number;
+                  "sla"?: Array<Record<string, unknown>>;
+                  "successes": number;
+                  "successful_throughput": number;
+                  "throughput": number;
+                  "websocket"?: ({
+                    "abnormal_closes": number;
+                    "binary_receive_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "cancellations": number;
+                    "handshake_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "max_pending_writes": number;
+                    "messages_received": number;
+                    "messages_sent": number;
+                    "normal_closes": number;
+                    "ping_rtt_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "receive_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "reconnect_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "reconnects": number;
+                    "samples": number;
+                    "send_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "text_receive_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "timeouts": number;
+                    "write_wait_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                  }) | null;
+                }) | null;
+                "device"?: string;
                 "group": string;
                 "id": string;
                 "name": string;
@@ -104674,6 +105986,7 @@ export interface operations {
                 "current"?: ({
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
+                  "device"?: (Record<string, unknown>) | null;
                   "error_pct": number;
                   "errors": number;
                   "grpc"?: ({
@@ -104978,6 +106291,7 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "device"?: string;
                 "group": string;
                 "id": string;
                 "name": string;
@@ -108874,8 +110188,11 @@ export interface operations {
                 "device": string;
                 "failed": number;
                 "judged"?: number;
+                "launch"?: boolean;
                 "launch_cold"?: number;
+                "launch_cold_timed"?: number;
                 "launch_warm"?: number;
+                "launch_warm_timed"?: number;
                 "no_ui_time"?: number;
                 "percentile_quality"?: string;
                 "session_key": string;
@@ -142363,6 +143680,7 @@ export interface operations {
               "baselines": Array<{
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id": string;
                 "name": string;
                 "peak_vusers": number;
@@ -174388,6 +175706,11 @@ export interface operations {
         content: {
           "application/json": {
             "catalog": {
+              "device": Array<{
+                "display_name": string;
+                "metric": string;
+                "unit": string;
+              }>;
               "packs": Array<{
                 "dynamic": boolean;
                 "metrics": Array<Record<string, unknown>>;
@@ -174418,6 +175741,7 @@ export interface operations {
               "unit": string;
             }>;
             "limits": {
+              "default_device_min_coverage_pct": number;
               "default_min_coverage_pct": number;
               "max_additional": number;
               "max_defaults": number;

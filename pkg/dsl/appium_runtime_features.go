@@ -30,6 +30,10 @@ const FeatureDeviceLaunchV1 = appiumprotocol.FeatureDeviceLaunchV1
 // app_crash on one generator and as a timeout on another.
 const FeatureDeviceCrashV1 = appiumprotocol.FeatureDeviceCrashV1
 
+// FeatureDeviceNoAnswerV1 is the generator feature for marking a failed
+// step whose last command got no usable answer, which device SLAs read.
+const FeatureDeviceNoAnswerV1 = appiumprotocol.FeatureDeviceNoAnswerV1
+
 // FeatureDeviceVideoV1 is the generator feature for device evidence:
 // screen recording (config.appium.evidence.video) and the pixel rule's
 // opt-in (keep_pixels_after_sensitive_input), so an older generator refuses a script
@@ -49,7 +53,8 @@ const FeatureDeviceLogV1 = appiumprotocol.FeatureDeviceLogV1
 // it samples device metrics, so every virtual user of a run samples (and
 // waits for samples) alike. An app launch step needs device_launch_v1 (and,
 // as it is timed until its ready element, device_timing_v1). Every device
-// observer script needs device_crash_v1: crash detection is always on. A
+// observer script needs device_crash_v1 and device_no_answer_v1: crash
+// detection and the no-answer mark are always on. A
 // script that keeps the whole device log needs device_log_v1.
 func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") {
@@ -68,7 +73,7 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if AppiumScriptLaunchesApp(script) {
 		features = append(features, FeatureDeviceLaunchV1)
 	}
-	features = append(features, FeatureDeviceCrashV1)
+	features = append(features, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1)
 	if appiumScriptKeepsDeviceEvidence(script) {
 		features = append(features, FeatureDeviceVideoV1)
 	}

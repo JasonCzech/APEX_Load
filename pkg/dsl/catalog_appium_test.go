@@ -88,13 +88,13 @@ func TestAppiumTimingRequiresDeviceTimingFeature(t *testing.T) {
 	}
 	// Taps and app launches settle by default: one run must not mix steps
 	// timed as commands with steps timed as screens.
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 		t.Fatalf("default taps: features = %v", features)
 	}
 	waitsOnly := appiumObserverScript()
 	// An app launch settles only on a ready element it names.
 	waitsOnly.Actions = []Action{{Name: "Launch", Type: "appium_activate_app", Params: map[string]any{"bundle_id": "com.example"}}, {Name: "Results", Type: "appium_wait", Target: "results"}, {Name: "Shot", Type: "appium_screenshot"}}
-	if features := RequiredAppiumRuntimeFeatures(waitsOnly); !slices.Equal(features, []string{FeatureDeviceCrashV1}) {
+	if features := RequiredAppiumRuntimeFeatures(waitsOnly); !slices.Equal(features, []string{FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 		t.Fatalf("a script that never settles: features = %v", features)
 	}
 	off := false
@@ -109,7 +109,7 @@ func TestAppiumTimingRequiresDeviceTimingFeature(t *testing.T) {
 		script := appiumObserverScript()
 		script.Actions = []Action{{Name: "Results", Type: "appium_wait", Target: "results"}, {Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: back"}}, {Name: "Shot", Type: "appium_screenshot"}, {Name: "Go", Type: "appium_type", Target: "q", Value: "x", Params: map[string]any{}}}
 		mutate(script)
-		if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1}) {
+		if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 			t.Errorf("%s: features = %v", name, features)
 		}
 	}
@@ -129,7 +129,7 @@ func TestScriptDigestStableWithoutProvider(t *testing.T) {
 		t.Fatalf("appium config = %s, %v", encoded, err)
 	}
 	// Its taps settle, which needs device_timing_v1 alone.
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 		t.Fatalf("features without a provider = %v", features)
 	}
 	script.Config.Appium.Provider.Name = "local"
@@ -137,7 +137,7 @@ func TestScriptDigestStableWithoutProvider(t *testing.T) {
 		t.Fatalf("local provider issues = %v", issues)
 	}
 	// The local provider samples device metrics by default.
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 		t.Fatalf("features with a provider = %v", features)
 	}
 	if encoded, _ := json.Marshal(script.Config.Appium); !strings.Contains(string(encoded), `"provider":{"name":"local"}`) {
@@ -202,7 +202,7 @@ func TestAppiumMetricsConfigValidatesAndRequiresFeature(t *testing.T) {
 	if issues := ValidateScriptIssues(script); len(issues) != 0 {
 		t.Fatalf("issues = %v", issues)
 	}
-	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1}) {
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 		t.Fatalf("features with metrics = %v", features)
 	}
 	// The feature follows whether the generator would sample, not whether
@@ -368,7 +368,7 @@ func appiumLaunchScriptValid(activity string) bool {
 // times steps to their ready element.
 func TestLaunchAppRequiresDeviceLaunchFeature(t *testing.T) {
 	features := RequiredAppiumRuntimeFeatures(appiumLaunchScript(map[string]any{"mode": "cold"}, "ready"))
-	if !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1}) {
+	if !slices.Equal(features, []string{FeatureDeviceTimingV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}) {
 		t.Fatalf("features = %v", features)
 	}
 	if features := RequiredAppiumRuntimeFeatures(appiumObserverScript()); slices.Contains(features, FeatureDeviceLaunchV1) {
