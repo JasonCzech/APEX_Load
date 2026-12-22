@@ -517,12 +517,16 @@ func (a *Appium) measureHubRTT(ctx context.Context) {
 // only the device sampler uses it.
 const samplerRTTRefresh = time.Minute
 
-// BeginIteration measures the hub round trip again: a device cloud's path
-// may change over a run.
+// BeginIteration measures the hub round trip again (a device cloud's path
+// may change over a run) and takes a sample round a tick owed while the
+// previous iteration's steps held the session. Iteration setup is outside
+// the iteration's time, so the round needs no exclusion; its samples ride
+// on the next step's result.
 func (a *Appium) BeginIteration(ctx context.Context) error {
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	a.measureHubRTT(ctx)
+	a.takeOwedRound(ctx)
 	return nil
 }
 

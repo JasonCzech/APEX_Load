@@ -1543,13 +1543,18 @@ samples alike; one with metrics turned off does not.
 
 - **Only between steps.** An Appium session takes one command at a time, so a sample
   never runs inside a step: samples use the gaps (think time, pacing, the end of an
-  iteration). A tick that falls inside a step is skipped, not saved for later; a step
-  that is ready while a sample is running waits for it, and its time starts with its
-  own first command, so the wait is not counted, neither in the step nor in the
-  transaction or iteration around it (the step's result shows it as
-  `step_wait_ms`). A script with no think time gets few
-  samples: each step's result says how many the session has taken and how many ticks
-  were skipped.
+  iteration). A tick that falls inside a step makes a sample owed: the next step
+  (or the next iteration's start) takes it before its own first command, so steps
+  that run back to back still get a sample per tick, on average one per interval
+  (each up to half an interval plus a step's length late, and never two within
+  half an interval). At most one sample is owed at a time.
+  A step that is ready while a sample is running waits for it, and a step that takes
+  an owed sample waits for that too; either way its time starts with its own first
+  command, so the wait is not counted, neither in the step nor in the transaction
+  or iteration around it (the step's result shows it as `step_wait_ms`). The
+  observer's journey slows by up to one sample round per interval; its measured
+  times do not. Each step's result says how many samples the session has taken and
+  how many ticks got none.
 - **Where each value comes from.** When the session opens, APEX tries each metric's
   sources in order and keeps the first that works. Memory, battery and network come
   from Appium (`mobile: getPerformanceData`, `mobile: batteryInfo`). Appium's own CPU
@@ -1604,7 +1609,8 @@ samples alike; one with metrics turned off does not.
   before it (`client_metrics.device`), each with its values, their sources and the
   generator's time; a step that was retried carries the samples, record and
   warning of its earlier attempts too. Each result's `skipped_ticks`
-  counts the ticks that fell inside a step or while sampling was paused. Samples taken after the virtual user's last step are not kept yet.
+  counts the ticks that got no sample: another tick fell inside a step before the
+  owed sample was taken, or sampling was paused. Samples taken after the virtual user's last step are not kept yet.
   Charts and the run report do not show them yet.
 
 When a step fails, its error class says why:

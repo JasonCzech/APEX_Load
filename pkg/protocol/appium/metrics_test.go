@@ -889,11 +889,9 @@ func TestSamplerPanicStopsSamplingWithAReason(t *testing.T) {
 	broken.read = func(context.Context, *Appium, string) (map[string]float64, error) { panic("bad table") }
 	state.source = &broken
 	device.busy.Lock()
-	if device.guardedRound(context.Background()) {
+	device.sampler.lastRound = time.Now().Add(-device.sampler.interval)
+	if device.freeTick(context.Background(), time.Now()) {
 		t.Fatal("the round did not report the panic")
-	}
-	if !device.busy.TryLock() {
-		t.Fatal("the panic left the session held")
 	}
 	device.busy.Unlock()
 	result := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
@@ -1589,5 +1587,495 @@ func TestSampleValuesCoverOnlyTheirInterval(t *testing.T) {
 				t.Errorf("sample %d interval = %v ms; want %v", i, got, wantMs)
 			}
 		}
+	}
+}
+
+// owe makes a round owed, as a tick that found the session held does: the
+// tick came a full interval after the tick the latest round served, and
+// that round began the given time ago.
+func owe(device *Appium, since time.Duration) {
+	device.busy.Lock()
+	defer device.busy.Unlock()
+	s := device.sampler
+	s.lastRound = time.Now().Add(-since)
+	s.lastTick = s.lastRound
+	s.owedTick.Store(s.tickMark(s.lastTick.Add(s.interval)))
+}
+
+func isOwed(device *Appium) bool { return device.sampler.owedTick.Load() != 0 }
+
+// metricCommands counts the device metric commands the fake has answered.
+func metricCommands(fake *fakeAppium) int {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	sent := 0
+	for _, event := range fake.events {
+		if event.metric != "" {
+			sent++
+		}
+	}
+	return sent
+}
+
+func shot() protocol.Action { return protocol.Action{Name: "Shot", Type: "appium_screenshot"} }
+
+// A round a tick owed is taken when the next step starts, before its clock:
+// its time is the step's wait, left out of the step and of what is around
+// it, and it is not a skipped tick.
+func TestOwedRoundRunsBeforeTheNextStep(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	fake.mu.Lock()
+	fake.metrics["mobile: getPerformanceData memoryinfo"].delay = 150 * time.Millisecond
+	fake.mu.Unlock()
+	owe(device, 2*device.sampler.interval)
+	skipped := device.sampler.skipped.Load()
+	result := run(t, device, shot())
+	if !result.Success {
+		t.Fatalf("shot: %s", result.ErrorMessage)
+	}
+	metrics := result.ClientMetrics.Device
+	if metrics == nil || len(metrics.Samples) != 1 {
+		t.Fatalf("device = %+v", metrics)
+	}
+	sample := metrics.Samples[0]
+	if sample.IntervalMs <= 0 {
+		t.Fatalf("the owed sample has no interval: %+v", sample)
+	}
+	if roundEnd := sample.At.Add(150 * time.Millisecond); result.StartTime.Before(roundEnd) {
+		t.Fatalf("the step started at %s, inside the owed round that began at %s", result.StartTime.Format(time.StampMicro), sample.At.Format(time.StampMicro))
+	}
+	if result.Duration >= 150*time.Millisecond {
+		t.Fatalf("the step's time %s includes the owed round", result.Duration)
+	}
+	if metrics.StepWaitMs < 150 {
+		t.Fatalf("step_wait_ms = %v", metrics.StepWaitMs)
+	}
+	if milliseconds(result.ExcludedTime) < metrics.StepWaitMs {
+		t.Fatalf("excluded %s, less than the %v ms wait", result.ExcludedTime, metrics.StepWaitMs)
+	}
+	if isOwed(device) || device.sampler.skipped.Load() != skipped || metrics.SkippedTicks != int(skipped) {
+		t.Fatalf("owed %v, skipped %d (was %d), reported %d", isOwed(device), device.sampler.skipped.Load(), skipped, metrics.SkippedTicks)
+	}
+	// The next tick's round, owed less than half an interval after this
+	// round began, waits for a later step and stays owed.
+	device.sampler.owedTick.Store(device.sampler.tickMark(device.sampler.lastTick.Add(device.sampler.interval)))
+	sent := metricCommands(fake)
+	run(t, device, shot())
+	if metricCommands(fake) != sent || !isOwed(device) {
+		t.Fatalf("a round owed half an interval after the last: %d metric commands, owed %v", metricCommands(fake)-sent, isOwed(device))
+	}
+	device.busy.Lock()
+	device.sampler.lastRound = time.Now().Add(-device.sampler.interval)
+	device.busy.Unlock()
+	if later := run(t, device, shot()); later.ClientMetrics == nil || later.ClientMetrics.Device == nil || len(later.ClientMetrics.Device.Samples) != 1 || isOwed(device) {
+		t.Fatalf("the owed round was not taken once due: %+v", later.ClientMetrics)
+	}
+}
+
+// An owed tick covered by the latest round takes none and is not skipped;
+// once sampling halted none is owed or counted; while it is stalled the
+// owed tick is skipped.
+func TestOwedRoundOnlyWhenSamplingCan(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	s := device.sampler
+
+	device.busy.Lock()
+	s.lastRound = time.Now().Add(-s.interval)
+	s.lastTick = s.lastRound
+	s.owedTick.Store(s.tickMark(s.lastTick.Add(s.interval / 4)))
+	device.busy.Unlock()
+	sent, skipped := metricCommands(fake), s.skipped.Load()
+	run(t, device, shot())
+	if metricCommands(fake) != sent || isOwed(device) || s.skipped.Load() != skipped {
+		t.Fatalf("covered: %d metric commands, owed %v, skipped %d", metricCommands(fake)-sent, isOwed(device), s.skipped.Load()-skipped)
+	}
+
+	owe(device, 2*s.interval)
+	s.stalled = true
+	run(t, device, shot())
+	if metricCommands(fake) != sent || isOwed(device) || s.skipped.Load() != skipped+1 {
+		t.Fatalf("stalled: %d metric commands, owed %v, skipped %d", metricCommands(fake)-sent, isOwed(device), s.skipped.Load()-skipped)
+	}
+
+	s.halt("the sampler stopped: test")
+	owe(device, 2*s.interval)
+	skipped = s.skipped.Load()
+	run(t, device, shot())
+	if metricCommands(fake) != sent || isOwed(device) || s.skipped.Load() != skipped {
+		t.Fatalf("halted: %d metric commands, owed %v, skipped %d", metricCommands(fake)-sent, isOwed(device), s.skipped.Load()-skipped)
+	}
+}
+
+// The owed round is the sampler's, not the step's: a step whose context is
+// already done takes none (it stays owed), and one cancelled while the round
+// runs lets it finish, so no command is abandoned mid-round.
+func TestOwedRoundIgnoresTheStepsCancellation(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	memory := fake.metrics["mobile: getPerformanceData memoryinfo"]
+
+	owe(device, 2*device.sampler.interval)
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	sent := metricCommands(fake)
+	action := shot()
+	if _, err := device.Execute(done, &action); err != nil {
+		t.Fatal(err)
+	}
+	if metricCommands(fake) != sent || !isOwed(device) {
+		t.Fatalf("a cancelled step: %d metric commands, owed %v", metricCommands(fake)-sent, isOwed(device))
+	}
+
+	fake.mu.Lock()
+	memory.delay = 200 * time.Millisecond
+	fake.mu.Unlock()
+	owe(device, 2*device.sampler.interval)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			fake.mu.Lock()
+			inFlight := memory.inFlight
+			fake.mu.Unlock()
+			if inFlight > 0 {
+				break
+			}
+		}
+		cancel()
+	}()
+	result, err := device.Execute(ctx, &action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := result.ClientMetrics
+	if metrics == nil || metrics.Device == nil || len(metrics.Device.Samples) != 1 {
+		t.Fatalf("the cancelled step carries %+v", metrics)
+	}
+	if _, ok := metrics.Device.Samples[0].Values[protocol.DeviceMetricMemPSSMB]; !ok || device.sampler.stalled {
+		t.Fatalf("the round was cut short: values %v, stalled %v", metrics.Device.Samples[0].Values, device.sampler.stalled)
+	}
+	if metrics.Device.StepWaitMs < 200 || milliseconds(result.ExcludedTime) < metrics.Device.StepWaitMs {
+		t.Fatalf("step_wait_ms %v, excluded %s", metrics.Device.StepWaitMs, result.ExcludedTime)
+	}
+}
+
+// An iteration start takes an owed round too: it is outside the
+// iteration's time, so the step after it carries the sample and no wait.
+func TestOwedRoundAtIterationStart(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	owe(device, 2*device.sampler.interval)
+	if err := device.BeginIteration(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if isOwed(device) || len(device.sampler.pending) != 1 {
+		t.Fatalf("owed %v, pending %d", isOwed(device), len(device.sampler.pending))
+	}
+	result := run(t, device, shot())
+	if metrics := result.ClientMetrics.Device; metrics == nil || len(metrics.Samples) != 1 || metrics.StepWaitMs != 0 {
+		t.Fatalf("device = %+v", metrics)
+	}
+}
+
+// Across a lost and renewed session: a lost session owes and takes
+// nothing, the new session's probe settles what was owed and covers the
+// ticks of the next half interval, and later owed rounds read the new
+// session.
+func TestOwedRoundAcrossRenewal(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	s := device.sampler
+	owe(device, 2*s.interval)
+	fake.mu.Lock()
+	fake.ended = true
+	fake.mu.Unlock()
+	device.busy.Lock()
+	device.markSessionLost(errors.New("ended"))
+	device.noteCanSample()
+	device.busy.Unlock()
+	sent, skipped := metricCommands(fake), s.skipped.Load()
+	if lost := run(t, device, shot()); lost.Success || s.canSample.Load() {
+		t.Fatalf("a step on the lost session = %+v, can sample %v", lost, s.canSample.Load())
+	}
+	if metricCommands(fake) != sent || isOwed(device) || s.skipped.Load() != skipped {
+		t.Fatalf("lost session: %d metric commands, owed %v, skipped %d", metricCommands(fake)-sent, isOwed(device), s.skipped.Load()-skipped)
+	}
+
+	s.owedTick.Store(s.tickMark(time.Now()))
+	if err := device.RenewSession(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if isOwed(device) || s.skipped.Load() != skipped || !s.canSample.Load() {
+		t.Fatalf("after the renewal: owed %v, skipped %d, can sample %v", isOwed(device), s.skipped.Load()-skipped, s.canSample.Load())
+	}
+	// A tick just after the probe is covered by it.
+	s.owedTick.Store(s.tickMark(s.lastTick.Add(s.interval / 4)))
+	sent = metricCommands(fake)
+	run(t, device, shot())
+	if metricCommands(fake) != sent || isOwed(device) || s.skipped.Load() != skipped {
+		t.Fatalf("a tick the probe covers: %d metric commands, owed %v", metricCommands(fake)-sent, isOwed(device))
+	}
+	owe(device, 2*s.interval)
+	if result := run(t, device, shot()); result.ClientMetrics == nil || result.ClientMetrics.Device == nil || len(result.ClientMetrics.Device.Samples) != 1 {
+		t.Fatalf("the renewed session's owed round: %+v", result.ClientMetrics)
+	}
+}
+
+// Ticks that find the session held owe one round between them: all but
+// the last are skipped, and the owed one, taken at the next step, is not.
+func TestTicksWhileHeldOweOneRound(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	device.sampler.interval = 20 * time.Millisecond
+	skipped := device.sampler.skipped.Load()
+	device.busy.Lock()
+	device.startSampler()
+	time.Sleep(150 * time.Millisecond)
+	device.stopSampler()
+	device.busy.Unlock()
+	held := device.sampler.skipped.Load() - skipped
+	if !isOwed(device) || held < 3 {
+		t.Fatalf("after ticks on a held session: owed %v, skipped %d", isOwed(device), held)
+	}
+	result := run(t, device, shot())
+	metrics := result.ClientMetrics.Device
+	if metrics == nil || len(metrics.Samples) != 1 || metrics.SkippedTicks != int(skipped+held) || isOwed(device) {
+		t.Fatalf("device = %+v (skipped while held %d)", metrics, held)
+	}
+}
+
+// When no round could read anything (sampling halted, or the session lost),
+// a tick that finds the session held owes nothing and is not counted, as a
+// tick on a free session then takes no round and counts nothing.
+func TestNothingIsOwedWhenNothingCanBeSampled(t *testing.T) {
+	held := func(t *testing.T, device *Appium) {
+		t.Helper()
+		skipped := device.sampler.skipped.Load()
+		device.sampler.interval = 20 * time.Millisecond
+		device.busy.Lock()
+		device.startSampler()
+		time.Sleep(100 * time.Millisecond)
+		device.stopSampler()
+		device.busy.Unlock()
+		if isOwed(device) || device.sampler.skipped.Load() != skipped {
+			t.Fatalf("owed %v, skipped %d", isOwed(device), device.sampler.skipped.Load()-skipped)
+		}
+	}
+	t.Run("halted", func(t *testing.T) {
+		fake := &fakeAppium{metrics: labMetrics(t)}
+		device := startSampled(t, fake, androidSettings, nil)
+		device.busy.Lock()
+		device.sampler.halt("the sampler stopped: test")
+		device.busy.Unlock()
+		held(t, device)
+	})
+	t.Run("session lost", func(t *testing.T) {
+		fake := &fakeAppium{metrics: labMetrics(t)}
+		device := startSampled(t, fake, androidSettings, nil)
+		fake.mu.Lock()
+		fake.ended = true
+		fake.mu.Unlock()
+		if lost := run(t, device, shot()); lost.Success {
+			t.Fatal("the step on an ended session succeeded")
+		}
+		held(t, device)
+	})
+}
+
+// A retried step's attempts each take their own owed round: the published
+// attempt carries every attempt's samples and the sum of their waits, and
+// each attempt's wait is in its own excluded time (the engine leaves every
+// attempt's excluded time out of the spans around the step).
+func TestRetriedAttemptsCarryOwedRoundWaits(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	fake.mu.Lock()
+	fake.metrics["mobile: getPerformanceData memoryinfo"].delay = 100 * time.Millisecond
+	fake.mu.Unlock()
+	owe(device, 2*device.sampler.interval)
+	first := run(t, device, protocol.Action{Name: "Missing", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(300), "settle": "none"}})
+	if first.Success {
+		t.Fatal("the first attempt found a missing element")
+	}
+	owe(device, 2*device.sampler.interval)
+	second := run(t, device, shot())
+	if first.ClientMetrics == nil || first.ClientMetrics.Device == nil || second.ClientMetrics == nil || second.ClientMetrics.Device == nil {
+		t.Fatalf("attempts carry %+v and %+v", first.ClientMetrics, second.ClientMetrics)
+	}
+	firstWait, secondWait := first.ClientMetrics.Device.StepWaitMs, second.ClientMetrics.Device.StepWaitMs
+	if firstWait < 100 || secondWait < 100 || milliseconds(first.ExcludedTime) < firstWait || milliseconds(second.ExcludedTime) < secondWait {
+		t.Fatalf("waits %v and %v ms, excluded %s and %s", firstWait, secondWait, first.ExcludedTime, second.ExcludedTime)
+	}
+	protocol.CarryDeviceSamples(first, second)
+	carried := second.ClientMetrics.Device
+	if len(carried.Samples) != 2 || math.Abs(carried.StepWaitMs-(firstWait+secondWait)) > 0.001 || first.ClientMetrics.Device != nil {
+		t.Fatalf("published attempt carries %d samples, step_wait_ms %v (attempts %v + %v)", len(carried.Samples), carried.StepWaitMs, firstWait, secondWait)
+	}
+}
+
+// Steps run back to back (an observer's usual journey) still get a round
+// per tick: each is taken at a step's start, before its clock, never
+// inside a step and never within half an interval of the last; every tick
+// gets a round or is counted skipped.
+func TestBackToBackStepsAreSampledAtTheInterval(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t), looks: 2, clickDelay: 40 * time.Millisecond}
+	device := startSampled(t, fake, androidSettings, nil)
+	interval := 300 * time.Millisecond
+	device.sampler.interval = interval
+	device.startSampler()
+	started := time.Now()
+	var results []*protocol.Result
+	for step := 1; time.Since(started) < 2700*time.Millisecond; step++ {
+		fake.mu.Lock()
+		fake.step = step
+		fake.mu.Unlock()
+		results = append(results, run(t, device, protocol.Action{Name: "Tap", Type: "appium_tap", Target: "Search", Params: map[string]any{"settle": "none"}}))
+	}
+	elapsed := time.Since(started)
+	device.stopSampler()
+	fake.mu.Lock()
+	fake.step = 0
+	fake.mu.Unlock()
+
+	var rounds []protocol.DeviceSample
+	skipped := 0
+	for _, result := range results {
+		if !result.Success {
+			t.Fatalf("tap: %s", result.ErrorMessage)
+		}
+		metrics := result.ClientMetrics
+		if metrics == nil || metrics.Device == nil {
+			continue
+		}
+		skipped = max(skipped, metrics.Device.SkippedTicks)
+		for _, sample := range metrics.Device.Samples {
+			// Each round ended before the step's clock started, and the
+			// step's wait (at least the round) is left out of its time.
+			if result.StartTime.Before(sample.At) {
+				t.Fatalf("a sample at %s is after its step's start %s", sample.At.Format(time.StampMicro), result.StartTime.Format(time.StampMicro))
+			}
+			// The probe's sample has no interval; the rounds after it do.
+			if sample.IntervalMs > 0 {
+				rounds = append(rounds, sample)
+			}
+		}
+		if milliseconds(result.ExcludedTime) < metrics.Device.StepWaitMs {
+			t.Fatalf("excluded %s, less than the %v ms wait", result.ExcludedTime, metrics.Device.StepWaitMs)
+		}
+	}
+	due := int(elapsed / interval)
+	t.Logf("%d steps, %d rounds in %s (%d ticks), %d skipped", len(results), len(rounds), elapsed.Round(time.Millisecond), due, skipped)
+	// The last tick's round may still be owed when the loop stops.
+	if len(rounds)+skipped < due-1 || len(rounds) > due+1 {
+		t.Fatalf("%d rounds and %d skipped ticks in %s at a %s interval", len(rounds), skipped, elapsed, interval)
+	}
+	if skipped > due/3 {
+		t.Fatalf("%d of %d ticks skipped on back-to-back steps", skipped, due)
+	}
+	for i, sample := range rounds[1:] {
+		if gap := sample.At.Sub(rounds[i].At); gap < interval/2 {
+			t.Fatalf("rounds %d and %d are %s apart, less than half the interval", i, i+1, gap)
+		}
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	spans := map[int][2]time.Time{}
+	for _, event := range fake.events {
+		if event.metric != "" || event.step == 0 {
+			continue
+		}
+		span, seen := spans[event.step]
+		if !seen || event.start.Before(span[0]) {
+			span[0] = event.start
+		}
+		if event.end.After(span[1]) {
+			span[1] = event.end
+		}
+		spans[event.step] = span
+	}
+	for _, event := range fake.events {
+		if event.metric == "" || event.start.IsZero() {
+			continue
+		}
+		for step, span := range spans {
+			if event.start.Before(span[1]) && event.end.After(span[0]) {
+				t.Fatalf("%s ran inside step %d", event.metric, step)
+			}
+		}
+	}
+}
+
+// A tick on a free session less than half an interval after a round began
+// (one taken late for the previous tick) is owed, not dropped: a later
+// step takes its round once half an interval has passed. An earlier tick
+// still owed that it replaces is skipped.
+func TestFreeTickAfterALateRoundIsOwed(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	run(t, device, shot())
+	s := device.sampler
+	device.busy.Lock()
+	now := time.Now()
+	s.lastTick = now.Add(-2 * s.interval)
+	s.lastRound = now
+	s.owedTick.Store(s.tickMark(now.Add(-s.interval)))
+	skipped, sent := s.skipped.Load(), metricCommands(fake)
+	tick := now.Add(s.interval / 4)
+	if !device.freeTick(context.Background(), tick) {
+		t.Fatal("the free tick reported a halt")
+	}
+	s.lastRound = now.Add(-s.interval)
+	device.busy.Unlock()
+	if metricCommands(fake) != sent || s.owedTick.Load() != s.tickMark(tick) || s.skipped.Load() != skipped+1 {
+		t.Fatalf("%d metric commands, owed %v, skipped %d", metricCommands(fake)-sent, s.tickAt(s.owedTick.Load()), s.skipped.Load()-skipped)
+	}
+	if result := run(t, device, shot()); result.ClientMetrics == nil || result.ClientMetrics.Device == nil || len(result.ClientMetrics.Device.Samples) != 1 || isOwed(device) || s.skipped.Load() != skipped+1 {
+		t.Fatalf("the free tick's owed round: %+v", result.ClientMetrics)
+	}
+}
+
+// Owed tick marks keep the monotonic clock, so a wall-clock step cannot
+// make an owed tick look covered by the last round.
+func TestOwedTickMarksAreMonotonic(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	s := device.sampler
+	tick := time.Now()
+	back := s.tickAt(s.tickMark(tick))
+	if !back.Equal(tick) || !strings.Contains(back.String(), " m=") {
+		t.Fatalf("tick %s came back as %s", tick, back)
+	}
+	if early := s.epoch.Add(-time.Second); !s.tickAt(s.tickMark(early)).Equal(early) {
+		t.Fatal("a tick before the epoch does not come back")
+	}
+	if s.tickMark(s.epoch) == 0 {
+		t.Fatal("a tick mark of 0 reads as nothing owed")
+	}
+}
+
+// With nothing to read, a stalled sampler counts no skipped tick on a free
+// session either (none is owed on a held one).
+func TestStalledSamplerWithNothingToReadSkipsNothing(t *testing.T) {
+	fake := &fakeAppium{metrics: labMetrics(t)}
+	device := startSampled(t, fake, androidSettings, nil)
+	device.busy.Lock()
+	device.sampler.chosen = map[string]*sourceState{}
+	device.sampler.reprobe = nil
+	device.sampler.stalled = true
+	device.busy.Unlock()
+	skipped := device.sampler.skipped.Load()
+	sampleOnce(device)
+	if device.sampler.skipped.Load() != skipped {
+		t.Fatalf("skipped %d", device.sampler.skipped.Load()-skipped)
 	}
 }
