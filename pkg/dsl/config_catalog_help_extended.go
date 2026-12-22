@@ -617,7 +617,7 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	{
 		Path:         "config.appium.metrics.interval_ms",
 		WhatItDoes:   "How often a device sample is due, in milliseconds (default 5000; from 1000 to 600000, so at most once a second and at least once every 10 minutes).",
-		Implications: "A WebDriver session takes one command at a time, so samples are taken only in the gaps between steps (think time, pacing, iteration boundaries): a tick that falls inside a step is skipped, not queued, and a step that becomes ready while a sample is running waits for it, with its clock starting at its own first command. A script with few gaps gets few samples; each step result reports the session's sample count and the ticks skipped.",
+		Implications: "A WebDriver session takes one command at a time, so samples are taken only in the gaps between steps (think time, pacing, iteration boundaries). A tick that falls inside a step makes a sample owed: the next step or iteration start takes it before its own first command, so steps that run back to back still get a sample per tick, on average one per interval (each up to half an interval plus a step's length late, never two within half an interval, and at most one owed at a time). A step that waits for a sample, owed or already running, starts its clock at its own first command, so the wait (step_wait_ms) is left out of the step, its transactions and its iteration: the observer's journey slows by up to one sample round per interval, its measured times do not. Each step result reports the session's sample count and the ticks that got no sample.",
 	},
 	{
 		Path:         "config.appium.evidence.relaunch_after_crash",

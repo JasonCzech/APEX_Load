@@ -90,10 +90,13 @@ type DeviceMetrics struct {
 	// device summary's metrics but not as sample rounds.
 	Measures []DeviceSample `json:"measures,omitempty"`
 	// SampleCount is how many rounds the virtual user's device sessions
-	// have taken so far, and SkippedTicks how many sampling ticks took no
-	// sample: they fell inside a step, or sampling was paused after a round
-	// timed out (until a step went through). A script with few gaps shows
-	// why it has few samples.
+	// have taken so far, and SkippedTicks how many sampling ticks got no
+	// round at all. A tick that falls inside a step owes a round, which the
+	// next step's start takes (see StepWaitMs); it is counted only when no
+	// round settled it: another tick fell inside a step before it was taken
+	// (at most one round is owed), the session was free at the next tick
+	// first, or sampling was paused after a round timed out (until a step
+	// went through).
 	SampleCount  int `json:"sample_count"`
 	SkippedTicks int `json:"skipped_ticks,omitempty"`
 	// DroppedSamples is the observer's running count of rounds left out
@@ -107,8 +110,10 @@ type DeviceMetrics struct {
 	DeviceLabel string `json:"device_label,omitempty"`
 	// AppPackage is the app the per-app metrics describe.
 	AppPackage string `json:"app_package,omitempty"`
-	// StepWaitMs is how long this step waited for a sample round already
-	// running when it was ready; it is not part of the step's time.
+	// StepWaitMs is how long this step waited for a sample round: one
+	// already running when it was ready, or one a tick owed that the step
+	// took before its clock started. It is not part of the step's time, nor
+	// of the transactions and iteration around the step.
 	StepWaitMs float64 `json:"step_wait_ms,omitempty"`
 	// CrashWatch says the observer watches the app for crashes and
 	// not-responding events (pkg/protocol/appium crash detection), set only
