@@ -18,9 +18,22 @@ archiveStaging:
     accessModes: [ReadWriteMany]
     storageClassName: ""
     size: 256Gi
+trustedCA:
+  configMap: ""
+  key: ca.crt
+proxy:
+  httpProxy: ""
+  httpsProxy: ""
+  noProxy: ""
+  httpEngineDefaultMode: ""
+  integrationProxy: ""
+  controllerEnabled: true
+  generatorEnabled: true
 networkPolicy:
   enabled: true
   ingressNamespace: app-routing-system
+  ingressPodLabels: {}
+  ingressFrom: []
   monitoringNamespace: monitoring
   egress:
     enabled: false
