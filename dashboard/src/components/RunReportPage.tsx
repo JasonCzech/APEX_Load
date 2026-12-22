@@ -30,7 +30,7 @@ import { useRunProjectCanManageTests } from './runReport/useRunProjectAccess'
 import type { BlockContext, CardBlockId } from './runReport/blocks/types'
 import type { CardFrame } from './runReport/blocks/cardFrame'
 import { CARD_LABELS } from './runReport/blocks/cardLabels'
-import { anatomyStackReportAvailable, browserMetricsAvailable, connectionReportAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
+import { anatomyStackReportAvailable, browserMetricsAvailable, connectionReportAvailable, deviceExperienceReportAvailable, llmReportAvailable, loadImpactHistoryAvailable, networkPhasesReportAvailable, resourcePeaksReportAvailable, runShapeHistoryAvailable, targetsReportAvailable } from './runReport/blocks/availability'
 import LoadingState from './ux/LoadingState'
 import LazyLoadBoundary from './LazyLoadBoundary'
 
@@ -2027,6 +2027,8 @@ export default function RunReportPage({
     'card.soap_breakdown': !soapRecorded,
     'card.infrastructure_timeline': timelineHistory.length === 0,
     'card.llm': !llmReportAvailable(report),
+    // A run with a device session, opened or not (MP7.1).
+    'card.device_experience': !deviceExperienceReportAvailable(report),
     // Hidden on the page without them (RunExecutionDetails, BrowserIntelligenceView); the generators' card needs a fact to report.
     'card.targets': !targetsReportAvailable(report),
     'card.browser': !browserMetricsAvailable(report),
@@ -2113,6 +2115,8 @@ export default function RunReportPage({
     Errors: errorsSection === 'none' ? ['card.errors_state'] : ['card.errors_timeline', 'card.error_patterns', 'card.soap_breakdown'],
     Infrastructure: ['card.resource_peaks', 'card.infrastructure_timeline', 'card.system_under_test', 'card.imported_dashboards'],
     Browser: ['card.browser', 'card.browser_findings', 'card.interaction_map', 'card.journey_risk'],
+    // The Device area keeps its lanes; its report card is the device experience section's.
+    Device: ['card.device_experience'],
     Setup: setupSubView === 'runtime' ? ['card.planned_observed_load', 'card.targets', 'card.setup'] : [],
   }
   const liveReportBlocks = () => report

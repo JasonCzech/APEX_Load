@@ -89,6 +89,9 @@ var reportParityColumnAllowList = map[string]map[string]string{
 		"fact: Download":          "the time anatomy's request-weighted download average; the network summary the CSV writes has no download phase",
 		"fact: No TTFB (unsplit)": "the time anatomy's request-weighted unsplit average; the network summary the CSV writes has no such phase",
 	},
+	"card.device_experience": {
+		"Step": "the step is the second half of the timing row's key (device / step), which the comparison reads",
+	},
 	"card.soap_breakdown": {
 		"table: Fault categories":                  "the soap CSV writes fault codes, not fault categories",
 		"table: SOAP fault trend (minute buckets)": "the soap CSV has no fault timeline",
@@ -302,6 +305,8 @@ func TestCardSnapshotsMatchSectionCSV(t *testing.T) {
 				compareScalabilityParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
 			case "card.group_breakdown":
 				compareGroupBreakdownParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
+			case "card.device_experience":
+				compareDeviceExperienceParity(t, c, snapshot, parityCSVRows(t, c.Report, block, snapshot.Population))
 			case "card.load_impact":
 				compareLoadImpactParity(t, c, snapshot, parityCSVRows(t, parityReportWithSeries(c), block, snapshot.Population))
 			default:

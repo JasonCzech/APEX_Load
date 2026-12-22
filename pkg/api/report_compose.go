@@ -208,6 +208,9 @@ func (s *Server) handleComposeTestReport(w http.ResponseWriter, r *http.Request)
 	s.attachReportServerSeries(r.Context(), record, report, profile)
 	// A composed export states times in the viewer's zone (EX5.4).
 	report.TimeLocation = location
+	// It links the device evidence files for a requester who may download
+	// them (MP7.1); every other export names them.
+	report.DeviceArtifactLinks = s.reportDeviceArtifactLinks(r, record, report)
 	if !s.attachSelectedBaselineComparison(w, r, report, r.URL.Query().Get("comparison_id")) {
 		return
 	}

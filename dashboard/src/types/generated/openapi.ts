@@ -6058,6 +6058,84 @@ export interface operations {
                 "title"?: string;
               }>;
             }) | null;
+            "device_experience"?: ({
+              "charts"?: Array<{
+                "device"?: string;
+                "points"?: Array<Record<string, unknown>>;
+                "session_key"?: string;
+              }>;
+              "charts_omitted"?: number;
+              "devices"?: Array<{
+                "app_build_unavailable"?: string;
+                "app_package"?: string;
+                "crashes"?: (number) | null;
+                "crashes_from_metrics"?: number;
+                "crashes_unavailable"?: string;
+                "dashboard_url"?: string;
+                "device_label"?: string;
+                "evidence"?: Record<string, unknown>;
+                "failed_steps"?: number;
+                "failure_reason"?: string;
+                "first_step_at"?: string;
+                "group"?: string;
+                "last_step_at"?: string;
+                "model"?: string;
+                "name"?: string;
+                "network_unavailable"?: string;
+                "networks"?: Array<string>;
+                "not_responding"?: (number) | null;
+                "not_responding_from_metrics"?: number;
+                "os"?: string;
+                "other_labels"?: Array<string>;
+                "parallel_labels"?: Array<string>;
+                "provider"?: string;
+                "session_key"?: string;
+                "started"?: boolean;
+                "steps"?: number;
+                "vuser_id"?: number;
+              }>;
+              "devices_omitted"?: number;
+              "resources"?: Array<{
+                "app_package"?: string;
+                "battery_drop"?: Record<string, unknown>;
+                "cpu_avg"?: Record<string, unknown>;
+                "cpu_max"?: Record<string, unknown>;
+                "device"?: string;
+                "device_label"?: string;
+                "janky_pct"?: Record<string, unknown>;
+                "memory_growth"?: Record<string, unknown>;
+                "memory_max"?: Record<string, unknown>;
+                "samples"?: number;
+                "sources"?: Array<Record<string, unknown>>;
+              }>;
+              "resources_unavailable"?: string;
+              "timings"?: Array<{
+                "count"?: number;
+                "device"?: string;
+                "failed"?: number;
+                "judged"?: number;
+                "launch_cold"?: number;
+                "launch_warm"?: number;
+                "no_ui_time"?: number;
+                "percentile_quality"?: string;
+                "session_key"?: string;
+                "step"?: string;
+                "target_ms"?: (number) | null;
+                "target_unavailable"?: string;
+                "ui_p50_ms"?: (number) | null;
+                "ui_p90_ms"?: (number) | null;
+                "ui_p95_ms"?: (number) | null;
+                "ui_unavailable"?: string;
+                "within_target_pct"?: (number) | null;
+              }>;
+              "timings_omitted_runs"?: number;
+              "unattributed_crashes"?: Array<{
+                "crashes"?: number;
+                "device_label"?: string;
+                "not_responding"?: number;
+                "with_unlisted"?: boolean;
+              }>;
+            }) | null;
             "device_metrics"?: ({
               "app_crashes"?: number;
               "app_not_responding"?: number;
@@ -108712,6 +108790,110 @@ export interface operations {
               "dashboards": Array<{
                 "panels": Array<Record<string, unknown>>;
                 "title": string;
+              }>;
+            }) | null;
+            "device_experience"?: ({
+              "charts"?: Array<{
+                "device": string;
+                "points": Array<Record<string, unknown>>;
+                "session_key": string;
+              }>;
+              "charts_omitted"?: number;
+              "devices": Array<{
+                "app_build_unavailable"?: string;
+                "app_package"?: string;
+                "crashes"?: (number) | null;
+                "crashes_from_metrics"?: number;
+                "crashes_unavailable"?: string;
+                "dashboard_url"?: string;
+                "device_label"?: string;
+                "evidence": {
+                  "files"?: Array<Record<string, unknown>>;
+                  "files_omitted"?: number;
+                  "logs": number;
+                  "omitted"?: Array<Record<string, unknown>>;
+                  "screenshots": number;
+                  "unavailable"?: string;
+                  "videos": number;
+                };
+                "failed_steps": number;
+                "failure_reason"?: string;
+                "first_step_at"?: string;
+                "group": string;
+                "last_step_at"?: string;
+                "model"?: string;
+                "name": string;
+                "network_unavailable"?: string;
+                "networks"?: Array<string>;
+                "not_responding"?: (number) | null;
+                "not_responding_from_metrics"?: number;
+                "os"?: string;
+                "other_labels"?: Array<string>;
+                "parallel_labels"?: Array<string>;
+                "provider"?: string;
+                "session_key": string;
+                "started": boolean;
+                "steps": number;
+                "vuser_id": number;
+              }>;
+              "devices_omitted"?: number;
+              "resources"?: Array<{
+                "app_package"?: string;
+                "battery_drop": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "cpu_avg": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "cpu_max": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "device": string;
+                "device_label": string;
+                "janky_pct": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "memory_growth": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "memory_max": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "samples": number;
+                "sources"?: Array<Record<string, unknown>>;
+              }>;
+              "resources_unavailable"?: string;
+              "timings"?: Array<{
+                "count": number;
+                "device": string;
+                "failed": number;
+                "judged"?: number;
+                "launch_cold"?: number;
+                "launch_warm"?: number;
+                "no_ui_time"?: number;
+                "percentile_quality"?: string;
+                "session_key": string;
+                "step": string;
+                "target_ms"?: (number) | null;
+                "target_unavailable"?: string;
+                "ui_p50_ms"?: (number) | null;
+                "ui_p90_ms"?: (number) | null;
+                "ui_p95_ms"?: (number) | null;
+                "ui_unavailable"?: string;
+                "within_target_pct"?: (number) | null;
+              }>;
+              "timings_omitted_runs"?: number;
+              "unattributed_crashes"?: Array<{
+                "crashes"?: number;
+                "device_label": string;
+                "not_responding"?: number;
+                "with_unlisted"?: boolean;
               }>;
             }) | null;
             "device_metrics"?: ({

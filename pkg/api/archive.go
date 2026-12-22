@@ -865,7 +865,12 @@ type RunArchiveReport struct {
 	// over the archived intervals in scope: each metric's average, maximum,
 	// latest value and sample count, and each device's sample, skipped-tick
 	// and dropped-round counts (the interval summaries merged).
-	DeviceMetrics           *protocol.DeviceSummary          `json:"device_metrics,omitempty"`
+	DeviceMetrics *protocol.DeviceSummary `json:"device_metrics,omitempty"`
+	// DeviceExperience is the "Device experience" section's rows (MP7.1):
+	// per device its steps, crashes and evidence, per device and step its
+	// UI times, per device label its resources, and per device its UI time
+	// over the run; whole-run figures. Absent with no device session.
+	DeviceExperience        *RunArchiveDeviceExperience      `json:"device_experience,omitempty"`
 	BrowserEvidenceWithheld []BrowserEvidenceWithheld        `json:"browser_evidence_withheld,omitempty"`
 	BrowserIterations       []BrowserIterationTransaction    `json:"browser_iterations,omitempty"`
 	SalesforceEPT           []SalesforceEPTCalibration       `json:"salesforce_ept,omitempty"`
@@ -920,6 +925,11 @@ type RunArchiveReport struct {
 	// TimeLocation is the zone an export states times in (EX5.4): the
 	// viewer's for a composed export, nil (UTC) for every server-only render.
 	TimeLocation *time.Location `json:"-"`
+	// DeviceArtifactLinks is the device artifact route's prefix
+	// (…/archive/device/artifacts/) a composed export links the device
+	// evidence files to, set only for a requester who may download them
+	// while they are kept; empty, the exports name the files.
+	DeviceArtifactLinks string `json:"-"`
 	// RootCauseApplies says whether the rca section renders: the project's
 	// root-cause gate is on or the run has a saved analysis. Nil when the
 	// export could not tell (no store), which keeps the section.

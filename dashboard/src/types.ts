@@ -2585,6 +2585,11 @@ export interface RunArchiveReport {
   // counted in device_sessions_unopened_omitted.
   device_sessions_unopened?: DeviceSessionUnopened[]
   device_sessions_unopened_omitted?: number
+  // The "Device experience" section's rows (MP7.1): per device its steps,
+  // crashes and evidence, per device and step its UI times, per device label
+  // its resources, per device its UI time over the run. Whole-run figures;
+  // absent with no device session.
+  device_experience?: RunArchiveDeviceExperience
   browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
@@ -3116,6 +3121,112 @@ export interface DeviceSessionUnopened {
   failure_reason?: string
   steps: number
   failed_steps: number
+}
+
+// The report's device experience (MP7.1). A value with no source carries the
+// reason it is not available instead of a number.
+export interface RunArchiveDeviceExperience {
+  devices: DeviceExperienceDevice[]
+  devices_omitted?: number
+  timings?: DeviceExperienceTiming[]
+  /** Runs of the device × step rows past the report's 512, which no row times. */
+  timings_omitted_runs?: number
+  resources?: DeviceExperienceResource[]
+  resources_unavailable?: string
+  charts?: DeviceExperienceChart[]
+  charts_omitted?: number
+  /** Crashes the device metrics count on a shared device label beyond what its devices' steps named. */
+  unattributed_crashes?: { device_label: string; crashes?: number; not_responding?: number; with_unlisted?: boolean }[]
+}
+
+export interface DeviceExperienceDevice {
+  name: string
+  session_key: string
+  group: string
+  vuser_id: number
+  started: boolean
+  failure_reason?: string
+  provider?: string
+  dashboard_url?: string
+  device_label?: string
+  model?: string
+  os?: string
+  app_package?: string
+  app_build_unavailable?: string
+  networks?: string[]
+  network_unavailable?: string
+  /** Devices a renewal landed on; parallel_labels those its parallel branches drove at the same time. */
+  other_labels?: string[]
+  parallel_labels?: string[]
+  steps: number
+  failed_steps: number
+  first_step_at?: string
+  last_step_at?: string
+  crashes?: number
+  not_responding?: number
+  crashes_unavailable?: string
+  /** The part of the counts no step named, taken from the device metrics. */
+  crashes_from_metrics?: number
+  not_responding_from_metrics?: number
+  evidence: DeviceExperienceEvidence
+}
+
+export interface DeviceExperienceEvidence {
+  videos: number
+  screenshots: number
+  logs: number
+  omitted?: { kind: string; reason: string; count: number }[]
+  files?: { name: string; kind: string }[]
+  files_omitted?: number
+  unavailable?: string
+}
+
+export interface DeviceExperienceTiming {
+  device: string
+  session_key: string
+  step: string
+  /** Every run of the step; failed counts those among them that failed. */
+  count: number
+  failed: number
+  no_ui_time?: number
+  ui_p50_ms?: number
+  ui_p90_ms?: number
+  ui_p95_ms?: number
+  percentile_quality?: string
+  ui_unavailable?: string
+  within_target_pct?: number
+  judged?: number
+  target_ms?: number
+  target_unavailable?: string
+  launch_cold?: number
+  launch_warm?: number
+}
+
+export interface DeviceExperienceValue {
+  value?: number
+  unavailable?: string
+}
+
+export interface DeviceExperienceResource {
+  device: string
+  device_label: string
+  app_package?: string
+  samples: number
+  cpu_avg: DeviceExperienceValue
+  cpu_max: DeviceExperienceValue
+  memory_max: DeviceExperienceValue
+  memory_growth: DeviceExperienceValue
+  battery_drop: DeviceExperienceValue
+  janky_pct: DeviceExperienceValue
+  sources?: { metric: string; source?: string; scope?: string; unavailable?: string }[]
+}
+
+export interface DeviceExperienceChart {
+  device: string
+  session_key: string
+  // ui_max_ms is the slowest UI time of the device's steps in the stretch
+  // (absent when none ran); steps is how many steps with a UI time it holds.
+  points: { at: string; ui_max_ms?: number; steps?: number; active_vusers?: number }[]
 }
 
 // A run archive's device sessions and their evidence (GET

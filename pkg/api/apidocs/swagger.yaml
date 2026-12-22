@@ -16763,6 +16763,228 @@ paths:
                               title:
                                 type: string
                       nullable: true
+                    device_experience:
+                      type: object
+                      properties:
+                        charts:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              device:
+                                type: string
+                              points:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceExperienceChartPoint'
+                                  additionalProperties: true
+                              session_key:
+                                type: string
+                        charts_omitted:
+                          type: integer
+                          format: int64
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              app_build_unavailable:
+                                type: string
+                              app_package:
+                                type: string
+                              crashes:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              crashes_from_metrics:
+                                type: integer
+                                format: int64
+                              crashes_unavailable:
+                                type: string
+                              dashboard_url:
+                                type: string
+                              device_label:
+                                type: string
+                              evidence:
+                                type: object
+                                description: 'Go type: DeviceExperienceEvidence'
+                                additionalProperties: true
+                              failed_steps:
+                                type: integer
+                                format: int64
+                              failure_reason:
+                                type: string
+                              first_step_at:
+                                type: string
+                                format: date-time
+                              group:
+                                type: string
+                              last_step_at:
+                                type: string
+                                format: date-time
+                              model:
+                                type: string
+                              name:
+                                type: string
+                              network_unavailable:
+                                type: string
+                              networks:
+                                type: array
+                                items:
+                                  type: string
+                              not_responding:
+                                type: integer
+                                format: int64
+                                nullable: true
+                              not_responding_from_metrics:
+                                type: integer
+                                format: int64
+                              os:
+                                type: string
+                              other_labels:
+                                type: array
+                                items:
+                                  type: string
+                              parallel_labels:
+                                type: array
+                                items:
+                                  type: string
+                              provider:
+                                type: string
+                              session_key:
+                                type: string
+                              started:
+                                type: boolean
+                              steps:
+                                type: integer
+                                format: int64
+                              vuser_id:
+                                type: integer
+                                format: int64
+                        devices_omitted:
+                          type: integer
+                          format: int64
+                        resources:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              app_package:
+                                type: string
+                              battery_drop:
+                                type: object
+                                description: 'Go type: DeviceExperienceValue'
+                                additionalProperties: true
+                              cpu_avg:
+                                type: object
+                                description: 'Go type: DeviceExperienceValue'
+                                additionalProperties: true
+                              cpu_max:
+                                type: object
+                                description: 'Go type: DeviceExperienceValue'
+                                additionalProperties: true
+                              device:
+                                type: string
+                              device_label:
+                                type: string
+                              janky_pct:
+                                type: object
+                                description: 'Go type: DeviceExperienceValue'
+                                additionalProperties: true
+                              memory_growth:
+                                type: object
+                                description: 'Go type: DeviceExperienceValue'
+                                additionalProperties: true
+                              memory_max:
+                                type: object
+                                description: 'Go type: DeviceExperienceValue'
+                                additionalProperties: true
+                              samples:
+                                type: integer
+                                format: int64
+                              sources:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: DeviceMetricSourceLabel'
+                                  additionalProperties: true
+                        resources_unavailable:
+                          type: string
+                        timings:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              count:
+                                type: integer
+                                format: int64
+                              device:
+                                type: string
+                              failed:
+                                type: integer
+                                format: int64
+                              judged:
+                                type: integer
+                                format: int64
+                              launch_cold:
+                                type: integer
+                                format: int64
+                              launch_warm:
+                                type: integer
+                                format: int64
+                              no_ui_time:
+                                type: integer
+                                format: int64
+                              percentile_quality:
+                                type: string
+                              session_key:
+                                type: string
+                              step:
+                                type: string
+                              target_ms:
+                                type: number
+                                format: double
+                                nullable: true
+                              target_unavailable:
+                                type: string
+                              ui_p50_ms:
+                                type: number
+                                format: double
+                                nullable: true
+                              ui_p90_ms:
+                                type: number
+                                format: double
+                                nullable: true
+                              ui_p95_ms:
+                                type: number
+                                format: double
+                                nullable: true
+                              ui_unavailable:
+                                type: string
+                              within_target_pct:
+                                type: number
+                                format: double
+                                nullable: true
+                        timings_omitted_runs:
+                          type: integer
+                          format: int64
+                        unattributed_crashes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              crashes:
+                                type: integer
+                                format: int64
+                              device_label:
+                                type: string
+                              not_responding:
+                                type: integer
+                                format: int64
+                              with_unlisted:
+                                type: boolean
+                      nullable: true
                     device_metrics:
                       type: object
                       properties:
@@ -570932,6 +571154,318 @@ paths:
                             - title
                     required:
                       - dashboards
+                    nullable: true
+                  device_experience:
+                    type: object
+                    properties:
+                      charts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            device:
+                              type: string
+                            points:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            session_key:
+                              type: string
+                          required:
+                            - device
+                            - points
+                            - session_key
+                      charts_omitted:
+                        type: integer
+                        format: int64
+                      devices:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            app_build_unavailable:
+                              type: string
+                            app_package:
+                              type: string
+                            crashes:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            crashes_from_metrics:
+                              type: integer
+                              format: int64
+                            crashes_unavailable:
+                              type: string
+                            dashboard_url:
+                              type: string
+                            device_label:
+                              type: string
+                            evidence:
+                              type: object
+                              properties:
+                                files:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceExperienceFile'
+                                    additionalProperties: true
+                                files_omitted:
+                                  type: integer
+                                  format: int64
+                                logs:
+                                  type: integer
+                                  format: int64
+                                omitted:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: DeviceExperienceOmission'
+                                    additionalProperties: true
+                                screenshots:
+                                  type: integer
+                                  format: int64
+                                unavailable:
+                                  type: string
+                                videos:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - logs
+                                - screenshots
+                                - videos
+                            failed_steps:
+                              type: integer
+                              format: int64
+                            failure_reason:
+                              type: string
+                            first_step_at:
+                              type: string
+                              format: date-time
+                            group:
+                              type: string
+                            last_step_at:
+                              type: string
+                              format: date-time
+                            model:
+                              type: string
+                            name:
+                              type: string
+                            network_unavailable:
+                              type: string
+                            networks:
+                              type: array
+                              items:
+                                type: string
+                            not_responding:
+                              type: integer
+                              format: int64
+                              nullable: true
+                            not_responding_from_metrics:
+                              type: integer
+                              format: int64
+                            os:
+                              type: string
+                            other_labels:
+                              type: array
+                              items:
+                                type: string
+                            parallel_labels:
+                              type: array
+                              items:
+                                type: string
+                            provider:
+                              type: string
+                            session_key:
+                              type: string
+                            started:
+                              type: boolean
+                            steps:
+                              type: integer
+                              format: int64
+                            vuser_id:
+                              type: integer
+                              format: int64
+                          required:
+                            - evidence
+                            - failed_steps
+                            - group
+                            - name
+                            - session_key
+                            - started
+                            - steps
+                            - vuser_id
+                      devices_omitted:
+                        type: integer
+                        format: int64
+                      resources:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            app_package:
+                              type: string
+                            battery_drop:
+                              type: object
+                              properties:
+                                unavailable:
+                                  type: string
+                                value:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            cpu_avg:
+                              type: object
+                              properties:
+                                unavailable:
+                                  type: string
+                                value:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            cpu_max:
+                              type: object
+                              properties:
+                                unavailable:
+                                  type: string
+                                value:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            device:
+                              type: string
+                            device_label:
+                              type: string
+                            janky_pct:
+                              type: object
+                              properties:
+                                unavailable:
+                                  type: string
+                                value:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            memory_growth:
+                              type: object
+                              properties:
+                                unavailable:
+                                  type: string
+                                value:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            memory_max:
+                              type: object
+                              properties:
+                                unavailable:
+                                  type: string
+                                value:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                            samples:
+                              type: integer
+                              format: int64
+                            sources:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                          required:
+                            - battery_drop
+                            - cpu_avg
+                            - cpu_max
+                            - device
+                            - device_label
+                            - janky_pct
+                            - memory_growth
+                            - memory_max
+                            - samples
+                      resources_unavailable:
+                        type: string
+                      timings:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            count:
+                              type: integer
+                              format: int64
+                            device:
+                              type: string
+                            failed:
+                              type: integer
+                              format: int64
+                            judged:
+                              type: integer
+                              format: int64
+                            launch_cold:
+                              type: integer
+                              format: int64
+                            launch_warm:
+                              type: integer
+                              format: int64
+                            no_ui_time:
+                              type: integer
+                              format: int64
+                            percentile_quality:
+                              type: string
+                            session_key:
+                              type: string
+                            step:
+                              type: string
+                            target_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            target_unavailable:
+                              type: string
+                            ui_p50_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            ui_p90_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            ui_p95_ms:
+                              type: number
+                              format: double
+                              nullable: true
+                            ui_unavailable:
+                              type: string
+                            within_target_pct:
+                              type: number
+                              format: double
+                              nullable: true
+                          required:
+                            - count
+                            - device
+                            - failed
+                            - session_key
+                            - step
+                      timings_omitted_runs:
+                        type: integer
+                        format: int64
+                      unattributed_crashes:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            crashes:
+                              type: integer
+                              format: int64
+                            device_label:
+                              type: string
+                            not_responding:
+                              type: integer
+                              format: int64
+                            with_unlisted:
+                              type: boolean
+                          required:
+                            - device_label
+                    required:
+                      - devices
                     nullable: true
                   device_metrics:
                     type: object

@@ -106,9 +106,14 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	auraActions := newArchiveAuraActionAccumulator()
 	browserVersionSkews := newArchiveBrowserVersionSkewAccumulator()
 	deviceSessions := newArchiveDeviceSessionAccumulator()
+	var deviceExperience *archiveDeviceExperienceAccumulator
 	if manifest != nil {
 		deviceSessions.watchAppiumGroups(manifest.Provenance.Groups)
+		deviceExperience = newArchiveDeviceExperienceAccumulator(manifest.Provenance.Groups, transactionSLAJudgesFromManifest(manifest))
+	} else {
+		deviceExperience = newArchiveDeviceExperienceAccumulator(nil, nil)
 	}
+	deviceExperience.unlisted = deviceSessions.unlisted
 	browserEvidenceWithheld := newArchiveBrowserEvidenceWithheldAccumulator()
 	authoredPages := newArchiveAuthoredPageAccumulator()
 	browserIterations := newArchiveBrowserIterationAccumulator()
@@ -340,6 +345,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		auraActions.merge(tx)
 		browserVersionSkews.merge(tx)
 		deviceSessions.merge(tx)
+		deviceExperience.merge(&tx)
 		browserEvidenceWithheld.merge(tx)
 		authoredPages.merge(tx, manifest.Provenance.BrowserAuthoredSources)
 		browserIterations.merge(tx)
@@ -653,6 +659,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.DeviceSessionsOmitted = deviceSessions.omittedCount()
 	report.DeviceSessionsStale = deviceSessions.staleCount()
 	report.DeviceSessionsUnopened, report.DeviceSessionsUnopenedOmitted = deviceSessions.unopened()
+	report.DeviceExperience = buildReportDeviceExperience(record, manifest, report, deviceExperience, deviceSessions)
 	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()
@@ -1089,8 +1096,8 @@ func buildRunArchiveReportProfiles() []RunArchiveReportProfile {
 			Audience:         "Performance engineers, SREs, developers, and test analysts.",
 			BestFor:          "Bottleneck isolation, regression diagnosis, resource saturation, and remediation planning.",
 			ExportFormats:    []string{"html", "json", "csv", "analysis_zip", "pdf", "docx", "jsonl", "parquet"},
-			IncludedSections: []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "soap", "time_anatomy", "network_phases", "web2_migration"},
-			SectionOrder:     []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "soap", "time_anatomy", "network_phases", "web2_migration"},
+			IncludedSections: []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "device_experience", "soap", "time_anatomy", "network_phases", "web2_migration"},
+			SectionOrder:     []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "device_experience", "soap", "time_anatomy", "network_phases", "web2_migration"},
 		},
 		{
 			ID:               "audit",
@@ -1099,8 +1106,8 @@ func buildRunArchiveReportProfiles() []RunArchiveReportProfile {
 			Audience:         "Compliance, governance, change-control, and QA gatekeepers.",
 			BestFor:          "Evidence integrity, authorization traceability, reproducibility, and audit review.",
 			ExportFormats:    []string{"html", "json", "csv", "analysis_zip", "pdf", "docx"},
-			IncludedSections: []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "artifact_integrity", "report_authorship"},
-			SectionOrder:     []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "artifact_integrity", "report_authorship"},
+			IncludedSections: []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "device_experience", "artifact_integrity", "report_authorship"},
+			SectionOrder:     []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "device_experience", "artifact_integrity", "report_authorship"},
 		},
 	}
 }

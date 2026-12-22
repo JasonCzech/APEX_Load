@@ -301,6 +301,25 @@ func (a *archiveDeviceSessionAccumulator) staleCount() int {
 	return int(min(a.flushDropped, int64(math.MaxInt32)))
 }
 
+// unlisted reports a VUser the report leaves out of its device sessions
+// (past maxDeviceSessions). The decision is final once made: the listed
+// sessions only grow, and a VUser's first record rides on its first step
+// row, which this accumulator reads before the device experience does.
+func (a *archiveDeviceSessionAccumulator) unlisted(key deviceSessionKey) bool {
+	_, omitted := a.omitted[key]
+	return omitted
+}
+
+// crashWatchReason is why a VUser's latest session watched no app for
+// crashes, as its record says.
+func (a *archiveDeviceSessionAccumulator) crashWatchReason(group string, vuser int) string {
+	row, ok := a.rows[deviceSessionKey{group: group, vuser: vuser}]
+	if !ok {
+		return ""
+	}
+	return row.record.CrashWatchReason
+}
+
 // result is the sessions by group, then VUser.
 func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 	if len(a.rows) == 0 {

@@ -120,6 +120,15 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     th { overflow-wrap: break-word; background: var(--silver); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--slate); }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     td.nowrap, th.nowrap { overflow-wrap: normal; white-space: nowrap; }
+    /* The device experience tables (MP7.1): many narrow columns, so a cell
+       wraps at spaces and the separators of a long device label (<wbr>),
+       never inside a word. */
+    .device-table { font-size: 11.5px; }
+    .device-table th, .device-table td { overflow-wrap: break-word; padding: 7px 6px; }
+    .device-table td.num, .device-table td.loose { overflow-wrap: anywhere; }
+    .device-table td.span { overflow-wrap: break-word; text-align: center; }
+    .device-table th { letter-spacing: .03em; }
+    .pdf-only { display: none; }
     /* A captured table's numbers never break inside a figure. */
     .captured-table td.num { overflow-wrap: normal; white-space: nowrap; }
     tr:last-child td { border-bottom: 0; }
@@ -171,6 +180,9 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
       .export-pdf .report-block { break-before: auto; }
       .export-pdf .page-footer { display: none; }
       .export-pdf table { break-inside: auto; page-break-inside: auto; }
+      /* The PDF prints the slowest device timing rows only, and says so. */
+      .export-pdf tr.pdf-omit { display: none; }
+      .export-pdf .pdf-only { display: block; }
       .review-summary { break-inside: avoid; }
     }
     @media (max-width: 640px) {
@@ -774,6 +786,27 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{end}}
 {{else}}<p class="muted">No LLM inference telemetry was captured for this run.</p>{{end}}
 {{end}}
+
+{{define "device_experience"}}
+<h2>{{sectionTitle "device_experience"}}</h2>
+{{with .DeviceExperienceView}}{{if .Absent}}<p class="muted">{{.Absent}}</p>{{else}}
+<p class="section-copy">{{.Intro}}</p>
+{{range .Notes}}<p class="muted">{{.}}</p>{{end}}
+{{with .ChartsSVG}}<div class="charts">{{range .}}{{.}}{{end}}</div>{{end}}
+{{template "device_experience_table" .Devices}}
+{{template "device_experience_table" .Outcomes}}
+{{if .Files}}<h3>Evidence files</h3>
+<ul>{{range .Files}}<li><strong>{{.Device}}</strong>: {{range $i, $f := .Files}}{{if $i}}, {{end}}{{if $f.URL}}<a href="{{$f.URL}}">{{$f.Label}}</a>{{else}}<code>{{$f.Label}}</code>{{end}}{{end}}{{if .More}} and {{.More}} more{{end}}</li>{{end}}</ul>{{end}}
+{{template "device_experience_table" .Timings}}
+{{template "device_experience_table" .Resources}}
+{{end}}{{end}}
+{{end}}
+
+{{define "device_experience_table"}}{{if .Rows}}<h3>{{.Caption}}</h3>
+<table class="device-table">
+  <thead><tr>{{range $i, $c := .Columns}}<th{{with $.CellClass $i}} class="{{.}}"{{end}}>{{$.HeaderHTML $i}}</th>{{end}}</tr></thead>
+  <tbody>{{range $r, $row := .Rows}}<tr{{if $.OmittedInPDF $r}} class="pdf-omit"{{end}}>{{range $i, $c := $row}}{{if not $c.Covered}}<td{{with $.ClassOf $i $c}} class="{{.}}"{{end}}{{if $c.Span}} colspan="{{$c.Span}}"{{end}}>{{$c.HTML}}{{range $c.Links}} <a href="{{.URL}}">{{.Label}}</a>{{end}}</td>{{end}}{{end}}</tr>{{end}}</tbody>
+</table>{{with .PDFNote}}<p class="muted pdf-only">{{.}}</p>{{end}}{{end}}{{end}}
 
 {{define "insights"}}
 <h2>{{sectionTitle "insights"}}</h2>
