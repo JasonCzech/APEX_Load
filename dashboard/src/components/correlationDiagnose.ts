@@ -339,12 +339,12 @@ export function resolveStepTarget(
 
 const CONTAINER_ACTION_TYPES = new Set([
   'transaction', 'control_if', 'control_switch', 'control_loop', 'control_for_each',
-  'control_try', 'control_parallel', 'http_sequence', 'ws_on_message',
+  'control_try', 'control_parallel', 'http_sequence', 'ws_on_message', 'http_async_start',
 ])
 
 function isContainerAction(action: ScriptActionDefinition): boolean {
   return (
-    CONTAINER_ACTION_TYPES.has((action.type || '').toLowerCase()) ||
+    CONTAINER_ACTION_TYPES.has((action.type || '').trim().toLowerCase()) ||
     rawSequenceRequests(action).some(isRecord) ||
     ['steps', 'else', 'default'].some(field => rawControlStepsField(action, field).some(isRecord)) ||
     (action.control?.cases?.length ?? 0) > 0 ||
@@ -383,11 +383,11 @@ export function walkScriptSteps(
         }
       })
     }
-    const type = (action.type || '').toLowerCase()
+    const type = (action.type || '').trim().toLowerCase()
     const primarySteps = rawControlStepsField(action, 'steps')
     if (primarySteps.length > 0) {
-      const prefix = type === 'control_if' ? 'then'
-        : type === 'control_loop' || type === 'control_for_each' || type === 'ws_on_message' ? 'loop'
+      const prefix = type === 'control_if' || type === 'ws_on_message' ? 'then'
+        : type === 'control_loop' || type === 'control_for_each' ? 'loop'
           : type === 'control_try' ? 'try' : 'steps'
       visitList(primarySteps, idx => `${prefix}[${idx}]`)
     }
@@ -577,7 +577,14 @@ function resolveEventStepTarget(
     const sameIndex = walked.filter(c => c.step.phase === rawStep.phase && c.step.actionIndex === rawStep.actionIndex)
     const direct = resolveStepTarget(script, rawStep)
     if (direct) {
-      if (direct.kind === 'sequence_request' || !isContainerAction(direct.action) || (rawStep.stepPath?.length ?? 0) > 0) {
+      const directType = (direct.action.type || '').trim().toLowerCase()
+      const eventType = (event.action_type || '').trim().toLowerCase()
+      // Registration steps (http_async_start / ws_on_message) emit events of
+      // their own type; keep those on the registration step while still
+      // descending when the event belongs to a callback child step.
+      const isRegistrationEvent = (directType === 'http_async_start' || directType === 'ws_on_message')
+        && (eventType === directType || (!eventType && Boolean(event.action_name) && event.action_name === direct.action.name))
+      if (direct.kind === 'sequence_request' || !isContainerAction(direct.action) || (rawStep.stepPath?.length ?? 0) > 0 || isRegistrationEvent) {
         return { step: direct.step, target: direct }
       }
       const matchedNested = matchTargetByUrlAndMethod(sameIndex.filter(c => (c.step.stepPath?.length ?? 0) > 0), event)
