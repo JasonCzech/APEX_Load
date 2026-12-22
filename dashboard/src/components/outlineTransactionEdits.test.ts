@@ -6,6 +6,7 @@ import {
   defaultWrapTransactionName,
   groupSpan,
   nestedNameConflict,
+  openTransactionConflictAtInsert,
   remapLocationKey,
   removeTopLevelRows,
   removeTransaction,
@@ -960,5 +961,278 @@ describe('transaction SLA propagation across outline edits', () => {
       'NamedChild',
       'RealRequest',
     ])
+  })
+
+  it('traverses ws_on_message.control.steps for nestedNameConflict and blocks removal leaving it empty', () => {
+    const wsWithMarkers = {
+      name: 'On msg',
+      type: 'ws_on_message',
+      control: {
+        steps: [
+          marker('start', 'WsAck'),
+          step('Ack'),
+          marker('end', 'WsAck'),
+        ],
+      },
+    }
+    const wsScript = scriptOf([wsWithMarkers])
+    expect(scriptTransactionNames(wsScript)).toEqual(new Set(['wsack']))
+    expect(nestedNameConflict(wsScript, { phase: 'action', rootIndex: null, memberPath: [], lo: 0, hi: 0 }, 'WsAck')).toContain('already open')
+
+    const onlyMarkers = {
+      name: 'On msg markers',
+      type: 'ws_on_message',
+      control: {
+        steps: [
+          marker('start', 'EmptyAfterRemove'),
+          marker('end', 'EmptyAfterRemove'),
+        ],
+      },
+    }
+    const wrapped = scriptOf([marker('start', 'Outer'), onlyMarkers, marker('end', 'Outer')])
+    expect(nestedNameConflict(wrapped, { phase: 'action', rootIndex: null, memberPath: [], lo: 0, hi: 2 }, 'EmptyAfterRemove')).toContain('already open')
+    const outerModel = modelOf(wrapped)
+    const outerGroup = groupNamed(outerModel, 'Outer')
+    // Removing a marker pair that lives inside ws_on_message.control.steps must report the empty-required-list problem.
+    const removal = removeTransaction(wrapped, outerGroup, { subTransactions: 'remove' })
+    expect(removal.problem).toContain('WebSocket callback, or async conversation callback with no steps')
+    // Removing Outer with subTransactions: 'keep' leaves ws_on_message untouched.
+    const kept = removeTransaction(wrapped, outerGroup, { subTransactions: 'keep' })
+    expect(kept.problem).toBe('')
+    expect((kept.script.actions[0].control?.steps || []).length).toBe(2)
+  })
+
+  it('detects open enclosing transactions for openTransactionConflictAtInsert', () => {
+    const txnScript = scriptOf([
+      marker('start', 'Outer'),
+      step('Inside'),
+      loop('Retry', [step('Poll')]),
+      marker('end', 'Outer'),
+      step('After'),
+    ])
+    expect(openTransactionConflictAtInsert(txnScript, 'action', 'after', { phase: 'action', actionIndex: 1 }, undefined, 'outer')).toContain('already open')
+    expect(openTransactionConflictAtInsert(txnScript, 'action', 'inside', { phase: 'action', actionIndex: 2 }, 'loop', 'Outer')).toContain('already open')
+    expect(openTransactionConflictAtInsert(txnScript, 'action', 'end', null, undefined, 'Outer')).toBe('')
+    expect(openTransactionConflictAtInsert(txnScript, 'action', 'after', { phase: 'action', actionIndex: 4 }, undefined, 'Outer')).toBe('')
+
+    // control_if closing Outer on both then and else clears the open transaction after it.
+    const closedByIf = scriptOf([
+      marker('start', 'Outer'),
+      {
+        name: 'Branch',
+        type: 'control_if',
+        control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [marker('end', 'Outer')], else: [marker('end', 'Outer')] },
+      },
+      step('Next'),
+    ])
+    expect(openTransactionConflictAtInsert(closedByIf, 'action', 'after', { phase: 'action', actionIndex: 1 }, undefined, 'Outer')).toBe('')
+
+    // control_if opening Outer on both then and else flags Outer as open after it.
+    const openedByIf = scriptOf([
+      {
+        name: 'OpenBoth',
+        type: 'control_if',
+        control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [marker('start', 'Opened')], else: [marker('start', 'Opened')] },
+      },
+      step('Next'),
+    ])
+    expect(openTransactionConflictAtInsert(openedByIf, 'action', 'after', { phase: 'action', actionIndex: 0 }, undefined, 'Opened')).toContain('already open')
+
+    // Stray end before start must clamp at 0 instead of masking the open start.
+    const clampedScript = scriptOf([marker('end', 'Foo'), marker('start', 'Foo'), step('Body')])
+    expect(openTransactionConflictAtInsert(clampedScript, 'action', 'after', { phase: 'action', actionIndex: 1 }, undefined, 'Foo')).toContain('already open')
+
+    // Omitted insideSlot defaults to the container's primary slot (loop / on_response).
+    const loopWithOpen = scriptOf([loop('Retry', [marker('start', 'InLoop'), step('Body')])])
+    expect(openTransactionConflictAtInsert(loopWithOpen, 'action', 'inside', { phase: 'action', actionIndex: 0 }, undefined, 'InLoop')).toContain('already open')
+    const asyncWithOpen = scriptOf([{
+      name: 'Poll',
+      type: 'http_async_start',
+      params: { id: 'poll_1', request: { name: 'Req', type: 'GET', method: 'GET', target: '/poll' } },
+      control: { branches: [{ name: 'on_response', steps: [marker('start', 'InAsync'), step('Body')] }] },
+    }])
+    expect(openTransactionConflictAtInsert(asyncWithOpen, 'action', 'inside', { phase: 'action', actionIndex: 0 }, undefined, 'InAsync')).toContain('already open')
+
+    // enclosingTransactionNames preserves Outer's tag when removing Inner for:
+    // (a) both-branch control_if opens, (b) one-armed control_if end, (c) stray leading end.
+    const bothOpen = scriptOf([
+      {
+        name: 'OpenBoth',
+        type: 'control_if',
+        control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [marker('start', 'Outer')], else: [marker('start', 'Outer')] },
+      },
+      marker('start', 'Inner'),
+      step('Tagged', { metadata: { source_transaction: 'Outer' } }),
+      marker('end', 'Inner'),
+      marker('end', 'Outer'),
+    ])
+    const oneArmEnd = scriptOf([
+      marker('start', 'Outer'),
+      {
+        name: 'MaybeClose',
+        type: 'control_if',
+        control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [marker('end', 'Outer')] },
+      },
+      marker('start', 'Inner'),
+      step('Tagged', { metadata: { source_transaction: 'Outer' } }),
+      marker('end', 'Inner'),
+      marker('end', 'Outer'),
+    ])
+    const strayEnd = scriptOf([
+      marker('end', 'Outer'),
+      marker('start', 'Outer'),
+      marker('start', 'Inner'),
+      step('Tagged', { metadata: { source_transaction: 'Outer' } }),
+      marker('end', 'Inner'),
+      marker('end', 'Outer'),
+    ])
+    for (const candidate of [bothOpen, oneArmEnd, strayEnd]) {
+      const innerGroup = groupNamed(modelOf(candidate), 'Inner')
+      const removed = removeTransaction(candidate, innerGroup, { subTransactions: 'remove' })
+      const tagged = removed.script.actions.find(action => action.name === 'Tagged')
+      expect(tagged?.metadata?.source_transaction).toBe('Outer')
+    }
+  })
+
+  it('enforces the 64-step callback limit when wrapping steps inside ws_on_message and http_async_start', () => {
+    const wsSteps = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `W${i}`, type: 'ws_send', target: 'x' }))
+    const wsFull = scriptOf([{ name: 'OnMsg', type: 'ws_on_message', control: { steps: wsSteps(63) } }])
+    const wsFullRes = resolveWrapTarget(wsFull, modelOf(wsFull), ['action:0#then[0]'])
+    expect(wsFullRes.ok).toBe(false)
+    if (!wsFullRes.ok) expect(wsFullRes.reason).toContain('WebSocket message callback can hold at most 64 steps')
+    // Direct wrapInTransaction call is also guarded as a no-op.
+    const wsDirect = wrapInTransaction(wsFull, { phase: 'action', rootIndex: 0, parentPath: [], memberPath: ['then[0]'], lo: 0, hi: 0, selected: 1, between: 0, perStep: false, stepIndices: [] }, 'TooBig', 'span')
+    expect(wsDirect.script.actions[0].control?.steps).toHaveLength(63)
+
+    const wsRoom = scriptOf([{ name: 'OnMsg', type: 'ws_on_message', control: { steps: wsSteps(62) } }])
+    const wsRoomRes = resolveWrapTarget(wsRoom, modelOf(wsRoom), ['action:0#then[0]'])
+    expect(wsRoomRes.ok).toBe(true)
+    if (wsRoomRes.ok) {
+      expect(wrapInTransaction(wsRoom, wsRoomRes.target, 'Fits', 'span').script.actions[0].control?.steps).toHaveLength(64)
+    }
+
+    const asyncFull = scriptOf([{
+      name: 'Poll',
+      type: 'http_async_start',
+      params: { id: 'p1', request: { name: 'Req', type: 'GET', method: 'GET', target: '/poll' } },
+      control: { branches: [{ name: 'on_response', steps: Array.from({ length: 63 }, (_, i) => step(`S${i}`)) }] },
+    }])
+    const asyncFullRes = resolveWrapTarget(asyncFull, modelOf(asyncFull), ['action:0#branches[0].steps[0]'])
+    expect(asyncFullRes.ok).toBe(false)
+    if (!asyncFullRes.ok) expect(asyncFullRes.reason).toContain('async conversation callback can hold at most 64 steps')
+    const asyncDirect = wrapInTransaction(asyncFull, { phase: 'action', rootIndex: 0, parentPath: [], memberPath: ['branches[0].steps[0]'], lo: 0, hi: 0, selected: 1, between: 0, perStep: false, stepIndices: [] }, 'TooBig', 'span')
+    expect(asyncDirect.script.actions[0].control?.branches?.[0].steps).toHaveLength(63)
+  })
+
+  it('tracks clamped, recursive, may-open transaction counts across control_if branches', () => {
+    // R13-L1: [end Outer, start Outer] on both branches from incoming count 0 clamps end to 0 and leaves Outer open.
+    const clampInIf = scriptOf([
+      {
+        name: 'ResetBoth',
+        type: 'control_if',
+        control: { condition: 'a', steps: [marker('end', 'Outer'), marker('start', 'Outer')], else: [marker('end', 'Outer'), marker('start', 'Outer')] },
+      },
+      step('After'),
+    ])
+    expect(openTransactionConflictAtInsert(clampInIf, 'action', 'after', { phase: 'action', actionIndex: 0 }, undefined, 'Outer')).toContain('already open')
+
+    // R13-L2: nested two-armed control_if opening Outer inside then + outer else opening Outer.
+    const nestedOpen = scriptOf([
+      {
+        name: 'OuterIf',
+        type: 'control_if',
+        control: {
+          condition: 'a',
+          steps: [{
+            name: 'InnerIf',
+            type: 'control_if',
+            control: { condition: 'b', steps: [marker('start', 'Outer')], else: [marker('start', 'Outer')] },
+          }],
+          else: [marker('start', 'Outer')],
+        },
+      },
+      marker('start', 'Inner'),
+      step('Tagged', { metadata: { source_transaction: 'Outer' } }),
+      marker('end', 'Inner'),
+      marker('end', 'Outer'),
+    ])
+    expect(openTransactionConflictAtInsert(nestedOpen, 'action', 'after', { phase: 'action', actionIndex: 0 }, undefined, 'Outer')).toContain('already open')
+    const nestedOpenRemoved = removeTransaction(nestedOpen, groupNamed(modelOf(nestedOpen), 'Inner'), { subTransactions: 'remove' })
+    expect(nestedOpenRemoved.script.actions.find(a => a.name === 'Tagged')?.metadata?.source_transaction).toBe('Outer')
+
+    // Mirror R13-L2: nested two-armed end Outer + outer else end Outer closes Outer.
+    const nestedClose = scriptOf([
+      marker('start', 'Outer'),
+      {
+        name: 'OuterIf',
+        type: 'control_if',
+        control: {
+          condition: 'a',
+          steps: [{
+            name: 'InnerIf',
+            type: 'control_if',
+            control: { condition: 'b', steps: [marker('end', 'Outer')], else: [marker('end', 'Outer')] },
+          }],
+          else: [marker('end', 'Outer')],
+        },
+      },
+      step('After'),
+    ])
+    expect(openTransactionConflictAtInsert(nestedClose, 'action', 'after', { phase: 'action', actionIndex: 1 }, undefined, 'Outer')).toBe('')
+
+    // R13-L3: single-branch start Outer (may-open) flags conflict and preserves Outer tag on removeTransaction.
+    const singleBranchOpen = scriptOf([
+      {
+        name: 'MaybeOpen',
+        type: 'control_if',
+        control: { condition: 'a', steps: [marker('start', 'Outer')], else: [step('Alt')] },
+      },
+      marker('start', 'Inner'),
+      step('Tagged', { metadata: { source_transaction: 'Outer' } }),
+      marker('end', 'Inner'),
+      marker('end', 'Outer'),
+    ])
+    expect(openTransactionConflictAtInsert(singleBranchOpen, 'action', 'after', { phase: 'action', actionIndex: 0 }, undefined, 'Outer')).toContain('already open')
+    const singleRemoved = removeTransaction(singleBranchOpen, groupNamed(modelOf(singleBranchOpen), 'Inner'), { subTransactions: 'remove' })
+    expect(singleRemoved.script.actions.find(a => a.name === 'Tagged')?.metadata?.source_transaction).toBe('Outer')
+
+    // R14-1: boolean set semantics — mutually exclusive conditional starts closed by one end leave Outer closed.
+    const exclusiveStartsThenEnd = scriptOf([
+      { name: 'IfA', type: 'control_if', control: { condition: 'a', steps: [marker('start', 'Outer')] } },
+      { name: 'IfB', type: 'control_if', control: { condition: 'b', steps: [marker('start', 'Outer')] } },
+      marker('end', 'Outer'),
+      step('After'),
+    ])
+    expect(openTransactionConflictAtInsert(exclusiveStartsThenEnd, 'action', 'after', { phase: 'action', actionIndex: 2 }, undefined, 'Outer')).toBe('')
+
+    // R14-2: control_switch opens and all-branch closes, plus control_loop may-open start.
+    const switchOpen = scriptOf([
+      {
+        name: 'Sw',
+        type: 'control_switch',
+        control: { cases: [{ condition: 'a', steps: [marker('start', 'Outer')] }], default: [step('Alt')] },
+      },
+      marker('start', 'Inner'),
+      step('Tagged', { metadata: { source_transaction: 'Outer' } }),
+      marker('end', 'Inner'),
+      marker('end', 'Outer'),
+    ])
+    expect(openTransactionConflictAtInsert(switchOpen, 'action', 'after', { phase: 'action', actionIndex: 0 }, undefined, 'Outer')).toContain('already open')
+    const switchRemoved = removeTransaction(switchOpen, groupNamed(modelOf(switchOpen), 'Inner'), { subTransactions: 'remove' })
+    expect(switchRemoved.script.actions.find(a => a.name === 'Tagged')?.metadata?.source_transaction).toBe('Outer')
+
+    const switchCloseAll = scriptOf([
+      marker('start', 'Outer'),
+      {
+        name: 'Sw',
+        type: 'control_switch',
+        control: { cases: [{ condition: 'a', steps: [marker('end', 'Outer')] }], default: [marker('end', 'Outer')] },
+      },
+      step('After'),
+    ])
+    expect(openTransactionConflictAtInsert(switchCloseAll, 'action', 'after', { phase: 'action', actionIndex: 1 }, undefined, 'Outer')).toBe('')
+
+    const loopMayOpen = scriptOf([loop('L', [marker('start', 'Outer')]), step('After')])
+    expect(openTransactionConflictAtInsert(loopMayOpen, 'action', 'after', { phase: 'action', actionIndex: 0 }, undefined, 'Outer')).toContain('already open')
   })
 })

@@ -380,4 +380,28 @@ describe('tagged runs inside marker transactions', () => {
     expect(rowByTitle('OptOut')).toMatchObject({ slaBadge: 'No SLA', slaStatus: 'excluded' })
     expect(rowByTitle('GroupedOnly')?.slaBadge).toBeUndefined()
   })
+
+  it('capitalizes source_* step badges after stripping the source_ prefix', () => {
+    const model = modelOf([{ name: 'Log note', type: 'source_message', target: '' }])
+    const rows = visibleOutlineRows(model, { isExpanded: () => true, expandedContainers: new Set(), query: '' })
+    const logRow = rows.find(row => row.label === 'Log note')
+    expect(logRow?.badge).toBe('Message')
+  })
+
+  it('renders ws_on_message as an expandable container with then[...] callback rows', () => {
+    const model = modelOf([
+      {
+        name: 'OnMsg',
+        type: 'ws_on_message',
+        target: '',
+        control: { steps: [{ name: 'Reply', type: 'ws_send', target: '', body: 'ok' }] },
+      },
+    ])
+    const collapsed = visibleOutlineRows(model, { isExpanded: () => true, expandedContainers: new Set(), query: '' })
+    const parent = collapsed.find(row => row.label === 'OnMsg')
+    expect(parent?.expandable).toBe(true)
+    const expanded = visibleOutlineRows(model, { isExpanded: () => true, expandedContainers: new Set([parent!.key]), query: '' })
+    const reply = expanded.find(row => row.label === 'Reply')
+    expect(reply?.select).toMatchObject({ kind: 'leaf', stepPath: ['then[0]'] })
+  })
 })
