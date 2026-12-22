@@ -205,6 +205,9 @@ func allowedAddress(a netip.Addr, prefixes []netip.Prefix) bool {
 	return false
 }
 func policyHTTP(cfg Config, cc ComponentCredentials) (*http.Client, error) {
+	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
+		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	}
 	pool, e := x509.SystemCertPool()
 	if e != nil {
 		pool = x509.NewCertPool()
@@ -249,7 +252,12 @@ func policyHTTP(cfg Config, cc ComponentCredentials) (*http.Client, error) {
 		}
 		return nil, ErrUnreachable
 	}
-	return securedHTTP(&http.Client{Transport: tr}, cfg), nil
+	rt := netpolicy.WrapIntegrationTransport(tr, netpolicy.IntegrationProxyPolicy{
+		AllowTargetAddr: func(_ string, addr netip.Addr) bool {
+			return allowedAddress(addr, ps)
+		},
+	})
+	return securedHTTP(&http.Client{Transport: rt}, cfg), nil
 }
 func securedHTTP(h *http.Client, cfg Config) *http.Client {
 	copy := *h
