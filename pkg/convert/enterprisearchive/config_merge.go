@@ -44,19 +44,31 @@ func mergeScriptConfig(dst *dsl.ScriptConfig, src *dsl.ScriptConfig) {
 		dst.Pacing = src.Pacing
 	}
 	if !isEmptyRunLogicConfig(src.RunLogic) {
-		dst.RunLogic = src.RunLogic
+		runLogic := src.RunLogic
+		runLogic.ActionSequence = cloneStrings(src.RunLogic.ActionSequence)
+		runLogic.Blocks = cloneRunLogicBlocks(src.RunLogic.Blocks)
+		dst.RunLogic = runLogic
 	}
 	if !isEmptyLogConfig(src.Log) {
-		dst.Log = src.Log
+		logCfg := src.Log
+		logCfg.ExtendedOptions = cloneStrings(src.Log.ExtendedOptions)
+		logCfg.RedactRunEvidence = cloneRuntimeBoolPointer(src.Log.RedactRunEvidence)
+		dst.Log = logCfg
 	}
 	if !isEmptyHTTPConfig(src.HTTP) {
 		dst.HTTP = src.HTTP
 	}
 	if !isEmptyBrowserConfig(src.Browser) {
-		dst.Browser = src.Browser
+		dst.Browser = cloneBrowserConfig(src.Browser)
 	}
 	if !isEmptyErrorHandlingConfig(src.ErrorHandling) {
-		dst.ErrorHandling = src.ErrorHandling
+		errHandling := src.ErrorHandling
+		errHandling.ContinueOnError = cloneRuntimeBoolPointer(src.ErrorHandling.ContinueOnError)
+		errHandling.FailTransactionOnErrorMessage = cloneRuntimeBoolPointer(src.ErrorHandling.FailTransactionOnErrorMessage)
+		if src.ErrorHandling.RetryOn != nil {
+			errHandling.RetryOn = append([]string{}, src.ErrorHandling.RetryOn...)
+		}
+		dst.ErrorHandling = errHandling
 	}
 	if !isEmptyWebRuntimeConfig(src.WebRuntime) {
 		// Runtime files own transport/simulation settings, while source actions
@@ -83,6 +95,162 @@ func mergeScriptConfig(dst *dsl.ScriptConfig, src *dsl.ScriptConfig) {
 	if src.BrowserEmulation != nil {
 		dst.BrowserEmulation = cloneBrowserEmulationConfig(src.BrowserEmulation)
 	}
+}
+
+// mergeJavaVuserApplicableScriptConfig merges only protocol-neutral runtime
+// settings onto a java_vuser script so stock VuGen [WEB]/[Browser Emulation]
+// boilerplate in default.cfg does not populate native HTTP config fields that
+// the JVM runner never executes.
+func mergeJavaVuserApplicableScriptConfig(dst *dsl.ScriptConfig, src *dsl.ScriptConfig) {
+	if dst == nil || src == nil {
+		return
+	}
+	if src.ThinkTime.Type != "" || src.ThinkTime.MeanMs != 0 || src.ThinkTime.StdMs != 0 || src.ThinkTime.MinMs != 0 || src.ThinkTime.MaxMs != 0 || src.ThinkTime.Multiplier != 0 || src.ThinkTime.LimitMs != 0 || src.ThinkTime.Ignore {
+		if src.ThinkTime.Type != "" {
+			dst.ThinkTime.Type = src.ThinkTime.Type
+			dst.ThinkTime.MinPercent = src.ThinkTime.MinPercent
+			dst.ThinkTime.MaxPercent = src.ThinkTime.MaxPercent
+		}
+		if src.ThinkTime.MeanMs != 0 {
+			dst.ThinkTime.MeanMs = src.ThinkTime.MeanMs
+		}
+		if src.ThinkTime.StdMs != 0 {
+			dst.ThinkTime.StdMs = src.ThinkTime.StdMs
+		}
+		if src.ThinkTime.MinMs != 0 {
+			dst.ThinkTime.MinMs = src.ThinkTime.MinMs
+		}
+		if src.ThinkTime.MaxMs != 0 {
+			dst.ThinkTime.MaxMs = src.ThinkTime.MaxMs
+		}
+		if src.ThinkTime.Multiplier != 0 {
+			dst.ThinkTime.Multiplier = src.ThinkTime.Multiplier
+		}
+		if src.ThinkTime.LimitMs != 0 {
+			dst.ThinkTime.LimitMs = src.ThinkTime.LimitMs
+		}
+		if src.ThinkTime.Ignore {
+			dst.ThinkTime.Ignore = true
+		}
+	}
+	if !isEmptyPacingConfig(src.Pacing) {
+		dst.Pacing = src.Pacing
+	}
+	if !isEmptyRunLogicConfig(src.RunLogic) {
+		runLogic := src.RunLogic
+		runLogic.ActionSequence = cloneStrings(src.RunLogic.ActionSequence)
+		runLogic.Blocks = cloneRunLogicBlocks(src.RunLogic.Blocks)
+		dst.RunLogic = runLogic
+	}
+	if src.Log.ErrorBufferBytes != 0 {
+		dst.Log.ErrorBufferBytes = src.Log.ErrorBufferBytes
+	}
+	if src.Log.Level != "" {
+		dst.Log.Level = src.Log.Level
+	}
+	if src.Log.OnErrorOnly {
+		dst.Log.OnErrorOnly = true
+	}
+	if len(src.Log.ExtendedOptions) > 0 {
+		dst.Log.ExtendedOptions = cloneStrings(src.Log.ExtendedOptions)
+	}
+	if src.Log.RedactRunEvidence != nil {
+		dst.Log.RedactRunEvidence = cloneRuntimeBoolPointer(src.Log.RedactRunEvidence)
+	}
+	if src.ErrorHandling.ContinueOnError != nil {
+		dst.ErrorHandling.ContinueOnError = cloneRuntimeBoolPointer(src.ErrorHandling.ContinueOnError)
+	}
+	if src.ErrorHandling.FailTransactionOnErrorMessage != nil &&
+		(dst.ErrorHandling.FailTransactionOnErrorMessage != nil || *src.ErrorHandling.FailTransactionOnErrorMessage) {
+		dst.ErrorHandling.FailTransactionOnErrorMessage = cloneRuntimeBoolPointer(src.ErrorHandling.FailTransactionOnErrorMessage)
+	}
+	if src.ErrorHandling.MaxRetries != 0 {
+		dst.ErrorHandling.MaxRetries = src.ErrorHandling.MaxRetries
+	}
+	if src.ErrorHandling.RetryDelayMs != 0 {
+		dst.ErrorHandling.RetryDelayMs = src.ErrorHandling.RetryDelayMs
+	}
+	if src.ErrorHandling.RetryBackoff != "" {
+		dst.ErrorHandling.RetryBackoff = src.ErrorHandling.RetryBackoff
+	}
+	if src.ErrorHandling.RetryOn != nil {
+		dst.ErrorHandling.RetryOn = append([]string{}, src.ErrorHandling.RetryOn...)
+	}
+	if src.ErrorHandling.HonorRetryAfter {
+		dst.ErrorHandling.HonorRetryAfter = true
+	}
+	if src.ErrorHandling.RetryAfterMaxMs != 0 {
+		dst.ErrorHandling.RetryAfterMaxMs = src.ErrorHandling.RetryAfterMaxMs
+	}
+}
+
+func cloneFloat64Pointer(src *float64) *float64 {
+	if src == nil {
+		return nil
+	}
+	v := *src
+	return &v
+}
+
+func cloneBrowserConfig(src dsl.BrowserConfig) dsl.BrowserConfig {
+	clone := src
+	clone.CaptureDocumentMetrics = cloneRuntimeBoolPointer(src.CaptureDocumentMetrics)
+	clone.CaptureInteractions = cloneRuntimeBoolPointer(src.CaptureInteractions)
+	clone.Headless = cloneRuntimeBoolPointer(src.Headless)
+	clone.TouchMode = cloneRuntimeBoolPointer(src.TouchMode)
+	clone.ClientMetrics = cloneRuntimeBoolPointer(src.ClientMetrics)
+	clone.Traceparent = cloneRuntimeBoolPointer(src.Traceparent)
+	clone.CacheEnabled = cloneRuntimeBoolPointer(src.CacheEnabled)
+	clone.CacheContentURLs = cloneRuntimeBoolPointer(src.CacheContentURLs)
+	clone.CheckNewerVersions = cloneRuntimeBoolPointer(src.CheckNewerVersions)
+	clone.NewUserPerIter = cloneRuntimeBoolPointer(src.NewUserPerIter)
+	clone.EPTCalibration = cloneRuntimeBoolPointer(src.EPTCalibration)
+	clone.Geolocation = dsl.BrowserGeolocation{
+		Latitude:  cloneFloat64Pointer(src.Geolocation.Latitude),
+		Longitude: cloneFloat64Pointer(src.Geolocation.Longitude),
+		Accuracy:  cloneFloat64Pointer(src.Geolocation.Accuracy),
+	}
+	if src.ClientCertificates != nil {
+		clone.ClientCertificates = append([]dsl.BrowserClientCertificate{}, src.ClientCertificates...)
+	}
+	if src.Session != nil {
+		session := *src.Session
+		if src.Session.Identities != nil {
+			session.Identities = append([]dsl.BrowserIdentity{}, src.Session.Identities...)
+		}
+		if src.Session.JWT != nil {
+			jwt := *src.Session.JWT
+			session.JWT = &jwt
+		}
+		clone.Session = &session
+	}
+	return clone
+}
+
+func cloneRunLogicBlocks(src []dsl.RunLogicBlock) []dsl.RunLogicBlock {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]dsl.RunLogicBlock, len(src))
+	for i, block := range src {
+		out[i] = cloneRunLogicBlock(block)
+	}
+	return out
+}
+
+func cloneRunLogicBlock(block dsl.RunLogicBlock) dsl.RunLogicBlock {
+	clone := block
+	if len(block.Children) > 0 {
+		clone.Children = make([]dsl.RunLogicChild, len(block.Children))
+		for i, child := range block.Children {
+			clone.Children[i] = child
+			if child.Block != nil {
+				nested := cloneRunLogicBlock(*child.Block)
+				clone.Children[i].Block = &nested
+			}
+		}
+	}
+	return clone
 }
 
 func cloneWebRuntimeConfig(src dsl.WebRuntimeConfig) dsl.WebRuntimeConfig {
@@ -184,7 +352,7 @@ func isEmptyRunLogicConfig(cfg dsl.RunLogicConfig) bool {
 }
 
 func isEmptyLogConfig(cfg dsl.LogConfig) bool {
-	return cfg.ErrorBufferBytes == 0 && cfg.MaxResponseBytes == 0 && cfg.Level == "" && !cfg.OnErrorOnly && len(cfg.ExtendedOptions) == 0
+	return cfg.ErrorBufferBytes == 0 && cfg.MaxResponseBytes == 0 && cfg.Level == "" && !cfg.OnErrorOnly && len(cfg.ExtendedOptions) == 0 && cfg.RedactRunEvidence == nil
 }
 
 func isEmptyHTTPConfig(cfg dsl.HTTPConfig) bool {
@@ -192,11 +360,11 @@ func isEmptyHTTPConfig(cfg dsl.HTTPConfig) bool {
 }
 
 func isEmptyBrowserConfig(cfg dsl.BrowserConfig) bool {
-	return cfg.SystemLanguage == "" && cfg.AvailableScreenWidth == 0 && cfg.AvailableScreenHeight == 0 && cfg.Engine == "" && cfg.Headless == nil && cfg.SlowMoMs == 0 && cfg.UserAgent == "" && cfg.DeviceProfile == "" && cfg.TouchMode == nil && cfg.Orientation == "" && cfg.ClientMetrics == nil && cfg.CaptureScreenshots == "" && cfg.CacheEnabled == nil && cfg.CacheContentURLs == nil && cfg.CheckNewerVersions == nil && cfg.NewUserPerIter == nil && cfg.DownloadResources == "" && cfg.Viewport.Width == 0 && cfg.Viewport.Height == 0
+	return cfg.CaptureDocumentMetrics == nil && cfg.CaptureInteractions == nil && cfg.StorageState == "" && cfg.SystemLanguage == "" && cfg.AvailableScreenWidth == 0 && cfg.AvailableScreenHeight == 0 && cfg.Engine == "" && cfg.Headless == nil && cfg.SlowMoMs == 0 && cfg.UserAgent == "" && cfg.Locale == "" && cfg.Timezone == "" && cfg.DeviceProfile == "" && cfg.TouchMode == nil && cfg.Orientation == "" && cfg.ClientMetrics == nil && !cfg.ExperienceCanary && cfg.QUIC == "" && cfg.Traceparent == nil && cfg.HARCapture == "" && cfg.HARCapturePolicy == "" && cfg.HARSLAThresholdMs == 0 && cfg.HARArtifactDir == "" && cfg.CaptureScreenshots == "" && cfg.CacheEnabled == nil && cfg.CacheContentURLs == nil && cfg.CheckNewerVersions == nil && cfg.NewUserPerIter == nil && cfg.DownloadResources == "" && cfg.Viewport.Width == 0 && cfg.Viewport.Height == 0 && cfg.Geolocation.Latitude == nil && cfg.Geolocation.Longitude == nil && cfg.Geolocation.Accuracy == nil && cfg.HTTPCredentials == (dsl.BrowserHTTPCredentials{}) && cfg.Proxy == (dsl.BrowserProxyConfig{}) && len(cfg.ClientCertificates) == 0 && cfg.ReviewPolicy == (dsl.BrowserReviewPolicy{}) && cfg.Session == nil && cfg.EPTCalibration == nil
 }
 
 func isEmptyErrorHandlingConfig(cfg dsl.ErrorHandlingConfig) bool {
-	return cfg.FailTransactionOnErrorMessage == nil && cfg.ContinueOnError == nil && cfg.MaxRetries == 0 && cfg.RetryDelayMs == 0 && cfg.RetryBackoff == "" && !cfg.SnapshotOnError
+	return cfg.FailTransactionOnErrorMessage == nil && cfg.ContinueOnError == nil && cfg.MaxRetries == 0 && cfg.RetryDelayMs == 0 && cfg.RetryBackoff == "" && cfg.RetryOn == nil && !cfg.HonorRetryAfter && cfg.RetryAfterMaxMs == 0 && !cfg.SnapshotOnError
 }
 
 func isEmptyWebRuntimeConfig(cfg dsl.WebRuntimeConfig) bool {

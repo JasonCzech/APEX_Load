@@ -79,3 +79,225 @@ it('applies the chosen TLS range from the TLS-only editor', async () => {
   expect(applied).toHaveBeenCalledOnce()
  } finally { await act(async () => root.unmount()) }
 })
+
+it('excludes unset or unused source entries from Settings that differ and notes the excluded count', async () => {
+ const draft = {
+  name: 'Draft',
+  version: '1',
+  protocol: 'http',
+  config: { base_url: 'https://example.test', http: { receive_buffer_bytes: 100 } },
+  actions: [],
+  metadata: {
+   import: {
+    preserved: {
+     runtime_files: {
+      'default.cfg': {
+       HTTP: { NetBufSize: '100', AnalogMode: '0', SaveSnapshotResources: '1' },
+      },
+     },
+     runtime_setting_dispositions: {
+      'default.cfg': {
+       HTTP: {
+        NetBufSize: { status: 'mapped', source_state: 'explicit', parity_id: 'http_receive_buffer', fields: ['config.http.receive_buffer_bytes'] },
+        AnalogMode: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', note: 'Explicitly disabled in the source.' },
+        SaveSnapshotResources: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', parity_id: 'runtime_snapshot_resources', fields: ['config.results.message_detail.include_resources'], note: 'Dormant without EnableSnapshotsInReplay.' },
+       },
+      },
+     },
+     runtime_settings_parity: [
+      { id: 'http_receive_buffer', area: 'HTTP', concept: 'Receive buffer', status: 'partial', source_state: 'explicit', fields: ['config.http.receive_buffer_bytes'], notes: 'Buffer size differs' },
+      { id: 'runtime_snapshot_resources', area: 'Diagnostics', concept: 'Snapshot resources', status: 'non_applicable', source_state: 'unset_or_unused', fields: ['config.results.message_detail.include_resources'] },
+     ],
+    },
+   },
+  },
+ } as ScriptDefinition
+ mock.request.mockRejectedValue(new Error('offline'))
+ const container = document.createElement('div')
+ const root = createRoot(container)
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={draft} migrationPending={false} /></ImportSettingsProvider>))
+  const tableText = container.querySelector('table')?.textContent || ''
+  expect(tableText).toContain('Buffer size differs')
+  expect(tableText).not.toContain('AnalogMode')
+  expect(tableText).not.toContain('SaveSnapshotResources')
+  expect(container.textContent).toContain('2 source entries not set or unused in the source files were excluded (no replay impact)')
+ } finally {
+  await act(async () => root.unmount())
+ }
+})
+
+it('handles singular unused entries and legacy runtime_non_applicable rollup notes without undercounting', async () => {
+ mock.request.mockRejectedValue(new Error('offline'))
+ const container = document.createElement('div')
+ const root = createRoot(container)
+ try {
+  const singularDraft = {
+   name: 'Singular',
+   version: '1',
+   protocol: 'http',
+   config: { base_url: 'https://example.test' },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_files: { 'default.cfg': { HTTP: { AnalogMode: '0' } } },
+      runtime_setting_dispositions: {
+       'default.cfg': {
+        HTTP: { AnalogMode: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', note: 'Disabled.' } },
+       },
+      },
+      runtime_settings_parity: [],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={singularDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={singularDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('1 source entry not set or unused in the source files was excluded (no replay impact)')
+
+  const countedRollupDraft = {
+   name: 'CountedRollup',
+   version: '1',
+   protocol: 'http',
+   config: { base_url: 'https://example.test' },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_settings_parity: [
+       { id: 'runtime_non_applicable', area: 'Runtime Settings', concept: 'Inert source rows', status: 'non_applicable', notes: '12 source rows are recording provenance or disabled controls.' },
+      ],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={countedRollupDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={countedRollupDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('12 source entries not set or unused in the source files were excluded (no replay impact)')
+
+  const uncountedRollupDraft = {
+   name: 'UncountedRollup',
+   version: '1',
+   protocol: 'http',
+   config: { base_url: 'https://example.test' },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_settings_parity: [
+       { id: 'runtime_non_applicable', area: 'Runtime Settings', concept: 'Inert source rows', status: 'non_applicable', notes: 'Inert source rows.' },
+      ],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={uncountedRollupDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={uncountedRollupDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('Unused or not-set source settings with no replay impact were excluded.')
+
+  // Multi-alias dormant source keys merged onto one path count both excluded source entries, and promoted dormant entries appear in Settings that differ instead of excluded.
+  const mergedAliasAndPromotedDraft = {
+   name: 'MergedAndPromoted',
+   version: '1',
+   protocol: 'http',
+   config: {
+    base_url: 'https://example.test',
+    results: { message_detail: { mode: 'errors', include_resources: true } },
+   },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_files: {
+       'default.cfg': {
+        'Browser Emulation': { CheckNewerVersions: '1', CheckForNewerPages: '1' },
+        WEB: { SaveSnapshotResources: '1' },
+       },
+      },
+      runtime_setting_dispositions: {
+       'default.cfg': {
+        'Browser Emulation': {
+         CheckNewerVersions: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', parity_id: 'browser_check_newer_versions', fields: ['config.browser_emulation.cache.check_newer_versions'] },
+         CheckForNewerPages: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', parity_id: 'browser_check_newer_versions', fields: ['config.browser_emulation.cache.check_newer_versions'] },
+        },
+        WEB: {
+         SaveSnapshotResources: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', parity_id: 'runtime_snapshot_resources', fields: ['config.results.message_detail.include_resources'] },
+        },
+       },
+      },
+      runtime_settings_parity: [
+       { id: 'browser_check_newer_versions', area: 'Browser Emulation', concept: 'Check newer versions', status: 'non_applicable', fields: ['config.browser_emulation.cache.check_newer_versions'] },
+       { id: 'runtime_snapshot_resources', area: 'Diagnostics', concept: 'Snapshot resources', status: 'partial', fields: ['config.results.message_detail.include_resources'], notes: 'Enabled on draft; review resource capture.' },
+      ],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={mergedAliasAndPromotedDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={mergedAliasAndPromotedDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.querySelector('table')?.textContent || '').toContain('Enabled on draft; review resource capture.')
+  expect(container.textContent).toContain('2 source entries not set or unused in the source files were excluded (no replay impact)')
+
+  // Multiline values inside a single dormant entry count as 1 entry, and a malformed "0 source rows" rollup falls back to non-numeric wording.
+  const multilineSingleDraft = {
+   name: 'MultilineSingle',
+   version: '1',
+   protocol: 'http',
+   config: { base_url: 'https://example.test' },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_files: { 'default.cfg': { HTTP: { MultilineUnused: 'first\nsecond\nthird' } } },
+      runtime_setting_dispositions: {
+       'default.cfg': {
+        HTTP: { MultilineUnused: { status: 'non_applicable', source_state: 'unset_or_unused', reason: 'disabled_feature', note: 'Disabled.' } },
+       },
+      },
+      runtime_settings_parity: [],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={multilineSingleDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={multilineSingleDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('1 source entry not set or unused in the source files was excluded (no replay impact)')
+
+  const zeroRollupDraft = {
+   name: 'ZeroRollup',
+   version: '1',
+   protocol: 'http',
+   config: { base_url: 'https://example.test' },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_settings_parity: [
+       { id: 'runtime_non_applicable', area: 'Runtime Settings', concept: 'Inert source rows', status: 'non_applicable', notes: '0 source rows were recorded.' },
+      ],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={zeroRollupDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={zeroRollupDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('Unused or not-set source settings with no replay impact were excluded.')
+
+  const overflowRollupDraft = {
+   name: 'OverflowRollup',
+   version: '1',
+   protocol: 'http',
+   config: { base_url: 'https://example.test' },
+   actions: [],
+   metadata: {
+    import: {
+     preserved: {
+      runtime_settings_parity: [
+       { id: 'runtime_non_applicable', area: 'Runtime Settings', concept: 'Inert source rows', status: 'non_applicable', notes: '999999999999999999999999999999999999999999 source rows were recorded.' },
+      ],
+     },
+    },
+   },
+  } as ScriptDefinition
+  await act(async () => root.render(<ImportSettingsProvider script={overflowRollupDraft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={overflowRollupDraft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('Unused or not-set source settings with no replay impact were excluded.')
+  expect(container.textContent).not.toContain('Infinity')
+ } finally {
+  await act(async () => root.unmount())
+ }
+})

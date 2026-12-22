@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/convert/enterprisearchive"
 	"github.com/jasonczech/apexload/pkg/convert/importreview"
 	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -299,6 +300,11 @@ func refreshImportSettingsParity(draft *dsl.Script) {
 				draft.Metadata.Import.Preserved = map[string]any{}
 			}
 			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
+			draft.Metadata.Import.Preserved["runtime_settings_status_counts"] = enterprisearchive.RuntimeSettingStatusCounts(parity)
+			if draft.Metadata.Import.Preserved["runtime_settings_migration_readiness"] != nil {
+				policy := validationRuntimeSettingMigrationPolicy(draft)
+				draft.Metadata.Import.Preserved["runtime_settings_migration_readiness"] = enterprisearchive.BuildRTSMigrationReadiness(parity, policy)
+			}
 		}
 	}
 }

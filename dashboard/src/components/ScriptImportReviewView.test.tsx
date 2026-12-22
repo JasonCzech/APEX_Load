@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
-import { DraftJSONReview, ImportReviewCommitPanel, SourceMappingReviewDocument } from './ScriptImportReviewView'
+import { DraftJSONReview, ImportedRuntimeParityReview, ImportReviewCommitPanel, SourceMappingReviewDocument } from './ScriptImportReviewView'
 import { formatParityAreaButtonLabel } from './scriptEditorRuntimeSettingsModel'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -323,5 +323,193 @@ describe('saved recording environment review', () => {
     expect(formatParityAreaButtonLabel('HTTP')).toBe('Open HTTP settings')
     expect(formatParityAreaButtonLabel('TLS / SSL')).toBe('Open TLS / SSL settings')
     expect(formatParityAreaButtonLabel('Java over HTTP')).toBe('Open Java over HTTP settings')
+  })
+
+  it('separates explicitly set unsupported settings from collapsed unused source entries in ImportedRuntimeParityReview', async () => {
+    const controller = {
+      runtimeSettingReadinessSummary: 'Migration readiness score 81% across 2 active settings (2 unused/not-set source entries excluded). No imported runtime settings matched the selected block statuses: blocked.',
+      importSummary: {
+        runtimeSettingReadiness: {
+          score_pct: 81,
+          blocked: false,
+          applicable_count: 2,
+          excluded_unused_count: 2,
+          unsupported_explicit_count: 1,
+          summary: 'Migration readiness score 81%',
+          blocking_statuses: [],
+          blocking_settings: [],
+        },
+        runtimeSettingsParity: [
+          {
+            id: 'http_transport',
+            area: 'HTTP',
+            concept: 'Timeouts, redirects, and connection reuse',
+            status: 'executed',
+            source_state: 'explicit',
+            runtime_files: ['default.cfg'],
+          },
+          {
+            id: 'runtime_unmapped',
+            area: 'Runtime Settings',
+            concept: 'Source settings preserved without execution',
+            status: 'compatibility_only',
+            source_state: 'explicit',
+            notes: '[General] automatic_nested_transactions',
+            runtime_files: ['default.cfg'],
+          },
+          {
+            id: 'runtime_non_applicable',
+            area: 'Runtime Settings',
+            concept: 'Source rows with no runtime meaning',
+            status: 'non_applicable',
+            source_state: 'unset_or_unused',
+            runtime_files: ['default.cfg'],
+          },
+          {
+            id: 'browser_selection',
+            area: 'Browser Emulation',
+            concept: 'Specific browser selection',
+            status: 'non_applicable',
+            source_state: 'unset_or_unused',
+            runtime_files: ['default.cfg'],
+          },
+        ],
+      },
+    } as unknown as Parameters<typeof ImportedRuntimeParityReview>[0]['controller']
+
+    await act(async () => {
+      root.render(<ImportedRuntimeParityReview controller={controller} onOpenRuntimeSettings={vi.fn()} />)
+    })
+
+    const bar = container.querySelector('.imported-runtime-parity-bar')!
+    expect(bar.textContent).toContain('Migration readiness 81% (2 active) · 2 unused in source · No blocked settings')
+    expect(container.querySelector('[data-testid="parity-group-explicit-unsupported"]')?.textContent).toContain('Explicitly set — unsupported or partial (1)')
+    expect(container.textContent).not.toContain('automatic_nested_transactions')
+    expect(container.querySelector('[data-testid="parity-group-executed"]')?.textContent).toContain('Executed for replay (1)')
+    const unusedDisclosure = container.querySelector<HTMLDetailsElement>('[data-testid="parity-group-unused"]')!
+    expect(unusedDisclosure).not.toBeNull()
+    expect(unusedDisclosure.open).toBe(false)
+    expect(unusedDisclosure.querySelector('summary')?.textContent).toContain('Present in source, not set / unused — no replay impact (2)')
+  })
+
+  it('omits active/unused bar qualifiers on legacy readiness without counts and keeps mismatched blocked entries explicit', async () => {
+    const controller = {
+      runtimeSettingReadinessSummary: 'Migration readiness score 50%.',
+      importSummary: {
+        runtimeSettingReadiness: {
+          score_pct: 50,
+          blocked: true,
+          summary: 'Migration readiness score 50%.',
+          blocking_statuses: ['blocked'],
+          blocking_settings: [
+            {
+              id: 'tls',
+              area: 'Security',
+              concept: 'TLS version',
+              status: 'blocked',
+              source_state: 'unset_or_unused',
+              runtime_files: ['default.cfg'],
+            },
+          ],
+        },
+        runtimeSettingsParity: [
+          {
+            id: 'tls',
+            area: 'Security',
+            concept: 'TLS version',
+            status: 'blocked',
+            source_state: 'unset_or_unused',
+            runtime_files: ['default.cfg'],
+          },
+          {
+            id: 'runtime_non_applicable',
+            area: 'Runtime Settings',
+            concept: 'Source rows with no runtime meaning',
+            status: 'non_applicable',
+            runtime_files: ['default.cfg'],
+          },
+        ],
+      },
+    } as unknown as Parameters<typeof ImportedRuntimeParityReview>[0]['controller']
+
+    await act(async () => {
+      root.render(<ImportedRuntimeParityReview controller={controller} onOpenRuntimeSettings={vi.fn()} />)
+    })
+
+    const bar = container.querySelector('.imported-runtime-parity-bar')!
+    expect(bar.textContent).toContain('Imported runtime settings · Migration readiness 50% · 1 blocking setting')
+    expect(bar.textContent).not.toContain('active')
+    expect(bar.textContent).not.toContain('unused in source')
+    const summary = container.querySelector('details.imported-runtime-parity > summary')!
+    expect(summary.textContent).toContain('View migration readiness & parity details (2 entries)')
+    expect(summary.textContent).not.toContain('active')
+    expect(summary.textContent).not.toContain('unused in source')
+    expect(container.querySelector('[data-testid="parity-group-explicit-unsupported"]')?.textContent).toContain('Blocked: Security')
+    expect(container.querySelector('[data-testid="parity-group-unused"]')?.textContent).not.toContain('Blocked: Security')
+  })
+
+  it('does not render (0 active) on Go-decoded legacy readiness with zero counts and empty parity list', async () => {
+    const controller = {
+      runtimeSettingReadinessSummary: 'Migration readiness score 50%.',
+      importSummary: {
+        runtimeSettingReadiness: {
+          score_pct: 50,
+          blocked: true,
+          applicable_count: 0,
+          excluded_unused_count: 0,
+          unsupported_explicit_count: 0,
+          summary: 'Migration readiness score 50%.',
+          blocking_statuses: ['blocked'],
+          blocking_settings: [
+            {
+              id: 'tls',
+              area: 'Security',
+              concept: 'TLS version',
+              status: 'blocked',
+              source_state: 'explicit',
+              runtime_files: ['default.cfg'],
+            },
+          ],
+        },
+        runtimeSettingsParity: [],
+      },
+    } as unknown as Parameters<typeof ImportedRuntimeParityReview>[0]['controller']
+
+    await act(async () => {
+      root.render(<ImportedRuntimeParityReview controller={controller} onOpenRuntimeSettings={vi.fn()} />)
+    })
+
+    const bar = container.querySelector('.imported-runtime-parity-bar')!
+    expect(bar.textContent).toContain('Imported runtime settings · Migration readiness 50% · 1 blocking setting')
+    expect(bar.textContent).not.toContain('0 active')
+    const summary = container.querySelector('details.imported-runtime-parity > summary')!
+    expect(summary.textContent).toContain('View migration readiness & parity details (1 entry)')
+    expect(summary.textContent).not.toContain('0 active')
+  })
+
+  it('omits parenthetical count on Go-decoded legacy zero-count readiness when both parity and blocking lists are empty', async () => {
+    const controller = {
+      runtimeSettingReadinessSummary: 'Migration readiness score 100%.',
+      importSummary: {
+        runtimeSettingReadiness: {
+          score_pct: 100,
+          blocked: false,
+          applicable_count: 0,
+          excluded_unused_count: 0,
+          unsupported_explicit_count: 0,
+          summary: 'Migration readiness score 100%.',
+          blocking_statuses: [],
+          blocking_settings: [],
+        },
+        runtimeSettingsParity: [],
+      },
+    } as unknown as Parameters<typeof ImportedRuntimeParityReview>[0]['controller']
+
+    await act(async () => {
+      root.render(<ImportedRuntimeParityReview controller={controller} onOpenRuntimeSettings={vi.fn()} />)
+    })
+
+    const summary = container.querySelector('details.imported-runtime-parity > summary')!
+    expect(summary.textContent?.trim()).toBe('View migration readiness & parity details')
   })
 })

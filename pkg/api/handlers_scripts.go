@@ -132,6 +132,7 @@ type enterpriseArchiveImportSummary struct {
 	SourceReview                *enterprisearchive.SourceReview                     `json:"source_review,omitempty"`
 	ImportMode                  string                                              `json:"import_mode,omitempty"`
 	UnsupportedFunctionCount    int                                                 `json:"unsupported_function_count"`
+	readinessPolicy             enterprisearchive.RuntimeSettingMigrationPolicy
 }
 
 type web2MigrationReadinessReport struct {

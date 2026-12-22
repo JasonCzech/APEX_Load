@@ -34,12 +34,16 @@ export interface ImportRuntimeSettingParity {
   area: string
   concept: string
   status: string
+  source_state?: 'explicit' | 'unset_or_unused'
   runtime_files: string[]
 }
 
 export interface ImportRuntimeSettingReadiness {
   score_pct: number
   blocked: boolean
+  applicable_count?: number
+  excluded_unused_count?: number
+  unsupported_explicit_count?: number
   summary: string
   blocking_statuses: string[]
   blocking_settings: ImportRuntimeSettingParity[]
@@ -369,7 +373,19 @@ function normalizeImportRuntimeSettingParity(value: unknown): ImportRuntimeSetti
   const concept = readString(value.concept)
   const status = readString(value.status)
   if (!id || !area || !concept || !status) return null
-  return { id, area, concept, status, runtime_files: readStringArray(value.runtime_files), ...(readString(value.notes) ? { notes: readString(value.notes) } : {}), ...(Array.isArray(value.fields) ? { fields: readStringArray(value.fields) } : {}) }
+  const sourceState: 'explicit' | 'unset_or_unused' = status === 'non_applicable'
+    ? 'unset_or_unused'
+    : 'explicit'
+  return {
+    id,
+    area,
+    concept,
+    status,
+    source_state: sourceState,
+    runtime_files: readStringArray(value.runtime_files),
+    ...(readString(value.notes) ? { notes: readString(value.notes) } : {}),
+    ...(Array.isArray(value.fields) ? { fields: readStringArray(value.fields) } : {}),
+  }
 }
 
 function normalizeImportRuntimeSettingReadiness(value: unknown): ImportRuntimeSettingReadiness | null {
@@ -377,6 +393,9 @@ function normalizeImportRuntimeSettingReadiness(value: unknown): ImportRuntimeSe
   return {
     score_pct: readNumber(value.score_pct),
     blocked: value.blocked === true,
+    ...(typeof value.applicable_count === 'number' && Number.isFinite(value.applicable_count) ? { applicable_count: value.applicable_count } : {}),
+    ...(typeof value.excluded_unused_count === 'number' && Number.isFinite(value.excluded_unused_count) ? { excluded_unused_count: value.excluded_unused_count } : {}),
+    ...(typeof value.unsupported_explicit_count === 'number' && Number.isFinite(value.unsupported_explicit_count) ? { unsupported_explicit_count: value.unsupported_explicit_count } : {}),
     summary: readString(value.summary),
     blocking_statuses: readStringArray(value.blocking_statuses),
     blocking_settings: readArray(value.blocking_settings)

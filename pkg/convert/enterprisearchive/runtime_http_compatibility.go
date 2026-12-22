@@ -32,15 +32,6 @@ func parseRuntimeHTTPCompatibility(rc *RuntimeConfig, sections map[string]map[st
 			}
 		}
 	}
-	log := findSection(sections, "Log", "Logging")
-	if raw, ok := sectionValueCaseInsensitive(log, "AutoLogBufferSize"); ok && parseBool(runtimeSectionValue(log, "AutoLog")) {
-		n, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || n < 1 || n > 1024 {
-			issue("runtime_error_log_buffer", "AutoLogBufferSize", "Error log history requires 1..1024 KiB; source value was not clamped.")
-		} else {
-			rc.runtimePolicies.Log.ErrorBufferBytes = n * 1024
-		}
-	}
 	if raw, present := sectionValueCaseInsensitive(section, "PageDownloadTimeout"); present {
 		if ms, ok := sourceKeepAliveTimeoutMS(raw); ok {
 			rc.httpCompatibility.PageTimeoutMs = ms
@@ -82,6 +73,61 @@ func parseRuntimeHTTPCompatibility(rc *RuntimeConfig, sections map[string]map[st
 	}
 }
 
+func parseRuntimeErrorLogBuffer(rc *RuntimeConfig, sections map[string]map[string]string) {
+	if rc == nil {
+		return
+	}
+	log := findMergedSection(sections, "Log", "Logging")
+	raw, ok := sectionValueCaseInsensitive(log, "AutoLogBufferSize")
+	if !ok || rcHasErrorLogSelectorIssue(rc) || strings.EqualFold(strings.TrimSpace(rc.LogLevel), "disabled") || !rc.OnErrorOnly {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 1 || n > 1024 {
+		rc.RuntimeIssues = append(rc.RuntimeIssues, RuntimeMigrationIssue{
+			ID:        "runtime_error_log_buffer",
+			Area:      "HTTP",
+			sourceKey: "autologbuffersize",
+			Notes:     "Error log history requires 1..1024 KiB; source value was not clamped.",
+		})
+	} else {
+		rc.runtimePolicies.Log.ErrorBufferBytes = n * 1024
+	}
+}
+
+func rcHasErrorLogSelectorIssue(rc *RuntimeConfig) bool {
+	if rc == nil {
+		return false
+	}
+	if level := strings.TrimSpace(rc.LogLevel); level != "" &&
+		!strings.EqualFold(level, "standard") &&
+		!strings.EqualFold(level, "extended") &&
+		!strings.EqualFold(level, "disabled") {
+		return true
+	}
+	for _, issue := range rc.RuntimeIssues {
+		if issue.ID == "logging" {
+			switch issue.sourceKey {
+			case "level", "logoptions", "onerroronly", "autolog", "":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func rcRuntimeIssueNote(rc *RuntimeConfig, id string) (string, bool) {
+	if rc == nil {
+		return "", false
+	}
+	for _, issue := range rc.RuntimeIssues {
+		if issue.ID == id {
+			return issue.Notes, true
+		}
+	}
+	return "", false
+}
+
 func nativeHTTPCompatibilityProtocol(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "http", "http/1.1", "http/2", "http/3", "soap", "java_http":
@@ -98,11 +144,103 @@ func nativeHTTPCompatibilityID(id string) bool {
 	return false
 }
 
+func javaVuserHasActiveNonWebSnapshotOnError(selectedSections map[string]map[string]map[string]string, files map[string]string) bool {
+	for fileName, sections := range selectedSections {
+		if _, source, _ := findRuntimeArchiveFile(files, fileName); source != "" {
+			if hasRuntimeOccurrenceConflict(runtimeConfigCaseFoldConflicts(source), "Misc", "SnapshotOnError") {
+				return true
+			}
+		}
+		for sectionName, keys := range sections {
+			if runtimeConfigCanonicalSection(sectionName) != "misc" {
+				continue
+			}
+			for key, value := range keys {
+				compact := compactRuntimeEnum(key)
+				if compact != "snapshotonerror" && compact != "generatesnapshotonerror" {
+					continue
+				}
+				if strings.TrimSpace(value) == "" {
+					continue
+				}
+				enabled, valid := parseBoolExplicit(value)
+				if !valid || enabled {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func webHTTPOnlyParityID(id string) bool {
+	switch id {
+	case "http_receive_buffer",
+		"http_meta_refresh",
+		"http_content_check_limit",
+		"http_status_policy",
+		"http_resource_policy",
+		"http_resource_timeout_policy",
+		"http_legacy_checks",
+		"http_dns_cache",
+		"http_auth_delay",
+		"http_new_user_cache",
+		"runtime_response_log_limit",
+		"runtime_replay_snapshots",
+		"runtime_snapshot_resources",
+		"http_page_timeout",
+		"http_ip_version",
+		"http_cache_eviction",
+		"http_html_parse",
+		"http_idle_timeout",
+		"http_transport",
+		"proxy",
+		"request_headers",
+		"browser_selection",
+		"download_non_html_resources",
+		"simulate_prefetch_prerender",
+		"tls",
+		"authentication",
+		"browser_device_emulation",
+		"browser_cache_enabled",
+		"browser_cache_content_urls",
+		"browser_check_newer_versions",
+		"browser_new_user_per_iteration",
+		"browser_download_resources_all",
+		"browser_download_resources_none",
+		"browser_download_resources_recorded",
+		"download_filters",
+		"content_checks",
+		"network_simulation",
+		"streaming",
+		"data_formatting_auto_detect",
+		"data_formatting_chain":
+		return true
+	}
+	return false
+}
+
 // Avoid claiming native HTTP capabilities for external JVM/browser execution.
 func scopeHTTPCompatibilityParity(entries []RuntimeSettingParityEntry, protocol string) []RuntimeSettingParityEntry {
+	if strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") {
+		for i := range entries {
+			if webHTTPOnlyParityID(entries[i].ID) {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].SourceState = RuntimeSettingSourceUnsetOrUnused
+				entries[i].Notes = "Web HTTP/HTML runtime setting does not apply to the Java Vuser JVM runner."
+			} else if entries[i].ID == "snapshot_on_error" && entries[i].Status != RuntimeSettingStatusNonApplicable {
+				entries[i].Status = RuntimeSettingStatusCompatibilityOnly
+				entries[i].Notes = "Failure snapshot capture is not implemented by the Java Vuser JVM runner."
+			} else if nativeHTTPCompatibilityID(entries[i].ID) && entries[i].Status != RuntimeSettingStatusNonApplicable {
+				entries[i].Status = RuntimeSettingStatusCompatibilityOnly
+				entries[i].Notes = "This setting executes in the native HTTP transport; this protocol's runtime does not implement that policy."
+			}
+		}
+		return entries
+	}
 	if !strings.EqualFold(strings.TrimSpace(protocol), "browser") {
 		for i := range entries {
-			if entries[i].ID == "browser_device_emulation" {
+			if entries[i].ID == "browser_device_emulation" && entries[i].Status != RuntimeSettingStatusNonApplicable {
 				entries[i].Status = RuntimeSettingStatusCompatibilityOnly
 				entries[i].Notes = "Browser engine, device, touch, orientation, metrics, slow motion, and viewport controls execute only in the browser runtime. This protocol does not create a browser DOM."
 			}
@@ -112,7 +250,7 @@ func scopeHTTPCompatibilityParity(entries []RuntimeSettingParityEntry, protocol 
 		return entries
 	}
 	for i := range entries {
-		if nativeHTTPCompatibilityID(entries[i].ID) {
+		if nativeHTTPCompatibilityID(entries[i].ID) && entries[i].Status != RuntimeSettingStatusNonApplicable {
 			entries[i].Status = RuntimeSettingStatusCompatibilityOnly
 			entries[i].Notes = "This setting executes in the native HTTP transport; this protocol's runtime does not implement that policy."
 		}
@@ -192,7 +330,7 @@ func verifiedNativeSequentialProfile(rc *RuntimeConfig, project *ProjectConfig, 
 		leaf := findSection(sections, leafName)
 		for key := range leaf {
 			switch strings.ToLower(key) {
-			case "mercinitreefather", "mercinitreesectionname", "name", "runlogicactiontype", "runlogicobjectkind":
+			case "mercinitreefather", "mercinitreesectionname", "name", "runlogicactiontype", "runlogicobjectkind", "runlogicinterpretertype":
 			default:
 				return false
 			}

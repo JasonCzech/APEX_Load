@@ -1263,6 +1263,7 @@ export interface ScriptValidationRuntimeSettingParity {
   concept: string
   fields?: string[]
   status: string
+  source_state?: 'explicit' | 'unset_or_unused' | string
   notes?: string
   runtime_files?: string[]
 }
@@ -1274,6 +1275,9 @@ export interface ScriptValidationMigrationPolicy {
 export interface ScriptValidationMigrationReadiness {
   score_pct: number
   blocked: boolean
+  applicable_count?: number
+  excluded_unused_count?: number
+  unsupported_explicit_count?: number
   summary?: string
   blocking_statuses?: string[]
   blocking_settings?: ScriptValidationRuntimeSettingParity[]

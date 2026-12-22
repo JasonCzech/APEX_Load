@@ -139,6 +139,9 @@ var runtimeSettingPolicyStatuses = importreview.RuntimeSettingPolicyStatuses
 func runtimeSettingsParitySeverity(entries []enterprisearchive.RuntimeSettingParityEntry) string {
 	severity := "info"
 	for _, entry := range entries {
+		if enterprisearchive.RuntimeSettingEffectiveSourceState(entry) == enterprisearchive.RuntimeSettingSourceUnsetOrUnused {
+			continue
+		}
 		switch entry.Status {
 		case enterprisearchive.RuntimeSettingStatusBlocked:
 			return "blocker"
@@ -153,34 +156,61 @@ func runtimeSettingsParitySummary(counts map[string]int) string {
 	if len(counts) == 0 {
 		return "Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix."
 	}
-	parts := make([]string, 0, 5)
+	activeParts := make([]string, 0, 4)
 	for _, status := range []string{
 		string(enterprisearchive.RuntimeSettingStatusExecuted),
 		string(enterprisearchive.RuntimeSettingStatusPartial),
 		string(enterprisearchive.RuntimeSettingStatusCompatibilityOnly),
 		string(enterprisearchive.RuntimeSettingStatusBlocked),
-		string(enterprisearchive.RuntimeSettingStatusNonApplicable),
 	} {
 		if counts[status] == 0 {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%d %s", counts[status], strings.ReplaceAll(status, "_", "-")))
+		activeParts = append(activeParts, fmt.Sprintf("%d %s", counts[status], strings.ReplaceAll(status, "_", "-")))
 	}
-	if len(parts) == 0 {
+	nonApplicable := counts[string(enterprisearchive.RuntimeSettingStatusNonApplicable)]
+	if len(activeParts) == 0 && nonApplicable == 0 {
 		return "Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix."
 	}
-	return "Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix: " + strings.Join(parts, ", ") + "."
+	if nonApplicable == 0 {
+		return "Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix: " + strings.Join(activeParts, ", ") + "."
+	}
+	if len(activeParts) == 0 {
+		unusedNoun := "entries"
+		if nonApplicable == 1 {
+			unusedNoun = "entry"
+		}
+		return fmt.Sprintf("Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix: %d unused/not-set source %s (no replay impact).", nonApplicable, unusedNoun)
+	}
+	return fmt.Sprintf("Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix — active: %s; unused/not set in source (no replay impact): %d non-applicable.", strings.Join(activeParts, ", "), nonApplicable)
 }
 
 func runtimeSettingsParityItems(entries []enterprisearchive.RuntimeSettingParityEntry) []string {
-	items := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		item := fmt.Sprintf("%s: %s / %s", runtimeSettingStatusLabel(entry.Status), entry.Area, entry.Concept)
+	activeDiffItems := make([]string, 0, len(entries))
+	executedItems := make([]string, 0, len(entries))
+	unusedItems := make([]string, 0, len(entries))
+	formatItem := func(prefix string, entry enterprisearchive.RuntimeSettingParityEntry) string {
+		item := fmt.Sprintf("%s: %s / %s", prefix, entry.Area, entry.Concept)
 		if len(entry.RuntimeFiles) > 0 {
 			item += " [" + strings.Join(entry.RuntimeFiles, ", ") + "]"
 		}
-		items = append(items, item)
+		return item
 	}
+	for _, entry := range entries {
+		if enterprisearchive.RuntimeSettingEffectiveSourceState(entry) == enterprisearchive.RuntimeSettingSourceUnsetOrUnused {
+			unusedItems = append(unusedItems, formatItem("Unused / not set in source (no replay impact)", entry))
+			continue
+		}
+		if entry.Status == enterprisearchive.RuntimeSettingStatusExecuted {
+			executedItems = append(executedItems, formatItem(runtimeSettingStatusLabel(entry.Status), entry))
+			continue
+		}
+		activeDiffItems = append(activeDiffItems, formatItem(runtimeSettingStatusLabel(entry.Status), entry))
+	}
+	items := make([]string, 0, len(activeDiffItems)+len(executedItems)+len(unusedItems))
+	items = append(items, activeDiffItems...)
+	items = append(items, executedItems...)
+	items = append(items, unusedItems...)
 	return items
 }
 
@@ -203,8 +233,15 @@ func migrationReadinessItems(readiness *enterprisearchive.RuntimeSettingMigratio
 	}
 	items := []string{
 		fmt.Sprintf("Score: %d%%", readiness.ScorePct),
-		"Block policy: " + runtimeSettingStatusLabels(readiness.Policy.BlockStatuses),
 	}
+	if readiness.ExcludedUnusedCount > 0 {
+		unusedNoun := "entries"
+		if readiness.ExcludedUnusedCount == 1 {
+			unusedNoun = "entry"
+		}
+		items = append(items, fmt.Sprintf("Active settings scored: %d (%d unused/not-set source %s excluded — no replay impact)", readiness.ApplicableCount, readiness.ExcludedUnusedCount, unusedNoun))
+	}
+	items = append(items, "Block policy: "+runtimeSettingStatusLabels(readiness.Policy.BlockStatuses))
 	if readiness.Blocked {
 		items = append(items, "Matched blocking statuses: "+runtimeSettingStatusLabels(readiness.BlockingStatuses))
 		for _, entry := range readiness.BlockingSettings {

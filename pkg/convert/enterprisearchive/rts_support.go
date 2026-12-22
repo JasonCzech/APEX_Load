@@ -19,6 +19,13 @@ const (
 	RuntimeSettingStatusBlocked           RuntimeSettingStatus = "blocked"
 )
 
+type RuntimeSettingSourceState string
+
+const (
+	RuntimeSettingSourceExplicit      RuntimeSettingSourceState = "explicit"
+	RuntimeSettingSourceUnsetOrUnused RuntimeSettingSourceState = "unset_or_unused"
+)
+
 type RuntimeSettingSupportEntry struct {
 	ID      string               `json:"id"`
 	Area    string               `json:"area"`
@@ -39,22 +46,26 @@ type RuntimeSettingMigrationPolicy struct {
 }
 
 type RuntimeSettingMigrationReadiness struct {
-	ScorePct         int                           `json:"score_pct"`
-	Blocked          bool                          `json:"blocked"`
-	Summary          string                        `json:"summary,omitempty"`
-	BlockingStatuses []RuntimeSettingStatus        `json:"blocking_statuses,omitempty"`
-	BlockingSettings []RuntimeSettingParityEntry   `json:"blocking_settings,omitempty"`
-	Policy           RuntimeSettingMigrationPolicy `json:"policy"`
+	ScorePct                 int                           `json:"score_pct"`
+	Blocked                  bool                          `json:"blocked"`
+	ApplicableCount          int                           `json:"applicable_count"`
+	ExcludedUnusedCount      int                           `json:"excluded_unused_count"`
+	UnsupportedExplicitCount int                           `json:"unsupported_explicit_count"`
+	Summary                  string                        `json:"summary,omitempty"`
+	BlockingStatuses         []RuntimeSettingStatus        `json:"blocking_statuses,omitempty"`
+	BlockingSettings         []RuntimeSettingParityEntry   `json:"blocking_settings,omitempty"`
+	Policy                   RuntimeSettingMigrationPolicy `json:"policy"`
 }
 
 type RuntimeSettingParityEntry struct {
-	ID           string               `json:"id"`
-	Area         string               `json:"area"`
-	Concept      string               `json:"concept"`
-	Fields       []string             `json:"fields,omitempty"`
-	Status       RuntimeSettingStatus `json:"status"`
-	Notes        string               `json:"notes,omitempty"`
-	RuntimeFiles []string             `json:"runtime_files,omitempty"`
+	ID           string                    `json:"id"`
+	Area         string                    `json:"area"`
+	Concept      string                    `json:"concept"`
+	Fields       []string                  `json:"fields,omitempty"`
+	Status       RuntimeSettingStatus      `json:"status"`
+	SourceState  RuntimeSettingSourceState `json:"source_state,omitempty"`
+	Notes        string                    `json:"notes,omitempty"`
+	RuntimeFiles []string                  `json:"runtime_files,omitempty"`
 }
 
 type runtimeSettingMatcher struct {
@@ -712,6 +723,23 @@ func ParseRuntimeSettingMigrationPolicy(statusesCSV string) RuntimeSettingMigrat
 	return policy
 }
 
+func RuntimeSettingEffectiveSourceState(entry RuntimeSettingParityEntry) RuntimeSettingSourceState {
+	if entry.Status == RuntimeSettingStatusNonApplicable {
+		return RuntimeSettingSourceUnsetOrUnused
+	}
+	return RuntimeSettingSourceExplicit
+}
+
+func stampParitySourceStates(entries []RuntimeSettingParityEntry) {
+	for index := range entries {
+		if entries[index].Status == RuntimeSettingStatusNonApplicable {
+			entries[index].SourceState = RuntimeSettingSourceUnsetOrUnused
+		} else {
+			entries[index].SourceState = RuntimeSettingSourceExplicit
+		}
+	}
+}
+
 func BuildRTSMigrationReadiness(entries []RuntimeSettingParityEntry, policy RuntimeSettingMigrationPolicy) *RuntimeSettingMigrationReadiness {
 	if len(entries) == 0 {
 		return nil
@@ -719,17 +747,33 @@ func BuildRTSMigrationReadiness(entries []RuntimeSettingParityEntry, policy Runt
 
 	policy = normalizeRuntimeSettingMigrationPolicy(policy)
 	points := 0
+	applicableCount := 0
+	excludedUnusedCount := 0
+	unsupportedExplicitCount := 0
 	blockingEntries := make([]RuntimeSettingParityEntry, 0)
 	blockingStatusSet := make(map[RuntimeSettingStatus]struct{})
 	for _, entry := range entries {
-		points += runtimeSettingMigrationStatusWeights[entry.Status]
-		if runtimeSettingStatusInList(entry.Status, policy.BlockStatuses) {
-			blockingEntries = append(blockingEntries, cloneRuntimeSettingParityEntry(entry))
-			blockingStatusSet[entry.Status] = struct{}{}
+		cloned := cloneRuntimeSettingParityEntry(entry)
+		cloned.SourceState = RuntimeSettingEffectiveSourceState(cloned)
+		if runtimeSettingStatusInList(cloned.Status, policy.BlockStatuses) {
+			blockingEntries = append(blockingEntries, cloned)
+			blockingStatusSet[cloned.Status] = struct{}{}
+		}
+		if cloned.Status == RuntimeSettingStatusNonApplicable {
+			excludedUnusedCount++
+			continue
+		}
+		applicableCount++
+		points += runtimeSettingMigrationStatusWeights[cloned.Status]
+		if cloned.Status != RuntimeSettingStatusExecuted {
+			unsupportedExplicitCount++
 		}
 	}
 
-	scorePct := (points + len(entries)/2) / len(entries)
+	scorePct := 100
+	if applicableCount > 0 {
+		scorePct = (points + applicableCount/2) / applicableCount
+	}
 	blockingStatuses := make([]RuntimeSettingStatus, 0, len(blockingStatusSet))
 	for _, status := range policy.BlockStatuses {
 		if _, ok := blockingStatusSet[status]; ok {
@@ -738,18 +782,23 @@ func BuildRTSMigrationReadiness(entries []RuntimeSettingParityEntry, policy Runt
 	}
 
 	readiness := &RuntimeSettingMigrationReadiness{
-		ScorePct:         scorePct,
-		Blocked:          len(blockingEntries) > 0,
-		BlockingStatuses: blockingStatuses,
-		BlockingSettings: blockingEntries,
-		Policy:           policy,
+		ScorePct:                 scorePct,
+		Blocked:                  len(blockingEntries) > 0,
+		ApplicableCount:          applicableCount,
+		ExcludedUnusedCount:      excludedUnusedCount,
+		UnsupportedExplicitCount: unsupportedExplicitCount,
+		BlockingStatuses:         blockingStatuses,
+		BlockingSettings:         blockingEntries,
+		Policy:                   policy,
 	}
 	readiness.Summary = buildRuntimeSettingMigrationSummary(readiness)
 	return readiness
 }
 
 func BuildRTSParityReport(runtimeSections map[string]map[string]map[string]string) []RuntimeSettingParityEntry {
-	return buildRTSParityReport(runtimeSections, sourceRTSSupportDefinitions)
+	entries := buildRTSParityReport(runtimeSections, sourceRTSSupportDefinitions)
+	stampParitySourceStates(entries)
+	return entries
 }
 
 func buildRTSParityReportForProtocol(runtimeSections map[string]map[string]map[string]string, protocol string) []RuntimeSettingParityEntry {
@@ -774,6 +823,7 @@ func buildRTSParityReportForProtocol(runtimeSections map[string]map[string]map[s
 			}
 		}
 	}
+	stampParitySourceStates(entries)
 	return entries
 }
 
@@ -853,14 +903,112 @@ func BuildRTSParityReportFromScript(script *dsl.Script) []RuntimeSettingParityEn
 		})
 	}
 
+	for i := range entries {
+		switch entries[i].ID {
+		case "http_idle_timeout":
+			if script.Config.HTTP.KeepAlive != nil && !*script.Config.HTTP.KeepAlive {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "The saved idle timeout is inactive because KeepAlive is disabled."
+			}
+		case "browser_selection":
+			if emulation := script.Config.BrowserEmulation; emulation == nil ||
+				!strings.EqualFold(strings.TrimSpace(emulation.Mode), "specific") ||
+				!dsl.BrowserEmulationTypeInCatalog(emulation.BrowserType) {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				if emulation != nil &&
+					strings.EqualFold(strings.TrimSpace(emulation.Mode), "custom") &&
+					strings.TrimSpace(emulation.CustomUserAgent) != "" {
+					entries[i].Notes = "Specific browser type/version/platform values are dormant because the selected custom User-Agent is authoritative."
+				} else {
+					entries[i].Notes = "Specific browser selection is unset or inactive."
+				}
+			}
+		case "http_cache_eviction":
+			if !strings.EqualFold(strings.TrimSpace(script.Protocol), "browser") && scriptHTTPCacheSimulationDisabled(script.Config) {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+			}
+		case "browser_cache_enabled":
+			if strings.EqualFold(strings.TrimSpace(script.Protocol), "browser") && script.Config.Browser.CacheEnabled == nil {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "HTTP browser-emulation cache simulation does not execute on the browser protocol."
+			}
+		case "browser_cache_content_urls":
+			if strings.EqualFold(strings.TrimSpace(script.Protocol), "browser") {
+				if script.Config.Browser.CacheContentURLs == nil {
+					entries[i].Status = RuntimeSettingStatusNonApplicable
+					entries[i].Notes = "HTTP browser-emulation content-URL caching does not execute on the browser protocol."
+				} else if script.Config.Browser.CacheEnabled != nil && !*script.Config.Browser.CacheEnabled {
+					entries[i].Status = RuntimeSettingStatusNonApplicable
+					entries[i].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+				}
+			} else if scriptHTTPCacheSimulationDisabled(script.Config) {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+			}
+		case "browser_check_newer_versions":
+			if strings.EqualFold(strings.TrimSpace(script.Protocol), "browser") {
+				if script.Config.Browser.CheckNewerVersions == nil {
+					entries[i].Status = RuntimeSettingStatusNonApplicable
+					entries[i].Notes = "HTTP browser-emulation cache revalidation does not execute on the browser protocol."
+				}
+			} else if scriptHTTPCacheSimulationDisabled(script.Config) {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+			}
+		case "runtime_replay_snapshots":
+			if detail := script.Config.Results.MessageDetail; detail != nil && strings.EqualFold(strings.TrimSpace(detail.Mode), "off") {
+				entries[i].Status = RuntimeSettingStatusExecuted
+				entries[i].Notes = "Replay snapshot capture is explicitly disabled (mode=off); no HTTP exchange capture runs."
+			}
+		case "runtime_snapshot_resources":
+			if detail := script.Config.Results.MessageDetail; detail != nil && detail.IncludeResources != nil {
+				switch strings.ToLower(strings.TrimSpace(detail.Mode)) {
+				case "", "off":
+					entries[i].Status = RuntimeSettingStatusNonApplicable
+					entries[i].Notes = "Snapshot resource capture is dormant because replay snapshot capture is absent or disabled."
+				case "errors", "sampled", "adaptive":
+					if !*detail.IncludeResources {
+						entries[i].Status = RuntimeSettingStatusExecuted
+						entries[i].Notes = "Snapshot resource capture is explicitly disabled (include_resources=false)."
+					}
+				}
+			}
+		case "http_new_user_cache":
+			if emulation := script.Config.BrowserEmulation; emulation != nil && emulation.Cache != nil &&
+				emulation.Cache.NewUserEachIteration != nil && !*emulation.Cache.NewUserEachIteration {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "Clear-cache-for-new-user is dormant because new-user simulation is disabled."
+			}
+		}
+	}
+
 	entries = scopeHTTPCompatibilityParity(entries, script.Protocol)
+	if !nativeHTTPCompatibilityProtocol(script.Protocol) &&
+		script.Config.ErrorHandling.FailTransactionOnErrorMessage != nil &&
+		!*script.Config.ErrorHandling.FailTransactionOnErrorMessage {
+		for i := range entries {
+			if entries[i].ID == "runtime_fail_error_message" {
+				entries[i].Status = RuntimeSettingStatusNonApplicable
+				entries[i].Notes = "Explicitly disabled in the source; no open-transaction failure policy is needed."
+			}
+		}
+	}
 	if currentSequentialProof(script) {
 		promoteSequentialParity(entries)
 	}
 	if strings.EqualFold(strings.TrimSpace(script.Protocol), "java_vuser") && strings.EqualFold(strings.TrimSpace(script.Config.ThinkTime.Type), "random_percentage") {
-		return externalRunnerPercentageParity(entries)
+		entries = externalRunnerPercentageParity(entries)
 	}
+	stampParitySourceStates(entries)
 	return entries
+}
+
+func scriptHTTPCacheSimulationDisabled(config dsl.ScriptConfig) bool {
+	if config.BrowserEmulation != nil && config.BrowserEmulation.Cache != nil && config.BrowserEmulation.Cache.SimulateCache != nil {
+		return !*config.BrowserEmulation.Cache.SimulateCache
+	}
+	return config.HTTP.CacheEnabled != nil && !*config.HTTP.CacheEnabled
 }
 
 // The external JVM owns its internal lr.think_time calls. Native DSL wait
@@ -900,6 +1048,7 @@ func cloneRuntimeSettingParityEntry(entry RuntimeSettingParityEntry) RuntimeSett
 		Concept:      entry.Concept,
 		Fields:       cloneStrings(entry.Fields),
 		Status:       entry.Status,
+		SourceState:  entry.SourceState,
 		Notes:        entry.Notes,
 		RuntimeFiles: cloneStrings(entry.RuntimeFiles),
 	}
@@ -1005,10 +1154,22 @@ func buildRuntimeSettingMigrationSummary(readiness *RuntimeSettingMigrationReadi
 	for _, status := range readiness.Policy.BlockStatuses {
 		policyStatuses = append(policyStatuses, string(status))
 	}
-	if readiness.Blocked {
-		return "Migration readiness score " + strconv.Itoa(readiness.ScorePct) + "%. Blocking runtime settings matched the selected block statuses: " + strings.Join(policyStatuses, ", ") + "."
+	prefix := "Migration readiness score " + strconv.Itoa(readiness.ScorePct) + "%."
+	if readiness.ExcludedUnusedCount > 0 {
+		activeNoun := "settings"
+		if readiness.ApplicableCount == 1 {
+			activeNoun = "setting"
+		}
+		unusedNoun := "entries"
+		if readiness.ExcludedUnusedCount == 1 {
+			unusedNoun = "entry"
+		}
+		prefix = "Migration readiness score " + strconv.Itoa(readiness.ScorePct) + "% across " + strconv.Itoa(readiness.ApplicableCount) + " active " + activeNoun + " (" + strconv.Itoa(readiness.ExcludedUnusedCount) + " unused/not-set source " + unusedNoun + " excluded)."
 	}
-	return "Migration readiness score " + strconv.Itoa(readiness.ScorePct) + "%. No imported runtime settings matched the selected block statuses: " + strings.Join(policyStatuses, ", ") + "."
+	if readiness.Blocked {
+		return prefix + " Blocking runtime settings matched the selected block statuses: " + strings.Join(policyStatuses, ", ") + "."
+	}
+	return prefix + " No imported runtime settings matched the selected block statuses: " + strings.Join(policyStatuses, ", ") + "."
 }
 
 func isRuntimeSettingStatus(status RuntimeSettingStatus) bool {
@@ -1066,11 +1227,13 @@ func cloneStrings(values []string) []string {
 func scriptConfigMatchesRuntimeSettingDefinition(config dsl.ScriptConfig, definition runtimeSettingSupportDefinition) bool {
 	switch definition.entry.ID {
 	case "proxy":
-		return (config.HTTP.ProxyMode != "" && !strings.EqualFold(config.HTTP.ProxyMode, "none")) || hasConfiguredValue(reflect.ValueOf(config.HTTP.Proxy))
+		proxyMode := strings.TrimSpace(config.HTTP.ProxyMode)
+		return (proxyMode != "" && !strings.EqualFold(proxyMode, "none")) || hasConfiguredValue(reflect.ValueOf(config.HTTP.Proxy))
 	case "think_time":
-		return config.ThinkTime.Ignore || config.ThinkTime.Multiplier != 0 || config.ThinkTime.LimitMs != 0 || strings.EqualFold(config.ThinkTime.Type, "random_percentage")
+		return config.ThinkTime.Ignore || config.ThinkTime.Multiplier != 0 || config.ThinkTime.LimitMs != 0 || strings.EqualFold(strings.TrimSpace(config.ThinkTime.Type), "random_percentage")
 	case "pacing":
-		return (config.Pacing.Type != "" && !strings.EqualFold(config.Pacing.Type, "none")) ||
+		pacingType := strings.TrimSpace(config.Pacing.Type)
+		return (pacingType != "" && !strings.EqualFold(pacingType, "none")) ||
 			config.Pacing.DelayMs != 0 ||
 			config.Pacing.MinDelayMs != 0 ||
 			config.Pacing.MaxDelayMs != 0 ||
@@ -1079,21 +1242,27 @@ func scriptConfigMatchesRuntimeSettingDefinition(config dsl.ScriptConfig, defini
 			config.Pacing.MaxIntervalMs != 0 ||
 			config.Pacing.TPS != 0
 	case "run_logic_auto_transactions":
-		return config.RunLogic.AutoTransactions != "" && !strings.EqualFold(config.RunLogic.AutoTransactions, "none")
+		autoTx := strings.TrimSpace(config.RunLogic.AutoTransactions)
+		return autoTx != "" && !strings.EqualFold(autoTx, "none")
 	case "logging":
-		return (config.Log.Level != "" && !strings.EqualFold(config.Log.Level, "standard")) || config.Log.OnErrorOnly || len(config.Log.ExtendedOptions) > 0
+		logLevel := strings.TrimSpace(config.Log.Level)
+		return (logLevel != "" && !strings.EqualFold(logLevel, "standard")) || config.Log.OnErrorOnly || len(config.Log.ExtendedOptions) > 0
 	case "browser_download_resources_all":
-		return strings.EqualFold(config.Browser.DownloadResources, "all")
+		return strings.EqualFold(strings.TrimSpace(config.Browser.DownloadResources), "all")
 	case "browser_download_resources_none":
-		return strings.EqualFold(config.Browser.DownloadResources, "none")
+		return strings.EqualFold(strings.TrimSpace(config.Browser.DownloadResources), "none")
 	case "browser_download_resources_recorded":
-		return strings.EqualFold(config.Browser.DownloadResources, "recorded")
+		return strings.EqualFold(strings.TrimSpace(config.Browser.DownloadResources), "recorded")
 	case "additional_attributes":
 		return hasCompatibilityOnlyAdditionalAttributes(config)
 	case "data_formatting_auto_detect":
 		return config.WebRuntime.DataFormatting.AutoDetect
 	case "data_formatting_chain":
 		return len(config.WebRuntime.DataFormatting.Chain) > 0
+	case "java_vm_xbootclasspath":
+		return config.JavaVuser.UseXBootClasspath != nil && *config.JavaVuser.UseXBootClasspath
+	case "runtime_error_log_buffer":
+		return config.Log.ErrorBufferBytes > 0 && config.Log.OnErrorOnly && config.Log.Level != "disabled"
 	}
 
 	for _, fieldPath := range definition.entry.Fields {

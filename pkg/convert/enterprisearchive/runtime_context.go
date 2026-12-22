@@ -70,35 +70,91 @@ func refineRuntimeSettingDispositions(dispositions map[string]map[string]map[str
 	}
 	for file, sections := range dispositions {
 		_, source, _ := findRuntimeArchiveFile(files, file)
-		authConflict, paceConflict := false, false
+		sourceSections := ParseConfigSections(source)
+		authConflict, paceConflict, logConflict := false, false, false
 		conflicts := runtimeConfigCaseFoldConflicts(source)
 		for _, conflict := range conflicts {
-			authConflict = authConflict || (runtimeConfigCanonicalSection(conflict.section) == "http" && strings.EqualFold(conflict.key, "IntegratedAuthentication"))
-			paceConflict = paceConflict || (runtimeConfigCanonicalSection(conflict.section) == "runlogicrunroot" && strings.EqualFold(conflict.key, "RunLogicPaceType"))
+			conflictSection := runtimeConfigCanonicalSection(conflict.section)
+			authConflict = authConflict || (conflictSection == "http" && strings.EqualFold(conflict.key, "IntegratedAuthentication"))
+			paceConflict = paceConflict || (conflictSection == "runlogicrunroot" && strings.EqualFold(conflict.key, "RunLogicPaceType"))
+			logConflict = logConflict || (conflictSection == "logging" && runtimeConfigCanonicalKey(conflictSection, conflict.key) == "level")
 		}
 		for section, keys := range sections {
 			for key, row := range keys {
 				if rc != nil && (row.ParityID == "runtime_replay_snapshots" || row.ParityID == "runtime_snapshot_resources") {
+					hasSnapshotIssue := false
 					for _, issue := range rc.RuntimeIssues {
 						if issue.ID == row.ParityID {
 							row.Status = RuntimeSettingDispositionCompatibilityOnly
 							row.Reason = "unverified_semantics"
 							row.Note = issue.Notes
 							keys[key] = row
+							hasSnapshotIssue = true
 							break
 						}
 					}
-				}
-				if row.Status == RuntimeSettingDispositionNonApplicable {
-					ambiguous := false
-					parent := runtimeInactiveParentKey(section, key)
-					for _, conflict := range conflicts {
-						if parent != "" && compactRuntimeEnum(conflict.key) == parent {
-							ambiguous = true
+					if !hasSnapshotIssue && row.ParityID == "runtime_snapshot_resources" && !rcHasRuntimeIssue(rc, "runtime_replay_snapshots") {
+						detail := rc.runtimePolicies.Results.MessageDetail
+						if detail == nil || strings.TrimSpace(detail.Mode) == "" || strings.EqualFold(strings.TrimSpace(detail.Mode), "off") {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "disabled_feature",
+								ParityID: "runtime_snapshot_resources",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Snapshot resource capture is dormant because EnableSnapshotsInReplay is absent or disabled.",
+							}
+							continue
 						}
 					}
-					if ambiguous {
-						keys[key] = RuntimeSettingDisposition{Status: RuntimeSettingDispositionCompatibilityOnly, Reason: "unverified_semantics", Note: "Conflicting " + parent + " selectors prevent proving this saved value inactive; review the selected source profile."}
+				}
+				if rc != nil && row.ParityID == "java_vm_xbootclasspath" && (rcHasRuntimeIssue(rc, "java_vm_xbootclasspath") || rc.JavaVMUseXBootParseError != "") {
+					row.Status = RuntimeSettingDispositionCompatibilityOnly
+					row.Reason = "unverified_semantics"
+					row.Note = "Ambiguous or invalid Use_Xboot selector requires explicit review."
+					keys[key] = row
+					continue
+				}
+				if row.Status == RuntimeSettingDispositionNonApplicable && row.Reason != "protocol_mismatch" {
+					canonicalSec := runtimeConfigCanonicalSection(section)
+					compact := compactRuntimeEnum(key)
+					hasOwnConflict := false
+					switch {
+					case canonicalSec == "javavm" && compact == "javaenvclasspathui":
+						hasOwnConflict = hasRuntimeOccurrenceConflict(conflicts, section, key, "Java_Env_ClassPath")
+					case row.ParityID == "" && strings.HasPrefix(row.Note, "Empty source value"):
+						hasOwnConflict = hasRuntimeOccurrenceConflict(conflicts, section, key)
+					case runtimeValueDependentInactiveKey(canonicalSec, key):
+						hasOwnConflict = hasRuntimeOccurrenceConflict(conflicts, section, key)
+					default:
+						if base, ok := runtimeSpillRowBaseKey(key); ok && row.Reason == "source_tool_metadata" && row.ParityID == "" {
+							hasOwnConflict = hasRuntimeOccurrenceConflict(conflicts, section, key, base)
+						}
+					}
+					if hasOwnConflict {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionCompatibilityOnly,
+							Reason:   "unverified_semantics",
+							ParityID: row.ParityID,
+							Fields:   cloneStrings(row.Fields),
+							Note:     "Conflicting case-insensitive " + key + " declarations prevent proving this saved value inactive; review the selected source profile.",
+						}
+						continue
+					}
+					conflictingParent := ""
+					for _, parent := range runtimeInactiveParentRefs(section, key) {
+						if hasRuntimeOccurrenceConflict(conflicts, parent.section, parent.key) {
+							conflictingParent = parent.key
+							break
+						}
+					}
+					if conflictingParent != "" {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionCompatibilityOnly,
+							Reason:   "unverified_semantics",
+							ParityID: row.ParityID,
+							Fields:   cloneStrings(row.Fields),
+							Note:     "Conflicting " + conflictingParent + " selectors prevent proving this saved value inactive; review the selected source profile.",
+						}
 						continue
 					}
 				}
@@ -110,7 +166,7 @@ func refineRuntimeSettingDispositions(dispositions map[string]map[string]map[str
 					keys[key] = RuntimeSettingDisposition{Status: RuntimeSettingDispositionCompatibilityOnly, ParityID: "pacing", Fields: []string{"config.pacing"}, Note: "Conflicting RunLogicPaceType selectors prevent determining the active pacing bounds."}
 					continue
 				}
-				if (runtimeConfigCanonicalSection(section) == "general" && strings.EqualFold(key, "Encoding")) || (runtimeConfigCanonicalSection(section) == "http" && strings.EqualFold(key, "RecorderWinCodePage")) {
+				if !strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") && (rc == nil || !rc.skipWindows1252Decoding) && ((runtimeConfigCanonicalSection(section) == "general" && strings.EqualFold(key, "Encoding")) || (runtimeConfigCanonicalSection(section) == "http" && strings.EqualFold(key, "RecorderWinCodePage"))) {
 					selected := rcSections(files, rc)
 					if strings.EqualFold(runtimeSectionValue(findSection(selected, "General"), "Encoding"), "ANSI") && runtimeSectionValue(findMergedSection(selected, "WEB", "Web"), "RecorderWinCodePage") == "1252" {
 						keys[key] = RuntimeSettingDisposition{Status: RuntimeSettingDispositionMapped, Note: "Consumed during strict Windows-1252 text decoding; request body bytes and binary assets are preserved."}
@@ -127,7 +183,7 @@ func refineRuntimeSettingDispositions(dispositions map[string]map[string]map[str
 					case "navigatorsystemlanguage", "screenavailwidth", "screenavailheight":
 						note = "DOM emulation property; native HTTP replay has no browser DOM."
 					case "proxyautoconfigscripturl":
-						if rc != nil && runtimeHTTPFeatureExplicitlyDisabled(rcSections(files, rc), "ProxyUseAutoConfigScript") {
+						if rc != nil && !hasRuntimeOccurrenceConflict(conflicts, "WEB", "ProxyUseAutoConfigScript", "ProxyAutoConfigScriptURL") && runtimeHTTPFeatureExplicitlyDisabled(rcSections(files, rc), "ProxyUseAutoConfigScript") {
 							note = "Inactive saved PAC URL: automatic proxy configuration is explicitly disabled."
 						}
 					case "websocketcallbacktimerintervalms":
@@ -141,38 +197,381 @@ func refineRuntimeSettingDispositions(dispositions map[string]map[string]map[str
 					row.Note = "This control executes only in the browser runtime; this protocol has no browser DOM."
 					if nativeHTTPCompatibilityProtocol(protocol) && runtimeConfigCanonicalSection(section) == "http" && (strings.EqualFold(key, "ScreenWidth") || strings.EqualFold(key, "ScreenHeight")) {
 						row.Status = RuntimeSettingDispositionNonApplicable
+						row.Reason = "protocol_mismatch"
 						row.Note = "Recorded screen dimensions; native HTTP replay has no browser viewport."
 					}
 					keys[key] = row
 				}
-				if row.ParityID == "browser_selection" && rc != nil {
-					if emulation := rc.ToBrowserEmulationConfig(); emulation != nil && emulation.Mode == "custom" {
+				if row.ParityID == "browser_selection" {
+					if rc.authoritativeCustomUserAgent() {
 						row.Status = RuntimeSettingDispositionNonApplicable
+						row.Reason = "superseded_setting"
 						row.Note = "Saved browser identity is dormant because the selected custom User-Agent is authoritative."
 						keys[key] = row
+					} else if rc != nil && hasRuntimeOccurrenceConflict(conflicts, section, key) {
+						row.Status = RuntimeSettingDispositionCompatibilityOnly
+						row.Reason = "unverified_semantics"
+						row.Note = "Conflicting browser-selection declarations require explicit review."
+						keys[key] = row
+					} else if rc != nil {
+						if rc.BEBrowserTypeRaw != "" && rc.BEBrowserType == "" {
+							row.Status = RuntimeSettingDispositionCompatibilityOnly
+							row.Reason = "unverified_semantics"
+							row.Note = fmt.Sprintf("Source browser type %q is not in the APEX browser catalog; select a supported browser or custom User-Agent before replay.", boundedRuntimeReviewEvidence(rc.BEBrowserTypeRaw))
+							keys[key] = row
+						} else if rc.BEBrowserType == "" {
+							if rcHasRuntimeIssue(rc, "browser_selection") {
+								row.Status = RuntimeSettingDispositionCompatibilityOnly
+								row.Reason = "unverified_semantics"
+								row.Note = "Ambiguous browser-selection declarations prevented applying specific browser emulation; review browser identity settings."
+							} else {
+								row.Status = RuntimeSettingDispositionNonApplicable
+								row.Reason = "unused_mode_value"
+								row.Note = "Saved browser identity setting is inactive because no BrowserType was selected."
+							}
+							keys[key] = row
+						}
 					}
 				}
-				if nativeHTTPCompatibilityProtocol(protocol) && runtimeConfigCanonicalSection(section) == "http" && strings.EqualFold(key, "UseBrowserAgent") && runtimeHTTPFeatureExplicitlyDisabled(ParseConfigSections(source), "UseBrowserAgent") {
+				if strings.EqualFold(strings.TrimSpace(protocol), "browser") && rc != nil {
+					webShadowedByBrowserSection := strings.EqualFold(strings.TrimSpace(section), "web") &&
+						len(findMergedSection(sourceSections, "Browser Emulation", "Browser")) > 0
+					rawSourceVal, hasRawSourceVal := sectionValueCaseInsensitive(sourceSections[section], key)
+					browserCacheDisabled := !rc.browserCacheEnabledConflict && rc.browserCacheEnabledParseError == "" && rc.cacheEnabledSet && !rc.CacheEnabled
+					switch row.ParityID {
+					case "browser_cache_enabled":
+						if strings.EqualFold(key, "SimulateCache") {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "protocol_mismatch",
+								ParityID: "browser_cache_enabled",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "HTTP browser-emulation cache simulation does not execute on the browser protocol.",
+							}
+							continue
+						}
+						if strings.EqualFold(key, "CacheEnabled") {
+							if webShadowedByBrowserSection {
+								keys[key] = RuntimeSettingDisposition{
+									Status:   RuntimeSettingDispositionNonApplicable,
+									Reason:   "superseded_setting",
+									ParityID: "browser_cache_enabled",
+									Fields:   cloneStrings(row.Fields),
+									Note:     "Shadowed by explicit [Browser Emulation]/[Browser] section; [WEB] fallback browser cache keys are not read.",
+								}
+								continue
+							}
+							if rc.browserCacheEnabledConflict {
+								keys[key] = RuntimeSettingDisposition{
+									Status:   RuntimeSettingDispositionCompatibilityOnly,
+									Reason:   "unverified_semantics",
+									ParityID: "browser_cache_enabled",
+									Fields:   cloneStrings(row.Fields),
+									Note:     "Conflicting browser cache declarations require explicit review.",
+								}
+								continue
+							}
+							if hasRawSourceVal && strings.TrimSpace(rawSourceVal) == "" {
+								keys[key] = RuntimeSettingDisposition{
+									Status:   RuntimeSettingDispositionNonApplicable,
+									Reason:   "disabled_feature",
+									ParityID: "browser_cache_enabled",
+									Fields:   cloneStrings(row.Fields),
+									Note:     "Empty source value; no browser cache override is configured.",
+								}
+								continue
+							}
+							if hasRawSourceVal {
+								if _, ok := parseBoolExplicit(rawSourceVal); !ok {
+									keys[key] = RuntimeSettingDisposition{
+										Status:   RuntimeSettingDispositionCompatibilityOnly,
+										Reason:   "unverified_semantics",
+										ParityID: "browser_cache_enabled",
+										Fields:   cloneStrings(row.Fields),
+										Note:     "Invalid browser CacheEnabled boolean selector requires explicit review.",
+									}
+									continue
+								}
+							}
+						}
+					case "browser_cache_content_urls":
+						if strings.EqualFold(key, "CacheHtmlPages") {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "protocol_mismatch",
+								ParityID: "browser_cache_content_urls",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "HTTP browser-emulation content-URL caching does not execute on the browser protocol.",
+							}
+							continue
+						}
+						if webShadowedByBrowserSection {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "superseded_setting",
+								ParityID: "browser_cache_content_urls",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Shadowed by explicit [Browser Emulation]/[Browser] section; [WEB] fallback browser cache keys are not read.",
+							}
+							continue
+						}
+						if hasRawSourceVal && strings.TrimSpace(rawSourceVal) == "" && !rc.browserCacheContentURLsConflict {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "disabled_feature",
+								ParityID: "browser_cache_content_urls",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Empty source value; no browser cache override is configured.",
+							}
+							continue
+						}
+						if browserCacheDisabled {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "disabled_feature",
+								ParityID: "browser_cache_content_urls",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "The source child setting is dormant because browser-cache simulation is disabled.",
+							}
+							continue
+						}
+						if rc.browserCacheContentURLsConflict {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionCompatibilityOnly,
+								Reason:   "unverified_semantics",
+								ParityID: "browser_cache_content_urls",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Conflicting browser cache declarations require explicit review.",
+							}
+							continue
+						}
+						if hasRawSourceVal {
+							if _, ok := parseBoolExplicit(rawSourceVal); !ok {
+								keys[key] = RuntimeSettingDisposition{
+									Status:   RuntimeSettingDispositionCompatibilityOnly,
+									Reason:   "unverified_semantics",
+									ParityID: "browser_cache_content_urls",
+									Fields:   cloneStrings(row.Fields),
+									Note:     "Invalid browser CacheContentURLs boolean selector requires explicit review.",
+								}
+								continue
+							}
+						}
+						if rc.browserCacheEnabledConflict || rc.browserCacheEnabledParseError != "" {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionCompatibilityOnly,
+								Reason:   "unverified_semantics",
+								ParityID: "browser_cache_content_urls",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Ambiguous or invalid CacheEnabled selector prevents proving content-URL caching active or inactive; review the browser cache policy.",
+							}
+							continue
+						}
+					case "browser_check_newer_versions":
+						if strings.EqualFold(key, "CacheAlwaysCheckForNewerPages") || strings.EqualFold(key, "CheckNewerVersion") {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "protocol_mismatch",
+								ParityID: "browser_check_newer_versions",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "HTTP browser-emulation cache revalidation does not execute on the browser protocol.",
+							}
+							continue
+						}
+						if webShadowedByBrowserSection {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "superseded_setting",
+								ParityID: "browser_check_newer_versions",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Shadowed by explicit [Browser Emulation]/[Browser] section; [WEB] fallback browser cache keys are not read.",
+							}
+							continue
+						}
+						if rc.browserCheckNewerVersionsConflict {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionCompatibilityOnly,
+								Reason:   "unverified_semantics",
+								ParityID: "browser_check_newer_versions",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Conflicting browser cache declarations require explicit review.",
+							}
+							continue
+						}
+						if hasRawSourceVal && strings.TrimSpace(rawSourceVal) == "" {
+							keys[key] = RuntimeSettingDisposition{
+								Status:   RuntimeSettingDispositionNonApplicable,
+								Reason:   "disabled_feature",
+								ParityID: "browser_check_newer_versions",
+								Fields:   cloneStrings(row.Fields),
+								Note:     "Empty source value; no browser cache override is configured.",
+							}
+							continue
+						}
+						if hasRawSourceVal {
+							if _, ok := parseBoolExplicit(rawSourceVal); !ok {
+								keys[key] = RuntimeSettingDisposition{
+									Status:   RuntimeSettingDispositionCompatibilityOnly,
+									Reason:   "unverified_semantics",
+									ParityID: "browser_check_newer_versions",
+									Fields:   cloneStrings(row.Fields),
+									Note:     "Invalid browser CheckNewerVersions boolean selector requires explicit review.",
+								}
+								continue
+							}
+						}
+					}
+				}
+				if row.ParityID == "request_headers" && rc != nil &&
+					(rc.BEUseCustomUAParseError != "" || rcHasRuntimeIssueWithSourceKey(rc, "request_headers", "usecustomagent")) {
+					switch compactRuntimeEnum(key) {
+					case "usecustomagent", "usecustomuseragent", "customuseragent", "useragent", "browseruseragent":
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionCompatibilityOnly,
+							Reason:   "unverified_semantics",
+							ParityID: "request_headers",
+							Fields:   cloneStrings(row.Fields),
+							Note:     "Invalid or conflicting UseCustomAgent toggle prevented applying custom or recorded User-Agent selection; review browser identity settings.",
+						}
+						continue
+					}
+				}
+				if nativeHTTPCompatibilityProtocol(protocol) && runtimeConfigCanonicalSection(section) == "http" && strings.EqualFold(key, "UseBrowserAgent") && !hasRuntimeOccurrenceConflict(conflicts, section, "UseBrowserAgent") && runtimeHTTPFeatureExplicitlyDisabled(sourceSections, "UseBrowserAgent") {
 					note = "Recorded-browser User-Agent inheritance is explicitly disabled; the selected custom User-Agent or browser identity is authoritative."
 				}
-				if strings.EqualFold(key, "ProxyPasswordIsEncrypted") && runtimeConfigCanonicalSection(section) == "http" {
+				if !strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") && strings.EqualFold(key, "ProxyPasswordIsEncrypted") && runtimeConfigCanonicalSection(section) == "http" {
 					keys[key] = RuntimeSettingDisposition{Status: RuntimeSettingDispositionMapped, ParityID: "proxy", Fields: []string{"config.http.proxy.password"}, Note: "Credential encoding marker consumed by the importer; provision the protected proxy password through Credentials."}
 					continue
 				}
-				if strings.EqualFold(key, "AutoLogBufferSize") && !parseBool(runtimeSectionValue(ParseConfigSections(source)[section], "AutoLog")) {
-					// Only a valid explicit false selector proves inactivity.
-					if active, valid := parseBoolExplicit(runtimeSectionValue(ParseConfigSections(source)[section], "AutoLog")); valid && !active {
-						note = "Error history capacity is inactive because AutoLog is disabled."
+				if runtimeConfigCanonicalSection(section) == "logging" && strings.EqualFold(key, "AutoLogBufferSize") {
+					logRC := rc
+					if logRC == nil && source != "" {
+						logRC = ParseRuntimeCfg(source)
+					}
+					if logRC == nil ||
+						hasRuntimeOccurrenceConflict(conflicts, section, "AutoLog", "LogOptions") ||
+						rcHasErrorLogSelectorIssue(logRC) {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionCompatibilityOnly,
+							Reason:   "unverified_semantics",
+							ParityID: "runtime_error_log_buffer",
+							Fields:   []string{"config.log.error_buffer_bytes"},
+							Note:     "Ambiguous or invalid error-log selector prevents proving AutoLogBufferSize inactive; review the logging policy.",
+						}
+						continue
+					}
+					if strings.EqualFold(strings.TrimSpace(logRC.LogLevel), "disabled") && !logConflict {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionNonApplicable,
+							Reason:   "disabled_feature",
+							ParityID: "runtime_error_log_buffer",
+							Fields:   []string{"config.log.error_buffer_bytes"},
+							Note:     "Error history capacity is inactive because logging is disabled.",
+						}
+						continue
+					}
+					if !logRC.OnErrorOnly {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionNonApplicable,
+							Reason:   "disabled_feature",
+							ParityID: "runtime_error_log_buffer",
+							Fields:   []string{"config.log.error_buffer_bytes"},
+							Note:     "Error history capacity is inactive because AutoLog is absent or disabled.",
+						}
+						continue
+					}
+					if issueNote, hasBufferIssue := rcRuntimeIssueNote(logRC, "runtime_error_log_buffer"); hasBufferIssue {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionCompatibilityOnly,
+							Reason:   "unverified_semantics",
+							ParityID: "runtime_error_log_buffer",
+							Fields:   []string{"config.log.error_buffer_bytes"},
+							Note:     issueNote,
+						}
+						continue
+					}
+					if hasRuntimeOccurrenceConflict(conflicts, section, "AutoLogBufferSize") {
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionCompatibilityOnly,
+							Reason:   "unverified_semantics",
+							ParityID: "runtime_error_log_buffer",
+							Fields:   []string{"config.log.error_buffer_bytes"},
+							Note:     "Conflicting case-insensitive AutoLogBufferSize declarations require explicit review.",
+						}
+						continue
 					}
 				}
-				if row.ParityID == "http_cache_eviction" && rc != nil && rc.BESimulateCache != nil && !*rc.BESimulateCache {
+				if row.ParityID == "http_cache_eviction" && !strings.EqualFold(strings.TrimSpace(protocol), "browser") && rc != nil && rc.BESimulateCache != nil && !*rc.BESimulateCache {
 					note = "The source cache eviction policy is dormant because browser-cache simulation is disabled."
 				}
 				if usp != "" && !strings.EqualFold(file, usp) && (row.ParityID == "pacing" || row.ParityID == "run_logic_iterations") {
 					note = fmt.Sprintf("Superseded by selected run-logic profile %s; cfg pacing and iteration values are not used, even when the selected profile requires repair.", boundedRuntimeReviewEvidence(usp))
 				}
 				canonicalSection, compactKey := runtimeConfigCanonicalSection(section), compactRuntimeEnum(key)
-				if canonicalSection == "http" && compactKey == "prefetchprerendercallbacktimerintervalms" && rc != nil && rc.BESimulatePrefetch != nil && !*rc.BESimulatePrefetch {
+				if canonicalSection == "general" && (compactKey == "iterbeginsval" || compactKey == "iterendsval") {
+					if usp != "" && !strings.EqualFold(file, usp) {
+						keys[key] = RuntimeSettingDisposition{
+							Status: RuntimeSettingDispositionNonApplicable,
+							Reason: "superseded_setting",
+							Note:   fmt.Sprintf("Superseded by selected run-logic profile %s; legacy cfg pacing sub-selectors are not used.", boundedRuntimeReviewEvidence(usp)),
+						}
+						continue
+					}
+					iterSection := findSection(sourceSections, "Iterations")
+					if !hasRuntimeOccurrenceConflict(conflicts, section, key) &&
+						!hasRuntimeOccurrenceConflict(conflicts, "Iterations", "IterationPace") &&
+						strings.EqualFold(strings.TrimSpace(runtimeSectionValue(iterSection, "IterationPace")), "IterationASAP") {
+						keys[key] = RuntimeSettingDisposition{
+							Status: RuntimeSettingDispositionNonApplicable,
+							Reason: "unused_mode_value",
+							Note:   "Legacy cfg pacing sub-selector is inactive under IterationPace=IterationASAP.",
+						}
+						continue
+					}
+				}
+				if row.Reason != "protocol_mismatch" && canonicalSection == "http" && compactKey == "sslversionkey" && !hasRuntimeOccurrenceConflict(conflicts, section, key) && rc != nil && strings.TrimSpace(rc.SSLVersion) != "" && !rcHasRuntimeIssue(rc, "tls") {
+					if _, exact := mapSSLVersionExact(rc.SSLVersion); exact {
+						keys[key] = RuntimeSettingDisposition{
+							Status: RuntimeSettingDispositionNonApplicable,
+							Reason: "superseded_setting",
+							Note:   "Superseded by the explicit [SSL]/[Security] TLS version in the runtime profile.",
+						}
+						continue
+					}
+				}
+				if strings.EqualFold(strings.TrimSpace(protocol), "soap") && canonicalSection == "http" {
+					switch compactKey {
+					case "ignorecontentcachingtypes":
+						keys[key] = RuntimeSettingDisposition{
+							Status: RuntimeSettingDispositionNonApplicable,
+							Reason: "protocol_mismatch",
+							Note:   "SOAP replay sends POST XML envelopes that bypass the GET/HTML simulated response cache.",
+						}
+						continue
+					case "keepnontextmimetype":
+						keys[key] = RuntimeSettingDisposition{
+							Status: RuntimeSettingDispositionNonApplicable,
+							Reason: "protocol_mismatch",
+							Note:   "SOAP replay parses XML envelopes directly and does not run HTML non-text MIME resource filtering.",
+						}
+						continue
+					}
+				}
+				if canonicalSection == "logging" && !logConflict && rc != nil && !rcHasLogLevelIssue(rc) &&
+					(strings.EqualFold(rc.LogLevel, "standard") || strings.EqualFold(rc.LogLevel, "disabled")) {
+					switch compactKey {
+					case "msgclassdata", "msgclassparameters", "msgclassfull":
+						keys[key] = RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionNonApplicable,
+							Reason:   "unused_mode_value",
+							ParityID: "logging",
+							Fields:   []string{"config.log"},
+							Note:     "Extended logging message class is dormant while log level is " + rc.LogLevel + ".",
+						}
+						continue
+					}
+				}
+				if canonicalSection == "http" && compactKey == "prefetchprerendercallbacktimerintervalms" && !hasRuntimeOccurrenceConflict(conflicts, section, key) && !hasRuntimeOccurrenceConflict(conflicts, "Browser Emulation", "SimulatePrefetchPrerender") && rc != nil && rc.BESimulatePrefetch != nil && !*rc.BESimulatePrefetch {
 					note = "Saved prefetch callback interval is inactive because prefetch/prerender simulation is disabled."
 				}
 				if canonicalSection == "streaming" && (compactKey == "streamtimeout" || compactKey == "streamretrytime" || compactKey == "streamseekmethod") && operationAbsent(runtimeSourceStream) {
@@ -222,7 +621,7 @@ func encryptedProxyPasswordCallout(rc *RuntimeConfig, script *dsl.Script) bool {
 // after the explain pass, and its notes mention Proxy mode, which keyword
 // matching would misread as an unused mode value.
 func refineEncryptedProxyPasswordDisposition(dispositions map[string]map[string]map[string]RuntimeSettingDisposition, rc *RuntimeConfig, script *dsl.Script) {
-	if rc == nil || script == nil || !rc.proxyPasswordMarkerPresent || encryptedProxyPasswordCallout(rc, script) {
+	if rc == nil || script == nil || strings.EqualFold(strings.TrimSpace(script.Protocol), "java_vuser") || !rc.proxyPasswordMarkerPresent || encryptedProxyPasswordCallout(rc, script) {
 		return
 	}
 	httpConfig := script.Config.HTTP
@@ -285,6 +684,11 @@ func refineEncryptedProxyPasswordDisposition(dispositions map[string]map[string]
 		row.Reason = "source_tool_metadata"
 		row.Note = "Credential encoding marker only: the source has no proxy password, so no proxy secret is needed."
 	}
+	if row.Status == RuntimeSettingDispositionNonApplicable {
+		row.SourceState = RuntimeSettingSourceUnsetOrUnused
+	} else {
+		row.SourceState = RuntimeSettingSourceExplicit
+	}
 	for _, sections := range dispositions {
 		for section, keys := range sections {
 			// Proxy settings are read from [Proxy] as well as the HTTP sections.
@@ -294,6 +698,131 @@ func refineEncryptedProxyPasswordDisposition(dispositions map[string]map[string]
 			for key := range keys {
 				if strings.EqualFold(key, "ProxyPasswordIsEncrypted") {
 					keys[key] = row
+				}
+			}
+		}
+	}
+}
+
+func rcHasRuntimeIssueWithSourceKey(rc *RuntimeConfig, id, sourceKey string) bool {
+	if rc == nil {
+		return false
+	}
+	for _, issue := range rc.RuntimeIssues {
+		if issue.ID == id && strings.EqualFold(issue.sourceKey, sourceKey) {
+			return true
+		}
+	}
+	return false
+}
+
+func rcHasLogLevelIssue(rc *RuntimeConfig) bool {
+	if rc == nil {
+		return false
+	}
+	for _, issue := range rc.RuntimeIssues {
+		if issue.ID == "logging" {
+			switch issue.sourceKey {
+			case "level", "logoptions", "loglevel", "":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasRuntimeOccurrenceConflict(conflicts []runtimeConfigCaseFoldConflict, section string, keys ...string) bool {
+	canonicalSec := runtimeConfigCanonicalSection(section)
+	for _, key := range keys {
+		wantIdentity := runtimeConfigOccurrenceIdentity(section, key)
+		wantCompact := compactRuntimeEnum(key)
+		for _, conflict := range conflicts {
+			if runtimeConfigOccurrenceIdentity(conflict.section, conflict.key) == wantIdentity {
+				return true
+			}
+			if runtimeConfigCanonicalSection(conflict.section) == canonicalSec && compactRuntimeEnum(conflict.key) == wantCompact {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func runtimeValueDependentInactiveKey(canonicalSection, key string) bool {
+	compact := compactRuntimeEnum(key)
+	switch canonicalSection {
+	case "general":
+		switch compact {
+		case "automaticnestedtransactions", "automatictransactionsperfunc", "accessvtsportbyquerystring", "failtransonerrormsg":
+			return true
+		}
+	case "misc":
+		switch compact {
+		case "snapshotonerror", "generatesnapshotonerror":
+			return true
+		}
+	case "http":
+		switch compact {
+		case "analogmode", "autotransfileline", "clearcacheforsimulatenewuser", "loadchilengine", "integratedauthentication",
+			"utf8inputoutput", "enabledynatrace", "usedataformatextensions", "enablejsfortransport", "jsfortransportruntimesize",
+			"jsfortransportstacksize", "wininetreplay", "logfilewrite", "logfilewritetracetofile", "zlibheadersincompressedrequestbody",
+			"logenableresponselimit", "logmaxresponsesize", "usebrowseragent", "supportcharset":
+			return true
+		}
+	case "downloadfilters":
+		switch compact {
+		case "filtertype", "includefiltersinlist", "excludefiltersinlist":
+			return true
+		}
+	case "networksimulation":
+		switch compact {
+		case "modemspeed", "custommodemspeed":
+			return true
+		}
+	case "javavm":
+		switch compact {
+		case "usexboot", "usexbootclasspath":
+			return true
+		}
+	}
+	return false
+}
+
+func scriptHasExactSocketsSSLVersionAttribute(config dsl.ScriptConfig) bool {
+	matchedExact := false
+	for key, value := range config.WebRuntime.AdditionalAttributes {
+		switch normalizeRuntimeAttributeKey(key) {
+		case "web_set_sockets_option.ssl_version", "web_set_sockets_option.tls_version":
+			if !runtimeAdditionalAttributeIsNativelyMapped(config, key, value) {
+				return false
+			}
+			matchedExact = true
+		}
+	}
+	return matchedExact
+}
+
+func refineScriptSupersededRuntimeDispositions(dispositions map[string]map[string]map[string]RuntimeSettingDisposition, script *dsl.Script, files map[string]string) {
+	if script == nil || len(dispositions) == 0 || !scriptHasExactSocketsSSLVersionAttribute(script.Config) {
+		return
+	}
+	for file, sections := range dispositions {
+		_, source, _ := findRuntimeArchiveFile(files, file)
+		conflicts := runtimeConfigCaseFoldConflicts(source)
+		for section, keys := range sections {
+			if runtimeConfigCanonicalSection(section) != "http" {
+				continue
+			}
+			for key, row := range keys {
+				if compactRuntimeEnum(key) == "sslversionkey" &&
+					row.Status == RuntimeSettingDispositionCompatibilityOnly &&
+					!hasRuntimeOccurrenceConflict(conflicts, section, key) {
+					keys[key] = RuntimeSettingDisposition{
+						Status:      RuntimeSettingDispositionNonApplicable,
+						SourceState: RuntimeSettingSourceUnsetOrUnused,
+						Reason:      "superseded_setting",
+						Note:        "Superseded by the script's explicit web_set_sockets_option TLS version selection.",
+					}
 				}
 			}
 		}

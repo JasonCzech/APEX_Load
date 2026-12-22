@@ -216,9 +216,6 @@ func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchiv
 
 	preserved := RuntimeSettingsParityValue(ValidationImportPreservedValue(script, "runtime_settings_parity"))
 	derived := enterprisearchive.BuildRTSParityReportFromScript(script)
-	if len(derived) == 0 {
-		return preserved
-	}
 	if len(preserved) == 0 {
 		return derived
 	}
@@ -241,8 +238,12 @@ func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchiv
 			// A script-derived report can prove that the destination field is now
 			// configured, but it cannot disprove an import-time fidelity finding
 			// (for example RANDOM think time mapped to recorded defaults). Keep
-			// that source finding until review relaxes the migration policy.
-			if ValidationMustPreserveImportedRuntimeFinding(preservedEntry.Status) {
+			// that source finding until review relaxes the migration policy, while
+			// allowing previously dormant non_applicable settings to promote once
+			// enabled on the draft.
+			if ValidationMustPreserveImportedRuntimeFinding(preservedEntry.Status) ||
+				(preservedEntry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable &&
+					entry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable) {
 				entry.Status = preservedEntry.Status
 				if preservedEntry.Area != "" {
 					entry.Area = preservedEntry.Area
@@ -259,6 +260,7 @@ func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchiv
 			}
 			delete(preservedByID, entry.ID)
 		}
+		entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 		merged = append(merged, entry)
 	}
 
@@ -269,8 +271,67 @@ func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchiv
 		if _, ok := preservedByID[entry.ID]; !ok {
 			continue
 		}
+		if entry.Status == enterprisearchive.RuntimeSettingStatusExecuted {
+			switch entry.ID {
+			case "runtime_error_log_buffer":
+				if script.Config.Log.ErrorBufferBytes <= 0 || !script.Config.Log.OnErrorOnly || script.Config.Log.Level == "disabled" {
+					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+					switch {
+					case script.Config.Log.Level == "disabled":
+						entry.Notes = "Error-log buffer size is dormant because logging is disabled."
+					case !script.Config.Log.OnErrorOnly:
+						entry.Notes = "Error-log buffer size is dormant because send-on-error logging is disabled."
+					default:
+						entry.Notes = "Error-log buffer size is unset or zero."
+					}
+				}
+			case "browser_selection":
+				if script.Config.BrowserEmulation == nil ||
+					!strings.EqualFold(strings.TrimSpace(script.Config.BrowserEmulation.Mode), "specific") ||
+					!dsl.BrowserEmulationTypeInCatalog(script.Config.BrowserEmulation.BrowserType) {
+					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+					if script.Config.BrowserEmulation != nil &&
+						strings.EqualFold(strings.TrimSpace(script.Config.BrowserEmulation.Mode), "custom") &&
+						strings.TrimSpace(script.Config.BrowserEmulation.CustomUserAgent) != "" {
+						entry.Notes = "Specific browser type/version/platform values are dormant because the selected custom User-Agent is authoritative."
+					} else {
+						entry.Notes = "Specific browser selection is unset or inactive."
+					}
+				}
+			case "runtime_replay_snapshots":
+				if script.Config.Results.MessageDetail == nil ||
+					strings.TrimSpace(script.Config.Results.MessageDetail.Mode) == "" {
+					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+					entry.Notes = "Replay snapshot capture is unset on the draft."
+				}
+			case "runtime_snapshot_resources":
+				if script.Config.Results.MessageDetail == nil ||
+					strings.TrimSpace(script.Config.Results.MessageDetail.Mode) == "" ||
+					strings.EqualFold(strings.TrimSpace(script.Config.Results.MessageDetail.Mode), "off") {
+					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+					entry.Notes = "Snapshot resource capture is dormant because replay snapshot capture is absent or disabled."
+				} else if script.Config.Results.MessageDetail.IncludeResources == nil {
+					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+					entry.Notes = "Snapshot resource capture is unset."
+				}
+			case "runtime_fail_error_message":
+				if script.Config.ErrorHandling.FailTransactionOnErrorMessage == nil {
+					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+					entry.Notes = "Open-transaction error-message failure policy is unset on the draft."
+				}
+			case "http_idle_timeout",
+				"http_cache_eviction",
+				"browser_cache_enabled",
+				"browser_cache_content_urls",
+				"browser_check_newer_versions",
+				"http_new_user_cache":
+				entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
+				entry.Notes = "Runtime setting is unset or inactive on the draft."
+			}
+		}
 		entry.Fields = append([]string(nil), entry.Fields...)
 		entry.RuntimeFiles = append([]string(nil), entry.RuntimeFiles...)
+		entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 		merged = append(merged, entry)
 		delete(preservedByID, entry.ID)
 	}
@@ -282,7 +343,6 @@ func ValidationMustPreserveImportedRuntimeFinding(status enterprisearchive.Runti
 	switch status {
 	case enterprisearchive.RuntimeSettingStatusPartial,
 		enterprisearchive.RuntimeSettingStatusCompatibilityOnly,
-		enterprisearchive.RuntimeSettingStatusNonApplicable,
 		enterprisearchive.RuntimeSettingStatusBlocked:
 		return true
 	default:

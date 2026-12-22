@@ -1622,6 +1622,7 @@ var salesforceReviewItems = importreview.SalesforceReviewItems
 func buildEnterpriseArchiveImportSummary(result *enterprisearchive.ConvertResult, unsupportedElements []string, readinessPolicy enterprisearchive.RuntimeSettingMigrationPolicy) enterpriseArchiveImportSummary {
 	summary := enterpriseArchiveImportSummary{
 		UnsupportedFunctionCount: len(unsupportedElements),
+		readinessPolicy:          readinessPolicy,
 	}
 	if result != nil && result.DetectedProtocol != nil {
 		summary.DetectedProtocol = result.DetectedProtocol
@@ -1662,8 +1663,17 @@ func buildEnterpriseArchiveImportSummary(result *enterprisearchive.ConvertResult
 	if summary.SourceReview == nil {
 		summary.SourceReview = sourceReviewValue(preserved["source_review"])
 	}
-	if summary.MigrationReadiness == nil && len(summary.RuntimeSettingsParity) > 0 {
-		summary.MigrationReadiness = enterprisearchive.BuildRTSMigrationReadiness(summary.RuntimeSettingsParity, readinessPolicy)
+	if len(summary.RuntimeSettingsParity) > 0 {
+		summary.RuntimeSettingsStatusCounts = enterprisearchive.RuntimeSettingStatusCounts(summary.RuntimeSettingsParity)
+		if summary.MigrationReadiness == nil {
+			summary.MigrationReadiness = enterprisearchive.BuildRTSMigrationReadiness(summary.RuntimeSettingsParity, readinessPolicy)
+		} else if summary.MigrationReadiness.ApplicableCount == 0 && summary.MigrationReadiness.ExcludedUnusedCount == 0 {
+			policy := summary.MigrationReadiness.Policy
+			if len(policy.BlockStatuses) == 0 {
+				policy = readinessPolicy
+			}
+			summary.MigrationReadiness = enterprisearchive.BuildRTSMigrationReadiness(summary.RuntimeSettingsParity, policy)
+		}
 	}
 	if isWeb2TrueClientInspection(summary.TrueClientInspection) {
 		summary.Web2MigrationReadiness = buildWeb2MigrationReadinessReport(result, summary)
@@ -1686,6 +1696,17 @@ func buildEnterpriseArchiveImportSummary(result *enterprisearchive.ConvertResult
 	return summary
 }
 
+func cloneStringIntMap(src map[string]int) map[string]int {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]int, len(src))
+	for key, value := range src {
+		dst[key] = value
+	}
+	return dst
+}
+
 func persistEnterpriseArchiveImportSummary(result *enterprisearchive.ConvertResult, summary enterpriseArchiveImportSummary) {
 	if result == nil {
 		return
@@ -1701,8 +1722,37 @@ func persistEnterpriseArchiveImportSummary(result *enterprisearchive.ConvertResu
 		if script.Metadata.Import.Preserved == nil {
 			script.Metadata.Import.Preserved = make(map[string]any)
 		}
-		if summary.MigrationReadiness != nil {
-			script.Metadata.Import.Preserved["runtime_settings_migration_readiness"] = summary.MigrationReadiness
+		statusCounts := cloneStringIntMap(summary.RuntimeSettingsStatusCounts)
+		readiness := enterpriseArchiveMigrationReadinessValue(summary.MigrationReadiness)
+		if len(scripts) > 1 {
+			if scriptParity := runtimeSettingsParityValue(script.Metadata.Import.Preserved["runtime_settings_parity"]); len(scriptParity) > 0 {
+				statusCounts = enterprisearchive.RuntimeSettingStatusCounts(scriptParity)
+				scriptReadiness := enterpriseArchiveMigrationReadinessValue(script.Metadata.Import.Preserved["runtime_settings_migration_readiness"])
+				if scriptReadiness == nil || (scriptReadiness.ApplicableCount == 0 && scriptReadiness.ExcludedUnusedCount == 0) {
+					policy := enterprisearchive.DefaultRuntimeSettingMigrationPolicy()
+					if scriptReadiness != nil && len(scriptReadiness.Policy.BlockStatuses) > 0 {
+						policy = scriptReadiness.Policy
+					} else if len(summary.readinessPolicy.BlockStatuses) > 0 {
+						policy = summary.readinessPolicy
+					} else if summary.MigrationReadiness != nil && len(summary.MigrationReadiness.Policy.BlockStatuses) > 0 {
+						policy = summary.MigrationReadiness.Policy
+					}
+					readiness = enterprisearchive.BuildRTSMigrationReadiness(scriptParity, policy)
+				} else {
+					readiness = scriptReadiness
+				}
+			} else {
+				statusCounts = nil
+				readiness = nil
+				delete(script.Metadata.Import.Preserved, "runtime_settings_status_counts")
+				delete(script.Metadata.Import.Preserved, "runtime_settings_migration_readiness")
+			}
+		}
+		if len(statusCounts) > 0 {
+			script.Metadata.Import.Preserved["runtime_settings_status_counts"] = statusCounts
+		}
+		if readiness != nil {
+			script.Metadata.Import.Preserved["runtime_settings_migration_readiness"] = readiness
 		}
 		if summary.Web2MigrationReadiness != nil {
 			script.Metadata.Import.Preserved["web2_migration_readiness"] = summary.Web2MigrationReadiness

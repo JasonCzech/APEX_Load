@@ -341,6 +341,7 @@ export function formatParityAreaButtonLabel(area: string): string {
 export interface ImportedRuntimeSettingDisposition {
   reason?: string
   status?: string
+  source_state?: 'explicit' | 'unset_or_unused'
   parity_id?: string
   fields?: string[]
   note?: string
@@ -393,9 +394,17 @@ export function readImportedRuntimeSettingDispositions(importMeta?: { preserved?
       for (const [key, value] of Object.entries(keys)) {
         const record = asRecord(value)
         if (!record) continue
+        const rawStatus = typeof record.status === 'string' ? record.status.trim() : undefined
+        const rawSourceState = typeof record.source_state === 'string' ? record.source_state.trim() : ''
+        const sourceState: 'explicit' | 'unset_or_unused' | undefined = rawStatus === 'non_applicable'
+          ? 'unset_or_unused'
+          : rawStatus && rawSourceState === 'explicit'
+            ? 'explicit'
+            : undefined
         sectionKeys[key] = {
           reason: typeof record.reason === 'string' ? record.reason : undefined,
-          status: typeof record.status === 'string' ? record.status : undefined,
+          status: rawStatus,
+          ...(sourceState ? { source_state: sourceState } : {}),
           parity_id: typeof record.parity_id === 'string' ? record.parity_id : undefined,
           fields: Array.isArray(record.fields) ? record.fields.filter((field): field is string => typeof field === 'string') : undefined,
           note: typeof record.note === 'string' ? record.note : undefined,

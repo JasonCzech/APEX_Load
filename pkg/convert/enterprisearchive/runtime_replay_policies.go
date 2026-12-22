@@ -49,6 +49,7 @@ func parseRuntimeReplayPolicies(rc *RuntimeConfig, sections map[string]map[strin
 		}
 		return &value
 	}
+	_, capturePresent := sectionValueCaseInsensitive(http, "EnableSnapshotsInReplay")
 	capture := boolean(http, "EnableSnapshotsInReplay", "runtime_replay_snapshots")
 	resources := boolean(http, "SaveSnapshotResources", "runtime_snapshot_resources")
 	if capture != nil {
@@ -58,7 +59,7 @@ func parseRuntimeReplayPolicies(rc *RuntimeConfig, sections map[string]map[strin
 			policy.MaxItems, policy.MaxItemBytes, policy.MaxTotalBytes = 128, 1<<20, 16<<20
 		}
 		rc.runtimePolicies.Results.MessageDetail = policy
-	} else if resources != nil {
+	} else if capturePresent && resources != nil {
 		issue("runtime_snapshot_resources", "SaveSnapshotResources", "Snapshot resource preference was preserved but no valid EnableSnapshotsInReplay selector was supplied; capture was not enabled.")
 	}
 	rc.httpCompatibility.HTTPErrorsAsWarnings = boolean(http, "HttpErrorsAsWarnings", "http_status_policy")

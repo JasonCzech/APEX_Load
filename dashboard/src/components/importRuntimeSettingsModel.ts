@@ -1075,7 +1075,7 @@ export const readSetting = (script: ScriptDefinition, path: string): unknown => 
 }
 
 const statuses = ['Requires decision', 'Mapped for replay', 'Preserved only', 'Not applicable']
-const groupForStatus = (status: string) => status === 'executed' || status === 'mapped' ? statuses[1] : status === 'compatibility_only' ? statuses[2] : status === 'non_applicable' ? statuses[3] : statuses[0]
+const groupForStatus = (status: string) => status === 'non_applicable' ? statuses[3] : status === 'executed' || status === 'mapped' ? statuses[1] : status === 'compatibility_only' ? statuses[2] : statuses[0]
 const parityFallbackNote = (group: string, concept: string, path?: string, label?: string) => {
  const subject = label || concept
  const effect = path && runtimeSettingEffects[path]
@@ -1101,6 +1101,7 @@ export type RuntimeSettingRow = {
  path?: string
  imported: string
  importedSummary?: string
+ sourceKeys?: string[]
  note: string
  field?: Field
 }
@@ -1126,7 +1127,16 @@ const sourceAliases: Record<string, string[]> = {
  'config.http.accept_language': ['AcceptLanguage', 'BrowserAcceptLanguage', 'Language'],
  'config.http.accept_encoding': ['AcceptEncoding', 'BrowserAcceptEncoding', 'UseGzip'],
  'config.browser_emulation.custom_user_agent': ['UseCustomAgent', 'CustomUserAgent', 'UserAgent', 'BrowserUserAgent', 'UseBrowserAgent'],
+ 'config.browser_emulation.browser_type': ['BrowserType', 'Browser_Type', 'UserBrowserType'],
+ 'config.browser_emulation.browser_version': ['BrowserVer', 'BrowserVersion', 'UserBrowserVersion'],
+ 'config.browser_emulation.platform': ['BrowserPlatform', 'Platform'],
  'config.browser_emulation.language': ['BrowserAcceptLanguage', 'BrowserLanguageCode', 'Language', 'AcceptLanguage'],
+ 'config.browser_emulation.cache.simulate_cache': ['SimulateCache', 'CacheEnabled'],
+ 'config.browser_emulation.cache.cache_content_urls': ['CacheHtmlPages', 'CacheContentURLs', 'CacheURLsRequiringContent'],
+ 'config.browser_emulation.cache.check_newer_versions': ['CacheAlwaysCheckForNewerPages', 'CheckNewerVersions', 'CheckForNewerPages', 'CheckNewerVersion'],
+ 'config.browser_emulation.cache.new_user_each_iteration': ['SimulateNewUser', 'NewUserEachIteration', 'NewUserPerIteration'],
+ 'config.browser_emulation.cache.download_non_html_resources': ['SearchForImages', 'DownloadNonHtmlResources'],
+ 'config.browser_emulation.cache.simulate_prefetch': ['SimulatePrefetchPrerender', 'SimulatePrefetch', 'Prefetch'],
  'config.http.proxy_mode': ['ProxyMode', 'ProxyUseProxy', 'ProxyUseProxyServer', 'ProxyUseBrowser', 'ProxyUseAutoConfigScript'],
  'config.http.proxy.url': ['ProxyURL', 'ProxyHTTPHost', 'ProxyHTTPPort', 'ProxyHTTPSHost', 'ProxyHTTPSPort', 'ProxyUseSame'],
  'config.http.proxy.pac_url': ['ProxyAutoConfigScriptURL', 'ProxyPACURL'],
@@ -1168,6 +1178,128 @@ const sourceAliases: Record<string, string[]> = {
  'config.pacing.max_delay_ms': ['MaxDelayMs', 'MaxDelay', 'RandomMax', 'RunLogicAfterPaceMax'],
 }
 
+const EXTENDED_LOG_SOURCE_OPTION_BY_KEY: Record<string, string> = {
+ parametersubstitution: 'parameter_substitution',
+ msgclassparameters: 'parameter_substitution',
+ datareturned: 'data_returned',
+ msgclassdata: 'data_returned',
+ advancedtrace: 'advanced_trace',
+ msgclassfull: 'advanced_trace',
+}
+
+const BROWSER_EMULATION_CATALOG_TYPES = new Set(
+ (runtimeConfigField('config.browser_emulation.browser_type')?.options ?? ['chrome', 'edge', 'firefox', 'safari', 'ie'])
+  .map(option => option.trim().toLowerCase()),
+)
+
+function promotedDormantDraftSuffix(script: ScriptDefinition, path: string | undefined, sourceKey: string): string | null {
+ if (!path) return null
+ const protocol = (script.protocol || '').trim().toLowerCase()
+ if (protocol && catalogFieldAppliesTo(path, protocol) === false) return null
+ if (path === 'config.log.error_buffer_bytes') {
+  const rawLevel = typeof script.config?.log?.level === 'string' ? script.config.log.level : ''
+  if (script.config?.log?.on_error_only !== true || rawLevel === 'disabled') return null
+ }
+ if (path === 'config.results.message_detail.include_resources') {
+  const mode = (script.config?.results?.message_detail?.mode || '').trim().toLowerCase()
+  if (!mode || mode === 'off') return null
+ }
+ if (
+  path === 'config.browser_emulation.browser_type'
+  || path === 'config.browser_emulation.browser_version'
+  || path === 'config.browser_emulation.platform'
+ ) {
+  const emu = script.config?.browser_emulation
+  const browserType = (emu?.browser_type || '').trim().toLowerCase()
+  if ((emu?.mode || '').trim().toLowerCase() !== 'specific' || !BROWSER_EMULATION_CATALOG_TYPES.has(browserType)) return null
+ }
+ if (path === 'config.http.idle_timeout_ms' && script.config?.http?.keep_alive === false) {
+  return null
+ }
+ if (
+  path === 'config.http.cache_max_unused_iterations'
+  || path === 'config.browser_emulation.cache.check_newer_versions'
+ ) {
+  const simCache = script.config?.browser_emulation?.cache?.simulate_cache
+  const httpCache = script.config?.http?.cache_enabled
+  if (protocol !== 'browser' && (simCache === false || (simCache === undefined && httpCache === false))) return null
+ }
+ if (
+  path === 'config.browser.cache_content_urls'
+  || path === 'config.browser_emulation.cache.cache_content_urls'
+ ) {
+  if (protocol === 'browser') {
+   if (script.config?.browser?.cache_enabled === false) return null
+  } else {
+   const simCache = script.config?.browser_emulation?.cache?.simulate_cache
+   const httpCache = script.config?.http?.cache_enabled
+   if (simCache === false || (simCache === undefined && httpCache === false)) return null
+  }
+ }
+ if (
+  path === 'config.browser_emulation.cache.clear_cache_for_new_user'
+  && script.config?.browser_emulation?.cache?.new_user_each_iteration === false
+ ) {
+  return null
+ }
+ const current = readSetting(script, path)
+ if (path === 'config.log.extended_options') {
+  if (!Array.isArray(current) || current.length === 0) return null
+  const rawLevel = typeof script.config?.log?.level === 'string' ? script.config.log.level : ''
+  const trimmedLowerLevel = rawLevel.trim().toLowerCase()
+  const isDisabled = rawLevel === 'disabled'
+  const isExtended = rawLevel === 'extended'
+  const onErrorOnly = script.config?.log?.on_error_only === true
+  const retainsSuccessBody = trimmedLowerLevel === 'extended'
+  const capturesHttpNetworkTrace = HTTP_FAMILY_PROTOCOLS.includes(protocol) && (trimmedLowerLevel === 'extended' || onErrorOnly)
+  const optionSuffix = (opt: string): string | null => {
+   if (opt === 'data_returned') {
+    if (isDisabled) return null
+    if (retainsSuccessBody) return 'active in draft'
+    return onErrorOnly ? 'active on errors in draft' : 'active on sequence/replay errors in draft'
+   }
+   if (opt === 'parameter_substitution') {
+    if (isDisabled) return null
+    return isExtended || onErrorOnly ? 'active in draft' : 'active on sequence/replay errors in draft'
+   }
+   if (opt === 'advanced_trace') {
+    if ((!isDisabled && (isExtended || onErrorOnly)) || capturesHttpNetworkTrace) return 'active in draft'
+    if (isDisabled) return null
+    return 'active on sequence/replay errors in draft'
+   }
+   return null
+  }
+  const normalizedOptions = current
+   .filter((opt): opt is string => typeof opt === 'string')
+   .map(opt => opt.trim())
+  const compactKey = sourceKey.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  const mappedOpt = EXTENDED_LOG_SOURCE_OPTION_BY_KEY[compactKey]
+  if (mappedOpt) return normalizedOptions.includes(mappedOpt) ? optionSuffix(mappedOpt) : null
+  const activeSuffixes = normalizedOptions.map(optionSuffix).filter((suffix): suffix is string => suffix !== null)
+  if (activeSuffixes.includes('active in draft')) return 'active in draft'
+  if (activeSuffixes.includes('active on errors in draft')) return 'active on errors in draft'
+  if (activeSuffixes.includes('active on sequence/replay errors in draft')) return 'active on sequence/replay errors in draft'
+  return null
+ }
+ if (current === undefined || current === null || current === '') return null
+ if (Array.isArray(current)) return current.length > 0 ? 'active in draft' : null
+ if (typeof current === 'number') return current !== 0 ? 'active in draft' : null
+ if (typeof current === 'boolean') {
+  if (path === 'config.java_vuser.use_xbootclasspath') return current ? 'active in draft' : null
+  if (path === 'config.error_handling.fail_transaction_on_error_message' && !HTTP_FAMILY_PROTOCOLS.includes(protocol)) {
+   return current ? 'active in draft' : null
+  }
+  return current ? 'active in draft' : 'explicitly disabled in draft'
+ }
+ if (typeof current === 'string') return current.trim().length > 0 ? 'active in draft' : null
+ if (typeof current === 'object') {
+  return Object.values(current as Record<string, unknown>).some(
+   value => value !== undefined && value !== null && value !== '' && value !== 0 && value !== false,
+  ) ? 'active in draft' : null
+ }
+ return 'active in draft'
+}
+
 export function runtimeSettingRows(
  script: ScriptDefinition,
  customFields?: RemoteImportRuntimeField[],
@@ -1192,20 +1324,42 @@ export function runtimeSettingRows(
    const field = activeFields.find(f => f.path === path)
    const source: string[] = []
    const values: string[] = []
+   const matchedSourceKeys: string[] = []
+   const dormantSource: string[] = []
+   const dormantValues: string[] = []
+   const dormantCoveredKeys: string[] = []
    for (const [file, sections] of Object.entries(dispositions)) for (const [section, keys] of Object.entries(sections)) for (const [key, disposition] of Object.entries(keys)) {
-    if (disposition.status === 'non_applicable' && entry.status !== 'non_applicable') continue
     const aliases = path ? sourceAliases[path] : undefined
     const destinationMatch = path && disposition.fields?.some(destination => path === destination || path.startsWith(`${destination}.`))
     const aliasMatch = aliases?.some(alias => alias.toLowerCase() === key.toLowerCase())
     if (disposition.parity_id === entry.id && (!path || aliasMatch || (!aliases && destinationMatch))) {
      const value = sourceFiles[file]?.[section]?.[key]
      if (value === undefined) continue
-     source.push(`${key}: ${value === '' ? '(empty)' : value} (${file} / ${section})`)
+     const sourceIdentity = `${file}/${section}/${key}`
+     const formattedSource = `${key}: ${value === '' ? '(empty)' : value} (${file} / ${section})`
      const displayed = value === '' ? '(empty)' : field?.type === 'boolean' && ['0', '1', 'true', 'false'].includes(value.toLowerCase()) ? ['1', 'true'].includes(value.toLowerCase()) ? 'Enabled' : 'Disabled' : value
      // These LoadRunner timeout keys are explicitly seconds; retain raw evidence below.
-     values.push(path?.endsWith('_ms') && ['connecttimeout', 'receivetimeout', 'stepdownloadtimeout', 'keepalivetimeout', 'pagedownloadtimeout'].includes(key.toLowerCase()) && /^\d+(\.\d+)?$/.test(value) ? `${Number(value) * 1000} ms` : displayed)
-     covered.add(`${file}/${section}/${key}`)
+     const formattedValue = path?.endsWith('_ms') && ['connecttimeout', 'receivetimeout', 'stepdownloadtimeout', 'keepalivetimeout', 'pagedownloadtimeout'].includes(key.toLowerCase()) && /^\d+(\.\d+)?$/.test(value) ? `${Number(value) * 1000} ms` : displayed
+     if (disposition.status === 'non_applicable' && entry.status !== 'non_applicable') {
+      const promotedSuffix = promotedDormantDraftSuffix(script, path, key)
+      if (promotedSuffix) {
+       dormantSource.push(`${formattedSource} — dormant in source, ${promotedSuffix}`)
+       dormantValues.push(formattedValue)
+       dormantCoveredKeys.push(sourceIdentity)
+      }
+      continue
+     }
+     source.push(formattedSource)
+     values.push(formattedValue)
+     matchedSourceKeys.push(sourceIdentity)
+     covered.add(sourceIdentity)
     }
+   }
+   if (!source.length && dormantSource.length > 0) {
+    source.push(...dormantSource)
+    values.push(...dormantValues)
+    matchedSourceKeys.push(...dormantCoveredKeys)
+    for (const coveredKey of dormantCoveredKeys) covered.add(coveredKey)
    }
    if (!source.length && path) continue
    const existing = path && groups[group].find(row => row.path === path)
@@ -1214,6 +1368,7 @@ export function runtimeSettingRows(
     // setting control without dropping any of their immutable source evidence.
     existing.imported = [...new Set([...existing.imported.split('\n'), ...source])].join('\n') || 'Source evidence not supplied by this importer'
     existing.importedSummary = [...new Set([existing.importedSummary, ...values])].filter(Boolean).join(' · ')
+    existing.sourceKeys = [...new Set([...(existing.sourceKeys || []), ...matchedSourceKeys])]
     if (entry.notes && !existing.note.includes(entry.notes)) existing.note += `\n${entry.notes}`
     continue
    }
@@ -1229,6 +1384,7 @@ export function runtimeSettingRows(
     label: field?.label || path?.replace(/^config\./, '').replace(/_/g, ' ') || entry.concept,
     importedSummary: [...new Set(values)].join(' · '),
     imported: source.join('\n') || 'Source evidence not supplied by this importer',
+    sourceKeys: [...new Set(matchedSourceKeys)],
     note: entry.notes || parityFallbackNote(group, entry.concept, path, field?.label),
     field: group === statuses[2] || group === statuses[3] ? undefined : field,
    })
@@ -1248,6 +1404,7 @@ export function runtimeSettingRows(
    label: key,
    importedSummary: value || '(empty)',
    imported: `${value === '' ? '(empty)' : value} (${file})`,
+   sourceKeys: [`${file}/${section}/${key}`],
    note: [disposition?.reason?.replace(/_/g, ' '), disposition?.note || sourceFallbackNote(file, section, key, group)].filter(Boolean).join(' — '),
   })
  }
@@ -1265,6 +1422,7 @@ export function runtimeSettingRows(
    label: setting.name,
    importedSummary: setting.value,
    imported: `${setting.value} (${setting.source_file}${setting.start_line ? `:${setting.start_line}` : ''})`,
+   sourceKeys: [`java-kafka:${index}:${setting.name}`],
    note: [`Go support: ${setting.go_support.replace(/_/g, ' ')}.`, setting.go_fields?.length ? `Equivalent Go fields: ${setting.go_fields.join(', ')}.` : '', setting.notes,
     'The imported draft retains its Java lifecycle. These are migration references; they are not applied to a native Go Kafka script.', ...(kafka?.native_migration_blockers || [])].filter(Boolean).join(' '),
   })
@@ -1412,22 +1570,23 @@ function browserSessionIdentityCount(script: ScriptDefinition): number {
 }
 
 export function settingIsRelevant(script: ScriptDefinition, path: string, isConfigured = false): boolean {
- if (path.startsWith('config.soap.') && script.protocol !== 'soap') return false
+ const protocol = (script.protocol || '').trim().toLowerCase()
+ if (path.startsWith('config.soap.') && protocol !== 'soap') return false
  // The browser adapter also honors http_errors_as_warnings (a page load
  // answered with an error status proceeds), so it is offered there too.
- if (path === 'config.http.http_errors_as_warnings' && script.protocol === 'browser') return true
+ if (path === 'config.http.http_errors_as_warnings' && protocol === 'browser') return true
  const nativeReplayPolicies = ['http_errors_as_warnings', 'fail_noncritical_resources', 'resource_timeout_as_warning', 'legacy_html_checks', 'dns_cache', 'challenge_delay_ms']
- if (nativeReplayPolicies.some(key => path === `config.http.${key}`) && !['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(script.protocol)) return false
+ if (nativeReplayPolicies.some(key => path === `config.http.${key}`) && !['http', 'http/1.1', 'http/2', 'http/3', 'soap', 'java_http'].includes(protocol)) return false
  if (!isConfigured) {
   // A browser script reads only the shared rows the catalog lists for it (HTTP
   // errors as warnings, the new-user cache pair, download filters and network
   // simulation); its proxy, TLS, credentials and timeouts are config.browser's.
-  const browserSharedRow = script.protocol === 'browser' && catalogFieldAppliesTo(path, 'browser') === true
-  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(script.protocol) && !browserSharedRow) return false
+  const browserSharedRow = protocol === 'browser' && catalogFieldAppliesTo(path, 'browser') === true
+  if ((path.startsWith('config.http.') || path.startsWith('config.browser_emulation.') || path.startsWith('config.web_runtime.')) && !HTTP_FAMILY_PROTOCOLS.includes(protocol) && !browserSharedRow) return false
   const section = PROTOCOL_SECTION_PREFIXES.find(([prefix]) => path.startsWith(prefix))
-  if (section && !section[1](script.protocol || '', script)) return false
+  if (section && !section[1](protocol, script)) return false
   // The catalog names the protocols a setting applies to.
-  if (script.protocol && catalogFieldAppliesTo(path, script.protocol) === false) return false
+  if (protocol && catalogFieldAppliesTo(path, protocol) === false) return false
   // Any session setting needs 1 or more identities (pkg/dsl/browser_session.go),
   // which the review lists but does not edit, so without them it is a dead end.
   if (path.startsWith('config.browser.session.') && path !== 'config.browser.session.identities' && !browserSessionIdentityCount(script)) return false

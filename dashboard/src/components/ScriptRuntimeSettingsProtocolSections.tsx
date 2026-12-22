@@ -993,8 +993,9 @@ export function ImportedSourceRuntimeSection({
             <>
               {groupNames.length > 0 && <p className="new-test-inline-note">
                 Every runtime setting found in the imported LoadRunner archive, exactly as the source declared it, with the
-                disposition APEX Load applied. Mapped settings are editable in the sections on the left; compatibility-only and
-                not-applicable rows are preserved read-only so nothing from the source is silently dropped.
+                disposition APEX Load applied. Mapped settings are editable in the sections on the left; compatibility-only rows
+                were explicitly set in the source without native execution, while not-applicable rows exist in source files as
+                unset defaults, disabled toggles, superseded values, or protocol-irrelevant entries with no replay impact.
               </p>}
               {groupNames.length > 0 && <div className="imported-runtime-groups" role="group" aria-label="Imported runtime setting groups">
                 <div className="imported-runtime-groups-heading"><strong>Show groups</strong><span>{selectedGroupCount} of {groupNames.length} selected</span></div>
@@ -1050,6 +1051,11 @@ export function ImportedSourceRuntimeSection({
                                           ? 'danger'
                                           : ''
                                     const tooltip = [
+                                      disposition?.status === 'non_applicable'
+                                        ? 'Source state: Present in source, not set or unused (no replay impact)'
+                                        : disposition?.source_state === 'explicit' || disposition?.status === 'compatibility_only'
+                                          ? 'Source state: Explicitly set in source'
+                                          : '',
                                       disposition?.note,
                                       disposition?.fields?.length ? `Destination: ${disposition.fields.join(', ')}` : '',
                                       disposition?.parity_id ? `Parity entry: ${disposition.parity_id}` : '',

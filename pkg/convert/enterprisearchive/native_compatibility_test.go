@@ -51,12 +51,12 @@ func TestNativeArchiveCompatibilityAccounting(t *testing.T) {
 	if count != 31 {
 		t.Logf("fixture covers %d selected source keys", count)
 	}
-	for _, key := range []string{"ResetContext", "StartRecordingGMT", "StartRecordingIsDst", "NavigatorSystemLanguage", "ScreenAvailWidth", "ScreenAvailHeight", "WebSocketCallBackTimerIntervalMS", "ProxyAutoConfigScriptURL"} {
+	for _, key := range []string{"ResetContext", "StartRecordingGMT", "StartRecordingIsDst", "NavigatorSystemLanguage", "ScreenAvailWidth", "ScreenAvailHeight", "WebSocketCallBackTimerIntervalMS", "ProxyAutoConfigScriptURL", "AnalogMode"} {
 		if row := rows[name]["WEB"][key]; row.Status != RuntimeSettingDispositionNonApplicable {
 			t.Fatalf("%s: %+v", key, row)
 		}
 	}
-	for _, key := range []string{"AnalogMode", "SSLVersionKey", "IgnoreContentCachingTypes", "KeepNonTextMimeType"} {
+	for _, key := range []string{"SSLVersionKey", "IgnoreContentCachingTypes", "KeepNonTextMimeType"} {
 		if row := rows[name]["WEB"][key]; row.Status != RuntimeSettingDispositionCompatibilityOnly {
 			t.Fatalf("ambiguous %s was certified: %+v", key, row)
 		}

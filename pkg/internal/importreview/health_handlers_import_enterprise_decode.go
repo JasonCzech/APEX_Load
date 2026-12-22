@@ -27,10 +27,35 @@ func FidelityReportValue(value any) *enterprisearchive.ImportFidelityReport {
 	return report.WithoutAdvisoryBlockers()
 }
 
+func cloneSlicePreserveNil[T any](src []T) []T {
+	if src == nil {
+		return nil
+	}
+	if len(src) == 0 {
+		return []T{}
+	}
+	out := make([]T, len(src))
+	copy(out, src)
+	return out
+}
+
 func RuntimeSettingsParityValue(value any) []enterprisearchive.RuntimeSettingParityEntry {
 	switch typed := value.(type) {
 	case []enterprisearchive.RuntimeSettingParityEntry:
-		return append([]enterprisearchive.RuntimeSettingParityEntry(nil), typed...)
+		if typed == nil {
+			return nil
+		}
+		if len(typed) == 0 {
+			return []enterprisearchive.RuntimeSettingParityEntry{}
+		}
+		entries := make([]enterprisearchive.RuntimeSettingParityEntry, len(typed))
+		copy(entries, typed)
+		for index := range entries {
+			entries[index].Fields = cloneSlicePreserveNil(entries[index].Fields)
+			entries[index].RuntimeFiles = cloneSlicePreserveNil(entries[index].RuntimeFiles)
+			entries[index].SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entries[index])
+		}
+		return entries
 	case []any:
 		entries := make([]enterprisearchive.RuntimeSettingParityEntry, 0, len(typed))
 		for _, item := range typed {
@@ -50,6 +75,7 @@ func RuntimeSettingsParityValue(value any) []enterprisearchive.RuntimeSettingPar
 			if entry.ID == "" {
 				continue
 			}
+			entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 			entries = append(entries, entry)
 		}
 		return entries
@@ -58,25 +84,40 @@ func RuntimeSettingsParityValue(value any) []enterprisearchive.RuntimeSettingPar
 	}
 }
 
+func cloneAndNormalizeMigrationReadiness(src enterprisearchive.RuntimeSettingMigrationReadiness) *enterprisearchive.RuntimeSettingMigrationReadiness {
+	clone := src
+	clone.BlockingStatuses = cloneSlicePreserveNil(src.BlockingStatuses)
+	clone.BlockingSettings = RuntimeSettingsParityValue(src.BlockingSettings)
+	clone.Policy.BlockStatuses = cloneSlicePreserveNil(src.Policy.BlockStatuses)
+	return &clone
+}
+
 func EnterpriseArchiveMigrationReadinessValue(value any) *enterprisearchive.RuntimeSettingMigrationReadiness {
 	switch typed := value.(type) {
 	case *enterprisearchive.RuntimeSettingMigrationReadiness:
-		return typed
+		if typed == nil {
+			return nil
+		}
+		return cloneAndNormalizeMigrationReadiness(*typed)
 	case enterprisearchive.RuntimeSettingMigrationReadiness:
-		clone := typed
-		return &clone
+		return cloneAndNormalizeMigrationReadiness(typed)
 	case map[string]any:
 		readiness := &enterprisearchive.RuntimeSettingMigrationReadiness{
-			ScorePct:         IntValue(typed["score_pct"]),
-			Blocked:          BoolValue(typed["blocked"]),
-			Summary:          StringValue(typed["summary"]),
-			BlockingStatuses: RuntimeSettingStatusSliceValue(typed["blocking_statuses"]),
-			BlockingSettings: RuntimeSettingsParityValue(typed["blocking_settings"]),
+			ScorePct:                 IntValue(typed["score_pct"]),
+			Blocked:                  BoolValue(typed["blocked"]),
+			ApplicableCount:          IntValue(typed["applicable_count"]),
+			ExcludedUnusedCount:      IntValue(typed["excluded_unused_count"]),
+			UnsupportedExplicitCount: IntValue(typed["unsupported_explicit_count"]),
+			Summary:                  StringValue(typed["summary"]),
+			BlockingStatuses:         RuntimeSettingStatusSliceValue(typed["blocking_statuses"]),
+			BlockingSettings:         RuntimeSettingsParityValue(typed["blocking_settings"]),
 			Policy: enterprisearchive.RuntimeSettingMigrationPolicy{
 				BlockStatuses: RuntimeSettingPolicyStatuses(typed["policy"]),
 			},
 		}
-		if readiness.ScorePct == 0 && !readiness.Blocked && readiness.Summary == "" && len(readiness.BlockingStatuses) == 0 && len(readiness.BlockingSettings) == 0 && len(readiness.Policy.BlockStatuses) == 0 {
+		if readiness.ScorePct == 0 && !readiness.Blocked &&
+			readiness.ApplicableCount == 0 && readiness.ExcludedUnusedCount == 0 && readiness.UnsupportedExplicitCount == 0 &&
+			readiness.Summary == "" && len(readiness.BlockingStatuses) == 0 && len(readiness.BlockingSettings) == 0 && len(readiness.Policy.BlockStatuses) == 0 {
 			return nil
 		}
 		return readiness
@@ -88,7 +129,7 @@ func EnterpriseArchiveMigrationReadinessValue(value any) *enterprisearchive.Runt
 func RuntimeSettingStatusSliceValue(value any) []enterprisearchive.RuntimeSettingStatus {
 	switch typed := value.(type) {
 	case []enterprisearchive.RuntimeSettingStatus:
-		return append([]enterprisearchive.RuntimeSettingStatus(nil), typed...)
+		return cloneSlicePreserveNil(typed)
 	case []any:
 		statuses := make([]enterprisearchive.RuntimeSettingStatus, 0, len(typed))
 		for _, item := range typed {

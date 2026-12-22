@@ -127,10 +127,13 @@ func TestRuntimeInactiveRequiresValidEvidence(t *testing.T) {
 	for _, parent := range []string{"", "invalid", "1", "0"} {
 		sections := map[string]map[string]string{"WEB": {"EnableJsForTransport": parent, "JsForTransportRuntimeSize": "51200", "DisableAED": "0", "AedUtf8Values": "0", "ZlibHeadersInCompressedRequestBody": "0"}}
 		rows := classifyRuntimeSelectedSections(map[string]map[string]map[string]string{"default.cfg": sections}, "http")["default.cfg"]["WEB"]
-		for _, key := range []string{"DisableAED", "AedUtf8Values", "ZlibHeadersInCompressedRequestBody"} {
+		for _, key := range []string{"DisableAED", "AedUtf8Values"} {
 			if rows[key].Status != RuntimeSettingDispositionCompatibilityOnly {
 				t.Fatalf("%s incorrectly inactive", key)
 			}
+		}
+		if rows["ZlibHeadersInCompressedRequestBody"].Status != RuntimeSettingDispositionNonApplicable {
+			t.Fatalf("ZlibHeadersInCompressedRequestBody=0 should be non_applicable: %+v", rows["ZlibHeadersInCompressedRequestBody"])
 		}
 		want := RuntimeSettingDispositionCompatibilityOnly
 		if parent == "0" {
@@ -138,6 +141,12 @@ func TestRuntimeInactiveRequiresValidEvidence(t *testing.T) {
 		}
 		if rows["JsForTransportRuntimeSize"].Status != want {
 			t.Fatalf("parent=%s: %+v", parent, rows["JsForTransportRuntimeSize"])
+		}
+	}
+	enabledRows := classifyRuntimeSelectedSections(map[string]map[string]map[string]string{"default.cfg": {"WEB": {"ZlibHeadersInCompressedRequestBody": "1", "AnalogMode": "1"}}}, "http")["default.cfg"]["WEB"]
+	for _, key := range []string{"ZlibHeadersInCompressedRequestBody", "AnalogMode"} {
+		if enabledRows[key].Status != RuntimeSettingDispositionCompatibilityOnly {
+			t.Fatalf("%s=1 should require compatibility review: %+v", key, enabledRows[key])
 		}
 	}
 }

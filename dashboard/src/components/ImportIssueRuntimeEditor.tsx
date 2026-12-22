@@ -18,6 +18,20 @@ export default function ImportIssueRuntimeEditor({ script, migrationPending, tls
   const fields = useMemo(() => mergeImportRuntimeFields(servedFields, importRuntimeFields), [servedFields])
   const groups = useMemo(() => runtimeSettingRows(script, servedFields), [script, servedFields])
   const rows = tlsOnly ? fields.filter(field => TLS_RANGE_PATHS.includes(field.path)).map(field => ({ id: field.path, path: field.path, category: field.category, label: field.label, field, imported: 'Source SSL/TLS selection', note: 'An explicit supported range records a migration and resolves the script’s TLS requirements.' })) : [...(groups['Requires decision'] || []), ...(groups['Preserved only'] || [])]
+  const unusedRows = tlsOnly ? [] : (groups['Not applicable'] || [])
+  let hasUncountedRollup = false
+  const unusedCount = unusedRows.reduce((total, row) => {
+    if (row.id.startsWith('runtime_non_applicable:')) {
+      const match = /^(\d+)\s+source\s+rows?\b/i.exec(row.note.trim())
+      if (match) {
+        const parsed = Number(match[1])
+        if (Number.isSafeInteger(parsed) && parsed > 0 && Number.isSafeInteger(total + parsed)) return total + parsed
+      }
+      hasUncountedRollup = true
+      return total + 1
+    }
+    return total + (row.sourceKeys?.length || 1)
+  }, 0)
   const readOnly = (path: string) => (migrationPending && path.startsWith('config.http.tls.')) || importSettingIsPreservedOnly(script, path)
   // The TLS editor shows the recommended range for a bound the draft leaves
   // unset; editing here queues that range, so the range shown is the range applied.
@@ -49,6 +63,7 @@ export default function ImportIssueRuntimeEditor({ script, migrationPending, tls
       </div>
     })}</div>
     <p>Compare the imported behavior with the current draft. Applying settings refreshes checks; it does not establish exact source compatibility.</p>
+    {unusedCount > 0 && <p className="import-settings-hint">{hasUncountedRollup ? 'Unused or not-set source settings with no replay impact were excluded. Inspect them in Runtime settings if needed.' : `${unusedCount} source ${unusedCount === 1 ? 'entry' : 'entries'} not set or unused in the source files ${unusedCount === 1 ? 'was' : 'were'} excluded (no replay impact). Inspect them in Runtime settings if needed.`}</p>}
     {!rows.length ? <p>No individual runtime differences were supplied for this draft. Inspect the evidence below or open Runtime settings.</p> : <div className="lr-table-wrap" tabIndex={0} role="region" aria-label={tlsOnly ? "Supported TLS settings table" : "Runtime differences table"}><table className="import-settings-table" data-table-pagination="off"><thead><tr><th>Setting / source</th><th>Current draft</th><th>Replay consequence</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}>
       <th scope="row">{row.label}<small>{row.imported}</small></th>
       <td>{row.path && row.field ? <SettingValue category={rowGroup(row)} path={row.path} label={`${row.category}: ${row.label}`} value={readSetting(script, row.path)} fallbackValue={tlsOnly ? tlsRangeFallback(row.path) : undefined} type={row.field.type} options={row.field.options} credentialReference={row.field.credentialReference} clearOnly={row.field.clearOnly} readOnly={readOnly(row.path)} /> : 'No editable equivalent'}</td>

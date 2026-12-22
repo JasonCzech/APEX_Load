@@ -263,7 +263,7 @@ export function repairImpactText(code: string, detail = ''): string {
   if (code === 'har_request_body_not_exported') return 'The browser recorded a non-empty Content-Length for this POST, PUT, or PATCH request without exporting postData into the HAR (typically an in-flight beacon when the HAR was saved). Supply the request body and clear this blocker, or delete the step.'
   if (code === 'legacy_tls_replacement') return 'The source uses legacy TLS behavior. Choose a supported replacement and preview the migration.'
   if (/web_reg_find.*Search=ALL/i.test(detail)) return 'The converted check can miss text outside the main response body. Verify the intended assertion before replay.'
-  if (category === 'runtime' && code.startsWith('diagnostic:')) return 'Some imported settings need an explicit choice or have no editable equivalent. Review their source values and replay consequences below.'
+  if (category === 'runtime' && code.startsWith('diagnostic:')) return 'Only settings explicitly configured in the source script that need an explicit choice or have no editable equivalent are listed here (unused or unset source defaults are excluded with no replay impact). Review their source values and replay consequences below.'
   return detail
 }
 export function isTLSReviewFinding(finding: ImportFinding | undefined): boolean {
@@ -350,6 +350,10 @@ export function buildRepairOperation(kind: string, finding: Pick<ImportFinding, 
   }
 }
 
+function isActiveRuntimeDifferenceEvidenceItem(item: string): boolean {
+  return !/^(?:Executed|Non-applicable|Unused\s*\/\s*not set[^:]*)\s*:/i.test(item.trim())
+}
+
 // Keep concrete diagnostics and location identities intact when moving them into the queue.
 export function reviewSectionFindings(sections: ImportReviewSection[], source?: SourceReview): ImportFinding[] {
   const parity = sections.find(section => section.key === 'runtime_settings_parity' && section.severity !== 'info')
@@ -360,6 +364,9 @@ export function reviewSectionFindings(sections: ImportReviewSection[], source?: 
     if (section.severity === 'info' || section.key === 'import_fidelity') return []
     const warning = ['warnings', 'conversion_warnings'].includes(section.key)
     const items = warning && section.items?.length ? section.items : [section.summary]
+    const sectionEvidenceItems = section.key === 'runtime_settings_parity'
+      ? (section.items || []).filter(isActiveRuntimeDifferenceEvidenceItem)
+      : (section.items || [])
     return items.filter(detail => {
       if (!warning) return true
       if (seenWarnings.has(detail)) return false
@@ -376,7 +383,7 @@ export function reviewSectionFindings(sections: ImportReviewSection[], source?: 
       return {
         code: warning ? `diagnostic:warnings:${detail}` : `diagnostic:${section.key}`,
         title: narrowerAssertion ? 'Text check searches a narrower response scope' : warning ? warningIssueTitle(detail) : section.key.startsWith('runtime_') ? issueTitle(`diagnostic:${section.key}`) : section.title || issueTitle(`diagnostic:${section.key}`),
-        detail, evidence: warning ? [] : [...(section.items || []), ...(section === parity && coverage ? [coverage.summary, ...(coverage.items || [])] : [])],
+        detail, evidence: warning ? [] : [...sectionEvidenceItems, ...(section === parity && coverage ? [coverage.summary, ...(coverage.items || [])] : [])],
         gate: section.severity === 'blocker' ? 'execution' : 'promotion',
         source_ref: mapping ? `${mapping.source_file}:${line![1]}` : line ? `Line ${line[1]} · source file not identified` : undefined,
         source_file: mapping?.source_file, source_mapping_id: mapping?.id, action_path: mapping?.target_path,

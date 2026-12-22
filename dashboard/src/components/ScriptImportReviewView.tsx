@@ -478,9 +478,44 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
   if (!importSummary.runtimeSettingReadiness && importSummary.runtimeSettingsParity.length === 0) return null
   const blockingCount = importSummary.runtimeSettingReadiness?.blocking_settings.length || 0
   const readinessScorePct = importSummary.runtimeSettingReadiness?.score_pct
+  const unusedEntries = importSummary.runtimeSettingsParity.filter(
+    entry => entry.status === 'non_applicable',
+  )
+  const explicitUnsupportedEntries = importSummary.runtimeSettingsParity.filter(
+    entry => entry.status !== 'executed' && entry.status !== 'non_applicable',
+  )
+  const executedEntries = importSummary.runtimeSettingsParity.filter(
+    entry => entry.status === 'executed',
+  )
+  const hasExplicitReadinessCounts = importSummary.runtimeSettingReadiness?.applicable_count !== undefined
+    && importSummary.runtimeSettingReadiness?.excluded_unused_count !== undefined
+    && (
+      importSummary.runtimeSettingReadiness.applicable_count > 0
+      || importSummary.runtimeSettingReadiness.excluded_unused_count > 0
+    )
+  const showActiveUnusedBreakdown = !importSummary.runtimeSettingReadiness || hasExplicitReadinessCounts
+  const activeCount = hasExplicitReadinessCounts
+    ? importSummary.runtimeSettingReadiness!.applicable_count!
+    : (explicitUnsupportedEntries.length + executedEntries.length)
+  const excludedUnusedCount = hasExplicitReadinessCounts
+    ? importSummary.runtimeSettingReadiness!.excluded_unused_count!
+    : unusedEntries.length
+  const fallbackEntryCount = importSummary.runtimeSettingsParity.length || blockingCount
   const compactReadinessBarText = importSummary.runtimeSettingReadiness
-    ? `Migration readiness ${readinessScorePct}% · ${blockingCount > 0 ? `${blockingCount} blocking ${blockingCount === 1 ? 'setting' : 'settings'}` : 'No blocked settings'}`
+    ? [
+        `Migration readiness ${readinessScorePct}%${hasExplicitReadinessCounts && excludedUnusedCount > 0 ? ` (${activeCount} active)` : ''}`,
+        hasExplicitReadinessCounts && excludedUnusedCount > 0 ? `${excludedUnusedCount} unused in source` : '',
+        blockingCount > 0 ? `${blockingCount} blocking ${blockingCount === 1 ? 'setting' : 'settings'}` : 'No blocked settings',
+      ].filter(Boolean).join(' · ')
     : ''
+  const renderParityCard = (entry: (typeof importSummary.runtimeSettingsParity)[number], keyPrefix = '') => (
+    <div key={`${keyPrefix}${entry.id}`} className="import-correlation-card">
+      <strong>{formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}</strong>
+      <span>{entry.concept}</span>
+      <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : 'No runtime file recorded'}</span>
+      {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{formatParityAreaButtonLabel(entry.area)}</button></div>}
+    </div>
+  )
   return (
     <div className="imported-runtime-parity-shell">
       <h2 className="sr-only">Imported runtime settings</h2>
@@ -501,7 +536,11 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
       </div>
       <details className="imported-runtime-parity" open={blockingCount > 0 ? undefined : false}>
         <summary>
-          View migration readiness &amp; parity details ({importSummary.runtimeSettingsParity.length})
+          View migration readiness &amp; parity details{showActiveUnusedBreakdown
+            ? ` (${activeCount} active${excludedUnusedCount > 0 ? `, ${excludedUnusedCount} unused in source` : ''})`
+            : fallbackEntryCount > 0
+              ? ` (${fallbackEntryCount} ${fallbackEntryCount === 1 ? 'entry' : 'entries'})`
+              : ''}
         </summary>
       {importSummary.runtimeSettingReadiness && (
         <div className="import-correlation-section">
@@ -509,14 +548,7 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
           <p>{controller.runtimeSettingReadinessSummary}</p>
           {importSummary.runtimeSettingReadiness.blocking_settings.length > 0 && (
             <div className="import-correlation-list">
-              {importSummary.runtimeSettingReadiness.blocking_settings.map(entry => (
-                <div key={`readiness-${entry.id}`} className="import-correlation-card">
-                  <strong>{formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}</strong>
-                  <span>{entry.concept}</span>
-                  <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : 'No runtime file recorded'}</span>
-                  {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{formatParityAreaButtonLabel(entry.area)}</button></div>}
-                </div>
-              ))}
+              {importSummary.runtimeSettingReadiness.blocking_settings.map(entry => renderParityCard(entry, 'readiness-'))}
             </div>
           )}
         </div>
@@ -525,17 +557,33 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
       {importSummary.runtimeSettingsParity.length > 0 && (
         <div className="import-correlation-section">
           <h4>Runtime settings parity</h4>
-          <p>These imported source runtime settings were classified against APEX Load&apos;s code-owned support matrix.</p>
-          <div className="import-correlation-list">
-            {importSummary.runtimeSettingsParity.map(entry => (
-              <div key={entry.id} className="import-correlation-card">
-                <strong>{formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}</strong>
-                <span>{entry.concept}</span>
-                <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : 'No runtime file recorded'}</span>
-                {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{formatParityAreaButtonLabel(entry.area)}</button></div>}
+          <p>Active settings configured in the source script are separated from source-file entries that are unset, disabled, or unused (which carry zero impact on DSL replay fidelity).</p>
+          {explicitUnsupportedEntries.length > 0 && (
+            <div className="import-parity-group" data-testid="parity-group-explicit-unsupported">
+              <h5>Explicitly set — unsupported or partial ({explicitUnsupportedEntries.length})</h5>
+              <p>Configured in the source script without identical native execution — review for replay fidelity impact.</p>
+              <div className="import-correlation-list">
+                {explicitUnsupportedEntries.map(entry => renderParityCard(entry))}
               </div>
-            ))}
-          </div>
+            </div>
+          )}
+          {executedEntries.length > 0 && (
+            <div className="import-parity-group" data-testid="parity-group-executed">
+              <h5>Executed for replay ({executedEntries.length})</h5>
+              <div className="import-correlation-list">
+                {executedEntries.map(entry => renderParityCard(entry))}
+              </div>
+            </div>
+          )}
+          {unusedEntries.length > 0 && (
+            <details className="import-parity-group imported-runtime-parity-unused" data-testid="parity-group-unused">
+              <summary>Present in source, not set / unused — no replay impact ({unusedEntries.length})</summary>
+              <p>Present in source files as defaults, disabled toggles, superseded values, or protocol-irrelevant rows. Excluded from the migration readiness score with no impact on DSL replay fidelity.</p>
+              <div className="import-correlation-list">
+                {unusedEntries.map(entry => renderParityCard(entry))}
+              </div>
+            </details>
+          )}
         </div>
       )}
       </details>
