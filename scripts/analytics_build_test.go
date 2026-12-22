@@ -13,7 +13,7 @@ func TestNativeAnalyticsBuildProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(data)
-	for _, fragment := range []string{"CGO_ENABLED=1", "analytics_duckdb", "golang:1.26.12-bookworm@sha256:", "FROM debian:trixie-slim@sha256:", "libstdc++6", "node:" + pinnedNodeVersion(t) + "-bookworm-slim@sha256:", "COPY --from=dashboard-builder /usr/local/bin/node /usr/bin/node", "COPY docs/guides/*.md ./docs/guides/", "test \"${BINARY}\" = controller"} {
+	for _, fragment := range []string{"ARG BASE_REGISTRY=docker.io", "CGO_ENABLED=1", "analytics_duckdb", "golang:1.26.12-bookworm@sha256:", "FROM ${BASE_REGISTRY}/debian:trixie-slim@sha256:", "libstdc++6", "node:" + pinnedNodeVersion(t) + "-bookworm-slim@sha256:", "COPY --from=dashboard-builder /usr/local/bin/node /usr/bin/node", "COPY docs/guides/*.md ./docs/guides/", "test \"${BINARY}\" = controller"} {
 		if !strings.Contains(s, fragment) {
 			t.Fatalf("controller native profile missing %q", fragment)
 		}
