@@ -23,12 +23,13 @@ import (
 )
 
 var (
-	ErrState      = errors.New("java_broker_state_invalid")
-	ErrFence      = errors.New("java_broker_epoch_fenced")
-	ErrCapacity   = errors.New("java_broker_capacity_unavailable")
-	ErrCleanup    = errors.New("java_broker_cleanup_unproven")
-	name          = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
-	namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	ErrState         = errors.New("java_broker_state_invalid")
+	ErrFence         = errors.New("java_broker_epoch_fenced")
+	ErrCapacity      = errors.New("java_broker_capacity_unavailable")
+	ErrCleanup       = errors.New("java_broker_cleanup_unproven")
+	name             = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+	namespaceName    = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	dnsSubdomainName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`)
 )
 
 const maxRecords = 10000
