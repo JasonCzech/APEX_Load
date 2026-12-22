@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Attach imagePullSecrets for private registries (for example JFrog Artifactory).
+# Create Secret `apexload-registry-pull` in the deployment namespace, or patch the
+# secret name in your overlay.
+patches:
+  - target:
+      kind: ServiceAccount
+      name: apexload-controller
+    patch: |-
+      - op: add
+        path: /imagePullSecrets
+        value:
+          - name: apexload-registry-pull
+  - target:
+      kind: ServiceAccount
+      name: apexload-generator
+    patch: |-
+      - op: add
+        path: /imagePullSecrets
+        value:
+          - name: apexload-registry-pull
+  - target:
+      kind: Deployment
+      name: apexload-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: apexload-registry-pull
+  - target:
+      kind: StatefulSet
+      labelSelector: app.kubernetes.io/component=generator
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: apexload-registry-pull

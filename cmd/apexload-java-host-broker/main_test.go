@@ -82,6 +82,48 @@ func TestBrokerConfigRequiresExplicitBoundedOperatorProfiles(t *testing.T) {
 	if _, e = loadConfig(path); e == nil {
 		t.Fatal("unknown fields accepted")
 	}
+	pullCfg := testConfig(t)
+	baseDigest := pullCfg.Profiles["approved"].policySHA256()
+	p := pullCfg.Profiles["approved"]
+	p.ImagePullSecrets = []string{}
+	if got := p.policySHA256(); got != baseDigest {
+		t.Fatalf("empty ImagePullSecrets changed policySHA256: got %s, want %s", got, baseDigest)
+	}
+	p.ImagePullSecrets = []string{"jfrog.corp-pull"}
+	if got := p.policySHA256(); got == baseDigest {
+		t.Fatal("non-empty ImagePullSecrets did not change policySHA256")
+	}
+	pullCfg.Profiles["approved"] = p
+	loaded, e := loadConfig(saveConfig(t, pullCfg))
+	if e != nil {
+		t.Fatalf("valid image_pull_secrets rejected: %v", e)
+	}
+	gotSecrets := loaded.Profiles["approved"].managed(loaded.ControlClientURI).Pod.ImagePullSecrets
+	if len(gotSecrets) != 1 || gotSecrets[0] != "jfrog.corp-pull" {
+		t.Fatalf("image_pull_secrets = %#v, want [jfrog.corp-pull]", gotSecrets)
+	}
+	p.ImagePullSecrets = []string{"jfrog.corp-pull", "jfrog.corp-pull"}
+	pullCfg.Profiles["approved"] = p
+	if _, e = loadConfig(saveConfig(t, pullCfg)); e == nil {
+		t.Fatal("duplicate image_pull_secrets accepted")
+	}
+	tooManySecrets := make([]string, 17)
+	for i := range tooManySecrets {
+		tooManySecrets[i] = "pull-" + strings.Repeat("a", i%3+1) + string(rune('a'+i))
+	}
+	tooLongSecret := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 62)
+	for name, bad := range map[string][]string{
+		"empty":   {""},
+		"invalid": {"Invalid_Secret"},
+		"tooLong": {tooLongSecret},
+		"tooMany": tooManySecrets,
+	} {
+		p.ImagePullSecrets = bad
+		pullCfg.Profiles["approved"] = p
+		if _, e = loadConfig(saveConfig(t, pullCfg)); e == nil {
+			t.Fatalf("invalid image_pull_secrets case %s accepted", name)
+		}
+	}
 }
 
 func commandCertificates(t *testing.T) (tlsFiles, string) {
