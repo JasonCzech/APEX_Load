@@ -246,8 +246,9 @@ describe('withSequenceRequestBreakpoints', () => {
     ])
   })
 
-  it('clears the requests\' own breakpoints and leaves the Run-to target and other actions', () => {
-    expect(withSequenceRequestBreakpoints([kept, runTo, elsewhere], 'action', 2, 3, false)).toEqual([runTo, elsewhere])
+  it('clears the requests\' own breakpoints and leaves the Run-to target, nested step_path entries, and other actions', () => {
+    const nested = { phase: 'action', action_index: 2, request_index: 1, step_path: ['then[0]', 'requests[1]'] }
+    expect(withSequenceRequestBreakpoints([kept, runTo, nested, elsewhere], 'action', 2, 3, false)).toEqual([runTo, nested, elsewhere])
   })
 })
 
@@ -258,5 +259,12 @@ describe('hasRunToBreakpointTarget', () => {
     // A one-shot run-to target left by an interrupted run is dropped from the start payload.
     expect(hasRunToBreakpointTarget([{ phase: 'action', action_index: 1, once: true }])).toBe(false)
     expect(hasRunToBreakpointTarget([{ phase: 'action', action_index: 1, once: true }, { phase: 'action', action_index: 0 }])).toBe(true)
+  })
+})
+
+describe('humanizeStepSegment', () => {
+  it('formats async/parallel branch step segments cleanly', () => {
+    expect(humanizeStepSegment('branches[0].steps[1]')).toBe('Branch 1 step 2')
+    expect(humanizeStepSegment('requests[2]')).toBe('Request 3')
   })
 })

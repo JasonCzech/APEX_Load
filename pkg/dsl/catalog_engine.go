@@ -14,7 +14,7 @@ func engineActionSpecs() []ActionSpec {
 		}
 	}
 	return []ActionSpec{
-		{Type: "source_verification", Protocols: []string{"*"}, Summary: "Registers, pauses, or resumes a positional per-VUser HTTP response check.", Fields: []FieldSpec{{Name: "params.operation", Kind: FieldKindString, Required: true, Doc: "register, pause, or resume"}, {Name: "params.id", Kind: FieldKindString, Required: true, Doc: "Stable check ID"}, {Name: "params.text", Kind: FieldKindString, Doc: "Literal substring or pattern to match in the captured response"}, {Name: "params.scope", Kind: FieldKindString, Doc: "all, body, headers, noresource, or resource"}, {Name: "params.fail_if_found", Kind: FieldKindBool, Doc: "When true, fail the check if the text matches instead of requiring a match"}, {Name: "params.case_insensitive", Kind: FieldKindBool, Doc: "Perform ASCII case-insensitive substring matching"}}, Validate: validateVerificationAction},
+		{Type: "source_verification", Protocols: []string{"*"}, EffectiveProtocols: []string{"http", "soap"}, Summary: "Registers, pauses, or resumes a positional per-VUser HTTP response check.", Fields: []FieldSpec{{Name: "params.operation", Kind: FieldKindString, Required: true, Doc: "register, pause, or resume"}, {Name: "params.id", Kind: FieldKindString, Required: true, Doc: "Stable check ID"}, {Name: "params.text", Kind: FieldKindString, Doc: "Literal substring or pattern to match in the captured response"}, {Name: "params.scope", Kind: FieldKindString, Doc: "all, body, headers, noresource, or resource"}, {Name: "params.fail_if_found", Kind: FieldKindBool, Doc: "When true, fail the check if the text matches instead of requiring a match"}, {Name: "params.case_insensitive", Kind: FieldKindBool, Doc: "Perform ASCII case-insensitive substring matching"}}, Validate: validateVerificationAction},
 		{
 			Type:      "control_parallel",
 			Protocols: []string{"*"},
@@ -79,14 +79,16 @@ func engineActionSpecs() []ActionSpec {
 			},
 		},
 		{
-			Type:      "cookie_clear",
-			Protocols: []string{"*"},
-			Summary:   "Clears every cookie in the VUser's HTTP session at this point (imported from web_cleanup_cookies). Protocols without a cookie store treat it as a no-op.",
+			Type:               "cookie_clear",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http", "soap", "java_http"},
+			Summary:            "Clears every cookie in the VUser's HTTP session at this point (imported from web_cleanup_cookies). Protocols without a cookie store treat it as a no-op.",
 		},
 		{
-			Type:      "cookie_set",
-			Protocols: []string{"*"},
-			Summary:   "Sets (or, with params.remove, expires) one cookie in the VUser's HTTP cookie store at this point (imported from web_add_cookie and web_remove_cookie). A later Set-Cookie from the server replaces it. Protocols without a cookie store treat it as a no-op.",
+			Type:               "cookie_set",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http", "soap"},
+			Summary:            "Sets (or, with params.remove, expires) one cookie in the VUser's HTTP cookie store at this point (imported from web_add_cookie and web_remove_cookie). A later Set-Cookie from the server replaces it. Protocols without a cookie store treat it as a no-op.",
 			Fields: []FieldSpec{
 				{Name: "params.name", Kind: FieldKindString, Required: true, Doc: "Cookie name."},
 				{Name: "params.value", Kind: FieldKindString, Doc: "Cookie value; templates are resolved at run time."},
@@ -97,9 +99,10 @@ func engineActionSpecs() []ActionSpec {
 			},
 		},
 		{
-			Type:      "http_async_start",
-			Protocols: []string{"*"},
-			Summary:   "Starts a background HTTP conversation (imported from web_reg_async_attributes, or recorded): params.request is sent repeatedly while the script continues, until http_async_stop or the end of the iteration, or once as a background request. Responses are recorded as \"async <id>\" (a background request's under its step's own name) and their extractors and callbacks run on the virtual user between actions. HTTP scripts only.",
+			Type:               "http_async_start",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http"},
+			Summary:            "Starts a background HTTP conversation (imported from web_reg_async_attributes, or recorded): params.request is sent repeatedly while the script continues, until http_async_stop or the end of the iteration, or once as a background request. Responses are recorded as \"async <id>\" (a background request's under its step's own name) and their extractors and callbacks run on the virtual user between actions. HTTP scripts only.",
 			Fields: []FieldSpec{
 				{Name: "params.id", Kind: FieldKindString, Required: true, Doc: "Conversation ID used by http_async_stop; at most 8 repeating conversations run per virtual user."},
 				{Name: "params.pattern", Kind: FieldKindEnum, Enum: []string{"poll", "long_poll", "push", "once"}, Doc: "poll sends the request every interval_ms, the first one as part of this step (its response is applied before the script continues); long_poll re-sends it as soon as a response arrives; push re-opens a streaming response (read as server-sent events, see params.stream on HTTP requests) when it ends; once sends it one time, a background request such as an app's logging or analytics call, recorded under its own name and ended by its response (no http_async_stop needed, and one waits for those still in flight; the same step may send it again while one is in flight; at most 16 are in flight per virtual user, and the next waits for the oldest). Defaults to poll."},
@@ -109,17 +112,19 @@ func engineActionSpecs() []ActionSpec {
 			},
 		},
 		{
-			Type:      "http_async_stop",
-			Protocols: []string{"*"},
-			Summary:   "Stops a background HTTP conversation and applies its last responses (imported from web_stop_async).",
+			Type:               "http_async_stop",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http"},
+			Summary:            "Stops a background HTTP conversation and applies its last responses (imported from web_stop_async).",
 			Fields: []FieldSpec{
 				{Name: "params.id", Kind: FieldKindString, Required: true, Doc: "Conversation ID given to http_async_start."},
 			},
 		},
 		{
-			Type:      "http_sync",
-			Protocols: []string{"*"},
-			Summary:   "Waits until a background conversation or a WebSocket message callback sets a variable (imported from web_sync), applying conversation responses and dispatching ws_on_message callbacks while it waits.",
+			Type:               "http_sync",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http"},
+			Summary:            "Waits until a background conversation or a WebSocket message callback sets a variable (imported from web_sync), applying conversation responses and dispatching ws_on_message callbacks while it waits.",
 			Fields: []FieldSpec{
 				{Name: "params.variable", Kind: FieldKindString, Required: true, Doc: "Variable to wait for (without the var. prefix)."},
 				{Name: "params.value", Kind: FieldKindString, Doc: "Value to wait for; without it any non-empty value ends the wait."},
@@ -127,14 +132,16 @@ func engineActionSpecs() []ActionSpec {
 			},
 		},
 		{
-			Type:      "cache_clear",
-			Protocols: []string{"*"},
-			Summary:   "Clears the VUser's simulated HTTP response cache at this point. Protocols without a response cache treat it as a no-op.",
+			Type:               "cache_clear",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http", "soap", "java_http"},
+			Summary:            "Clears the VUser's simulated HTTP response cache at this point. Protocols without a response cache treat it as a no-op.",
 		},
 		{
-			Type:      "http_connections_close",
-			Protocols: []string{"*"},
-			Summary:   "Closes the VUser's idle pooled HTTP connections without interrupting active requests. Protocols without a connection pool treat it as a no-op.",
+			Type:               "http_connections_close",
+			Protocols:          []string{"*"},
+			EffectiveProtocols: []string{"http", "soap"},
+			Summary:            "Closes the VUser's idle pooled HTTP connections without interrupting active requests. Protocols without a connection pool treat it as a no-op.",
 		},
 		{
 			Type:         "error_message",

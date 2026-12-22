@@ -170,7 +170,7 @@ export function normalizeDebugPhase(phase: string): ScriptDebugBreakpoint['phase
  */
 export function withSequenceRequestBreakpoints(breakpoints: ScriptDebugBreakpoint[], phase: string, actionIndex: number, requestCount: number, enabled: boolean): ScriptDebugBreakpoint[] {
   const normalizedPhase = normalizeDebugPhase(phase)
-  const onRequest = (bp: ScriptDebugBreakpoint) => bp.phase === normalizedPhase && bp.action_index === actionIndex && bp.request_index != null && !bp.once
+  const onRequest = (bp: ScriptDebugBreakpoint) => bp.phase === normalizedPhase && bp.action_index === actionIndex && bp.request_index != null && !bp.step_path?.length && !bp.once
   if (!enabled) return breakpoints.filter(bp => !onRequest(bp))
   const set = new Set(breakpoints.filter(onRequest).map(bp => bp.request_index))
   const missing = Array.from({ length: requestCount }, (_, index) => index).filter(index => !set.has(index))
@@ -178,6 +178,8 @@ export function withSequenceRequestBreakpoints(breakpoints: ScriptDebugBreakpoin
 }
 
 export function humanizeStepSegment(segment: string): string {
+  const branch = /^branches\[(\d+)\]\.steps\[(\d+)\]$/.exec(segment)
+  if (branch) return `Branch ${Number(branch[1]) + 1} step ${Number(branch[2]) + 1}`
   const match = /^(\w+)\[(\d+)\]$/.exec(segment)
   if (!match) return segment
   const ordinal = Number(match[2]) + 1

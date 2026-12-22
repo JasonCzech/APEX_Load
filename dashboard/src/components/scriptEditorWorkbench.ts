@@ -180,10 +180,10 @@ export interface ShortcutBreakpointContext {
 
 function shortcutBreakpointLocation(phase: string, actionIndex: number, stepPath?: readonly string[]): ShortcutBreakpointTarget {
   if (!stepPath?.length) return { phase, actionIndex }
-  // A request of a sequence, top-level or nested, is addressed by its index, as
-  // the outline's own toggle and gutter key it (containerChildSteps gives every
-  // sequence child a requestIndex), so F9 sets the breakpoint the row shows.
-  const request = /^requests\[(\d+)\]$/.exec(stepPath[stepPath.length - 1])
+  // Top-level sequence requests keep request_index so "All requests" and
+  // existing top-level keys stay compatible; nested sequence requests use the
+  // full step_path so sibling sequences never alias on request_index.
+  const request = stepPath.length === 1 ? /^requests\[(\d+)\]$/.exec(stepPath[0]) : null
   return request ? { phase, actionIndex, requestIndex: Number(request[1]) } : { phase, actionIndex, stepPath: [...stepPath] }
 }
 
@@ -206,11 +206,15 @@ export function shortcutBreakpointTarget({ script, workspaceTab, selectedEvent, 
     if (!selectedEventFromCurrentDraft) return null
     const root = scriptActionsForPhase(script, phase === 'init' || phase === 'teardown' ? phase : 'action')[selectedEvent.action_index]
     const eventPath = selectedEvent.step_path?.length ? selectedEvent.step_path : selectedEvent.request_index != null ? [`requests[${selectedEvent.request_index}]`] : []
-    if (!root || (eventPath.length && !resolveNestedAction(root, eventPath))) return null
-    return shortcutBreakpointLocation(phase, selectedEvent.action_index, selectedEvent.request_index != null ? [`requests[${selectedEvent.request_index}]`] : selectedEvent.step_path)
+    if (!root || (eventPath.length && (!resolveNestedAction(root, eventPath) || isInsideWsCallbackPath(root, eventPath)))) return null
+    return shortcutBreakpointLocation(phase, selectedEvent.action_index, eventPath.length ? eventPath : undefined)
   }
   if (focus) {
-    if (focus.stepPath?.length && focus.action && debugContainerKind(focus.action)) return null
+    if (focus.stepPath?.length) {
+      const root = scriptActionsForPhase(script, focus.phase === 'init' || focus.phase === 'teardown' ? focus.phase : 'action')[focus.actionIndex]
+      if (isInsideWsCallbackPath(root, focus.stepPath)) return null
+      if (focus.action && debugContainerKind(focus.action)) return null
+    }
     return shortcutBreakpointLocation(focus.phase, focus.actionIndex, focus.stepPath)
   }
   if (activeAction !== null) return { phase: 'action', actionIndex: activeAction }
@@ -249,13 +253,48 @@ export function debugSequenceKey(phase: string, actionIndex: number): string {
   return `${phase}:${actionIndex}`
 }
 
-// debugContainerKind reports which container an action is, mirroring the engine's
-// replayContainerKind (http_sequence + control_if/control_switch/control_loop).
-export function debugContainerKind(action: ScriptActionDefinition): '' | 'http_sequence' | 'control_if' | 'control_switch' | 'control_loop' | 'control_parallel' {
+export type DebugContainerKind = 'http_sequence' | 'control_if' | 'control_switch' | 'control_loop' | 'control_parallel'
+
+export type OutlineContainerKind = DebugContainerKind | 'ws_on_message' | 'http_async_start'
+
+// debugContainerKind reports which replay-breakable container an action is,
+// mirroring the engine's replayContainerKind (http_sequence + control_if/control_switch/control_loop/control_parallel).
+// ws_on_message and http_async_start execute as leaf registration steps during replay.
+export function debugContainerKind(action: ScriptActionDefinition): '' | DebugContainerKind {
   const t = (action.type || '').toLowerCase().trim()
-  if (t === 'http_sequence') return 'http_sequence'
-	if (t === 'control_if' || t === 'control_switch' || t === 'control_loop' || t === 'control_parallel') return t
+  if (t === 'http_sequence') return t
+  if (t === 'control_if' || t === 'control_switch' || t === 'control_loop' || t === 'control_parallel') return t
   return ''
+}
+
+// outlineContainerKind reports which actions expand as containers in the
+// Author/Debug outline (replay containers, ws_on_message callbacks, and
+// http_async_start steps that have callback branches).
+export function outlineContainerKind(action: ScriptActionDefinition): '' | OutlineContainerKind {
+  const kind = debugContainerKind(action)
+  if (kind) return kind
+  const t = (action.type || '').toLowerCase().trim()
+  if (t === 'ws_on_message') return 'ws_on_message'
+  if (t === 'http_async_start' && (action.control?.branches?.length ?? 0) > 0) return 'http_async_start'
+  return ''
+}
+
+// isInsideWsCallbackPath returns true when stepPath descends into a
+// ws_on_message or http_async_start callback list (the registration step
+// itself returns false).
+export function isInsideWsCallbackPath(
+  root: ScriptActionDefinition | undefined,
+  stepPath: readonly string[] | undefined,
+): boolean {
+  if (!root || !stepPath?.length) return false
+  let current: ScriptActionDefinition | null = root
+  for (let depth = 0; depth < stepPath.length; depth += 1) {
+    if (!current) return false
+    const t = (current.type || '').toLowerCase().trim()
+    if (t === 'ws_on_message' || t === 'http_async_start') return true
+    current = resolveNestedAction(current, [stepPath[depth]])
+  }
+  return false
 }
 
 // debugStepPathKey is the breakpoint/lookup key for a control-flow leaf, keyed by
@@ -291,11 +330,14 @@ export function containerChildSteps(action: ScriptActionDefinition, kind: string
 		const fallback = (action.control?.default || []).map((child, stepIndex) => ({ action: child, segment: `default[${stepIndex}]` }))
 		return [...cases, ...fallback]
 	}
-	if (kind === 'control_parallel') {
-		return (action.control?.branches || []).flatMap((branch, branchIndex) =>
-			(branch.steps || []).map((child, stepIndex) => ({ action: child, segment: `branches[${branchIndex}].steps[${stepIndex}]` })),
-		)
-	}
+  if (kind === 'control_parallel' || kind === 'http_async_start') {
+    return (action.control?.branches || []).flatMap((branch, branchIndex) =>
+      (branch.steps || []).map((child, stepIndex) => ({ action: child, segment: `branches[${branchIndex}].steps[${stepIndex}]` })),
+    )
+  }
+  if (kind === 'ws_on_message') {
+    return (action.control?.steps || []).map((child, i) => ({ action: child, segment: `then[${i}]` }))
+  }
   return []
 }
 
@@ -306,54 +348,147 @@ export function containerChildSteps(action: ScriptActionDefinition, kind: string
 // `action`, so non-container scripts render exactly as before.
 export type DebugRailRenderRow =
   | { kind: 'action'; key: string; depth: number; row: ScriptPhaseActionRow }
-	| { kind: 'container'; key: string; depth: number; row: ScriptPhaseActionRow; containerType: 'http_sequence' | 'control_if' | 'control_switch' | 'control_loop' | 'control_parallel'; name: string; leafCount: number; expanded: boolean; stepPath: string[] }
-  | { kind: 'leaf'; key: string; depth: number; row: ScriptPhaseActionRow; name: string; method: string; target: string; stepPath: string[]; requestIndex?: number; childAction: ScriptActionDefinition }
+  | { kind: 'container'; key: string; depth: number; row: ScriptPhaseActionRow; containerType: OutlineContainerKind; name: string; leafCount: number; expanded: boolean; stepPath: string[]; unbreakableCallback?: boolean }
+  | { kind: 'leaf'; key: string; depth: number; row: ScriptPhaseActionRow; name: string; method: string; target: string; stepPath: string[]; requestIndex?: number; childAction: ScriptActionDefinition; unbreakableCallback?: boolean }
+
+// debugRailItemTakesBreakpoint reports whether a rail row maps to a step the
+// replay engine can pause on (top-level actions, non-callback leaves, and
+// ws_on_message registration steps not nested inside another ws_on_message).
+export function debugRailItemTakesBreakpoint(item: DebugRailRenderRow): boolean {
+  if (item.kind === 'action') return true
+  if (item.unbreakableCallback) return false
+  if (item.kind === 'leaf') return true
+  return item.containerType === 'ws_on_message' || item.containerType === 'http_async_start'
+}
+
+// debugRailItemMatchesFocus matches a rendered rail row to an Author/Debug
+// focus coordinate by phase, action index, and stepPath (immune to '#' vs '|'
+// key separators or omitted focus.key).
+export function debugRailItemMatchesFocus(
+  item: DebugRailRenderRow,
+  focus: { phase: string; actionIndex: number; stepPath?: readonly string[] } | null | undefined,
+): boolean {
+  if (!focus || item.row.phase !== focus.phase || item.row.actionIndex !== focus.actionIndex) return false
+  const itemPath = item.kind === 'action' ? [] : item.stepPath
+  const focusPath = focus.stepPath || []
+  return itemPath.length === focusPath.length && itemPath.every((seg, idx) => seg === focusPath[idx])
+}
+
+export interface DebugRunToTargetContext {
+  script: ScriptDefinition
+  selectedReplayEvent?: { phase?: string; action_index?: number; request_index?: number; step_path?: string[] } | null
+  selectedEventFromCurrentDraft?: boolean
+  selectedDebugRow?: ScriptPhaseActionRow | null
+  authorCodeFocus?: { phase: ScriptActionPhase; actionIndex: number; stepPath?: string[] } | null
+  debugSelectedItem?: DebugRailRenderRow
+}
+
+// resolveDebugRunToTarget computes the "Run to selected action" target without
+// mixing selectedReplayEvent coordinates with stale authorCodeFocus coordinates.
+export function resolveDebugRunToTarget({
+  script,
+  selectedReplayEvent,
+  selectedEventFromCurrentDraft,
+  selectedDebugRow,
+  authorCodeFocus,
+  debugSelectedItem,
+}: DebugRunToTargetContext): { phase: string; action_index: number; request_index?: number; step_path?: string[] } | null {
+  if (selectedReplayEvent) {
+    if (!selectedEventFromCurrentDraft || !selectedDebugRow) return null
+    const eventPath = selectedReplayEvent.step_path?.length
+      ? selectedReplayEvent.step_path
+      : selectedReplayEvent.request_index != null
+        ? [`requests[${selectedReplayEvent.request_index}]`]
+        : []
+    const root = scriptActionsForPhase(script, selectedDebugRow.phase)[selectedDebugRow.actionIndex]
+    if (!root || (eventPath.length > 0 && (!resolveNestedAction(root, eventPath) || isInsideWsCallbackPath(root, eventPath)))) {
+      return null
+    }
+    const topRequestMatch = eventPath.length === 1 ? /^requests\[(\d+)\]$/.exec(eventPath[0]) : null
+    return {
+      phase: selectedDebugRow.phase,
+      action_index: selectedDebugRow.actionIndex,
+      ...(topRequestMatch
+        ? { request_index: Number(topRequestMatch[1]) }
+        : eventPath.length > 0
+          ? { step_path: [...eventPath] }
+          : {}),
+    }
+  }
+  const focusPath = authorCodeFocus?.stepPath || []
+  if (focusPath.length > 0 && authorCodeFocus) {
+    const root = scriptActionsForPhase(script, authorCodeFocus.phase)[authorCodeFocus.actionIndex]
+    if (isInsideWsCallbackPath(root, focusPath)) return null
+    const targetAction = resolveNestedAction(root, focusPath)
+    if (!targetAction || debugContainerKind(targetAction)) return null
+    const requestMatch = focusPath.length === 1 ? /^requests\[(\d+)\]$/.exec(focusPath[0]) : null
+    return {
+      phase: authorCodeFocus.phase,
+      action_index: authorCodeFocus.actionIndex,
+      ...(requestMatch ? { request_index: Number(requestMatch[1]) } : { step_path: [...focusPath] }),
+    }
+  }
+  if (
+    debugSelectedItem
+    && debugSelectedItem.kind !== 'action'
+    && (debugSelectedItem.unbreakableCallback || (debugSelectedItem.kind === 'container' && debugSelectedItem.stepPath.length > 0 && !debugRailItemTakesBreakpoint(debugSelectedItem)))
+  ) {
+    return null
+  }
+  const row = selectedDebugRow || debugSelectedItem?.row
+  if (!row) return null
+  return { phase: row.phase, action_index: row.actionIndex }
+}
 
 // countContainerLeaves counts the static leaf steps under a container (recursively).
 function countContainerLeaves(action: ScriptActionDefinition): number {
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   if (!kind) return 0
-  return containerChildSteps(action, kind).reduce((n, step) => n + (debugContainerKind(step.action) ? countContainerLeaves(step.action) : 1), 0)
+  return containerChildSteps(action, kind).reduce((n, step) => n + (outlineContainerKind(step.action) ? countContainerLeaves(step.action) : 1), 0)
 }
 
 export function buildDebugRailRenderRows(rows: ScriptPhaseActionRow[], expandedKeys: Set<string>): DebugRailRenderRow[] {
   const out: DebugRailRenderRow[] = []
-	const emitContainer = (row: ScriptPhaseActionRow, action: ScriptActionDefinition, kind: 'http_sequence' | 'control_if' | 'control_switch' | 'control_loop' | 'control_parallel', stepPath: string[], depth: number) => {
+  const emitContainer = (row: ScriptPhaseActionRow, action: ScriptActionDefinition, kind: OutlineContainerKind, stepPath: string[], depth: number, insideWsCallback: boolean) => {
     const expanded = expandedKeys.has(containerExpandKey(row.phase, row.actionIndex, stepPath))
     out.push({
       kind: 'container',
       key: containerExpandKey(row.phase, row.actionIndex, stepPath),
       depth, row, containerType: kind,
-	  name: action.name || (kind === 'http_sequence' ? 'Sequence' : kind === 'control_if' ? 'If / Else' : kind === 'control_switch' ? 'Switch' : kind === 'control_parallel' ? 'Parallel' : 'Loop'),
+      name: action.name || (kind === 'http_sequence' ? 'Sequence' : kind === 'control_if' ? 'If / Else' : kind === 'control_switch' ? 'Switch' : kind === 'control_parallel' ? 'Parallel' : kind === 'ws_on_message' ? 'On message' : kind === 'http_async_start' ? 'Async conversation' : 'Loop'),
       leafCount: countContainerLeaves(action),
       expanded, stepPath,
+      unbreakableCallback: insideWsCallback || undefined,
     })
     if (!expanded) return
+    const childInsideWs = insideWsCallback || kind === 'ws_on_message' || kind === 'http_async_start'
     for (const step of containerChildSteps(action, kind)) {
       const childPath = [...stepPath, step.segment]
-      const childKind = debugContainerKind(step.action)
+      const childKind = outlineContainerKind(step.action)
       if (childKind) {
-        emitContainer(row, step.action, childKind, childPath, depth + 1)
+        emitContainer(row, step.action, childKind, childPath, depth + 1, childInsideWs)
       } else {
+        const leafRequestIndex = childPath.length === 1 ? step.requestIndex : undefined
         out.push({
           kind: 'leaf',
-          key: step.requestIndex != null ? `${debugSequenceKey(row.phase, row.actionIndex)}:${step.requestIndex}` : debugStepPathKey(row.phase, row.actionIndex, childPath),
+          key: leafRequestIndex != null ? `${debugSequenceKey(row.phase, row.actionIndex)}:${leafRequestIndex}` : debugStepPathKey(row.phase, row.actionIndex, childPath),
           depth: depth + 1, row,
           name: step.action.name || step.segment,
           method: step.action.method || step.action.type || 'request',
           target: step.action.target || '',
           stepPath: childPath,
-          requestIndex: step.requestIndex,
+          requestIndex: leafRequestIndex,
           childAction: step.action,
+          unbreakableCallback: childInsideWs || undefined,
         })
       }
     }
   }
 
   for (const row of rows) {
-    const kind = debugContainerKind(row.action)
+    const kind = outlineContainerKind(row.action)
     if (kind) {
-      emitContainer(row, row.action, kind, [], 0)
+      emitContainer(row, row.action, kind, [], 0, false)
     } else {
       out.push({ kind: 'action', key: debugSequenceKey(row.phase, row.actionIndex), depth: 0, row })
     }
@@ -586,6 +721,18 @@ function transactionMarker(name: string, fn: 'lr_start_transaction' | 'lr_end_tr
  * endpoints — which is the classic LoadRunner transaction semantic. Returns the
  * list unchanged for an empty name or an out-of-range range.
  */
+/**
+ * Build a balanced lr_start_transaction / lr_end_transaction marker pair for
+ * transaction `name`.
+ */
+export function buildTransactionMarkerPair(name: string): [ScriptActionDefinition, ScriptActionDefinition] {
+  const trimmed = name.trim()
+  return [
+    transactionMarker(trimmed, 'lr_start_transaction'),
+    transactionMarker(trimmed, 'lr_end_transaction'),
+  ]
+}
+
 export function wrapActionsInTransactionMarkers(
   actions: ScriptActionDefinition[],
   startIndex: number,
@@ -596,11 +743,12 @@ export function wrapActionsInTransactionMarkers(
   const lo = Math.min(startIndex, endIndex)
   const hi = Math.max(startIndex, endIndex)
   if (!trimmed || lo < 0 || hi >= actions.length || lo > hi) return actions
+  const [start, end] = buildTransactionMarkerPair(trimmed)
   return [
     ...actions.slice(0, lo),
-    transactionMarker(trimmed, 'lr_start_transaction'),
+    start,
     ...actions.slice(lo, hi + 1),
-    transactionMarker(trimmed, 'lr_end_transaction'),
+    end,
     ...actions.slice(hi + 1),
   ]
 }

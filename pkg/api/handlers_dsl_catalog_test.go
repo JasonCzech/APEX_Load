@@ -30,10 +30,12 @@ func TestHandleListDSLActionsReturnsFullCatalog(t *testing.T) {
 			Kind string `json:"kind"`
 		} `json:"common_fields"`
 		Actions []struct {
-			Type             string   `json:"type"`
-			Protocols        []string `json:"protocols"`
-			Summary          string   `json:"summary"`
-			ExecutionPosture string   `json:"execution_posture"`
+			Type               string   `json:"type"`
+			Protocols          []string `json:"protocols"`
+			EffectiveProtocols []string `json:"effective_protocols"`
+			Summary            string   `json:"summary"`
+			ExecutionPosture   string   `json:"execution_posture"`
+			ExecutionNote      string   `json:"execution_note"`
 		} `json:"actions"`
 	}
 	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
@@ -47,12 +49,16 @@ func TestHandleListDSLActionsReturnsFullCatalog(t *testing.T) {
 	}
 	types := make(map[string]bool, len(result.Actions))
 	postures := make(map[string]string, len(result.Actions))
+	notes := make(map[string]string, len(result.Actions))
+	effective := make(map[string][]string, len(result.Actions))
 	for _, action := range result.Actions {
 		if action.Summary == "" {
 			t.Errorf("%s: missing summary in API payload", action.Type)
 		}
 		types[action.Type] = true
 		postures[action.Type] = action.ExecutionPosture
+		notes[action.Type] = action.ExecutionNote
+		effective[action.Type] = action.EffectiveProtocols
 	}
 	for _, expected := range []string{"GET", "http_sequence", "browser_click", "ws_send", "grpc_unary", "db_query", "dns_query", "jms_publish", "kafka_produce", "control_if", "rendezvous"} {
 		if !types[expected] {
@@ -61,6 +67,33 @@ func TestHandleListDSLActionsReturnsFullCatalog(t *testing.T) {
 	}
 	if postures["sapgui_connect"] != "external_runner_required" {
 		t.Errorf("sapgui_connect execution posture = %q", postures["sapgui_connect"])
+	}
+	if postures["java_vuser_run"] != "external_runner_required" || strings.TrimSpace(notes["java_vuser_run"]) == "" {
+		t.Errorf("java_vuser_run execution posture/note = %q / %q", postures["java_vuser_run"], notes["java_vuser_run"])
+	}
+	if !slices.Equal(effective["http_async_start"], []string{"http"}) {
+		t.Errorf("http_async_start effective_protocols = %v, want [http]", effective["http_async_start"])
+	}
+	if !slices.Equal(effective["http_async_stop"], []string{"http"}) {
+		t.Errorf("http_async_stop effective_protocols = %v, want [http]", effective["http_async_stop"])
+	}
+	if !slices.Equal(effective["http_sync"], []string{"http"}) {
+		t.Errorf("http_sync effective_protocols = %v, want [http]", effective["http_sync"])
+	}
+	if !slices.Equal(effective["source_verification"], []string{"http", "soap"}) {
+		t.Errorf("source_verification effective_protocols = %v, want [http soap]", effective["source_verification"])
+	}
+	if !slices.Equal(effective["cookie_clear"], []string{"http", "soap", "java_http"}) {
+		t.Errorf("cookie_clear effective_protocols = %v, want [http soap java_http]", effective["cookie_clear"])
+	}
+	if !slices.Equal(effective["cache_clear"], []string{"http", "soap", "java_http"}) {
+		t.Errorf("cache_clear effective_protocols = %v, want [http soap java_http]", effective["cache_clear"])
+	}
+	if !slices.Equal(effective["cookie_set"], []string{"http", "soap"}) {
+		t.Errorf("cookie_set effective_protocols = %v, want [http soap]", effective["cookie_set"])
+	}
+	if !slices.Equal(effective["http_connections_close"], []string{"http", "soap"}) {
+		t.Errorf("http_connections_close effective_protocols = %v, want [http soap]", effective["http_connections_close"])
 	}
 }
 
@@ -99,6 +132,9 @@ func TestHandleListDSLActionsFiltersByProtocol(t *testing.T) {
 	}
 	if types["browser_click"] || types["kafka_produce"] {
 		t.Error("websocket filter leaked other protocols' actions")
+	}
+	if types["http_async_start"] || types["cookie_clear"] || types["source_verification"] {
+		t.Error("websocket filter leaked HTTP-only engine actions")
 	}
 }
 

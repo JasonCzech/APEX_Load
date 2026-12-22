@@ -64,14 +64,72 @@ export const APPIUM_LAUNCH_APP_ACTION: Action = {
   think_time_after: true,
 }
 
-// Starting params for an action type the author picks when inserting a step,
-// for types whose required params have a sensible default.
-export const ACTION_TYPE_TEMPLATES: Readonly<Record<string, Action>> = {
-  appium_launch_app: APPIUM_LAUNCH_APP_ACTION,
-}
-
 export const EMPTY_SOAP_ACTION: Action = {
   name: '', type: 'POST', method: 'POST', target: '', headers: {}, body: '',
   extractors: [], assertions: [{ type: 'status_code', expected: 200 }], think_time_after: true,
   soap: { action: '', operation: '', body_mode: 'raw_xml' },
+}
+
+export const EMPTY_JAVA_HTTP_ACTION: Action = {
+  name: '', type: 'POST', method: 'POST', target: '', headers: {}, body: '',
+  extractors: [], assertions: [{ type: 'status_code', expected: 200 }], think_time_after: true,
+}
+
+export const EMPTY_KAFKA_ACTION: Action = {
+  name: '', type: 'kafka_produce', target: 'events', headers: {}, body: '{"id":"{{fn.uuid()}}"}',
+  params: { key: '{{fn.uuid()}}' }, extractors: [], assertions: [{ type: 'offset_advanced' }],
+  think_time_after: true,
+}
+
+export const EMPTY_EVENTHUBS_ACTION: Action = {
+  name: '', type: 'eventhubs_produce', target: '', headers: {}, body: '',
+  params: {}, metadata: {}, extractors: [], assertions: [],
+  think_time_after: true,
+}
+
+export const EMPTY_JAVA_VUSER_ACTION: Action = {
+  name: '', type: 'java_vuser_run', target: 'Actions',
+  params: { method: 'action' }, metadata: {}, extractors: [], assertions: [],
+  think_time_after: true,
+}
+
+export const EMPTY_SAPGUI_ACTION: Action = {
+  name: '', type: 'sapgui_connect', target: '',
+  params: {}, metadata: {}, extractors: [], assertions: [],
+  think_time_after: true,
+}
+
+function templateProtocolFamily(protocol: string): string {
+  const trimmed = (protocol || '').trim()
+  if (trimmed === 'http/1.1' || trimmed === 'http/2' || trimmed === 'http/3') return 'http'
+  if (trimmed === 'jms' || trimmed.startsWith('jms-')) return 'jms'
+  return trimmed
+}
+
+/**
+ * Returns a fresh cloned blank action template matching the given script
+ * protocol. Stays dependency-free so runtime settings models do not pull in
+ * API clients or CodeMirror.
+ */
+export function emptyActionForProtocol(protocol: string, name = ''): Action {
+  let template: Action
+  switch (templateProtocolFamily(protocol)) {
+    case 'browser': template = EMPTY_BROWSER_ACTION; break
+    case 'jms': template = EMPTY_JMS_ACTION; break
+    case 'soap': template = EMPTY_SOAP_ACTION; break
+    case 'java_http': template = EMPTY_JAVA_HTTP_ACTION; break
+    case 'websocket': template = EMPTY_WEBSOCKET_ACTION; break
+    case 'grpc': template = EMPTY_GRPC_ACTION; break
+    case 'database': template = EMPTY_DATABASE_ACTION; break
+    case 'network': template = EMPTY_NETWORK_ACTION; break
+    case 'appium': template = EMPTY_APPIUM_ACTION; break
+    case 'kafka': template = EMPTY_KAFKA_ACTION; break
+    case 'eventhubs': template = EMPTY_EVENTHUBS_ACTION; break
+    case 'java_vuser': template = EMPTY_JAVA_VUSER_ACTION; break
+    case 'sap_gui': template = EMPTY_SAPGUI_ACTION; break
+    default: template = EMPTY_ACTION; break
+  }
+  const cloned = structuredClone(template)
+  if (name) cloned.name = name
+  return cloned
 }

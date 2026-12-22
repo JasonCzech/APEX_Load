@@ -809,9 +809,11 @@ export function ScriptReplayDebuggerView({
   // following execution); otherwise the step selected in either workspace.
   const debugOutlineSelection = useMemo<ScriptOutlineSelection | null>(() => {
     if (!selectedReplayEvent || typeof selectedReplayEvent.action_index !== 'number') return outlineSelection
-    const stepPath = selectedReplayEvent.request_index != null
-      ? [`requests[${selectedReplayEvent.request_index}]`]
-      : selectedReplayEvent.step_path?.length ? selectedReplayEvent.step_path : undefined
+    const stepPath = selectedReplayEvent.step_path?.length
+      ? selectedReplayEvent.step_path
+      : selectedReplayEvent.request_index != null
+        ? [`requests[${selectedReplayEvent.request_index}]`]
+        : undefined
     return { phase: normalizeDebugPhase(selectedReplayEvent.phase), actionIndex: selectedReplayEvent.action_index, stepPath }
   }, [outlineSelection, selectedReplayEvent])
   const parameterUsageSummaries = useMemo(() => (script.parameters || []).map(parameter => {

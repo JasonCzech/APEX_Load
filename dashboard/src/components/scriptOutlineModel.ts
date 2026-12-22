@@ -15,7 +15,7 @@ import {
   actionTransactionName,
   buildDebugRailRenderRows,
   containerChildSteps,
-  debugContainerKind,
+  outlineContainerKind,
   debugSequenceKey,
   type DebugRailRenderRow,
   type ScriptActionPhase,
@@ -236,9 +236,9 @@ export function fitOutlineName(name: string, width: number, measure: (text: stri
 }
 
 function stepBadge(action: ScriptActionDefinition): string {
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   // Imported LoadRunner calls are all "source_*" types; the prefix says nothing here.
-  return humanActionType(kind || action.method || action.type).replace(/^Source /, '')
+  return humanActionType((kind || action.method || action.type).replace(/^source_/i, ''))
 }
 
 // --- Building ------------------------------------------------------------------
@@ -368,7 +368,7 @@ function finishNodes(nodes: OutlineNode[], transactionName: string, measures: Ma
 }
 
 function stepEmittingSlaName(action: ScriptActionDefinition): string {
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   if (kind !== 'http_sequence') return ''
   const meta = action.metadata as Record<string, unknown> | undefined
   const params = action.params as Record<string, unknown> | undefined
@@ -515,7 +515,7 @@ export function isHttpOutlineAction(action: ScriptActionDefinition): boolean {
   if (!action) return false
   const rawType = (action.type || '').trim()
   const lowerType = rawType.toLowerCase()
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   if (kind) {
     return kind === 'http_sequence' || lowerType === 'http_sequence' || containerChildSteps(action, kind).some(child => isHttpOutlineAction(child.action))
   }
@@ -545,7 +545,7 @@ function nestedItemAction(item: DebugRailRenderRow): ScriptActionDefinition | nu
   let current: ScriptActionDefinition | undefined = item.row.action
   for (const segment of item.stepPath) {
     if (!current) return null
-    const kind = debugContainerKind(current)
+    const kind = outlineContainerKind(current)
     if (!kind) return null
     current = containerChildSteps(current, kind).find(step => step.segment === segment)?.action
   }
@@ -565,7 +565,7 @@ export function outlineNodeRows(node: OutlineNode): ScriptPhaseActionRow[] {
 
 /** Whether a request or step inside a sequence or block (at any depth) matches the search. */
 function blockHasMatch(action: ScriptActionDefinition, needle: string, httpOnly = false): boolean {
-  const kind = debugContainerKind(action)
+  const kind = outlineContainerKind(action)
   return Boolean(kind) && containerChildSteps(action, kind).some(({ action: child }) => {
     if (httpOnly && !isHttpOutlineAction(child)) return false
     return [child.name, child.type, child.target].some(value => Boolean(value && value.toLowerCase().includes(needle))) || blockHasMatch(child, needle, httpOnly)
@@ -586,7 +586,7 @@ function openingEveryBlock(row: ScriptPhaseActionRow, open: Set<string>): Set<st
 export function outlineContainerKeys(model: OutlineModel): Set<string> {
   const keys = new Set<string>()
   for (const step of model.stepsByKey.values()) {
-    if (!debugContainerKind(step.row.action)) continue
+    if (!outlineContainerKind(step.row.action)) continue
     for (const key of openingEveryBlock(step.row, new Set())) keys.add(key)
   }
   return keys
@@ -623,7 +623,7 @@ export function visibleOutlineRows(model: OutlineModel, view: OutlineViewState):
       const matches = !filtered || nodeMatches(node, needle, httpOnly)
       if (filtered && !matches && !nodeHasMatch(node, needle, httpOnly)) continue
       if (node.kind === 'step') {
-        const container = debugContainerKind(node.row.action)
+        const container = outlineContainerKind(node.row.action)
         const searchOpens = filtered && blockHasMatch(node.row.action, needle, httpOnly)
         const expanded = Boolean(container) && (searchOpens || view.expandedContainers.has(node.key))
         out.push({
