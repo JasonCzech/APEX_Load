@@ -298,8 +298,9 @@ func testArchiveFinalizationPublishesReceipts(t *testing.T, s *SQLiteStore) {
 	}
 }
 
-// Device evidence receipts: each segment and screenshot of one session has
-// its own source generation, so a session's artifacts never collide.
+// Device evidence receipts: each segment, screenshot and log of one
+// session has its own source generation, so a session's artifacts never
+// collide.
 func TestRunEvidenceReceiptDeviceKinds(t *testing.T) {
 	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
@@ -311,7 +312,7 @@ func TestRunEvidenceReceiptDeviceKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	recording := strings.Repeat("ab", 16)
-	for index, kind := range []string{EvidenceKindDeviceVideo, EvidenceKindDeviceVideo, EvidenceKindDeviceScreenshot} {
+	for index, kind := range []string{EvidenceKindDeviceVideo, EvidenceKindDeviceVideo, EvidenceKindDeviceScreenshot, EvidenceKindDeviceLog} {
 		stem := kind + "_" + recording + "_0000" + string(rune('1'+index))
 		receipt := RunEvidenceReceipt{TestID: "device-run", ExecutionGeneration: 1, SourceIdentity: "source-a", SourceGeneration: stem, Sequence: int64(index + 1), Kind: kind, Name: stem + ".bin", SHA256: strings.Repeat("c", 64), Bytes: 7}
 		if state, err := s.AcceptRunEvidenceReceipt(receipt); err != nil || state != EvidenceReceiptAccepted {
@@ -319,11 +320,11 @@ func TestRunEvidenceReceiptDeviceKinds(t *testing.T) {
 		}
 	}
 	receipts, err := s.ListRunEvidenceReceipts("device-run")
-	if err != nil || len(receipts) != 3 {
+	if err != nil || len(receipts) != 4 {
 		t.Fatalf("receipts %+v %v", receipts, err)
 	}
 	bad := evidenceReceiptFixture("device-run", "source-a", "x1", 1)
-	bad.Kind = "device_log"
+	bad.Kind = "device_trace"
 	if _, err := s.AcceptRunEvidenceReceipt(bad); err == nil {
 		t.Fatal("an unknown evidence kind was accepted")
 	}

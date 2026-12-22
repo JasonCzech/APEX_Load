@@ -27,6 +27,9 @@ const (
 	// extension, so every one has its own receipt.
 	EvidenceKindDeviceVideo      = "device_video"
 	EvidenceKindDeviceScreenshot = "device_screenshot"
+	// EvidenceKindDeviceLog is a device session's scrubbed log (MP4.3),
+	// receipted like the session's video and screenshots.
+	EvidenceKindDeviceLog = "device_log"
 	// EvidenceKindDeviceSessions is a generator's device sessions sidecar:
 	// receipted once the run archive's merged sidecar holds its sessions,
 	// so the generator deletes its copy like the pixels.
@@ -81,7 +84,7 @@ func validateRunEvidenceReceipt(r RunEvidenceReceipt) error {
 		return errors.New("evidence receipt needs a bounded source identity")
 	case strings.TrimSpace(r.SourceGeneration) == "" || len(r.SourceGeneration) > 128 || strings.TrimSpace(r.Name) == "" || len(r.Name) > 256:
 		return errors.New("evidence receipt needs a bounded source generation and name")
-	case r.Kind != EvidenceKindHARNative && r.Kind != EvidenceKindHARSynthetic && r.Kind != EvidenceKindInteraction && r.Kind != EvidenceKindDeviceVideo && r.Kind != EvidenceKindDeviceScreenshot && r.Kind != EvidenceKindDeviceSessions:
+	case r.Kind != EvidenceKindHARNative && r.Kind != EvidenceKindHARSynthetic && r.Kind != EvidenceKindInteraction && r.Kind != EvidenceKindDeviceVideo && r.Kind != EvidenceKindDeviceScreenshot && r.Kind != EvidenceKindDeviceLog && r.Kind != EvidenceKindDeviceSessions:
 		return fmt.Errorf("unsupported evidence kind %q", r.Kind)
 	case err != nil || len(sum) != 32 || strings.ToLower(r.SHA256) != r.SHA256:
 		return errors.New("evidence receipt needs a lowercase SHA-256")

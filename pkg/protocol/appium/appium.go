@@ -148,6 +148,9 @@ type Appium struct {
 	// stepAttempt is the next step's attempt (BeginStepAttempt; 0: not
 	// told).
 	stepAttempt int
+	// deviceLogs keeps the sessions' whole device logs when
+	// config.appium.evidence.device_log is on (devlog.go).
+	deviceLogs *deviceLogs
 }
 
 func (a *Appium) Name() string { return ProtocolName }
@@ -155,7 +158,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceVideoV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceVideoV1, FeatureDeviceLogV1}}
 }
 
 // Init opens the Appium session the script's capabilities describe; a device
@@ -197,6 +200,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 		a.sampler = newDeviceSampler(metrics, provider.Name())
 	}
 	a.crash = newCrashWatch(parseEvidenceConfig(config))
+	a.deviceLogs = parseDeviceLogConfig(config, provider.Name())
 	a.evidence = parseDeviceEvidence(config)
 	if a.evidenceShare == nil {
 		a.evidenceShare = protocol.NewDeviceEvidenceShare()
@@ -215,6 +219,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 func (a *Appium) openSession(ctx context.Context) error {
 	sessionCtx, cancel := context.WithTimeout(ctx, a.sessionTimeout)
 	defer cancel()
+	requested := time.Now()
 	session, capabilities, err := a.driver.newSession(sessionCtx, a.capabilities)
 	if err != nil {
 		return fmt.Errorf("start the appium session: %w", err)
@@ -224,6 +229,9 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.lost = false
 	a.lostReason = ""
 	a.readIdleWait(ctx)
+	// The new session's device log starts before its log is probed: the
+	// probe's backlog holds the session's first lines.
+	a.beginDeviceLog(requested)
 	if a.provider != nil {
 		previous := a.record
 		a.record = a.provider.Describe(session, capabilities)
@@ -231,6 +239,9 @@ func (a *Appium) openSession(ctx context.Context) error {
 		// provider's metrics API reads the new record.
 		a.probeMetrics(ctx, &a.record)
 		a.resolveOpenedApp(ctx)
+		// The device clock is measured once the metric probe said whether
+		// the server runs shell commands, before the log's backlog is read.
+		a.measureDeviceLogClock(ctx)
 		// Crash detection reads and discards the log's backlog, so crashes
 		// from before the session are not this run's.
 		a.setupCrashWatch(ctx)
@@ -238,11 +249,14 @@ func (a *Appium) openSession(ctx context.Context) error {
 			a.recordPending = true
 		}
 		a.beginEvidenceSession(ctx)
+		a.nameDeviceLog()
 		return nil
 	}
 	a.resolveOpenedApp(ctx)
+	a.measureDeviceLogClock(ctx)
 	a.setupCrashWatch(ctx)
 	a.beginEvidenceSession(ctx)
+	a.nameDeviceLog()
 	return nil
 }
 
@@ -496,6 +510,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 					a.abandoned = a.abandoned[1:]
 				}
 				a.abandoned = append(a.abandoned, a.session)
+				// The server still holds the session: its log is read
+				// once more, for the lines that explain the loss.
+				result.ExcludedTime += a.drainLostSessionLog(ctx)
 			}
 			a.markSessionLost(err)
 			if !strings.HasPrefix(result.ErrorMessage, protocol.SessionLostPrefix) {
@@ -723,6 +740,7 @@ func (a *Appium) findUntil(ctx context.Context, action *protocol.Action, deadlin
 func (a *Appium) markSessionLost(cause error) {
 	if !a.lost {
 		a.lostReason = strings.TrimSpace(strings.TrimPrefix(cause.Error(), protocol.SessionLostPrefix))
+		a.noteDeviceLogSessionLost()
 	}
 	a.session = ""
 	a.sessionCapabilities = nil

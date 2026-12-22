@@ -1180,12 +1180,14 @@ func (s *deviceSampler) failureReason(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Sprintf("did not answer within the %d ms a sample round may take", s.roundCap().Milliseconds())
 	}
-	text := err.Error()
-	if strings.Contains(text, "adb_shell") || strings.Contains(strings.ToLower(text), "insecure feature") {
-		return "mobile: shell is off on this Appium server; start it with --allow-insecure=uiautomator2:adb_shell"
+	if shellRefused(err) {
+		return shellOffReason
 	}
-	return text
+	return err.Error()
 }
+
+// shellOffReason is the reason of a shell source the server refused.
+const shellOffReason = "mobile: shell is off on this Appium server; start it with --allow-insecure=uiautomator2:adb_shell"
 
 func boundReason(reason string) string {
 	reason = strings.Join(strings.Fields(reason), " ")

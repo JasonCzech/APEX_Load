@@ -132,7 +132,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
                 {crash.process && crash.process !== crash.app && <div><dt>Process</dt><dd>{crash.process}</dd></div>}
                 {crash.exception && <div><dt>Exception</dt><dd className="cell-mono">{crash.exception}</dd></div>}
                 {(crash.message || crash.reason) && <div><dt>Message</dt><dd>{crash.message || crash.reason}</dd></div>}
-                {crash.timestamp && <div><dt>Device log time</dt><dd>{crash.timestamp} (device clock; no offset to the generator clock is recorded)</dd></div>}
+                {crash.timestamp && <div><dt>Device log time</dt><dd>{crash.timestamp} (the device&apos;s clock; the lane&apos;s device log, when kept, maps it onto the generator clock)</dd></div>}
                 {crash.detected_before_step && <div><dt>Found</dt><dd>Before the step began</dd></div>}
                 {crash.events && crash.events > 1 && <div><dt>Events</dt><dd>{crash.events} in this step</dd></div>}
               </dl>

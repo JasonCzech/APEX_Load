@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -199,6 +200,76 @@ func TestDeviceArtifactWithoutArchiveIsNoArchive(t *testing.T) {
 		var omitted *protocol.DeviceEvidenceOmissionError
 		if !errors.As(err, &omitted) || omitted.Reason != protocol.DeviceEvidenceOmittedNoArchive || !protocol.DeviceEvidenceRunFull(err) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A device log moves into the run archive like a segment: a device
+// artifact named device_log_<recording>_<seq>.txt, listed with its
+// session and its description, served, and deleted by acknowledgement. A
+// repeated one is counted, and a nil recorder or a sink without device
+// evidence refuses it as no_archive.
+func TestArchiveRecorderKeepsDeviceLogs(t *testing.T) {
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	service := NewService("log-generator", 10)
+	writer, err := newArchiveRecorder("log-generator", "log-run", "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recording := strings.Repeat("e", 32)
+	offset, zone := int64(40), 0
+	text := []byte("12-20 10:00:00.000 1 1 I T: first\n… 3 lines (90 bytes) left out here: the device log reached its 16 MiB limit, so its start and its end are kept …\n12-20 10:00:01.000 1 1 E T: last\n")
+	log := engine.ScrubbedDeviceLog{Kind: protocol.ArtifactDeviceLog, Group: "Mobile", VUserID: 3, Platform: "android", LogType: "logcat", App: "com.example.app",
+		Recording: recording, Sequence: 2, Text: text, OmittedLines: 3, OmittedBytes: 90,
+		Clock: protocol.DeviceLogClock{OffsetMs: &offset, DeviceUTCOffsetMinutes: &zone, MeasuredAt: time.Now().UTC()}}
+	if err := writer.RecordDeviceLogArtifact(log); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.RecordDeviceLogArtifact(log); err == nil {
+		t.Fatal("a repeated log was kept")
+	}
+	if err := service.finalizeArchiveWriter(writer, "COMPLETE", time.Now().UTC(), ""); err != nil {
+		t.Fatal(err)
+	}
+	name, _ := protocol.DeviceArtifactName(protocol.ArtifactDeviceLog, recording, 2)
+	sum := sha256.Sum256(text)
+	manifest := writer.manifest
+	if len(manifest.DeviceArtifacts) != 1 || manifest.DeviceArtifacts[0].Name != name || manifest.DeviceArtifacts[0].Kind != protocol.ArtifactDeviceLog ||
+		manifest.DeviceArtifacts[0].SHA256 != hex.EncodeToString(sum[:]) || manifest.DeviceArtifacts[0].Bytes != int64(len(text)) || manifest.DeviceEvidenceOmitted[protocol.DeviceEvidenceOmittedDuplicate] != 1 {
+		t.Fatalf("manifest %+v %v", manifest.DeviceArtifacts, manifest.DeviceEvidenceOmitted)
+	}
+	client := harTestClient(t, service)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var sidecar bytes.Buffer
+	if _, err := client.StreamArchiveArtifact(ctx, ArchiveArtifactRequest{TestID: "log-run", Name: manifest.DeviceEvidenceArtifact.Name}, &sidecar, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := protocol.ReadDeviceEvidenceSessions(&sidecar)
+	if err != nil || len(sessions) != 1 || len(sessions[0].Artifacts) != 1 {
+		t.Fatalf("sessions %+v: %v", sessions, err)
+	}
+	entry := sessions[0].Artifacts[0]
+	if entry.Kind != protocol.ArtifactDeviceLog || entry.Log == nil || entry.Log.Lines != 3 || entry.Log.OmittedLines != 3 || entry.Log.OffsetMs == nil || *entry.Log.OffsetMs != 40 || entry.Log.App != "com.example.app" ||
+		sessions[0].Omitted[protocol.ArtifactDeviceLog][protocol.DeviceEvidenceOmittedDuplicate] != 1 {
+		t.Fatalf("entry %+v, omitted %v", entry, sessions[0].Omitted)
+	}
+	var served bytes.Buffer
+	if _, err := client.StreamArchiveArtifact(ctx, ArchiveArtifactRequest{TestID: "log-run", Name: name}, &served, 1<<20); err != nil || !bytes.Equal(served.Bytes(), text) {
+		t.Fatalf("served %q: %v", served.String(), err)
+	}
+	result, err := client.AcknowledgeEvidence(ctx, EvidenceAcknowledgement{TestID: "log-run", Artifacts: []AcknowledgedEvidence{{Name: name, SHA256: hex.EncodeToString(sum[:])}}})
+	if err != nil || len(result.Deleted) != 1 {
+		t.Fatalf("acknowledgement: %+v %v", result, err)
+	}
+	var recorder *archiveRecorder
+	for label, err := range map[string]error{
+		"nil recorder":   recorder.RecordDeviceLogArtifact(log),
+		"no device sink": (&combinedSink{}).RecordDeviceLogArtifact(log),
+	} {
+		var omitted *protocol.DeviceEvidenceOmissionError
+		if !errors.As(err, &omitted) || omitted.Reason != protocol.DeviceEvidenceOmittedNoArchive {
+			t.Errorf("%s: %v", label, err)
 		}
 	}
 }

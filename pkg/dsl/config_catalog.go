@@ -2971,6 +2971,18 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Protocols:   protoAppium,
 		Scopes:      []string{ConfigScopeAuthor},
 	},
+	{
+		Path:        "config.appium.evidence.device_log",
+		Group:       ConfigGroupProtocolBehaviorSession,
+		Subgroup:    "Appium",
+		Label:       "Keep the device log",
+		Description: "Keep each device session's whole log (Android logcat), scrubbed, in the run archive, so editors can read it beside the session's steps in the run report.",
+		Type:        ConfigFieldTypeBoolean,
+		Default:     false,
+		TriState:    true,
+		Protocols:   protoAppium,
+		Scopes:      allScopes,
+	},
 
 	// Browser (Playwright)
 	{

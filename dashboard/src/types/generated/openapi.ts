@@ -8746,6 +8746,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -29231,6 +29232,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -30831,6 +30833,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -39531,6 +39534,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -53350,6 +53354,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -54404,6 +54409,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -55972,6 +55978,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -58845,6 +58852,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -66075,6 +66083,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -74135,6 +74144,7 @@ export interface operations {
       "2XX": {
         content: {
           "image/png": string;
+          "text/plain": string;
           "video/mp4": string;
         };
       };
@@ -74153,22 +74163,12 @@ export interface operations {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
-      "409": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "410": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       "500": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -75730,6 +75730,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -100240,6 +100241,83 @@ export interface operations {
       };
     };
   };
+  "handleGetRunArchiveDeviceSessionLog": {
+    parameters: {
+      "path": {
+        "id": string;
+        "session": string;
+      };
+      "query"?: {
+        "app_only"?: string;
+        "cursor"?: string;
+        "from_at"?: string;
+        "from_ms"?: string;
+        "include_line"?: string;
+        "level"?: string;
+        "limit"?: number;
+        "log"?: string;
+        "q"?: string;
+        "to_at"?: string;
+        "to_ms"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "410": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRunArchiveDeviceSessionSteps": {
     parameters: {
       "path": {
@@ -113946,6 +114024,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -127197,6 +127276,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -128161,6 +128241,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -128710,6 +128791,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -129244,6 +129326,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -129778,6 +129861,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -144682,6 +144766,7 @@ export interface operations {
                 "index_error_ms"?: number;
                 "index_truncated"?: boolean;
                 "kind": string;
+                "log"?: (Record<string, unknown>) | null;
                 "name": string;
                 "partial"?: boolean;
                 "partial_reason"?: string;
@@ -161032,6 +161117,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -193515,6 +193601,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -194945,6 +195032,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -203125,6 +203213,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -213438,6 +213527,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -214998,6 +215088,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -218039,6 +218130,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -220244,6 +220336,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -222585,6 +222678,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -225106,6 +225200,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -227623,6 +227718,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -230144,6 +230240,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -245269,6 +245366,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -252270,6 +252368,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -253322,6 +253421,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -254935,6 +255035,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -261918,6 +262019,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -262475,6 +262577,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -263523,6 +263626,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -265344,6 +265448,7 @@ export interface operations {
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
+                "device_log"?: (boolean) | null;
                 "keep_pixels_after_sensitive_input"?: (boolean) | null;
                 "relaunch_after_crash"?: (boolean) | null;
                 "video"?: (boolean) | null;
@@ -266400,6 +266505,7 @@ export interface operations {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
+                  "device_log"?: (boolean) | null;
                   "keep_pixels_after_sensitive_input"?: (boolean) | null;
                   "relaunch_after_crash"?: (boolean) | null;
                   "video"?: (boolean) | null;
@@ -270248,6 +270354,9 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/device/sessions": {
     "get": operations["handleListRunArchiveDeviceSessions"];
+  };
+  "/api/v1/tests/{id}/archive/device/sessions/{session}/log": {
+    "get": operations["handleGetRunArchiveDeviceSessionLog"];
   };
   "/api/v1/tests/{id}/archive/device/sessions/{session}/steps": {
     "get": operations["handleGetRunArchiveDeviceSessionSteps"];

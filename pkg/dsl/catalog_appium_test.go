@@ -394,6 +394,9 @@ func TestAppiumDeviceEvidenceKeys(t *testing.T) {
 	} {
 		script := appiumObserverScript()
 		mutate(&script.Config.Appium.Evidence)
+		if features := RequiredAppiumRuntimeFeatures(script); slices.Contains(features, FeatureDeviceLogV1) {
+			t.Errorf("%s: features = %v, want no device_log_v1", name, features)
+		}
 		if features := RequiredAppiumRuntimeFeatures(script); !slices.Contains(features, FeatureDeviceVideoV1) {
 			t.Errorf("%s: features = %v", name, features)
 		}
@@ -402,9 +405,25 @@ func TestAppiumDeviceEvidenceKeys(t *testing.T) {
 		}
 	}
 	// Keys set to their defaults ask nothing new of the generator.
-	script.Config.Appium.Evidence = AppiumEvidenceConfig{Video: &off, VideoSegmentSeconds: defaultAppiumVideoSegmentSeconds, KeepPixelsAfterSecret: &off}
-	if features := RequiredAppiumRuntimeFeatures(script); slices.Contains(features, FeatureDeviceVideoV1) {
+	script.Config.Appium.Evidence = AppiumEvidenceConfig{Video: &off, VideoSegmentSeconds: defaultAppiumVideoSegmentSeconds, KeepPixelsAfterSecret: &off, DeviceLog: &off}
+	if features := RequiredAppiumRuntimeFeatures(script); slices.Contains(features, FeatureDeviceVideoV1) || slices.Contains(features, FeatureDeviceLogV1) {
 		t.Fatalf("defaults: features = %v", features)
+	}
+	// The device log needs device_log_v1 alone: a generator without video
+	// still keeps it.
+	logOnly := appiumObserverScript()
+	logOnly.Config.Appium.Evidence.DeviceLog = &on
+	if features := RequiredAppiumRuntimeFeatures(logOnly); !slices.Contains(features, FeatureDeviceLogV1) || slices.Contains(features, FeatureDeviceVideoV1) {
+		t.Fatalf("device log: features = %v", features)
+	}
+	if issues := ValidateScriptIssues(logOnly); len(issues) != 0 {
+		t.Fatalf("device log: issues = %v", issues)
+	}
+	if encoded, _ := json.Marshal(logOnly.Config.Appium.Evidence); string(encoded) != `{"device_log":true}` {
+		t.Fatalf("device log encoded = %s", encoded)
+	}
+	if (AppiumEvidenceConfig{DeviceLog: &off}).IsZero() {
+		t.Fatal("an explicit device_log false is not zero")
 	}
 	// The opt-in is the script author's alone.
 	for _, entry := range ConfigCatalog() {

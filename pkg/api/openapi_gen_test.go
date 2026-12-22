@@ -338,7 +338,7 @@ func TestDatabaseExportOpenAPIContractIsCSV(t *testing.T) {
 }
 
 // The device artifact route serves a video segment or a screenshot.
-func TestDeviceArtifactOpenAPIContractIsVideoOrPNG(t *testing.T) {
+func TestDeviceArtifactOpenAPIContractIsVideoPNGOrLog(t *testing.T) {
 	data, err := GenerateOpenAPIYAML("server.go")
 	if err != nil {
 		t.Fatalf("GenerateOpenAPIYAML: %v", err)
@@ -350,8 +350,21 @@ func TestDeviceArtifactOpenAPIContractIsVideoOrPNG(t *testing.T) {
 		t.Fatalf("decode generated OpenAPI: %v", err)
 	}
 	success := spec.Paths["/api/v1/tests/{id}/archive/device/artifacts/{artifact}"]["get"].Responses["2XX"]
-	if len(success.Content) != 2 || success.Content["video/mp4"].Schema.Format != "binary" || success.Content["image/png"].Schema.Format != "binary" {
-		t.Errorf("device artifact 2XX content = %#v, want video/mp4 and image/png", success.Content)
+	if len(success.Content) != 3 || success.Content["video/mp4"].Schema.Format != "binary" || success.Content["image/png"].Schema.Format != "binary" || success.Content["text/plain"].Schema.Type != "string" {
+		t.Errorf("device artifact 2XX content = %#v, want video/mp4, image/png and text/plain", success.Content)
+	}
+	// The device log route documents its page parameters.
+	logOperation := spec.Paths["/api/v1/tests/{id}/archive/device/sessions/{session}/log"]["get"]
+	query := map[string]bool{}
+	for _, parameter := range logOperation.Parameters {
+		if parameter.In == "query" {
+			query[parameter.Name] = true
+		}
+	}
+	for _, name := range []string{"log", "from_ms", "to_ms", "from_at", "to_at", "level", "q", "app_only", "cursor", "include_line", "limit"} {
+		if !query[name] {
+			t.Errorf("device log route lacks query parameter %s (has %v)", name, query)
+		}
 	}
 }
 

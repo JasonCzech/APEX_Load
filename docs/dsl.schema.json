@@ -8221,6 +8221,9 @@
     "AppiumEvidenceConfig": {
       "additionalProperties": false,
       "properties": {
+        "device_log": {
+          "type": "boolean"
+        },
         "keep_pixels_after_sensitive_input": {
           "type": "boolean"
         },

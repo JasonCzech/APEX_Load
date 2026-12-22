@@ -1676,8 +1676,10 @@ needs to be turned on, but the script needs a generator that advertises
   and crash SLAs come with a later release (MP7.2). Root-cause analysis can
   name **App crash on device** as a hypothesis when crashes happened in the
   failures' window.
-- **Device logs.** Keeping each session's whole device log is not available
-  yet; it arrives with its storage in a later release.
+- **Device logs.** Turn on Protocol behavior & session › **Keep the device
+  log** (`config.appium.evidence.device_log`, off by default) to keep each
+  device session's whole log, from every process, in the run archive (see
+  **Device logs** below).
 
 **Device video and screenshots.** Turn on Protocol behavior & session ›
 **Record the device screen** (`config.appium.evidence.video`) to keep a
@@ -1768,6 +1770,7 @@ video of each device session in the run archive.
   generic and local providers. Fetching a cloud provider's own recording
   (after each session ends) arrives with the Kobiton and BrowserStack
   providers.
+
 - **Limits.** iOS logs are not read yet (the crash format is unverified), so
   only the "app not running after a failed step" check applies there. If the
   device cloud blocks the log command, the session record says the log is
@@ -1778,6 +1781,70 @@ video of each device session in the run archive.
   (`appium:app`) when the script never launches or activates an app. Such a
   session claims no crash watch (the session record says why, in
   `crash_watch_reason`), so its device's zero crashes is not a measured zero.
+
+**Device logs.** With **Keep the device log**
+(`config.appium.evidence.device_log`) on, each device session keeps its
+whole device log in the run archive. The generator needs feature
+`device_log_v1`.
+
+- **How it is read.** The log is read where crash detection already reads
+  it, between steps (after each step, as an iteration starts and as the
+  virtual user ends), so keeping it adds no command to a step and no time
+  to it. Lines the device logged just before the session was asked for
+  (the app starting) are kept, only when the device clock offset was
+  measured; older ones are not. Only Android's logcat is read for now: an
+  iOS session keeps no log, and its device evidence counts the log as not
+  kept (`log_unreadable`, with the session record's reason).
+- **Clock.** As each session opens, the device's time is read once,
+  bracketed by the command's send and answer, to measure how far the
+  device clock is from the load generator's (the offset, its error bound
+  and the read used are kept with the log). On a local Appium server that
+  allows `adb_shell`, the time is read to the nanosecond with `date`
+  (`shell_date`), so the error is about half the round trip; otherwise
+  Appium's device time is used (`device_time`, whole seconds, so the error
+  is up to a second). With it, every line is placed on the run's timeline.
+  If the device time cannot be read, the log is still kept and says why;
+  each line then shows its own device time, marked as the device's, and is
+  not linked to the timeline.
+- **Several logs.** A session that is renewed during the run starts a new
+  log, so a virtual user can have several, in the order they started. The
+  log of a replaced session is handed to the archive at the renewal.
+- **Limits.** 16 MiB per log: past it the log keeps its start and its end,
+  and a marker line says how many lines were left out where. Marker lines
+  also show a stretch the log could not be read (also after one failed
+  read, whose lines the server may have dropped), a session lost under the
+  log (its last lines are read once more), and a read that found the
+  server's log buffer full (lines may be missing before it). Logs count
+  toward the device evidence limits (1 GiB and 4,096 files per run); a log
+  read but empty is not kept. A log that was never read, or could not be
+  handed to the archive, is counted as not kept with its reason.
+- **Privacy.** Every line is scrubbed with the run's redaction rules before
+  it leaves the virtual user, and nothing is kept while runtime credentials
+  cannot be redacted. A device log can still hold personal data, so
+  reading it needs editor access to the project; it stops being served
+  after **Device evidence retention days**, and safe exports never include
+  it.
+- **Where to find it.** In the run report's **Device** area (below). `GET
+  /api/v1/tests/{id}/archive/device/sessions/{session}/log` (editor access)
+  returns a page of one virtual user's log: `log` picks among its logs
+  (from 1, or by its file name), `from_ms` and `to_ms` a window in
+  milliseconds from the run's start, or `from_at` and `to_at` one as Unix
+  milliseconds (on the generator clock; not applied to a log without a
+  clock offset, which the answer says; a window that starts where lines
+  were left out begins with the marker line), `level` a lowest level
+  (`verbose`, `debug`, `info`, `warn`, `error`, `fatal`), `q` text to find
+  (at most 256 bytes, any case), `app_only=true` the watched app's
+  processes only, `include_line` a line every filter lets through,
+  `cursor` and `limit` (500 by default, at most 2,000) the page. Each row
+  has the line's number, text, device time, time on the generator clock
+  and from the run's start (when the log has a clock offset; a line whose
+  time is far outside the session, such as after a clock reset, is not
+  placed), its own device-local time when it is not placed, level, process
+  id, tag, and whether it is the app's, a crash line or a marker.
+  The answer also lists the log's crash and not-responding lines. Like
+  other archive drill-downs, two calls per user at once; more are refused
+  with 429 and can be retried. The whole file downloads from the device
+  artifact route.
 
 **App launch timing.** One **appium_launch_app** step measures a cold or a warm launch
 of the app. Set `params.mode` to `cold` (the step closes the app first, skipping that
@@ -2448,17 +2515,32 @@ The report is arranged as questions, one section each:
   screen video at the step. In the desktop app a video segment loads only when you
   press **Play from here** or **Load video**. Video and screenshots need editor
   access; a viewer sees the lanes and timings. Step times are on the load generator's
-  clock, the clock the load uses; no device clock offset is recorded, so times read
-  from the device log (in a crash excerpt) are the device's own. When an Appium
-  VUser's device session does not open, the run records one failed **Device session**
-  step with the error. Each VUser of an Appium group with no device session record,
-  no passed step and no step that reached the device gets a lane that reads "No
-  device session record" with its first error (reports from before this list show
-  one empty lane per group with no session). One lane is one VUser: a VUser whose
-  parallel branches drive devices of their own shows every branch's steps in one
-  lane. The **Device** graphs (UI time, CPU, memory) can also be added to any
-  timeline from **Graphs**, and a running test's graph wall gets a **Device** tab
-  once a device reports CPU or memory, which stays for the run.
+  clock, the clock the load uses; a crash excerpt's time is the device's own. A lane
+  whose session kept its device log has a **Device log** below the lanes, collapsed
+  until opened (editor access; a viewer sees a note). It loads a page at a time and
+  filters by level, text and **App only** (the watched app's processes); crash lines
+  are marked and listed under **Crashes**: **Go to the crash** shows the crash line
+  (whatever the filters, with some lines before it) and selects its step (the crashed
+  step whose crash excerpt holds that line, loading the lane's steps if they are not
+  loaded yet). Changing a filter keeps the log's place. A marker line shows where
+  lines were left out. **Download** saves the whole scrubbed log (in the desktop app
+  through its save dialog). A lane whose log was not kept says why. Times are elapsed
+  from the run's start, or in your time zone (named) on the clock axis. With a
+  measured clock offset the log is linked both ways: selecting a step on its lane or
+  the timeline shows its session's log from just before it (also when the log is
+  opened later; if that page ends before the step, a few more pages are read), and
+  choosing a line's time selects the step it falls in, leaving the log where it is. A
+  step's crash excerpt lines are marked in the log when they are on the page; without
+  an offset, selecting a crashed step goes to its crash line. Long lines expand with
+  the arrow before them. When an Appium VUser's device session does not open, the run
+  records one failed **Device session** step with the error. Each VUser of an Appium
+  group with no device session record, no passed step and no step that reached the
+  device gets a lane that reads "No device session record" with its first error
+  (reports from before this list show one empty lane per group with no session). One
+  lane is one VUser: a VUser whose parallel branches drive devices of their own shows
+  every branch's steps in one lane. The **Device** graphs (UI time, CPU, memory) can
+  also be added to any timeline from **Graphs**, and a running test's graph wall gets
+  a **Device** tab once a device reports CPU or memory, which stays for the run.
 
 A **Compare bar** under the header reads "Compare with: none" until you choose a
 baseline with **Add baseline**. With a baseline it names the run and shows a

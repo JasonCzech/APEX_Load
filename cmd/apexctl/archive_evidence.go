@@ -134,11 +134,12 @@ func archiveEvidenceRunMatches(run *archiveEvidenceRun, expected archiveEvidence
 }
 
 // archiveEvidenceDeviceName reports the controller's device evidence file
-// name form: device_video_<recording>_<seq>.mp4 or
-// device_screenshot_<recording>_<seq>.png, the recording 32 lowercase hex
-// characters and the sequence five digits from 00001.
+// name form: device_video_<recording>_<seq>.mp4,
+// device_screenshot_<recording>_<seq>.png or device_log_<recording>_<seq>.txt
+// (a device log, MP4.3), the recording 32 lowercase hex characters and the
+// sequence five digits from 00001.
 func archiveEvidenceDeviceName(name string) bool {
-	for _, form := range []struct{ prefix, suffix string }{{"device_video_", ".mp4"}, {"device_screenshot_", ".png"}} {
+	for _, form := range []struct{ prefix, suffix string }{{"device_video_", ".mp4"}, {"device_screenshot_", ".png"}, {"device_log_", ".txt"}} {
 		rest, found := strings.CutPrefix(name, form.prefix)
 		if !found {
 			continue

@@ -7,6 +7,7 @@
     "appium.capabilities.*.**",
     "appium.element_timeout_ms",
     "appium.evidence",
+    "appium.evidence.device_log",
     "appium.evidence.keep_pixels_after_sensitive_input",
     "appium.evidence.relaunch_after_crash",
     "appium.evidence.video",

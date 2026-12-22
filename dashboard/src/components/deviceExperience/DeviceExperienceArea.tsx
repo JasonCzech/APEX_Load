@@ -21,8 +21,11 @@ import {
   type DeviceLane,
   type LaneMetricView,
   type PlacedStep,
+  stepStartedAt,
 } from './deviceLaneModel'
 import DeviceLaneRow, { type LaneStepsState } from './DeviceLaneRow'
+import DeviceLogViewer, { type DeviceLogFocus } from './DeviceLogViewer'
+import { deviceLogOmissionText, laneDeviceLogOmissions, laneDeviceLogs, laneDeviceLogUnreadable, stepForLogTime, stepZoomWindow } from './deviceLogModel'
 import DeviceStepPanel from './DeviceStepPanel'
 import DeviceVideoPlayer, { type DeviceVideoRequest } from './DeviceVideoPlayer'
 import './DeviceExperience.css'
@@ -86,7 +89,7 @@ function omissionNotes(report: RunArchiveReport, evidence: DeviceEvidenceList | 
   if (stale > 0) notes.push(`${stale.toLocaleString()} device session ${stale === 1 ? 'record' : 'records'} sent when a VUser ended ${stale === 1 ? 'was' : 'were'} not kept, so a lane may show an older device record.`)
   if (unopened > 0) notes.push(`${unopened.toLocaleString()} more ${unopened === 1 ? 'VUser' : 'VUsers'} with no device session record ${unopened === 1 ? 'is' : 'are'} not listed.`)
   const leftOut = Object.values(evidence?.omitted ?? {}).reduce((sum, count) => sum + (Number.isFinite(count) ? count : 0), 0)
-  if (evidence?.incomplete || leftOut > 0) notes.push(`Some device video or screenshots were not kept in the archive${leftOut > 0 ? ` (${leftOut.toLocaleString()} left out)` : ''}.`)
+  if (evidence?.incomplete || leftOut > 0) notes.push(`Some device video, screenshots or logs were not kept in the archive${leftOut > 0 ? ` (${leftOut.toLocaleString()} left out)` : ''}.`)
   return notes
 }
 
@@ -121,6 +124,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   const [expanded, setExpanded] = useState<Record<string, ReadonlySet<number>>>({})
   const [metricView, setMetricView] = useState<LaneMetricView>('cpu_memory')
   const [video, setVideo] = useState<(DeviceVideoRequest & { laneId: string }) | null>(null)
+  const [logFocus, setLogFocus] = useState<(DeviceLogFocus & { laneId: string }) | null>(null)
   const reads = useRef<StepsReads>(newStepsReads())
   const playerRef = useRef<HTMLDivElement | null>(null)
   const clock = timeAxis === 'clock'
@@ -213,7 +217,70 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   const notes = omissionNotes(report, evidence)
   const playerLane = lanes.find(lane => lane.id === (video?.laneId ?? selected?.lane.id)) ?? lanes.find(lane => laneVideoSegments(lane).length > 0)
 
-  const selectStep = useCallback((lane: DeviceLane, step: PlacedStep) => setSelection({ laneId: lane.id, eventId: step.row.event_id }), [])
+  // A step selected on a lane or the timeline shows the lane's device log
+  // from its start (in its own session's log), its crash excerpt's lines
+  // marked. The focus is made here, as the selection changes, and never
+  // again when steps or lanes reload.
+  // The log is shown from the step's own start (its preparation's lines
+  // too), the start a line's time is matched against (stepAtTime), not
+  // where the lane draws it.
+  const focusLog = useCallback((laneId: string, step: PlacedStep) => {
+    setLogFocus(current => ({ laneId, atMs: stepStartedAt(step.row) ?? step.start, recording: step.row.recording, crashLines: step.row.crash?.lines, nonce: (current?.nonce ?? 0) + 1 }))
+  }, [])
+  const selectStep = useCallback((lane: DeviceLane, step: PlacedStep) => {
+    setSelection({ laneId: lane.id, eventId: step.row.event_id })
+    focusLog(lane.id, step)
+  }, [focusLog])
+  // A log line's time selects the lane's step at that time, and a crash
+  // jump the crashed step whose excerpt holds the crash line; the log stays
+  // where it is. The step is shown on its lane (its iteration expanded); a
+  // lane whose steps are not loaded yet loads them and selects it then.
+  const [logSelection, setLogSelection] = useState<{ laneId: string; atMs?: number; crashText?: string } | null>(null)
+  const viewFrom = viewState.from
+  const viewTo = viewState.to
+  const timelineLength = timelineData.length
+  const revealStep = useCallback((laneId: string, step: PlacedStep) => {
+    setSelection({ laneId, eventId: step.row.event_id })
+    const iteration = step.row.iteration ?? 0
+    setExpanded(current => current[laneId]?.has(iteration) ? current : { ...current, [laneId]: new Set([...(current[laneId] ?? []), iteration]) })
+    // A zoomed timeline moves to hold a step outside the window it draws,
+    // keeping the width it shows (the zoom clamped to the run). One that
+    // shows the whole run (no zoom, or a zoom that misses the run) does not.
+    if (!laneWindow || typeof origin !== 'number' || typeof viewFrom !== 'number' || typeof viewTo !== 'number') return
+    if (laneWindow.startIndex === 0 && laneWindow.endIndex === timelineLength - 1) return
+    const width = Math.min(viewTo, laneWindow.to - origin) - Math.max(viewFrom, laneWindow.from - origin)
+    const window = stepZoomWindow(step, origin, laneWindow.from - origin, laneWindow.to - origin, width)
+    if (window) onViewStateChange(window)
+  }, [laneWindow, timelineLength, origin, viewFrom, viewTo, onViewStateChange])
+  const selectLogTime = useCallback((lane: DeviceLane) => (atMs: number | undefined, crashText?: string) => {
+    const laneSteps = steps[lane.id]
+    if (laneSteps?.status !== 'ready') {
+      setLogSelection({ laneId: lane.id, atMs, crashText })
+      loadSteps(lane)
+      return
+    }
+    const step = stepForLogTime(laneSteps.steps ?? [], atMs, crashText)
+    if (step) revealStep(lane.id, step)
+  }, [steps, loadSteps, revealStep])
+  useEffect(() => {
+    if (!logSelection) return
+    const laneSteps = steps[logSelection.laneId]
+    if (laneSteps?.status === 'ready') {
+      const step = stepForLogTime(laneSteps.steps ?? [], logSelection.atMs, logSelection.crashText)
+      if (step) revealStep(logSelection.laneId, step)
+      setLogSelection(null)
+    } else if (laneSteps?.status === 'error') {
+      setLogSelection(null)
+    }
+  }, [logSelection, steps, revealStep])
+  const logLanes = useMemo(() => lanes
+    .filter(lane => lane.sessionKey)
+    .map(lane => {
+      const omissions = laneDeviceLogOmissions(lane.recordings)
+      const omitted = Object.values(omissions).reduce((total, count) => total + count, 0)
+      return { lane, logs: laneDeviceLogs(lane.recordings), omitted, omittedText: omitted > 0 ? deviceLogOmissionText(omissions, laneDeviceLogUnreadable(lane.recordings)) : undefined }
+    })
+    .filter(item => item.logs.length > 0 || item.omitted > 0), [lanes])
   const toggleIteration = useCallback((laneId: string, iteration: number) => setExpanded(current => {
     const next = new Set(current[laneId] ?? [])
     if (next.has(iteration)) next.delete(iteration)
@@ -223,8 +290,13 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
   const selectOverlay = useCallback((overlay: TimelineOverlay) => {
     const ref = overlay.ref?.startsWith('device-step:') ? overlay.ref.slice('device-step:'.length) : ''
     const separator = ref.indexOf('\u0000')
-    if (separator > 0) setSelection({ laneId: ref.slice(0, separator), eventId: ref.slice(separator + 1) })
-  }, [])
+    if (separator <= 0) return
+    const laneId = ref.slice(0, separator)
+    const eventId = ref.slice(separator + 1)
+    setSelection({ laneId, eventId })
+    const step = steps[laneId]?.steps?.find(item => item.row.event_id === eventId)
+    if (step) focusLog(laneId, step)
+  }, [steps, focusLog])
   const closeStep = useCallback(() => setSelection(null), [])
   const playFromHere = (laneId: string) => (target: { artifact: string; offsetSeconds: number }) => {
     setVideo(current => ({ laneId, artifact: target.artifact, offsetSeconds: target.offsetSeconds, nonce: (current?.nonce ?? 0) + 1 }))
@@ -236,7 +308,7 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
       <div className="run-report-section-heading">
         <div>
           <h2>Device experience</h2>
-          <p>Each device observer&apos;s steps under the load curves, on one time axis. Step times are on the load generator&apos;s clock, the clock the load metrics use; no device clock offset is recorded, so times read from the device log (crash excerpts) are the device&apos;s own.</p>
+          <p>Each device observer&apos;s steps under the load curves, on one time axis. Step times are on the load generator&apos;s clock, the clock the load metrics use. A crash excerpt&apos;s time is the device&apos;s own; a kept device log maps its lines onto the generator clock with the device clock offset measured as its session opened.</p>
         </div>
       </div>
       <SectionTimeline
@@ -291,6 +363,29 @@ export default function DeviceExperienceArea({ testId, test, report, history, an
           />
         )) : lanes.length > 0 && <p className="run-report-muted">{loading ? 'Loading the run timeline…' : 'The run has no timed history to place device steps on.'}</p>}
       </div>
+      {logLanes.length > 0 && (
+        <div className="device-logs" role="region" aria-label="Device logs">
+          {logLanes.map(({ lane, logs, omitted, omittedText }) => (
+            <DeviceLogViewer
+              key={lane.id}
+              testId={testId}
+              laneLabel={lane.label}
+              sessionKey={lane.sessionKey!}
+              logs={logs}
+              omitted={omitted}
+              omittedText={omittedText}
+              canRead={canDownload}
+              expired={expired}
+              evidenceLoading={evidenceLoading}
+              evidenceUnavailable={evidenceUnavailable}
+              origin={origin}
+              clock={clock}
+              focus={logFocus?.laneId === lane.id ? logFocus : undefined}
+              onSelectTime={selectLogTime(lane)}
+            />
+          ))}
+        </div>
+      )}
       <div className="device-experience-detail">
         {selected && (
           <DeviceStepPanel

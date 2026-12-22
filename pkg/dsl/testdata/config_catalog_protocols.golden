@@ -1,5 +1,6 @@
 config.appium.capabilities	appium
 config.appium.element_timeout_ms	appium
+config.appium.evidence.device_log	appium
 config.appium.evidence.keep_pixels_after_sensitive_input	appium
 config.appium.evidence.relaunch_after_crash	appium
 config.appium.evidence.video	appium

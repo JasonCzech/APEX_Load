@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/internal/archivequota"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -83,7 +84,7 @@ func reclaimStaleDeviceEvidenceScratchIn(dir string) int {
 // validDeclaredDeviceArtifact checks a manifest's device artifact entry.
 func validDeclaredDeviceArtifact(a RunArchiveEvidenceArtifact) bool {
 	kind, _, _, ok := protocol.ParseDeviceArtifactName(a.Name)
-	stem := strings.TrimSuffix(strings.TrimSuffix(a.Name, ".mp4"), ".png")
+	stem := strings.TrimSuffix(a.Name, filepath.Ext(a.Name))
 	return ok && kind == a.Kind && a.Fidelity == "native" && a.SourceGeneration == stem && validDeclaredSHA256(a.SHA256) && a.Bytes >= 0 && a.Bytes <= protocol.MaxDeviceArtifactBytes(kind) && a.Sequence > 0
 }
 
@@ -238,6 +239,30 @@ func fetchRemoteDeviceSessions(ctx context.Context, source *optionalEvidenceSour
 // archive this controller writes itself (engine.DeviceArtifactSink); the
 // engine removes the scratch file afterwards. The copy runs outside w.mu.
 func (w *runArchiveWriter) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	return w.recordDeviceFile(artifact, func(rootDir, name string) (string, string, error) {
+		return w.copyDeviceScratch(artifact, rootDir, name)
+	})
+}
+
+// RecordDeviceLogArtifact writes a device session's scrubbed log into a
+// run archive this controller writes itself (engine.DeviceLogArtifactSink),
+// as a device artifact (device_log_<recording>_<seq>.txt) listed with its
+// session, under the same limits, omission reasons, editor-only download
+// and retention as the session's video and screenshots.
+func (w *runArchiveWriter) RecordDeviceLogArtifact(log engine.ScrubbedDeviceLog) error {
+	if len(log.Text) == 0 {
+		// An empty log is no file (the device files' integrity needs bytes).
+		return nil
+	}
+	artifact := log.Artifact()
+	return w.recordDeviceFile(artifact, func(rootDir, name string) (string, string, error) {
+		return w.writeDeviceArtifactFile(bytes.NewReader(log.Text), artifact.Bytes, rootDir, name)
+	})
+}
+
+// recordDeviceFile lists a device artifact the archive can keep, written
+// into it by write (outside w.mu), or counts why it cannot.
+func (w *runArchiveWriter) recordDeviceFile(artifact protocol.DeviceArtifact, write func(rootDir, name string) (string, string, error)) error {
 	if w == nil {
 		return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 	}
@@ -283,7 +308,7 @@ func (w *runArchiveWriter) RecordDeviceArtifact(artifact protocol.DeviceArtifact
 	case artifact.Bytes > protocol.MaxDeviceEvidenceRunBytes-runBytes:
 		return omit(protocol.DeviceEvidenceOmittedRunBytes)
 	}
-	sum, reason, err := w.copyDeviceScratch(artifact, rootDir, name)
+	sum, reason, err := write(rootDir, name)
 	if err != nil {
 		return errors.Join(omit(reason), err)
 	}
@@ -309,12 +334,19 @@ func (w *runArchiveWriter) copyDeviceScratch(artifact protocol.DeviceArtifact, r
 	if err != nil || !info.Mode().IsRegular() || info.Size() != artifact.Bytes {
 		return "", protocol.DeviceEvidenceOmittedInvalid, errors.Join(err, errors.New("device artifact is not the file it declares"))
 	}
-	if !w.captureBudget.admitOptional(artifact.Bytes) {
+	return w.writeDeviceArtifactFile(source, artifact.Bytes, rootDir, name)
+}
+
+// writeDeviceArtifactFile writes size bytes from source as the archive's
+// file name within the optional share of the capture budget, returning
+// its digest or the omission reason.
+func (w *runArchiveWriter) writeDeviceArtifactFile(source io.Reader, size int64, rootDir, name string) (string, string, error) {
+	if !w.captureBudget.admitOptional(size) {
 		return "", protocol.DeviceEvidenceOmittedArchiveQuota, errors.New("archive capture has no room for optional evidence")
 	}
 	file, err := createArchiveArtifactExclusive(rootDir, name, 0o644, false)
 	if err != nil {
-		w.captureBudget.releaseOptional(artifact.Bytes)
+		w.captureBudget.releaseOptional(size)
 		return "", protocol.DeviceEvidenceOmittedTransfer, err
 	}
 	digest := sha256.New()
@@ -322,8 +354,8 @@ func (w *runArchiveWriter) copyDeviceScratch(artifact protocol.DeviceArtifact, r
 	if w.captureBudget != nil {
 		destination = archiveCaptureFileWriter{file: file, budget: w.captureBudget}
 	}
-	copied, err := io.Copy(io.MultiWriter(destination, digest), io.LimitReader(source, artifact.Bytes+1))
-	if err == nil && copied != artifact.Bytes {
+	copied, err := io.Copy(io.MultiWriter(destination, digest), io.LimitReader(source, size+1))
+	if err == nil && copied != size {
 		err = io.ErrUnexpectedEOF
 	}
 	if err == nil {
@@ -331,7 +363,7 @@ func (w *runArchiveWriter) copyDeviceScratch(artifact protocol.DeviceArtifact, r
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		_ = os.Remove(filepath.Join(rootDir, name))
-		w.captureBudget.releaseOptional(artifact.Bytes)
+		w.captureBudget.releaseOptional(size)
 		reason := protocol.DeviceEvidenceOmittedTransfer
 		if errors.Is(err, errArchiveCaptureLimit) || errors.Is(err, errArchiveCaptureFreeSpace) || errors.Is(err, archivequota.ErrCapacity) {
 			reason = protocol.DeviceEvidenceOmittedArchiveQuota
@@ -624,7 +656,7 @@ func mergedDeviceSession(declared protocol.DeviceEvidenceSession, source string,
 	}
 	count := func(kind, reason string) { add(kind, reason, 1) }
 	for kind, byReason := range declared.Omitted {
-		if kind != protocol.ArtifactDeviceVideo && kind != protocol.ArtifactDeviceScreenshot {
+		if !protocol.DeviceArtifactKind(kind) {
 			continue
 		}
 		for reason, n := range byReason {
@@ -663,9 +695,23 @@ func mergedDeviceSession(declared protocol.DeviceEvidenceSession, source string,
 				entry.Index[i].Action = string(runes[:256])
 			}
 		}
+		entry.Log = cleanDeviceLogInfo(kind, entry.Log)
 		session.Artifacts = append(session.Artifacts, entry)
 	}
 	return session, true
+}
+
+// cleanDeviceLogInfo is a declared device log's description as a reader
+// keeps it: cleaned for a log, dropped for any other kind.
+func cleanDeviceLogInfo(kind string, info *protocol.DeviceLogInfo) *protocol.DeviceLogInfo {
+	if kind != protocol.ArtifactDeviceLog {
+		return nil
+	}
+	if info == nil {
+		info = &protocol.DeviceLogInfo{}
+	}
+	cleaned := info.Clean()
+	return &cleaned
 }
 
 // runArchiveDeviceMatches reports whether an archive file is the device
@@ -885,6 +931,14 @@ func (s *Server) handleListRunArchiveDeviceSessions(w http.ResponseWriter, r *ht
 // record cleaned through the session record's own reader, as a
 // distributed merge cleans it.
 func listedDeviceSession(session protocol.DeviceEvidenceSession) protocol.DeviceEvidenceSession {
+	if len(session.Artifacts) > 0 {
+		artifacts := make([]protocol.DeviceEvidenceArtifactEntry, len(session.Artifacts))
+		for i, entry := range session.Artifacts {
+			entry.Log = cleanDeviceLogInfo(entry.Kind, entry.Log)
+			artifacts[i] = entry
+		}
+		session.Artifacts = artifacts
+	}
 	if raw := session.Record; len(raw) > 0 {
 		session.Record = nil
 		if record, ok := deviceprovider.RecordFromEvidence(raw); ok {
@@ -941,15 +995,35 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 		writeError(w, http.StatusNotFound, "device artifact not found in this archive")
 		return
 	}
+	file, info, ok := openVerifiedDeviceArtifact(prepCtx, w, record, lease, manifest, *declared)
+	if !ok {
+		return
+	}
+	defer file.Close()
+	filename := fmt.Sprintf("%s-%s-%s", sanitizeFilename(test.Name), id, name)
+	w.Header().Set("Content-Type", protocol.DeviceArtifactContentType(declared.Kind))
+	w.Header().Set("Content-Disposition", "inline; filename=\""+filename+"\"")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, filename, info.ModTime(), file)
+}
+
+// openVerifiedDeviceArtifact opens a declared device artifact of an
+// archive whose lease the caller holds: an object-store archive's file is
+// fetched on demand first, and the file's SHA-256 is checked once per
+// archive, name, size and modification time. On failure it answers the
+// request itself and reports false; the caller closes the file.
+func openVerifiedDeviceArtifact(ctx context.Context, w http.ResponseWriter, record *storage.RunArchiveRecord, lease *archiveMaterializationLease, manifest *RunArchiveManifest, declared RunArchiveEvidenceArtifact) (*os.File, os.FileInfo, bool) {
+	name := declared.Name
 	// An object-store archive's device files are not materialized with
 	// the archive: this one is fetched on demand and verified once.
 	descriptor, described := lazyArchiveArtifacts(manifest)[name]
 	if !described || checkLazyArchiveArtifact(manifest, descriptor) != nil {
 		writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-		return
+		return nil, nil, false
 	}
 	ensure := func() bool {
-		err := ensureLazyArchiveArtifact(prepCtx, record, descriptor, lease)
+		err := ensureLazyArchiveArtifact(ctx, record, descriptor, lease)
 		if err == nil {
 			return true
 		}
@@ -961,7 +1035,7 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 		return false
 	}
 	if !ensure() {
-		return
+		return nil, nil, false
 	}
 	if deviceArtifactBeforeOpenTestHook != nil {
 		deviceArtifactBeforeOpenTestHook(record.ArchivePath, name)
@@ -971,18 +1045,18 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 		// The copy just fetched was removed before it was opened (a CI
 		// evidence pass removes a damaged copy): it is fetched once more.
 		if !ensure() {
-			return
+			return nil, nil, false
 		}
 		file, info, err = openArchiveArtifactForRead(record.ArchivePath, name)
 	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "device artifact not found in this archive")
-		return
+		return nil, nil, false
 	}
-	defer file.Close()
 	if info.Size() != declared.Bytes {
+		file.Close()
 		writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-		return
+		return nil, nil, false
 	}
 	// The file is hashed once per archive, name, size and modification
 	// time, not on every range request of a video being seeked.
@@ -998,19 +1072,16 @@ func (s *Server) handleDownloadRunArchiveDeviceArtifact(w http.ResponseWriter, r
 					discardLazyArchiveArtifact(path, info)
 				}
 			}
+			file.Close()
 			writeError(w, http.StatusConflict, "archived device artifact differs from its manifest")
-			return
+			return nil, nil, false
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			file.Close()
 			writeError(w, http.StatusInternalServerError, "failed to read the archived device artifact")
-			return
+			return nil, nil, false
 		}
 		deviceArtifactVerified.add(verifiedKey, info)
 	}
-	filename := fmt.Sprintf("%s-%s-%s", sanitizeFilename(test.Name), id, name)
-	w.Header().Set("Content-Type", protocol.DeviceArtifactContentType(declared.Kind))
-	w.Header().Set("Content-Disposition", "inline; filename=\""+filename+"\"")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, filename, info.ModTime(), file)
+	return file, info, true
 }

@@ -732,6 +732,7 @@ var reviewedCatalogDefaults = map[string]string{
 	"config.appium.evidence.video":                             "false",       // appium.parseDeviceEvidence
 	"config.appium.evidence.video_segment_seconds":             "120",         // appium.DefaultVideoSegment
 	"config.appium.evidence.keep_pixels_after_sensitive_input": "false",       // appium.parseDeviceEvidence
+	"config.appium.evidence.device_log":                        "false",       // appium.parseDeviceLogConfig
 	"config.appium.element_timeout_ms":                         "15000",
 	"config.appium.session_timeout_ms":                         "180000",
 	"config.browser.available_screen_height":                   "0",

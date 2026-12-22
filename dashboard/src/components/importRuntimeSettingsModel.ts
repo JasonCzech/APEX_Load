@@ -748,6 +748,7 @@ const PROTOCOL_FIELDS: OfflineImportRuntimeField[] = [
  { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.evidence.relaunch_after_crash' },
  { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.evidence.video' },
  { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.evidence.video_segment_seconds' },
+ { category: 'Appium', group: 'Protocol behavior & session', path: 'config.appium.evidence.device_log' },
  // Java HTTP
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.codec' },
  { category: 'Java HTTP', group: 'Protocol behavior & session', path: 'config.java_http.helper_mode' },

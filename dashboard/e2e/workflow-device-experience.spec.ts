@@ -105,7 +105,7 @@ test('a run with a device session shows its lane under the load, a step’s deta
   await expect(page.getByRole('tab', { name: 'Device', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 })
   const area = page.getByRole('region', { name: 'Device experience', exact: true })
   await expect(area).toBeVisible()
-  await expect(area).toContainText('no device clock offset is recorded')
+  await expect(area).toContainText("A crash excerpt's time is the device's own")
 
   // One lane for the device, its two steps coloured by outcome.
   const lane = area.getByTestId('device-lane')

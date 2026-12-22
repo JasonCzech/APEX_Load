@@ -177,3 +177,45 @@ func TestDeviceEvidenceShareStopVideo(t *testing.T) {
 		t.Fatal("a nil share reports its video stopped")
 	}
 }
+
+// A device log is a device artifact kind: named, typed, bounded, listed
+// with its description, and counted when left out, like the others.
+func TestDeviceLogArtifactKind(t *testing.T) {
+	recording := strings.Repeat("d", 32)
+	name, err := DeviceArtifactName(ArtifactDeviceLog, recording, 2)
+	if err != nil || name != "device_log_"+recording+"_00002.txt" {
+		t.Fatalf("name %q: %v", name, err)
+	}
+	kind, parsed, sequence, ok := ParseDeviceArtifactName(name)
+	if !ok || kind != ArtifactDeviceLog || parsed != recording || sequence != 2 {
+		t.Fatalf("parsed %q %q %d %v", kind, parsed, sequence, ok)
+	}
+	for _, bad := range []string{"device_log_" + recording + "_00002.mp4", "device_log_" + recording + ".txt", "device_log_" + recording + "_00000.txt"} {
+		if _, _, _, ok := ParseDeviceArtifactName(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+	if !DeviceArtifactKind(ArtifactDeviceLog) || DeviceArtifactKind("device_other") {
+		t.Fatal("kinds")
+	}
+	if DeviceArtifactContentType(ArtifactDeviceLog) != "text/plain; charset=utf-8" || MaxDeviceArtifactBytes(ArtifactDeviceLog) != MaxDeviceLogBytes {
+		t.Fatal("log content type or bound")
+	}
+	offset, zone := int64(250), 60
+	var ledger DeviceEvidenceLedger
+	info := &DeviceLogInfo{Platform: "Android", Lines: 3, DeviceLogClock: DeviceLogClock{OffsetMs: &offset, DeviceUTCOffsetMinutes: &zone}}
+	ledger.Keep(DeviceArtifact{Kind: ArtifactDeviceLog, Recording: recording, Sequence: 2, Group: "Mobile", VUserID: 3, Log: info}, name, 10)
+	ledger.Omit(DeviceArtifact{Kind: ArtifactDeviceLog, Recording: recording}, DeviceEvidenceOmittedArchiveQuota)
+	if len(ledger.Sessions) != 1 || ledger.Sessions[0].Artifacts[0].Log == nil || ledger.Sessions[0].Artifacts[0].Log.Lines != 3 ||
+		ledger.Sessions[0].Omitted[ArtifactDeviceLog][DeviceEvidenceOmittedArchiveQuota] != 1 {
+		t.Fatalf("ledger %+v", ledger.Sessions)
+	}
+	var buf bytes.Buffer
+	if err := WriteDeviceEvidenceSessions(&buf, ledger.Sessions); err != nil {
+		t.Fatal(err)
+	}
+	read, err := ReadDeviceEvidenceSessions(bytes.NewReader(buf.Bytes()))
+	if err != nil || read[0].Artifacts[0].Log == nil || *read[0].Artifacts[0].Log.OffsetMs != 250 || *read[0].Artifacts[0].Log.DeviceUTCOffsetMinutes != 60 {
+		t.Fatalf("read %+v: %v", read, err)
+	}
+}

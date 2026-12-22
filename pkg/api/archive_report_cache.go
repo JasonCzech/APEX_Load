@@ -435,4 +435,6 @@ func (c *archiveReadCaches) forgetRunArchiveCache(testID string) {
 	c.waterfalls.deleteTest(testID)
 	c.iterationWaterfalls.deleteTest(testID)
 	c.deviceSteps.deleteTest(testID)
+	c.deviceLogCatalogs.deleteTest(testID)
+	c.deviceLogIndexes.deleteTest(testID)
 }

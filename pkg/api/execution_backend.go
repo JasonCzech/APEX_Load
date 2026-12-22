@@ -1204,6 +1204,18 @@ func (sink combinedResultSink) RecordDeviceArtifact(artifact protocol.DeviceArti
 	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 }
 
+// RecordDeviceLogArtifact hands a device session's scrubbed log to the
+// first sink that keeps device evidence. Without one the run has no
+// archive for it.
+func (sink combinedResultSink) RecordDeviceLogArtifact(log engine.ScrubbedDeviceLog) error {
+	for _, candidate := range sink {
+		if logSink, ok := candidate.(engine.DeviceLogArtifactSink); ok {
+			return logSink.RecordDeviceLogArtifact(log)
+		}
+	}
+	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
+}
+
 func (sink combinedResultSink) RecordBrowserDocumentReceiptEvidence(evidence *protocol.BrowserDocumentReceiptEvidence) error {
 	evidence = evidence.Clone()
 	if evidence == nil {

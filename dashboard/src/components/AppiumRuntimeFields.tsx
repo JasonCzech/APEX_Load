@@ -270,6 +270,14 @@ export default function AppiumRuntimeFields({
             />
             <span>Keep screenshots and video after a secret is sent to the device</span>
           </label>
+          <label className="checkbox-label" data-catalog-path="config.appium.evidence.device_log">
+            <input
+              type="checkbox"
+              checked={evidence.device_log === true}
+              onChange={e => setEvidence({ device_log: e.target.checked || undefined })}
+            />
+            <span>Keep the device log</span>
+          </label>
         </div>
       </CanonicalSubGroup>
     </>

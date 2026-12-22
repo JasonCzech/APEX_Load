@@ -287,6 +287,152 @@
   font-size: 12px;
 }
 
+/* Device logs (MP4.3): one collapsed viewer per lane with a kept log. */
+.device-logs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.device-log-viewer {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.device-log-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 0;
+  text-align: left;
+}
+
+.device-log-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.device-log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.device-log-toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.device-log-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.device-log-rows {
+  position: relative;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-subtle, var(--surface-muted, transparent));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.device-log-row {
+  display: grid;
+  grid-template-columns: 5.5em 8.5em 1.5em minmax(0, 1fr);
+  gap: 6px;
+  min-height: 20px;
+  padding: 1px 6px;
+  align-items: baseline;
+}
+
+.device-log-line,
+.device-log-time {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.device-log-text {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-log-expanded .device-log-text {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.device-log-expand {
+  border: 0;
+  padding: 0 4px 0 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.device-log-header {
+  position: sticky;
+  top: 0;
+  /* One row high: the scroll to a target line allows for it. */
+  height: 20px;
+  box-sizing: border-box;
+  z-index: 1;
+  background: var(--surface, var(--bg, Canvas));
+  color: var(--text-secondary);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.device-log-time-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.device-log-level-W .device-log-level { color: var(--warning); }
+.device-log-level-E .device-log-level,
+.device-log-level-F .device-log-level { color: var(--danger); font-weight: 600; }
+
+.device-log-crash {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.device-log-marker {
+  color: var(--text-secondary);
+  font-style: italic;
+  border-top: 1px dashed var(--border-strong, var(--border));
+  border-bottom: 1px dashed var(--border-strong, var(--border));
+}
+
+.device-log-target {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.device-log-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}
+
 @media (width <= 1100px) {
   .device-experience-detail {
     grid-template-columns: 1fr;

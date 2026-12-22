@@ -302,11 +302,12 @@ func TestArchiveEvidenceUsesExplicitDeadlineWithoutMutatingClient(t *testing.T) 
 func TestArchiveEvidenceAcceptsUncheckedDeviceEvidence(t *testing.T) {
 	expected, data := archiveEvidenceFixture()
 	r := data["integrity"].(*archivecontract.RunArchiveIntegrityReport)
-	r.Status, r.Verified, r.Total, r.Unverifiable = "verified_partial", false, 3, 1
-	r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: "device_video_" + strings.Repeat("c", 32) + "_00001.mp4", Status: "not_checked", ExpectedSHA256: strings.Repeat("c", 64), SizeBytes: 10, Detail: "device evidence not checked until downloaded"})
+	r.Status, r.Verified, r.Total, r.Unverifiable = "verified_partial", false, 4, 2
+	r.Artifacts = append(r.Artifacts, archivecontract.RunArchiveIntegrityArtifact{Name: "device_video_" + strings.Repeat("c", 32) + "_00001.mp4", Status: "not_checked", ExpectedSHA256: strings.Repeat("c", 64), SizeBytes: 10, Detail: "device evidence not checked until downloaded"},
+		archivecontract.RunArchiveIntegrityArtifact{Name: "device_log_" + strings.Repeat("c", 32) + "_00001.txt", Status: "not_checked", ExpectedSHA256: strings.Repeat("d", 64), SizeBytes: 10, Detail: "device evidence not checked until downloaded"})
 	client, _ := evidenceServer(t, data, nil)
 	report := collectArchiveEvidence(context.Background(), client, expected)
-	if !report.Passed || !report.IntegrityVerified || report.DeviceEvidenceNotChecked != 1 || report.VerifiedArtifacts != 2 || report.IntegrityStatus != "verified_partial" {
+	if !report.Passed || !report.IntegrityVerified || report.DeviceEvidenceNotChecked != 2 || report.VerifiedArtifacts != 2 || report.IntegrityStatus != "verified_partial" {
 		t.Fatalf("report = %+v", report)
 	}
 }
@@ -318,6 +319,9 @@ func TestArchiveEvidenceRejectsUncheckedNonDeviceFiles(t *testing.T) {
 	for name, want := range map[string]bool{
 		"device_video_" + recording + "_00001.mp4":                  true,
 		"device_screenshot_" + recording + "_00042.png":             true,
+		"device_log_" + recording + "_00002.txt":                    true,
+		"device_log_" + recording + "_00001.log":                    false,
+		"device_log_" + recording + "_00000.txt":                    false,
 		"browser_har_00001.har":                                     false,
 		"network.har":                                               false,
 		"device_video_" + recording + "_00001.png":                  false,

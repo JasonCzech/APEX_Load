@@ -3128,9 +3128,33 @@ export interface DeviceVideoIndexEntry {
   failed?: boolean
 }
 
+// A kept device log (kind device_log): its platform and log type, the
+// apps watched, its lines and what its size bound left out, and the device
+// clock offset measured as its session opened (absent with
+// clock_unavailable saying why).
+export interface DeviceLogInfo {
+  platform?: string
+  log_type?: string
+  app?: string
+  apps?: string[]
+  lines: number
+  omitted_lines?: number
+  omitted_bytes?: number
+  // Device clock minus generator clock, in milliseconds, and its error bound.
+  clock_offset_ms?: number
+  clock_offset_error_ms?: number
+  clock_round_trip_ms?: number
+  clock_measured_at?: string
+  device_utc_offset_minutes?: number
+  // The read that measured the offset: shell_date (to the nanosecond),
+  // device_time or system_time (to the second).
+  clock_source?: 'shell_date' | 'device_time' | 'system_time' | string
+  clock_unavailable?: string
+}
+
 export interface DeviceEvidenceArtifactEntry {
   name: string
-  kind: 'device_video' | 'device_screenshot' | string
+  kind: 'device_video' | 'device_screenshot' | 'device_log' | string
   sequence: number
   bytes: number
   started_at?: string
@@ -3142,6 +3166,7 @@ export interface DeviceEvidenceArtifactEntry {
   index_truncated?: boolean
   index_approximate?: boolean
   index_error_ms?: number
+  log?: DeviceLogInfo
 }
 
 export interface DeviceEvidenceSession {
@@ -3237,6 +3262,70 @@ export interface DeviceSessionSteps {
   failure_reason?: string
   // Lines of the session's group that could not be read (skipped).
   unreadable_rows?: number
+}
+
+// One page of a device observer VUser's kept device log (GET
+// /api/v1/tests/{id}/archive/device/sessions/{session}/log, editor access).
+// at and run_offset_ms are on the generator clock, present only when the
+// log's device clock offset was measured (linkable).
+export interface DeviceLogFile {
+  index: number
+  name: string
+  recording: string
+  sequence: number
+  bytes: number
+  started_at?: string
+  ended_at?: string
+  info?: DeviceLogInfo
+}
+
+export interface DeviceLogRow {
+  line: number
+  text: string
+  device_time?: string
+  // The line's own device-local time ("12-20 10:26:01.123"), when the log
+  // cannot place it on the generator clock.
+  local_time?: string
+  at?: string
+  run_offset_ms?: number
+  level?: 'V' | 'D' | 'I' | 'W' | 'E' | 'F' | string
+  pid?: string
+  tid?: string
+  tag?: string
+  app?: boolean
+  crash?: boolean
+  marker?: boolean
+}
+
+export interface DeviceLogCrashLine {
+  line: number
+  kind: 'app_crash' | 'native_crash' | 'app_not_responding' | string
+  process?: string
+  app?: boolean
+  text: string
+  at?: string
+  run_offset_ms?: number
+}
+
+export interface DeviceSessionLog {
+  version: number
+  test_id: string
+  session_key: string
+  group: string
+  vuser_id: number
+  log: DeviceLogFile
+  logs: DeviceLogFile[]
+  clock: 'generator' | string
+  linkable: boolean
+  run_started_at?: string
+  rows: DeviceLogRow[]
+  total_lines: number
+  scanned_lines: number
+  next_cursor?: string
+  partial?: boolean
+  crashes: DeviceLogCrashLine[]
+  crashes_truncated?: boolean
+  notes?: string[]
 }
 
 // How one device metric is read: the kept source and its scope, or why the

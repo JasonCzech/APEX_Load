@@ -201,6 +201,22 @@ describe('AppiumRuntimeFields', () => {
     expect(appiumEvidenceWith(undefined, { video: true, video_segment_seconds: 30 })).toEqual({ video: true, video_segment_seconds: 30 })
   })
 
+  it('edits the device log switch, keeping it only when on', async () => {
+    let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />)
+    await act(async () => render())
+    const log = () => container.querySelector('[data-catalog-path="config.appium.evidence.device_log"] input') as HTMLInputElement
+    expect(log().checked).toBe(false)
+    await act(async () => { log().click() })
+    expect(config.evidence).toEqual({ device_log: true })
+    await act(async () => render())
+    expect(log().checked).toBe(true)
+    await act(async () => { log().click() })
+    expect(config.evidence).toBeUndefined()
+    expect(appiumEvidenceWith({ device_log: false }, {})).toBeUndefined()
+  })
+
   it('accepts a stable window as long as the element wait (a settle always has the window plus a second)', async () => {
     await act(async () => root.render(<AppiumRuntimeFields config={{ element_timeout_ms: 2000, timing: { stable_ms: 2000 } }} onChange={() => {}} />))
     expect(container.querySelector('[data-catalog-path="config.appium.timing.stable_ms"] [role="alert"]')).toBeNull()

@@ -105,6 +105,12 @@ const (
 	// MaxDeviceEvidenceSessionsPerRun sessions, so no session could list
 	// the artifact; it is not kept unlisted.
 	DeviceEvidenceOmittedSessionLimit = "session_limit"
+	// DeviceEvidenceOmittedLogUnreadable: the device session's log was
+	// asked for (config.appium.evidence.device_log) but never read: an iOS
+	// session (its syslog is not read yet), an unknown platform, or a
+	// server whose log could not be read while the session lasted. The
+	// session record's crash_log_unavailable says why.
+	DeviceEvidenceOmittedLogUnreadable = "log_unreadable"
 )
 
 // Reasons a device session's pixels were withheld
@@ -186,6 +192,9 @@ type DeviceArtifact struct {
 	// ScratchReserved is the generator scratch space the file holds
 	// (ReserveDeviceScratch); DiscardDeviceArtifact gives it back.
 	ScratchReserved int64
+	// Log describes a device log (ArtifactDeviceLog), which the archive
+	// writes from the scrubbed text it is handed, not from a scratch file.
+	Log *DeviceLogInfo
 }
 
 // ValidDeviceRecording reports a recording name: 32 lowercase hex
@@ -198,24 +207,33 @@ func ValidDeviceRecording(name string) bool {
 	return err == nil
 }
 
+// deviceArtifactSuffixes are the device artifact kinds and their file
+// extensions.
+var deviceArtifactSuffixes = []struct{ kind, suffix string }{{ArtifactDeviceVideo, ".mp4"}, {ArtifactDeviceScreenshot, ".png"}, {ArtifactDeviceLog, ".txt"}}
+
+// DeviceArtifactKind reports a device artifact kind.
+func DeviceArtifactKind(kind string) bool {
+	return kind == ArtifactDeviceVideo || kind == ArtifactDeviceScreenshot || kind == ArtifactDeviceLog
+}
+
 // DeviceArtifactName is the run archive name of a device artifact:
-// device_video_<recording>_<seq>.mp4 or device_screenshot_<recording>_<seq>.png.
+// device_video_<recording>_<seq>.mp4, device_screenshot_<recording>_<seq>.png
+// or device_log_<recording>_<seq>.txt.
 func DeviceArtifactName(kind, recording string, sequence int) (string, error) {
 	if !ValidDeviceRecording(recording) || sequence <= 0 || sequence > 99999 {
 		return "", fmt.Errorf("invalid device artifact identity")
 	}
-	switch kind {
-	case ArtifactDeviceVideo:
-		return fmt.Sprintf("%s_%s_%05d.mp4", kind, recording, sequence), nil
-	case ArtifactDeviceScreenshot:
-		return fmt.Sprintf("%s_%s_%05d.png", kind, recording, sequence), nil
+	for _, candidate := range deviceArtifactSuffixes {
+		if candidate.kind == kind {
+			return fmt.Sprintf("%s_%s_%05d%s", kind, recording, sequence, candidate.suffix), nil
+		}
 	}
 	return "", fmt.Errorf("unknown device artifact kind %q", kind)
 }
 
 // ParseDeviceArtifactName reads a run archive device artifact name back.
 func ParseDeviceArtifactName(name string) (kind, recording string, sequence int, ok bool) {
-	for _, candidate := range []struct{ kind, suffix string }{{ArtifactDeviceVideo, ".mp4"}, {ArtifactDeviceScreenshot, ".png"}} {
+	for _, candidate := range deviceArtifactSuffixes {
 		rest, found := strings.CutPrefix(name, candidate.kind+"_")
 		if !found {
 			continue
@@ -244,14 +262,19 @@ func DeviceArtifactContentType(kind string) string {
 		return "video/mp4"
 	case ArtifactDeviceScreenshot:
 		return "image/png"
+	case ArtifactDeviceLog:
+		return "text/plain; charset=utf-8"
 	}
 	return "application/octet-stream"
 }
 
 // MaxDeviceArtifactBytes is the size limit of one artifact of a kind.
 func MaxDeviceArtifactBytes(kind string) int64 {
-	if kind == ArtifactDeviceScreenshot {
+	switch kind {
+	case ArtifactDeviceScreenshot:
 		return MaxDeviceScreenshotBytes
+	case ArtifactDeviceLog:
+		return MaxDeviceLogBytes
 	}
 	return MaxDeviceVideoSegmentBytes
 }
@@ -301,6 +324,8 @@ type DeviceEvidenceArtifactEntry struct {
 	IndexTruncated   bool                    `json:"index_truncated,omitempty"`
 	IndexApproximate bool                    `json:"index_approximate,omitempty"`
 	IndexErrorMs     int64                   `json:"index_error_ms,omitempty"`
+	// Log describes a device log (kind device_log).
+	Log *DeviceLogInfo `json:"log,omitempty"`
 }
 
 // DeviceEvidenceLedger accumulates a run archive's device sessions from the
@@ -396,7 +421,7 @@ func (l *DeviceEvidenceLedger) Omit(artifact DeviceArtifact, reason string) {
 		return
 	}
 	kind := artifact.Kind
-	if kind != ArtifactDeviceVideo && kind != ArtifactDeviceScreenshot {
+	if !DeviceArtifactKind(kind) {
 		kind = ArtifactDeviceVideo
 	}
 	if session.Omitted == nil {
@@ -437,7 +462,7 @@ func (l *DeviceEvidenceLedger) Keep(artifact DeviceArtifact, name string, bytes 
 		StartedAt: artifact.StartedAt, EndedAt: artifact.EndedAt,
 		Partial: artifact.Partial, PartialReason: artifact.PartialReason, Step: artifact.Step,
 		Index: index, IndexTruncated: artifact.IndexTruncated, IndexApproximate: artifact.IndexApproximate,
-		IndexErrorMs: artifact.IndexErrorMs,
+		IndexErrorMs: artifact.IndexErrorMs, Log: artifact.Log,
 	})
 }
 

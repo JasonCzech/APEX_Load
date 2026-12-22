@@ -1124,7 +1124,7 @@ export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
   ScriptConfig: 'base_url results:ResultsConfig websocket:WebSocketConfig pacing:PacingConfig think_time:ThinkTimeConfig error_handling:ErrorHandlingConfig transaction_sla:TransactionSLAConfig log:LogConfig run_logic:RunLogicConfig http:HTTPConfig web_runtime:WebRuntimeConfig soap:SOAPConfig browser:BrowserConfig browser_emulation:BrowserEmulationConfig kafka:KafkaConfig jms:JMSConfig eventhubs:EventHubsConfig grpc:GRPCConfig database:DatabaseConfig network:NetworkConfig appium:AppiumConfig java_http:JavaHTTPConfig',
   TransactionSLAConfig: 'default_required_met_pct default_threshold_ms transactions:*',
   AppiumConfig: 'capabilities:* element_timeout_ms evidence:AppiumEvidenceConfig metrics:AppiumMetricsConfig provider:AppiumProviderConfig server_url session_timeout_ms timing:AppiumTimingConfig',
-  AppiumEvidenceConfig: 'keep_pixels_after_sensitive_input relaunch_after_crash video video_segment_seconds',
+  AppiumEvidenceConfig: 'device_log keep_pixels_after_sensitive_input relaunch_after_crash video video_segment_seconds',
   AppiumMetricsConfig: 'enabled interval_ms',
   AppiumProviderConfig: 'name',
   AppiumTimingConfig: 'hub_correction probe settle stable_ms',

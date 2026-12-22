@@ -847,6 +847,9 @@ export interface AppiumEvidenceConfig {
   // a secret-store value to the device; off when unset, and recorded with
   // the run when on.
   keep_pixels_after_sensitive_input?: boolean
+  // device_log keeps the device's whole log of each session in the run
+  // archive (needs device_log_v1); off when unset.
+  device_log?: boolean
 }
 
 export interface AppiumMetricsConfig {

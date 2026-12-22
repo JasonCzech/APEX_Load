@@ -1,6 +1,7 @@
 package generatorrpc
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -95,6 +97,29 @@ func (w *archiveRecorder) omitDeviceArtifactLocked(artifact protocol.DeviceArtif
 // afterwards. The copy runs outside w.mu; harMu keeps Finalize and Discard
 // from closing the run meanwhile.
 func (w *archiveRecorder) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	return w.recordDeviceFile(artifact, func(runRoot *os.Root, budget *generatorArchiveByteBudget, name string) (string, int64, string, error) {
+		return copyDeviceArtifactIntoArchive(runRoot, budget, artifact, name)
+	})
+}
+
+// RecordDeviceLogArtifact writes a device session's scrubbed log into the
+// run archive (engine.DeviceLogArtifactSink) as a device artifact
+// (device_log_<recording>_<seq>.txt), which the controller fetches,
+// receipts and acknowledges like the session's video and screenshots.
+func (w *archiveRecorder) RecordDeviceLogArtifact(log engine.ScrubbedDeviceLog) error {
+	if len(log.Text) == 0 {
+		// An empty log is no file (the device files' integrity needs bytes).
+		return nil
+	}
+	artifact := log.Artifact()
+	return w.recordDeviceFile(artifact, func(runRoot *os.Root, budget *generatorArchiveByteBudget, name string) (string, int64, string, error) {
+		return writeDeviceArtifactIntoArchive(runRoot, budget, bytes.NewReader(log.Text), artifact.Bytes, name)
+	})
+}
+
+// recordDeviceFile lists a device artifact the archive can keep, written
+// into it by write (outside w.mu), or counts why it cannot.
+func (w *archiveRecorder) recordDeviceFile(artifact protocol.DeviceArtifact, write func(*os.Root, *generatorArchiveByteBudget, string) (string, int64, string, error)) error {
 	if w == nil {
 		return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 	}
@@ -141,7 +166,7 @@ func (w *archiveRecorder) RecordDeviceArtifact(artifact protocol.DeviceArtifact)
 	runRoot, budget := w.runRoot, w.byteBudget
 	w.mu.Unlock()
 
-	sum, size, reason, err := copyDeviceArtifactIntoArchive(runRoot, budget, artifact, name)
+	sum, size, reason, err := write(runRoot, budget, name)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err != nil {
@@ -168,10 +193,17 @@ func copyDeviceArtifactIntoArchive(runRoot *os.Root, budget *generatorArchiveByt
 		return "", 0, protocol.DeviceEvidenceOmittedInvalid, errors.Join(err, errors.New("device artifact is not a regular file"))
 	}
 	length := info.Size()
-	switch {
-	case length != artifact.Bytes:
+	if length != artifact.Bytes {
 		return "", 0, protocol.DeviceEvidenceOmittedInvalid, errors.New("device artifact changed size")
-	case !budget.admitOptional(length):
+	}
+	return writeDeviceArtifactIntoArchive(runRoot, budget, source, length, name)
+}
+
+// writeDeviceArtifactIntoArchive writes length bytes from source as the
+// archive's file name within the optional-evidence allowance and returns
+// its digest and size, or the omission reason.
+func writeDeviceArtifactIntoArchive(runRoot *os.Root, budget *generatorArchiveByteBudget, source io.Reader, length int64, name string) (string, int64, string, error) {
+	if !budget.admitOptional(length) {
 		return "", 0, protocol.DeviceEvidenceOmittedArchiveQuota, errors.New("archive has no room for optional evidence")
 	}
 	file, err := replaceGeneratorArchiveFile(runRoot, name, 0o644)
@@ -202,5 +234,5 @@ func copyDeviceArtifactIntoArchive(runRoot *os.Root, budget *generatorArchiveByt
 // validDeviceArtifactEntry reports a manifest entry of a device artifact.
 func validDeviceArtifactEntry(name, kind string) bool {
 	parsedKind, _, _, ok := protocol.ParseDeviceArtifactName(name)
-	return ok && parsedKind == kind && (kind == storage.EvidenceKindDeviceVideo || kind == storage.EvidenceKindDeviceScreenshot)
+	return ok && parsedKind == kind && (kind == storage.EvidenceKindDeviceVideo || kind == storage.EvidenceKindDeviceScreenshot || kind == storage.EvidenceKindDeviceLog)
 }

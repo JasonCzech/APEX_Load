@@ -1,16 +1,20 @@
 import { isDesktopSurface } from '../../desktop/desktopBridge'
 import { API_ORIGIN, apiFetch, hasDesktopApiCapability, request, resolveApiResourceUrl } from '../../hooks/apiClient'
-import type { DeviceEvidenceList, DeviceSessionSteps } from '../../types'
+import type { DeviceEvidenceList, DeviceSessionLog, DeviceSessionSteps } from '../../types'
 
-// The Device area's reads: the archive's device sessions with their video
-// and screenshots (view access lists them, editor access downloads them),
-// and one session's steps.
+// The Device area's reads: the archive's device sessions with their video,
+// screenshots and device logs (view access lists them, editor access
+// downloads and reads them), one session's steps, and a page of one
+// session's device log.
 
 export const deviceExperienceApi = {
   sessions: (testId: string, signal?: AbortSignal) =>
     request<DeviceEvidenceList>(`/tests/${encodeURIComponent(testId)}/archive/device/sessions`, { signal }),
   steps: (testId: string, sessionKey: string, signal?: AbortSignal) =>
     request<DeviceSessionSteps>(`/tests/${encodeURIComponent(testId)}/archive/device/sessions/${encodeURIComponent(sessionKey)}/steps`, { signal }),
+  /** A page of the session's device log (editor access); query is deviceLogQueryString's. */
+  log: (testId: string, sessionKey: string, query: string, signal?: AbortSignal) =>
+    request<DeviceSessionLog>(`/tests/${encodeURIComponent(testId)}/archive/device/sessions/${encodeURIComponent(sessionKey)}/log${query ? `?${query}` : ''}`, { signal }),
 }
 
 /** The editor-only route that serves one device artifact (with range support for video). */

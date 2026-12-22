@@ -440,6 +440,9 @@ func (run *vuserRun) renewLostSession(renewer protocol.SessionRenewer) (ready, s
 			return false, true
 		}
 		run.renewalInitPending = true
+		// The replaced session's device log leaves now, scrubbed, rather
+		// than waiting in memory for the virtual user's end.
+		run.vu.handOffClosedDeviceLogs(run.vu.ResultSink)
 	}
 	if run.renewalInitPending && !run.vu.SkipInit && len(run.vu.Script.Init) > 0 &&
 		!run.vu.runLifecycleActionsWithContexts(run.iterCtx, run.iterationBoundaryCtx, run.vu.Script.Init, "init", false, run.logger, run.logCfg, run.cfg.ErrorHandling) {
@@ -736,7 +739,7 @@ func (run *vuserRun) finalize() {
 	// Device samples taken after the last step ride on no step's result:
 	// hand them to the metrics before the protocol's teardown drops them.
 	run.vu.flushDeviceSamples()
-	// Device logs a protocol kept leave scrubbed (none does until MP4.3).
+	// Device logs a protocol kept leave scrubbed.
 	run.vu.handOffDeviceLogs(run.vu.ResultSink)
 	// Device evidence (screen recording segments and screenshots) is
 	// finished while the session is still open: the recording is stopped

@@ -936,6 +936,7 @@ func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *test
 		"config.appium.evidence.relaunch_after_crash":  "false",
 		"config.appium.evidence.video":                 "true",
 		"config.appium.evidence.video_segment_seconds": "60",
+		"config.appium.evidence.device_log":            "true",
 	}
 	readPath := func(t *testing.T, script *dsl.Script, path string) any {
 		t.Helper()

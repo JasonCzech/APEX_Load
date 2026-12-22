@@ -602,8 +602,8 @@ type AppiumConfig struct {
 	// and frames between steps.
 	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
 	// Evidence is what a device session keeps besides its timings: the app
-	// relaunch after a crash, the screen recording and the pixel rule (the
-	// whole device log's key returns with its storage in MP4.3).
+	// relaunch after a crash, the screen recording, the pixel rule and the
+	// whole device log.
 	Evidence AppiumEvidenceConfig `json:"evidence,omitzero"`
 }
 
@@ -625,11 +625,15 @@ type AppiumEvidenceConfig struct {
 	// a secret-store value to the device; off by default (they stop being
 	// kept from that step). The opt-in is recorded with the run.
 	KeepPixelsAfterSecret *bool `json:"keep_pixels_after_sensitive_input,omitempty"`
+	// DeviceLog keeps each device session's whole log (Android logcat),
+	// scrubbed, in the run archive; off by default (a device log can hold
+	// personal data).
+	DeviceLog *bool `json:"device_log,omitempty"`
 }
 
 // IsZero reports an evidence block the script did not set.
 func (e AppiumEvidenceConfig) IsZero() bool {
-	return e.RelaunchAfterCrash == nil && e.Video == nil && e.VideoSegmentSeconds == 0 && e.KeepPixelsAfterSecret == nil
+	return e.RelaunchAfterCrash == nil && e.Video == nil && e.VideoSegmentSeconds == 0 && e.KeepPixelsAfterSecret == nil && e.DeviceLog == nil
 }
 
 // AppiumMetricsConfig sets the device metrics sampler.

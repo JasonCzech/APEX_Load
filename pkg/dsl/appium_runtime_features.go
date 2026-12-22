@@ -36,6 +36,11 @@ const FeatureDeviceCrashV1 = appiumprotocol.FeatureDeviceCrashV1
 // that asks for either instead of ignoring it.
 const FeatureDeviceVideoV1 = appiumprotocol.FeatureDeviceVideoV1
 
+// FeatureDeviceLogV1 is the generator feature for the whole device log
+// (config.appium.evidence.device_log), so an older generator refuses a
+// script that asks for it instead of keeping no log.
+const FeatureDeviceLogV1 = appiumprotocol.FeatureDeviceLogV1
+
 // RequiredAppiumRuntimeFeatures lists the features a device observer
 // script needs from its generator, so a generator that would ignore a key
 // refuses the script: device_observer_v1 once it names a provider, and
@@ -44,7 +49,8 @@ const FeatureDeviceVideoV1 = appiumprotocol.FeatureDeviceVideoV1
 // it samples device metrics, so every virtual user of a run samples (and
 // waits for samples) alike. An app launch step needs device_launch_v1 (and,
 // as it is timed until its ready element, device_timing_v1). Every device
-// observer script needs device_crash_v1: crash detection is always on.
+// observer script needs device_crash_v1: crash detection is always on. A
+// script that keeps the whole device log needs device_log_v1.
 func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") {
 		return nil
@@ -65,6 +71,9 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	features = append(features, FeatureDeviceCrashV1)
 	if appiumScriptKeepsDeviceEvidence(script) {
 		features = append(features, FeatureDeviceVideoV1)
+	}
+	if deviceLog := script.Config.Appium.Evidence.DeviceLog; deviceLog != nil && *deviceLog {
+		features = append(features, FeatureDeviceLogV1)
 	}
 	return features
 }

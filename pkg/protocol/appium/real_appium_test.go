@@ -531,3 +531,70 @@ func TestRealAppiumSamplerKeepsUpWithBackToBackSteps(t *testing.T) {
 		t.Fatalf("only %d sample rounds in %s of back-to-back steps at a 2 s interval", rounds, time.Since(started).Round(time.Millisecond))
 	}
 }
+
+// TestRealAppiumKeepsDeviceLogAcrossForcedCrash keeps the whole device log
+// of a session in which the app is crashed (`am crash` through mobile:
+// shell, which needs Appium started with
+// --allow-insecure=uiautomator2:adb_shell): the log holds the crash's
+// lines, the device clock offset was measured, and the crash line placed
+// with it falls within the test's own time on the generator clock.
+func TestRealAppiumKeepsDeviceLogAcrossForcedCrash(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_evidence_device_log"] = true
+	// The local provider reads the device time with date +%s.%N through
+	// mobile: shell (the server runs with adb_shell for the crash anyway).
+	config["appium_provider"] = "local"
+	started := time.Now()
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	shell := func(name, command string, args ...any) protocol.Action {
+		return protocol.Action{Name: name, Type: "appium_execute", Params: map[string]any{"script": "mobile: shell", "args": map[string]any{"command": command, "args": args}}}
+	}
+	for _, step := range []protocol.Action{
+		{Name: "Shot", Type: "appium_screenshot"},
+		shell("Crash", "am", "crash", realAndroidSettingsPackage),
+		shell("Pause", "sleep", "2"),
+		{Name: "Shot", Type: "appium_screenshot"},
+	} {
+		result, err := device.Execute(context.Background(), &step)
+		if err != nil {
+			t.Fatalf("%s: %v", step.Name, err)
+		}
+		t.Logf("%-6s success=%v %s", step.Name, result.Success, result.ErrorMessage)
+	}
+	device.FlushDeviceSamples()
+	ended := time.Now()
+	logs := device.TakeDeviceLogArtifacts()
+	if len(logs) != 1 {
+		t.Fatalf("%d logs", len(logs))
+	}
+	log := logs[0]
+	lines := deviceLogLines(log)
+	t.Logf("%d lines (%d left out)", len(lines), log.OmittedLines)
+	if clock := log.Clock; clock.Known() {
+		t.Logf("clock: offset %dms ± %dms (round trip %dms, source %s, device UTC%+d min, measured %s)", *clock.OffsetMs, clock.ErrorMs, clock.RoundTripMs, clock.Source, *clock.DeviceUTCOffsetMinutes, clock.MeasuredAt.Format(time.RFC3339Nano))
+	} else {
+		t.Logf("clock unavailable: %s", clock.Unavailable)
+	}
+	if !log.Clock.Known() || log.Clock.ErrorMs > 2000 {
+		t.Fatalf("clock not measured: %+v", log.Clock)
+	}
+	crash := slices.IndexFunc(lines, func(line string) bool {
+		return strings.Contains(line, "AndroidRuntime") && strings.Contains(line, "FATAL EXCEPTION")
+	})
+	if crash < 0 {
+		t.Fatal("the log holds no fatal exception")
+	}
+	instant, ok := log.Clock.DeviceInstant(protocol.ParseDeviceLogLine(lines[crash], log.Platform))
+	if !ok {
+		t.Fatalf("the crash line %q was not placed", lines[crash])
+	}
+	at := log.Clock.GeneratorTime(instant)
+	slack := time.Duration(log.Clock.ErrorMs)*time.Millisecond + time.Second
+	if at.Before(started.Add(-slack)) || at.After(ended.Add(slack)) {
+		t.Fatalf("the crash line is placed at %s, outside the test's %s..%s", at, started, ended)
+	}
+}

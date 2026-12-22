@@ -23992,6 +23992,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -73726,6 +73729,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -208932,6 +208938,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -211807,6 +211816,9 @@ paths:
                               evidence:
                                 type: object
                                 properties:
+                                  device_log:
+                                    type: boolean
+                                    nullable: true
                                   keep_pixels_after_sensitive_input:
                                     type: boolean
                                     nullable: true
@@ -216424,6 +216436,9 @@ paths:
                               evidence:
                                 type: object
                                 properties:
+                                  device_log:
+                                    type: boolean
+                                    nullable: true
                                   keep_pixels_after_sensitive_input:
                                     type: boolean
                                     nullable: true
@@ -223054,6 +223069,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -225928,6 +225946,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -230420,6 +230441,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -235783,6 +235807,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -258207,6 +258234,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -285649,6 +285679,9 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                device_log:
+                                  type: boolean
+                                  nullable: true
                                 keep_pixels_after_sensitive_input:
                                   type: boolean
                                   nullable: true
@@ -296834,6 +296867,9 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                device_log:
+                                  type: boolean
+                                  nullable: true
                                 keep_pixels_after_sensitive_input:
                                   type: boolean
                                   nullable: true
@@ -305753,6 +305789,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -312013,6 +312052,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -316499,6 +316541,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -336117,6 +336162,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -339863,6 +339911,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -367152,6 +367203,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -380056,6 +380110,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -384033,6 +384090,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -448732,6 +448792,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -452473,6 +452536,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -467840,6 +467906,9 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                device_log:
+                                  type: boolean
+                                  nullable: true
                                 keep_pixels_after_sensitive_input:
                                   type: boolean
                                   nullable: true
@@ -470687,6 +470756,9 @@ paths:
                             evidence:
                               type: object
                               properties:
+                                device_log:
+                                  type: boolean
+                                  nullable: true
                                 keep_pixels_after_sensitive_input:
                                   type: boolean
                                   nullable: true
@@ -487824,6 +487896,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -511374,6 +511449,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -535776,6 +535854,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -542557,6 +542638,9 @@ paths:
               schema:
                 type: string
                 format: binary
+            text/plain:
+              schema:
+                type: string
             video/mp4:
               schema:
                 type: string
@@ -542583,12 +542667,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        "409":
-          description: Conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
         "410":
           description: Gone
           content:
@@ -542597,12 +542675,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "500":
           description: Internal Server Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "503":
-          description: Service Unavailable
           content:
             application/json:
               schema:
@@ -542688,6 +542760,10 @@ paths:
                                 type: boolean
                               kind:
                                 type: string
+                              log:
+                                type: object
+                                additionalProperties: true
+                                nullable: true
                               name:
                                 type: string
                               partial:
@@ -542787,6 +542863,160 @@ paths:
       tags:
         - Tests
       x-handler: handleListRunArchiveDeviceSessions
+  /api/v1/tests/{id}/archive/device/sessions/{session}/log:
+    get:
+      summary: Get Run Archive Device Session Log
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
+      operationId: handleGetRunArchiveDeviceSessionLog
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                description: Operation-specific JSON response.
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        "404":
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "410":
+          description: Gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: session
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app_only
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: from_at
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: from_ms
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: include_line
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: level
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: log
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: to_at
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+        - name: to_ms
+          in: query
+          description: Handler-defined query parameter.
+          required: false
+          schema:
+            type: string
+      tags:
+        - Tests
+      x-handler: handleGetRunArchiveDeviceSessionLog
   /api/v1/tests/{id}/archive/device/sessions/{session}/steps:
     get:
       summary: Get Run Archive Device Session Steps
@@ -622574,6 +622804,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -646815,6 +647048,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -650216,6 +650452,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -651618,6 +651857,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -652974,6 +653216,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -654330,6 +654575,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -655753,6 +656001,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true
@@ -657114,6 +657365,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -680688,6 +680942,9 @@ paths:
                           evidence:
                             type: object
                             properties:
+                              device_log:
+                                type: boolean
+                                nullable: true
                               keep_pixels_after_sensitive_input:
                                 type: boolean
                                 nullable: true
@@ -719077,6 +719334,9 @@ paths:
                         evidence:
                           type: object
                           properties:
+                            device_log:
+                              type: boolean
+                              nullable: true
                             keep_pixels_after_sensitive_input:
                               type: boolean
                               nullable: true

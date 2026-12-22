@@ -521,6 +521,9 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	if evidence.KeepPixelsAfterSecret != nil {
 		cfg["appium_evidence_keep_pixels_after_sensitive_input"] = *evidence.KeepPixelsAfterSecret
 	}
+	if evidence.DeviceLog != nil {
+		cfg["appium_evidence_device_log"] = *evidence.DeviceLog
+	}
 }
 
 func appendBrowserConfig(cfg map[string]any, script *dsl.Script) {

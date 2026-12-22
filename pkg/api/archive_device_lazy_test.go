@@ -35,6 +35,13 @@ type objectStoreDeviceArchive struct {
 func newObjectStoreDeviceArchive(t *testing.T, object func(name string, data []byte) []byte) objectStoreDeviceArchive {
 	t.Helper()
 	server, fixture := deviceEvidenceFixture(t)
+	return newObjectStoreArchiveFrom(t, server, fixture, object)
+}
+
+// newObjectStoreArchiveFrom publishes a filesystem fixture's files as an
+// object-store archive, as newObjectStoreDeviceArchive does.
+func newObjectStoreArchiveFrom(t *testing.T, server *Server, fixture *storage.RunArchiveRecord, object func(name string, data []byte) []byte) objectStoreDeviceArchive {
+	t.Helper()
 	t.Setenv("APEXLOAD_ARCHIVE_STAGING_DIR", t.TempDir())
 	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", archiveBackendS3)
 	t.Setenv("APEXLOAD_ARCHIVE_BUCKET", "lazy-device")
