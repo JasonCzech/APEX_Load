@@ -1,4 +1,4 @@
-.PHONY: all build test test-jms-solace-real import-policy-locality performance-smoke performance-evidence clean generator controller apexctl recording-agent collector-agent package-recording-agent desktop desktop-release desktop-api-binaries clients desktop-preflight clients-release java-vuser-runner java-vuser-runner-legacy proto generate lint docker-generator docker-controller docker-local-up docker-local-down docker-local-logs docker-local-data-up docker-local-data-down docker-local-data-logs docker-local-prometheus-check docker-push docker-push-acr k8s-local-preflight k8s-local-apply k8s-local-status k8s-local-delete k8s-kind-registry-setup k8s-kind-push-images k8s-kind-apply k8s-kind-status k8s-kind-delete k8s-aks-render k8s-aks-apply k8s-aks-status k8s-aks-delete k8s-eks-render k8s-eks-apply k8s-eks-status k8s-eks-delete k8s-onprem-apply k8s-onprem-autoscaling-apply k8s-onprem-status k8s-onprem-delete k8s-smoke-test ha-lab-init ha-lab-build ha-lab-up ha-lab-down ha-lab-status ha-lab-test ha-lab-scenario
+.PHONY: all build test test-jms-solace-real import-policy-locality performance-smoke performance-evidence clean generator controller apexctl recording-agent collector-agent package-recording-agent desktop desktop-release desktop-api-binaries clients desktop-preflight clients-release java-vuser-runner java-vuser-runner-legacy proto generate lint docker-generator docker-controller docker-browser-generator docker-java-vuser-runner docker-local-up docker-local-down docker-local-logs docker-local-data-up docker-local-data-down docker-local-data-logs docker-local-prometheus-check docker-push docker-push-acr k8s-local-preflight k8s-local-apply k8s-local-status k8s-local-delete k8s-kind-registry-setup k8s-kind-push-images k8s-kind-apply k8s-kind-status k8s-kind-delete k8s-aks-render k8s-aks-apply k8s-aks-status k8s-aks-delete k8s-eks-render k8s-eks-apply k8s-eks-status k8s-eks-delete k8s-onprem-apply k8s-onprem-autoscaling-apply k8s-onprem-status k8s-onprem-delete k8s-smoke-test ha-lab-init ha-lab-build ha-lab-up ha-lab-down ha-lab-status ha-lab-test ha-lab-scenario
 
 VERSION    ?= $(shell ./scripts/resolve-version.sh 2>/dev/null || echo 0.1.0)
 COMMIT     ?= $(shell git rev-parse HEAD 2>/dev/null)
@@ -155,11 +155,32 @@ generate:
 clean:
 	rm -rf bin/ coverage.out coverage.html
 
+# Optional Artifactory / private-mirror build settings (see deployments/ARTIFACTORY_BUILDS.md).
+comma := ,
+squote := '
+DOCKER_MIRROR_ARGS = \
+	$(if $(BASE_REGISTRY),--build-arg 'BASE_REGISTRY=$(subst $(squote),'\'',$(BASE_REGISTRY))',) \
+	$(if $(GOPROXY),--build-arg 'GOPROXY=$(subst $(squote),'\'',$(GOPROXY))',) \
+	$(if $(GOSUMDB),--build-arg 'GOSUMDB=$(subst $(squote),'\'',$(GOSUMDB))',) \
+	$(if $(NPM_CONFIG_REGISTRY),--build-arg 'NPM_CONFIG_REGISTRY=$(subst $(squote),'\'',$(NPM_CONFIG_REGISTRY))',) \
+	$(if $(APK_MIRROR),--build-arg 'APK_MIRROR=$(subst $(squote),'\'',$(APK_MIRROR))',) \
+	$(if $(APT_MIRROR),--build-arg 'APT_MIRROR=$(subst $(squote),'\'',$(APT_MIRROR))',) \
+	$(if $(APT_SECURITY_MIRROR),--build-arg 'APT_SECURITY_MIRROR=$(subst $(squote),'\'',$(APT_SECURITY_MIRROR))',) \
+	$(if $(PLAYWRIGHT_DOWNLOAD_HOST),--build-arg 'PLAYWRIGHT_DOWNLOAD_HOST=$(subst $(squote),'\'',$(PLAYWRIGHT_DOWNLOAD_HOST))',) \
+	$(if $(JFROG_USER),--build-arg 'JFROG_USER=$(subst $(squote),'\'',$(JFROG_USER))',) \
+	$(if $(JFROG_TOKEN_FILE),--secret 'id=jfrog_token$(comma)src=$(subst $(squote),'\'',$(JFROG_TOKEN_FILE))',)
+
 docker-generator:
-	docker build --build-arg BINARY=generator --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-generator:$(VERSION) -f Dockerfile .
+	docker build $(DOCKER_MIRROR_ARGS) --build-arg BINARY=generator --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-generator:$(VERSION) -f Dockerfile .
 
 docker-controller:
-	docker build --build-arg BINARY=controller --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-controller:$(VERSION) -f Dockerfile.controller .
+	docker build $(DOCKER_MIRROR_ARGS) --build-arg BINARY=controller --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-controller:$(VERSION) -f Dockerfile.controller .
+
+docker-browser-generator:
+	docker build $(DOCKER_MIRROR_ARGS) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-browser-generator:$(VERSION) -f Dockerfile.browser-generator .
+
+docker-java-vuser-runner:
+	docker build $(DOCKER_MIRROR_ARGS) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-java-vuser-runner:$(VERSION) -f runners/java_vuser/Dockerfile .
 
 docker-local-up:
 	docker compose up --build -d
