@@ -160,12 +160,20 @@ func NewClient(cfg Config, creds Credentials) (*Client, error) {
 	if err := validateCredentials(creds); err != nil {
 		return nil, err
 	}
+	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
+		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	}
 	dialer := &net.Dialer{Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConns: 4, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: time.Duration(cfg.TimeoutSeconds) * time.Second, MaxResponseHeaderBytes: 64 << 10}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		return dialPublic(ctx, network, address, net.DefaultResolver.LookupNetIP, dialer.DialContext)
 	}
-	return newClient(cfg, creds, &http.Client{Transport: transport}, true)
+	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		AllowTargetAddr: func(_ string, ip netip.Addr) bool {
+			return netpolicy.IsPublicAddr(ip) && ip != netip.MustParseAddr("168.63.129.16") && ip != netip.MustParseAddr("fd00:ec2::254")
+		},
+	})
+	return newClient(cfg, creds, &http.Client{Transport: rt}, true)
 }
 
 // NewClientWithHTTPClient is for trusted fixture transports. Runtime API

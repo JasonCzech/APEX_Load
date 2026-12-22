@@ -1,10 +1,12 @@
+ARG BASE_REGISTRY=docker.io
 ARG PLAYWRIGHT_DRIVER_VERSION=1.61.1
 
-FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS dashboard-builder
+FROM ${BASE_REGISTRY}/node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS dashboard-builder
 
 ARG PLAYWRIGHT_DRIVER_VERSION
 ARG VERSION=dev
 ARG BUILD_TIME=
+ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 
 WORKDIR /src
 COPY dashboard/package.json dashboard/package-lock.json ./dashboard/
@@ -14,7 +16,50 @@ COPY dashboard/scripts/check-node-version.mjs ./dashboard/scripts/check-node-ver
 # throws ENOENT and the image build fails before npm ci ever runs.
 COPY .nvmrc ./.nvmrc
 RUN npm --prefix dashboard run check:node
-RUN npm --prefix dashboard ci --ignore-scripts
+RUN --mount=type=secret,id=jfrog_token \
+	set -eu; \
+	case "${NPM_CONFIG_REGISTRY}" in \
+		*[[:space:]]*) echo "NPM_CONFIG_REGISTRY must not contain whitespace" >&2; exit 2 ;; \
+		*\\*) echo "NPM_CONFIG_REGISTRY must not contain backslashes" >&2; exit 2 ;; \
+	esac; \
+	parsed="$(REG="${NPM_CONFIG_REGISTRY}" node -e ' \
+		const raw = process.env.REG; \
+		if (!/^https?:\/\/[^\/?#]/i.test(raw)) { process.stderr.write("NPM_CONFIG_REGISTRY must use http:// or https:// with a non-empty host\n"); process.exit(2); } \
+		let u; \
+		try { u = new URL(raw); } catch { process.stderr.write("NPM_CONFIG_REGISTRY must be a valid URL\n"); process.exit(2); } \
+		if (u.protocol !== "http:" && u.protocol !== "https:") { process.stderr.write("NPM_CONFIG_REGISTRY must use http:// or https://\n"); process.exit(2); } \
+		if (u.search || u.hash || raw.includes("?") || raw.includes("#")) { process.stderr.write("NPM_CONFIG_REGISTRY must not contain query strings or fragments\n"); process.exit(2); } \
+		if (u.username || u.password || raw.replace(/^[a-zA-Z]+:\/\//, "").split(/[\/?#]/)[0].includes("@")) { process.stderr.write("NPM_CONFIG_REGISTRY must not contain embedded credentials; use --secret id=jfrog_token\n"); process.exit(2); } \
+		const host = u.hostname.toLowerCase().replace(/\.+$/, ""); \
+		const p = u.pathname.endsWith("/") ? u.pathname : u.pathname + "/"; \
+		u.pathname = p; \
+		process.stdout.write(u.protocol + "\t" + host + "\t" + u.host + p + "\t" + u.href); \
+	')"; \
+	tab="$(printf '\t')"; \
+	proto="${parsed%%"${tab}"*}"; rest="${parsed#*"${tab}"}"; \
+	host="${rest%%"${tab}"*}"; rest="${rest#*"${tab}"}"; \
+	scope="${rest%%"${tab}"*}"; reg="${rest#*"${tab}"}"; \
+	npmrc="$(mktemp /tmp/jfrog-npmrc.XXXXXX)"; \
+	chmod 600 "${npmrc}"; \
+	trap 'rm -f "${npmrc}"' EXIT; \
+	tok=""; \
+	if [ -f /run/secrets/jfrog_token ]; then \
+		cr="$(printf '\r')"; \
+		tok="$(cat /run/secrets/jfrog_token)"; \
+		while :; do case "${tok}" in *"${cr}") tok="${tok%"${cr}"}" ;; *) break ;; esac; done; \
+	fi; \
+	if [ -n "${tok}" ] && [ -n "${host}" ] && [ "${host}" != "registry.npmjs.org" ]; then \
+		if [ "${proto}" = "http:" ]; then \
+			echo "authenticated NPM_CONFIG_REGISTRY must use https://" >&2; exit 2; \
+		fi; \
+		case "${tok}" in \
+			*[[:space:]]*) echo "jfrog_token must not contain whitespace" >&2; exit 2 ;; \
+		esac; \
+		printf '//%s:_authToken=%s\n' "${scope}" "${tok}" > "${npmrc}"; \
+		NPM_CONFIG_REGISTRY="${reg}" NPM_CONFIG_USERCONFIG="${npmrc}" npm --prefix dashboard ci --ignore-scripts; \
+	else \
+		NPM_CONFIG_REGISTRY="${reg}" npm --prefix dashboard ci --ignore-scripts; \
+	fi
 RUN actual="$(node -p "require('./dashboard/node_modules/playwright-core-go/package.json').version")" \
 	&& test "${actual}" = "${PLAYWRIGHT_DRIVER_VERSION}" \
 	|| { echo "locked playwright-core driver ${actual} does not match ${PLAYWRIGHT_DRIVER_VERSION}" >&2; exit 1; }
@@ -46,12 +91,115 @@ COPY dashboard/ ./dashboard/
 RUN APEXLOAD_UX_VERSION="${VERSION}" APEXLOAD_UX_BUILD_TIME="${BUILD_TIME}" \
 	npm --prefix dashboard run build
 
-FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder
+FROM ${BASE_REGISTRY}/golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder
+
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
+ARG JFROG_USER=token
 
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY third_party/playwright-go/ ./third_party/playwright-go/
-RUN go mod download
+RUN --mount=type=secret,id=jfrog_token \
+	set -eu; \
+	case "${GOPROXY}" in \
+		*[[:space:]]*) echo "GOPROXY must not contain whitespace" >&2; exit 2 ;; \
+	esac; \
+	old_ifs="${IFS}"; \
+	IFS=',|'; \
+	set -f; \
+	for entry in ${GOPROXY}; do \
+		case "${entry}" in \
+			*://*) ;; \
+			*) continue ;; \
+		esac; \
+		scheme="$(printf '%s' "${entry%%://*}" | tr '[:upper:]' '[:lower:]')"; \
+		case "${scheme}" in \
+			http|https) ;; \
+			*) continue ;; \
+		esac; \
+		authority_raw="${entry#*://}"; \
+		authority_raw="${authority_raw%%/*}"; authority_raw="${authority_raw%%\?*}"; authority_raw="${authority_raw%%#*}"; \
+		if [ -z "${authority_raw}" ]; then \
+			echo "GOPROXY URL must include a non-empty host" >&2; exit 2; \
+		fi; \
+		case "${authority_raw}" in \
+			*@*) echo "GOPROXY must not contain embedded credentials; use --secret id=jfrog_token" >&2; exit 2 ;; \
+		esac; \
+	done; \
+	set +f; \
+	IFS="${old_ifs}"; \
+	netrc="$(mktemp /tmp/jfrog-netrc.XXXXXX)"; \
+	chmod 600 "${netrc}"; \
+	trap 'rm -f "${netrc}"' EXIT; \
+	tok=""; \
+	if [ -f /run/secrets/jfrog_token ]; then \
+		cr="$(printf '\r')"; \
+		tok="$(cat /run/secrets/jfrog_token)"; \
+		while :; do case "${tok}" in *"${cr}") tok="${tok%"${cr}"}" ;; *) break ;; esac; done; \
+	fi; \
+	if [ -n "${tok}" ]; then \
+		if [ -z "${JFROG_USER}" ]; then \
+			echo "JFROG_USER must not be empty for .netrc" >&2; exit 2; \
+		fi; \
+		case "${JFROG_USER}" in \
+			*[[:space:]]*) echo "JFROG_USER must not contain whitespace for .netrc" >&2; exit 2 ;; \
+		esac; \
+		case "${tok}" in \
+			*[[:space:]]*) echo "jfrog_token must not contain whitespace for .netrc" >&2; exit 2 ;; \
+		esac; \
+		seen=" "; \
+		old_ifs="${IFS}"; \
+		IFS=',|'; \
+		set -f; \
+		for entry in ${GOPROXY}; do \
+			case "${entry}" in \
+				*://*) ;; \
+				*) continue ;; \
+			esac; \
+			scheme="$(printf '%s' "${entry%%://*}" | tr '[:upper:]' '[:lower:]')"; \
+			case "${scheme}" in \
+				http|https) ;; \
+				*) continue ;; \
+			esac; \
+			authority="${entry#*://}"; \
+			authority="${authority%%/*}"; authority="${authority%%\?*}"; authority="${authority%%#*}"; \
+			authority="$(printf '%s' "${authority}" | tr '[:upper:]' '[:lower:]')"; \
+			case "${authority}" in \
+				\[*\]:*) host="${authority#\[}"; host="${host%%\]*}"; port="${authority#*\]:}"; auth_norm="[${host}]:${port}" ;; \
+				\[*\]) host="${authority#\[}"; host="${host%%\]*}"; port=""; auth_norm="[${host}]" ;; \
+				*:*) host="${authority%%:*}"; port="${authority#*:}"; auth_norm="${host}:${port}" ;; \
+				*) host="${authority}"; port=""; auth_norm="${host}" ;; \
+			esac; \
+			while :; do case "${host}" in *.) host="${host%.}" ;; *) break ;; esac; done; \
+			if [ -n "${port}" ]; then \
+				case "${auth_norm}" in \[*) auth_norm="[${host}]:${port}" ;; *) auth_norm="${host}:${port}" ;; esac; \
+			else \
+				case "${auth_norm}" in \[*) auth_norm="[${host}]" ;; *) auth_norm="${host}" ;; esac; \
+			fi; \
+			case "${auth_norm}${host}" in \
+				*[[:space:]]*) echo "GOPROXY authority must not contain whitespace for .netrc" >&2; exit 2 ;; \
+			esac; \
+			case "${host}" in \
+				""|direct|off|proxy.golang.org|sum.golang.org) continue ;; \
+			esac; \
+			if [ "${scheme}" = "http" ]; then \
+				echo "authenticated GOPROXY must use https://" >&2; exit 2; \
+			fi; \
+			case "${seen}" in \
+				*" ${auth_norm} "*) continue ;; \
+			esac; \
+			seen="${seen}${auth_norm} "; \
+			printf 'machine %s login %s password %s\n' "${auth_norm}" "${JFROG_USER}" "${tok}" >> "${netrc}"; \
+		done; \
+		set +f; \
+		IFS="${old_ifs}"; \
+	fi; \
+	if [ -s "${netrc}" ]; then \
+		GOPROXY="${GOPROXY}" GOSUMDB="${GOSUMDB}" NETRC="${netrc}" go mod download; \
+	else \
+		GOPROXY="${GOPROXY}" GOSUMDB="${GOSUMDB}" go mod download; \
+	fi
 COPY . .
 COPY --from=dashboard-builder /src/pkg/api/static/ ./pkg/api/static/
 
@@ -76,16 +224,141 @@ RUN case "${GO_BUILD_TAGS}" in \
 # CRITICAL findings with no Debian 12 fix, which Debian 13's builds have
 # fewer of or none. The build stages stay on Debian 12: Node and the
 # DuckDB-linked controller run on the newer glibc and libstdc++.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM ${BASE_REGISTRY}/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG BINARY=controller
 ARG PLAYWRIGHT_DRIVER_VERSION
+ARG APT_MIRROR=""
+ARG APT_SECURITY_MIRROR=""
+ARG JFROG_USER=token
 # DuckDB's pinned Linux libraries require glibc and libstdc++; generators
 # retain the independent CGO-free Alpine build in Dockerfile.
 # The upgrade applies Debian security fixes released after the pinned base digest.
-RUN apt-get update \
-    && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 fonts-liberation \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=secret,id=jfrog_token \
+	--mount=type=bind,from=builder,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/bootstrap-ca.crt,ro \
+	set -eu; \
+	apt_auth=/etc/apt/auth.conf.d/jfrog.conf; \
+	tmp=""; \
+	trap 'rm -f "${apt_auth}"; if [ -n "${tmp}" ]; then rm -f "${tmp}"; fi' EXIT; \
+	if [ -z "${APT_MIRROR}" ] && [ -n "${APT_SECURITY_MIRROR}" ]; then \
+		echo "APT_SECURITY_MIRROR requires APT_MIRROR to be set" >&2; exit 2; \
+	fi; \
+	if [ -n "${APT_MIRROR}" ]; then \
+		mirror="${APT_MIRROR%/}"; \
+		sec="${APT_SECURITY_MIRROR:-${mirror}-security}"; \
+		sec="${sec%/}"; \
+		for url in "${mirror}" "${sec}"; do \
+			case "${url}" in \
+				*[[:space:]]*) echo "APT_MIRROR/APT_SECURITY_MIRROR must not contain whitespace" >&2; exit 2 ;; \
+			esac; \
+			case "${url}" in \
+				http://*|https://*) ;; \
+				*) echo "APT_MIRROR/APT_SECURITY_MIRROR must use http:// or https://" >&2; exit 2 ;; \
+			esac; \
+			case "${url}" in \
+				http://*) authority_raw="${url#http://}" ;; \
+				https://*) authority_raw="${url#https://}" ;; \
+			esac; \
+			authority_raw="${authority_raw%%/*}"; authority_raw="${authority_raw%%\?*}"; authority_raw="${authority_raw%%#*}"; \
+			if [ -z "${authority_raw}" ]; then \
+				echo "APT_MIRROR/APT_SECURITY_MIRROR must include a non-empty host" >&2; exit 2; \
+			fi; \
+			case "${authority_raw}" in \
+				*@*) echo "APT_MIRROR/APT_SECURITY_MIRROR must not contain embedded credentials; use --secret id=jfrog_token" >&2; exit 2 ;; \
+			esac; \
+			case "${authority_raw}" in \
+				\[*\]:*) host_check="${authority_raw#\[}"; host_check="${host_check%%\]*}" ;; \
+				\[*\]) host_check="${authority_raw#\[}"; host_check="${host_check%%\]*}" ;; \
+				*) host_check="${authority_raw%%:*}" ;; \
+			esac; \
+			while :; do case "${host_check}" in *.) host_check="${host_check%.}" ;; *) break ;; esac; done; \
+			if [ -z "${host_check}" ]; then \
+				echo "APT_MIRROR/APT_SECURITY_MIRROR must include a non-empty host" >&2; exit 2; \
+			fi; \
+		done; \
+		tmp="$(mktemp /tmp/apt-sources.XXXXXX)"; \
+		for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+			[ -f "${f}" ] || continue; \
+			MIRROR="${mirror}" SEC="${sec}" awk ' \
+				function replace_prefixes(s,    out, best_pos, best_len, best_rep, i, pos, n, olds, reps) { \
+					n = 4; \
+					olds[1] = "https://deb.debian.org/debian-security"; reps[1] = ENVIRON["SEC"]; \
+					olds[2] = "http://deb.debian.org/debian-security";  reps[2] = ENVIRON["SEC"]; \
+					olds[3] = "https://deb.debian.org/debian";          reps[3] = ENVIRON["MIRROR"]; \
+					olds[4] = "http://deb.debian.org/debian";           reps[4] = ENVIRON["MIRROR"]; \
+					out = ""; \
+					while (length(s) > 0) { \
+						best_pos = 0; best_len = 0; best_rep = ""; \
+						for (i = 1; i <= n; i++) { \
+							pos = index(s, olds[i]); \
+							if (pos > 0 && (best_pos == 0 || pos < best_pos || (pos == best_pos && length(olds[i]) > best_len))) { \
+								best_pos = pos; best_len = length(olds[i]); best_rep = reps[i]; \
+							} \
+						} \
+						if (best_pos == 0) { out = out s; break; } \
+						out = out substr(s, 1, best_pos - 1) best_rep; \
+						s = substr(s, best_pos + best_len); \
+					} \
+					return out; \
+				} \
+				{ print replace_prefixes($0); }' "${f}" > "${tmp}"; \
+			cat "${tmp}" > "${f}"; \
+		done; \
+		tok=""; \
+		if [ -f /run/secrets/jfrog_token ]; then \
+			cr="$(printf '\r')"; \
+			tok="$(cat /run/secrets/jfrog_token)"; \
+			while :; do case "${tok}" in *"${cr}") tok="${tok%"${cr}"}" ;; *) break ;; esac; done; \
+		fi; \
+		if [ -n "${tok}" ]; then \
+			if [ -z "${JFROG_USER}" ]; then \
+				echo "JFROG_USER must not be empty for apt auth.conf" >&2; exit 2; \
+			fi; \
+			case "${JFROG_USER}" in \
+				*[[:space:]]*) echo "JFROG_USER must not contain whitespace for apt auth.conf" >&2; exit 2 ;; \
+			esac; \
+			case "${tok}" in \
+				*[[:space:]]*) echo "jfrog_token must not contain whitespace for apt auth.conf" >&2; exit 2 ;; \
+			esac; \
+			mkdir -p /etc/apt/auth.conf.d; \
+			seen=" "; \
+			for url in "${mirror}" "${sec}"; do \
+				scheme="${url%%://*}"; \
+				case "${url}" in \
+					http://*) authority="${url#http://}" ;; \
+					https://*) authority="${url#https://}" ;; \
+				esac; \
+				authority="${authority%%/*}"; authority="${authority%%\?*}"; authority="${authority%%#*}"; \
+				authority="$(printf '%s' "${authority}" | tr '[:upper:]' '[:lower:]')"; \
+				case "${authority}" in \
+					\[*\]:*) host="${authority#\[}"; host="${host%%\]*}"; port="${authority#*\]:}" ;; \
+					\[*\]) host="${authority#\[}"; host="${host%%\]*}"; port="" ;; \
+					*:*) host="${authority%%:*}"; port="${authority#*:}" ;; \
+					*) host="${authority}"; port="" ;; \
+				esac; \
+				while :; do case "${host}" in *.) host="${host%.}" ;; *) break ;; esac; done; \
+				if [ -n "${port}" ]; then \
+					case "${authority}" in \[*) authority="[${host}]:${port}" ;; *) authority="${host}:${port}" ;; esac; \
+				else \
+					case "${authority}" in \[*) authority="[${host}]" ;; *) authority="${host}" ;; esac; \
+				fi; \
+				case "${host}" in \
+					""|deb.debian.org|security.debian.org) continue ;; \
+				esac; \
+				if [ "${scheme}" = "http" ]; then \
+					echo "authenticated APT_MIRROR/APT_SECURITY_MIRROR must use https://" >&2; exit 2; \
+				fi; \
+				case "${seen}" in \
+					*" ${authority} "*) continue ;; \
+				esac; \
+				seen="${seen}${authority} "; \
+				(umask 077; printf 'machine %s login %s password %s\n' "${authority}" "${JFROG_USER}" "${tok}" >> "${apt_auth}"); \
+			done; \
+		fi; \
+	fi; \
+	apt-get -o Acquire::https::CaInfo=/tmp/bootstrap-ca.crt update \
+	&& apt-get -o Acquire::https::CaInfo=/tmp/bootstrap-ca.crt upgrade -y --no-install-recommends \
+	&& apt-get -o Acquire::https::CaInfo=/tmp/bootstrap-ca.crt install -y --no-install-recommends ca-certificates libstdc++6 fonts-liberation \
+	&& rm -rf /var/lib/apt/lists/*
 # Reuse the pinned glibc Node runtime; Debian's nodejs package is older.
 COPY --from=dashboard-builder /usr/local/bin/node /usr/bin/node
 COPY --from=dashboard-builder /src/dashboard/node_modules/playwright-core-go/ /opt/playwright-driver/package/
@@ -102,11 +375,118 @@ RUN if [ "$BINARY" = "generator" ] || [ "$BINARY" = "controller" ]; then \
 # removed again rather than shipped unused.
 # PLAYWRIGHT_DOWNLOAD_HOST names a mirror of Playwright's browser CDN for
 # builders that cannot reach it.
-ARG PLAYWRIGHT_DOWNLOAD_HOST
+ARG PLAYWRIGHT_DOWNLOAD_HOST=""
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN if [ -z "${PLAYWRIGHT_DOWNLOAD_HOST:-}" ]; then unset PLAYWRIGHT_DOWNLOAD_HOST; fi \
-	&& node /opt/playwright-driver/package/cli.js install --with-deps chromium \
-	&& apt-get purge -y --auto-remove xvfb xserver-common \
+RUN --mount=type=secret,id=jfrog_token \
+	set -eu; \
+	apt_auth=/etc/apt/auth.conf.d/jfrog.conf; \
+	trap 'rm -f "${apt_auth}"' EXIT; \
+	if [ -n "${PLAYWRIGHT_DOWNLOAD_HOST:-}" ]; then \
+		case "${PLAYWRIGHT_DOWNLOAD_HOST}" in \
+			*[[:space:]]*) echo "PLAYWRIGHT_DOWNLOAD_HOST must not contain whitespace" >&2; exit 2 ;; \
+			*\\*) echo "PLAYWRIGHT_DOWNLOAD_HOST must not contain backslashes" >&2; exit 2 ;; \
+		esac; \
+		PW_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" node -e ' \
+			const raw = process.env.PW_HOST; \
+			if (!/^https?:\/\/[^\/?#]/i.test(raw)) { process.stderr.write("PLAYWRIGHT_DOWNLOAD_HOST must use http:// or https:// with a non-empty host\n"); process.exit(2); } \
+			let u; \
+			try { u = new URL(raw); } catch { process.stderr.write("PLAYWRIGHT_DOWNLOAD_HOST must be a valid URL\n"); process.exit(2); } \
+			if (u.protocol !== "http:" && u.protocol !== "https:") { process.stderr.write("PLAYWRIGHT_DOWNLOAD_HOST must use http:// or https://\n"); process.exit(2); } \
+			if (u.username || u.password || raw.replace(/^[a-zA-Z]+:\/\//, "").split(/[\/?#]/)[0].includes("@")) { process.stderr.write("PLAYWRIGHT_DOWNLOAD_HOST must not contain embedded credentials\n"); process.exit(2); } \
+		'; \
+	fi; \
+	if [ -z "${APT_MIRROR}" ] && [ -n "${APT_SECURITY_MIRROR}" ]; then \
+		echo "APT_SECURITY_MIRROR requires APT_MIRROR to be set" >&2; exit 2; \
+	fi; \
+	if [ -n "${APT_MIRROR}" ]; then \
+		mirror="${APT_MIRROR%/}"; sec="${APT_SECURITY_MIRROR:-${mirror}-security}"; sec="${sec%/}"; \
+		for url in "${mirror}" "${sec}"; do \
+			case "${url}" in \
+				*[[:space:]]*) echo "APT_MIRROR/APT_SECURITY_MIRROR must not contain whitespace" >&2; exit 2 ;; \
+			esac; \
+			case "${url}" in \
+				http://*|https://*) ;; \
+				*) echo "APT_MIRROR/APT_SECURITY_MIRROR must use http:// or https://" >&2; exit 2 ;; \
+			esac; \
+			case "${url}" in \
+				http://*) authority_raw="${url#http://}" ;; \
+				https://*) authority_raw="${url#https://}" ;; \
+			esac; \
+			authority_raw="${authority_raw%%/*}"; authority_raw="${authority_raw%%\?*}"; authority_raw="${authority_raw%%#*}"; \
+			if [ -z "${authority_raw}" ]; then \
+				echo "APT_MIRROR/APT_SECURITY_MIRROR must include a non-empty host" >&2; exit 2; \
+			fi; \
+			case "${authority_raw}" in \
+				*@*) echo "APT_MIRROR/APT_SECURITY_MIRROR must not contain embedded credentials; use --secret id=jfrog_token" >&2; exit 2 ;; \
+			esac; \
+			case "${authority_raw}" in \
+				\[*\]:*) host_check="${authority_raw#\[}"; host_check="${host_check%%\]*}" ;; \
+				\[*\]) host_check="${authority_raw#\[}"; host_check="${host_check%%\]*}" ;; \
+				*) host_check="${authority_raw%%:*}" ;; \
+			esac; \
+			while :; do case "${host_check}" in *.) host_check="${host_check%.}" ;; *) break ;; esac; done; \
+			if [ -z "${host_check}" ]; then \
+				echo "APT_MIRROR/APT_SECURITY_MIRROR must include a non-empty host" >&2; exit 2; \
+			fi; \
+		done; \
+		tok=""; \
+		if [ -f /run/secrets/jfrog_token ]; then \
+			cr="$(printf '\r')"; \
+			tok="$(cat /run/secrets/jfrog_token)"; \
+			while :; do case "${tok}" in *"${cr}") tok="${tok%"${cr}"}" ;; *) break ;; esac; done; \
+		fi; \
+		if [ -n "${tok}" ]; then \
+			if [ -z "${JFROG_USER}" ]; then \
+				echo "JFROG_USER must not be empty for apt auth.conf" >&2; exit 2; \
+			fi; \
+			case "${JFROG_USER}" in \
+				*[[:space:]]*) echo "JFROG_USER must not contain whitespace for apt auth.conf" >&2; exit 2 ;; \
+			esac; \
+			case "${tok}" in \
+				*[[:space:]]*) echo "jfrog_token must not contain whitespace for apt auth.conf" >&2; exit 2 ;; \
+			esac; \
+			mkdir -p /etc/apt/auth.conf.d; \
+			seen=" "; \
+			for url in "${mirror}" "${sec}"; do \
+				scheme="${url%%://*}"; \
+				case "${url}" in \
+					http://*) authority="${url#http://}" ;; \
+					https://*) authority="${url#https://}" ;; \
+				esac; \
+				authority="${authority%%/*}"; authority="${authority%%\?*}"; authority="${authority%%#*}"; \
+				authority="$(printf '%s' "${authority}" | tr '[:upper:]' '[:lower:]')"; \
+				case "${authority}" in \
+					\[*\]:*) host="${authority#\[}"; host="${host%%\]*}"; port="${authority#*\]:}" ;; \
+					\[*\]) host="${authority#\[}"; host="${host%%\]*}"; port="" ;; \
+					*:*) host="${authority%%:*}"; port="${authority#*:}" ;; \
+					*) host="${authority}"; port="" ;; \
+				esac; \
+				while :; do case "${host}" in *.) host="${host%.}" ;; *) break ;; esac; done; \
+				if [ -n "${port}" ]; then \
+					case "${authority}" in \[*) authority="[${host}]:${port}" ;; *) authority="${host}:${port}" ;; esac; \
+				else \
+					case "${authority}" in \[*) authority="[${host}]" ;; *) authority="${host}" ;; esac; \
+				fi; \
+				case "${host}" in \
+					""|deb.debian.org|security.debian.org) continue ;; \
+				esac; \
+				if [ "${scheme}" = "http" ]; then \
+					echo "authenticated APT_MIRROR/APT_SECURITY_MIRROR must use https://" >&2; exit 2; \
+				fi; \
+				case "${seen}" in \
+					*" ${authority} "*) continue ;; \
+				esac; \
+				seen="${seen}${authority} "; \
+				(umask 077; printf 'machine %s login %s password %s\n' "${authority}" "${JFROG_USER}" "${tok}" >> "${apt_auth}"); \
+			done; \
+		fi; \
+	fi; \
+	if [ -n "${PLAYWRIGHT_DOWNLOAD_HOST:-}" ]; then \
+		PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" node /opt/playwright-driver/package/cli.js install --with-deps chromium; \
+	else \
+		node /opt/playwright-driver/package/cli.js install --with-deps chromium; \
+	fi; \
+	apt-get purge -y --auto-remove xvfb xserver-common \
 	&& chmod -R a+rX /ms-playwright \
 	&& rm -rf /var/lib/apt/lists/*
 COPY --from=builder /app /usr/local/bin/app

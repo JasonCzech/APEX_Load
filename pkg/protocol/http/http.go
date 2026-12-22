@@ -68,6 +68,7 @@ type HTTP struct {
 	authType                 string
 	authHeader               string // pre-computed Authorization header value
 	httpVersion              string // empty = automatic; "1.1"/"2" = exact; "3"/"auto+h3" = HTTP/3 policies
+	proxyMode                string // effective proxy mode ("none", "system", "custom", "pac")
 	quicSettings             QUICSettings
 	http3                    *http3Owner            // exact-3 transport; nil when HTTP/3 cannot run
 	http3Err                 error                  // why the exact-3 pool is unavailable, when it is
@@ -384,6 +385,12 @@ func (h *HTTP) Execute(ctx context.Context, action *protocol.Action) (returned *
 	h = h.forHTTPVersion(policy)
 	ctx = context.WithValue(ctx, httpVersionCacheKey{}, policy)
 	result.HTTPVersionPolicy = policy
+	if h.proxyMode != "" {
+		if result.ProtocolEvidence == nil {
+			result.ProtocolEvidence = make(map[string]any, 1)
+		}
+		result.ProtocolEvidence["http_proxy_mode"] = h.proxyMode
+	}
 	defer func() { result.ProtocolEvidence = buildHTTPProtocolEvidence(action, result) }()
 	// HTTP/3 actions (exact 3 and auto+h3) add the version receipt's
 	// routing, connection and timing facts. This defer runs before the

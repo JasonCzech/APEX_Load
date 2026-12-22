@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,7 +85,11 @@ const collectNodeVersionPins = (definition) =>
 // though: reaching a file only guards it if its builder line is also parsed, so
 // the pins are read with `collectBuilderNodeImages` and cross-checked below.
 const collectDockerfiles = () => {
-  const dockerfiles = [new URL('Dockerfile', repositoryRoot)]
+  const dockerfiles = [
+    new URL('Dockerfile', repositoryRoot),
+    new URL('Dockerfile.controller', repositoryRoot),
+    new URL('Dockerfile.browser-generator', repositoryRoot),
+  ]
   const runnersUrl = new URL('runners/', repositoryRoot)
   for (const entry of readdirSync(fileURLToPath(runnersUrl), { withFileTypes: true }).sort((left, right) =>
     left.name.localeCompare(right.name),
@@ -93,9 +97,11 @@ const collectDockerfiles = () => {
     if (!entry.isDirectory()) {
       continue
     }
-    const candidate = new URL(`${entry.name}/Dockerfile`, runnersUrl)
-    if (existsSync(candidate)) {
-      dockerfiles.push(candidate)
+    const runnerDir = new URL(`${entry.name}/`, runnersUrl)
+    for (const file of readdirSync(fileURLToPath(runnerDir)).sort((left, right) => left.localeCompare(right))) {
+      if (file === 'Dockerfile' || file.startsWith('Dockerfile.')) {
+        dockerfiles.push(new URL(file, runnerDir))
+      }
     }
   }
   return dockerfiles
@@ -111,7 +117,9 @@ const collectDockerfiles = () => {
 // version assertion below in complete silence — so reshaping the line, not
 // bumping the pin, was enough to ship a runner built on an unpinned Node.
 const collectBuilderNodeImages = (contents) =>
-  [...contents.matchAll(/^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*node:([^\s@]+)/gim)].map((match) => match[1])
+  [...contents.matchAll(/^[ \t]*[Ff][Rr][Oo][Mm][ \t]+(?:--\S+[ \t]+)*(?:\$\{BASE_REGISTRY\}\/)?node:([^\s@]+)/gm)].map(
+    (match) => match[1],
+  )
 
 // Deliberately loose companion to the above, and the same guard the distroless
 // test below gets from its `contents.includes('distroless/nodejs')` check: count
@@ -168,7 +176,9 @@ test('a builder FROM line is parsed in every shape Docker accepts', () => {
   const tag = '20.0.0-bookworm-slim'
   for (const line of [
     `FROM node:${tag} AS build`,
+    `FROM \${BASE_REGISTRY}/node:${tag} AS build`,
     `FROM --platform=$BUILDPLATFORM node:${tag} AS build`,
+    `FROM --platform=$BUILDPLATFORM \${BASE_REGISTRY}/node:${tag} AS build`,
     `FROM --platform=$BUILDPLATFORM --a=b node:${tag} AS build`,
     `FROM  node:${tag} AS build`,
     `FROM\tnode:${tag} AS build`,
@@ -178,6 +188,14 @@ test('a builder FROM line is parsed in every shape Docker accepts', () => {
     assert.deepEqual(collectBuilderNodeImages(`${line}\n`), [tag], `failed to parse ${JSON.stringify(line)}`)
   }
 
+  // Lowercase ${base_registry} and arbitrary hardcoded registry prefixes must
+  // not be accepted as the canonical ARG BASE_REGISTRY substitution.
+  assert.deepEqual(
+    collectBuilderNodeImages(
+      `FROM \${base_registry}/node:${tag} AS build\nFROM artifactory.example.com/node:${tag} AS build\n`,
+    ),
+    [],
+  )
   // The digest form the root Dockerfile uses must still stop the tag at the `@`,
   // or the tag would never equal the pin and every run would fail.
   assert.deepEqual(collectBuilderNodeImages('FROM node:22.0.0-alpine3.23@sha256:abc AS dashboard-builder\n'), [
