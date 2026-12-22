@@ -47,6 +47,9 @@ export interface DslCatalogAction {
   type: string
   aliases?: string[]
   protocols: string[]
+  effective_protocols?: string[]
+  execution_posture?: string
+  execution_note?: string
   summary: string
   fields?: DslCatalogField[]
   require_one_of?: string[][]
@@ -136,15 +139,39 @@ export function dslSpecForActionType(
   return null
 }
 
-/** Action specs usable for a script protocol, engine actions included where valid. */
+const LEGACY_HTTP_PROTOCOLS = new Set(['https', 'web', 'web_http'])
+
+/**
+ * Normalizes a script protocol to its listing family, mapping legacy HTTP
+ * spellings (`https`, `web`, `web_http`) onto `http` without changing
+ * `dslProtocolFamily` (which mirrors Go's `ProtocolFamily`).
+ */
+export function normalizeLegacyHttpProtocol(protocol: string): string {
+  const rawFamily = dslProtocolFamily(protocol)
+  return LEGACY_HTTP_PROTOCOLS.has(rawFamily.toLowerCase()) ? 'http' : rawFamily
+}
+
+/**
+ * Advisory message matching pkg/dsl.LegacyProtocolSpellingWarning for legacy
+ * HTTP spellings that have no registered engine protocol.
+ */
+export function dslLegacyProtocolAdvisory(protocol: string): string | null {
+  const name = protocol.trim().toLowerCase()
+  if (!LEGACY_HTTP_PROTOCOLS.has(name)) return null
+  return `Script protocol "${name}" is not a runnable protocol, so a run fails at start; change the protocol to http (TLS follows the base URL's https scheme).`
+}
+
+/** Action specs usable for a script protocol, engine actions included where effective. */
 export function dslActionTypesForProtocol(
   protocol: string,
   catalog: DslActionCatalog | null = cachedCatalog,
 ): DslCatalogAction[] {
   if (!catalog) return []
-  const family = dslProtocolFamily(protocol)
+  const family = normalizeLegacyHttpProtocol(protocol)
   return catalog.actions.filter(action => {
-    if (action.protocols.includes('*')) return true
+    if (action.protocols.includes('*')) {
+      return !action.effective_protocols?.length || action.effective_protocols.includes(family)
+    }
     return action.protocols.includes(family)
   })
 }
@@ -180,6 +207,23 @@ export function dslActionUsesValue(
   const spec = dslSpecForActionType(actionType, catalog)
   if (!spec) return FALLBACK_VALUE_TYPES.has(actionType)
   return specHasField(spec, 'value')
+}
+
+/**
+ * Describes whether an action spec accepts a `target` field, whether `target`
+ * itself is strictly required (`required: true`), and any alternative fields
+ * from a `require_one_of` group that satisfy the requirement instead.
+ */
+export function dslActionTargetInfo(
+  spec: DslCatalogAction | null | undefined,
+): { accepts: boolean; required: boolean; alternatives: string[] } {
+  if (!spec) return { accepts: true, required: false, alternatives: [] }
+  const targetField = spec.fields?.find(field => field.name === 'target')
+  const oneOfGroup = spec.require_one_of?.find(group => group.includes('target'))
+  const accepts = Boolean(targetField || oneOfGroup)
+  const required = Boolean(targetField?.required)
+  const alternatives = oneOfGroup ? oneOfGroup.filter(field => field !== 'target') : []
+  return { accepts, required, alternatives }
 }
 
 /**

@@ -4598,7 +4598,7 @@
             ]
           },
           "then": {
-            "description": "Runs a LoadRunner Java Vuser lifecycle through the governed JVM sidecar runner.",
+            "description": "Runs a LoadRunner Java Vuser lifecycle through the governed JVM sidecar runner. Authorable and importable, but execution requires an approved draft and a compatible governed JVM sidecar runner.",
             "properties": {
               "params": {
                 "properties": {
@@ -4649,7 +4649,8 @@
             },
             "required": [
               "target"
-            ]
+            ],
+            "x-execution-posture": "external_runner_required"
           }
         },
         {

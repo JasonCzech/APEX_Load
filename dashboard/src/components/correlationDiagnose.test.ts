@@ -880,4 +880,116 @@ describe('diagnoseReplaySummary and noise filtering', () => {
     expect(summary.rows).toEqual([])
     expect(diagnoseCorrelations(script, events)).toEqual([])
   })
+
+  it('uses then[...] stepPath segments for ws_on_message callbacks', () => {
+    const script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> = {
+      actions: [
+        {
+          name: 'OnMsg',
+          type: ' ws_on_message ',
+          target: '',
+          control: {
+            steps: [
+              {
+                name: 'Send',
+                type: 'ws_send',
+                target: '',
+                body: '{{var.ws_missing}}',
+                extractors: [{ name: 'ws_missing', source: 'body', type: 'regex', expression: 'tok=([^&]+)' }],
+              },
+            ],
+          },
+        },
+      ],
+    }
+    const events: ScriptReplayActionEvent[] = [
+      {
+        phase: 'action',
+        action_index: 0,
+        action_name: 'Send',
+        action_type: 'ws_send',
+        target: '',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 1,
+        status_code: 200,
+        success: true,
+        snapshot: { request_body: '', response_status: 200, response_body: '' },
+      },
+    ]
+    const summary = diagnoseReplaySummary(script, events)
+    const missing = summary.unresolvedVariables.find(u => u.variableName === 'ws_missing')
+    expect(missing?.authoredOnSteps?.[0]?.step.stepPath).toEqual(['then[0]'])
+  })
+
+  it('keeps top-level http_async_start replay events on the registration step instead of callback children', () => {
+    const script: Pick<ScriptDefinition, 'init' | 'actions' | 'teardown'> = {
+      actions: [
+        {
+          name: 'PollAsync',
+          type: 'http_async_start',
+          target: '',
+          params: {
+            id: 'poll_1',
+            request: { name: 'PollReq', type: 'GET', method: 'GET', target: '/api/jobs/123' },
+          },
+          control: {
+            branches: [
+              {
+                name: 'on_response',
+                steps: [
+                  { name: 'CallbackGet', type: 'GET', method: 'GET', target: '/api/callback' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          name: 'FollowUp',
+          type: 'POST',
+          method: 'POST',
+          target: '/api/confirm',
+          body: '{"job_token":"tok-async-99"}',
+        },
+      ],
+    }
+    const events: ScriptReplayActionEvent[] = [
+      {
+        phase: 'action',
+        action_index: 0,
+        action_name: 'PollAsync',
+        action_type: 'http_async_start',
+        target: '/api/jobs/123',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 5,
+        status_code: 200,
+        success: true,
+        snapshot: { request_url: '/api/jobs/123', response_status: 200, response_body: '{"token":"tok-async-99"}' },
+      },
+      {
+        phase: 'action',
+        action_index: 1,
+        action_name: 'FollowUp',
+        action_type: 'POST',
+        target: '/api/confirm',
+        started_at: '',
+        completed_at: '',
+        duration_ms: 5,
+        status_code: 401,
+        success: false,
+        snapshot: {
+          request_url: '/api/confirm',
+          request_body: '{"job_token":"tok-async-99"}',
+          response_status: 401,
+          response_body: '{"error":"stale token"}',
+        },
+      },
+    ]
+    const summary = diagnoseReplaySummary(script, events)
+    expect(summary.rows[0]?.step).toEqual({ phase: 'action', actionIndex: 0 })
+    expect(summary.rows[0]?.step?.stepPath).toBeUndefined()
+    const candidate = summary.groupedCandidates.find(item => item.sampleValue === 'tok-async-99')
+    expect(candidate?.producerStep).toEqual({ phase: 'action', actionIndex: 0 })
+  })
 })

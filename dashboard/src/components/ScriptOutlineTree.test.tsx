@@ -550,4 +550,164 @@ describe('ScriptOutlineTree HTTP requests only filter & container-aware Expand/C
     expect(row.textContent).toContain('1 step')
     expect(row.getAttribute('aria-label')).toContain('Transaction SLA ≤ 500 ms')
   })
+
+  it('does not flag unbreakable ws_on_message callback rows or sibling nested rows with false breakpoint announcements', () => {
+    const wsScript = {
+      version: '1.0',
+      name: 'WS',
+      protocol: 'websocket',
+      config: { base_url: '' },
+      actions: [
+        {
+          name: 'Top handler',
+          type: 'ws_on_message',
+          control: { steps: [{ name: 'Top ack', type: 'ws_send', target: 'ping' }] },
+        },
+        {
+          name: 'Maybe handler',
+          type: 'control_if',
+          control: {
+            condition: { op: 'exists', left: '{{var.ok}}' },
+            steps: [
+              {
+                name: 'Nested handler',
+                type: 'ws_on_message',
+                control: { steps: [{ name: 'Nested ack', type: 'ws_send', target: 'pong' }] },
+              },
+              { name: 'Sibling send', type: 'ws_send', target: 'other' },
+            ],
+          },
+        },
+      ] as unknown as ScriptDefinition['actions'],
+    } as unknown as ScriptDefinition
+    const model = buildOutlineModel(buildScriptPhaseActionRows(wsScript))
+    // Simulate ScriptEditor.tsx outlineBreakpointKeys: includes root action keys whenever a nested breakpoint exists.
+    const outlineKeys = new Set(['action:0', 'action:1', 'action:1#then[0]'])
+    act(() => root.render(
+      <ScriptOutlineTree
+        model={model}
+        resetKey="ws-bp"
+        query=""
+        expandedContainers={new Set(['action:0', 'action:1', 'action:1|then[0]'])}
+        onToggleContainer={() => undefined}
+        selection={null}
+        onSelect={() => undefined}
+        hasBreakpoint={key => outlineKeys.has(key)}
+        hasIssue={() => false}
+        showMarkers={false}
+        onShowMarkersChange={() => undefined}
+      />,
+    ))
+
+    const topHandler = rowNamed('Top handler')
+    const topAck = rowNamed('Top ack')
+    const nestedHandler = rowNamed('Nested handler')
+    const nestedAck = rowNamed('Nested ack')
+    const sibling = rowNamed('Sibling send')
+
+    expect(topHandler.querySelector('.script-outline-flag.breakpoint')).not.toBeNull()
+    expect(topHandler.getAttribute('aria-label')).toContain('Breakpoint')
+    expect(nestedHandler.querySelector('.script-outline-flag.breakpoint')).not.toBeNull()
+    expect(nestedHandler.getAttribute('aria-label')).toContain('Breakpoint')
+
+    // Callback steps and sibling nested steps must NOT inherit the root action breakpoint flag.
+    expect(topAck.querySelector('.script-outline-flag.breakpoint')).toBeNull()
+    expect(topAck.getAttribute('aria-label')).not.toContain('Breakpoint')
+    expect(nestedAck.querySelector('.script-outline-flag.breakpoint')).toBeNull()
+    expect(nestedAck.getAttribute('aria-label')).not.toContain('Breakpoint')
+    expect(sibling.querySelector('.script-outline-flag.breakpoint')).toBeNull()
+    expect(sibling.getAttribute('aria-label')).not.toContain('Breakpoint')
+
+    // Nested non-ws_on_message containers must NOT show a breakpoint flag even if a stale step_path key exists.
+    const nestedContainerScript = {
+      version: '1.0',
+      name: 'NestedIf',
+      protocol: 'http',
+      config: { base_url: '' },
+      actions: [
+        {
+          name: 'Outer',
+          type: 'control_if',
+          control: {
+            condition: { op: 'exists', left: '{{var.a}}' },
+            steps: [
+              { name: 'Inner if', type: 'control_if', control: { condition: { op: 'exists', left: '{{var.b}}' }, steps: [step('Leaf')] } },
+            ],
+          },
+        },
+        {
+          name: 'Seq',
+          type: 'http_sequence',
+          params: { requests: [step('Req 1'), step('Req 2')] },
+        },
+      ] as unknown as ScriptDefinition['actions'],
+    } as unknown as ScriptDefinition
+    const nestedModel = buildOutlineModel(buildScriptPhaseActionRows(nestedContainerScript))
+    const staleAndSeqKeys = new Set(['action:0', 'action:0#then[0]', 'action:1', 'action:1:0'])
+    act(() => root.render(
+      <ScriptOutlineTree
+        model={nestedModel}
+        resetKey="nested-container-bp"
+        query=""
+        expandedContainers={new Set(['action:0', 'action:1'])}
+        onToggleContainer={() => undefined}
+        selection={null}
+        onSelect={() => undefined}
+        hasBreakpoint={key => staleAndSeqKeys.has(key)}
+        hasIssue={() => false}
+        showMarkers={false}
+        onShowMarkersChange={() => undefined}
+      />,
+    ))
+    expect(rowNamed('Inner if').querySelector('.script-outline-flag.breakpoint')).toBeNull()
+    expect(rowNamed('Inner if').getAttribute('aria-label')).not.toContain('Breakpoint')
+    expect(rowNamed('Req 1').querySelector('.script-outline-flag.breakpoint')).not.toBeNull()
+    expect(rowNamed('Req 2').querySelector('.script-outline-flag.breakpoint')).toBeNull()
+
+    // Debug 'All requests' row (nested with item.kind === 'action') and nested ws_on_message inside ws_on_message must not show a breakpoint flag.
+    const nestedWsInWsScript = {
+      version: '1.0',
+      name: 'WsInWs',
+      protocol: 'websocket',
+      config: { base_url: '' },
+      actions: [
+        {
+          name: 'Outer handler',
+          type: 'ws_on_message',
+          control: {
+            steps: [
+              {
+                name: 'Inner handler',
+                type: 'ws_on_message',
+                control: { steps: [{ name: 'Inner send', type: 'ws_send', target: 'x' }] },
+              },
+            ],
+          },
+        },
+        {
+          name: 'Seq',
+          type: 'http_sequence',
+          params: { requests: [step('Req 1')] },
+        },
+      ] as unknown as ScriptDefinition['actions'],
+    } as unknown as ScriptDefinition
+    const nestedWsModel = buildOutlineModel(buildScriptPhaseActionRows(nestedWsInWsScript))
+    act(() => root.render(
+      <ScriptOutlineTree
+        model={nestedWsModel}
+        resetKey="ws-in-ws"
+        query=""
+        expandedContainers={new Set(['action:0', 'action:0|then[0]', 'action:1'])}
+        onToggleContainer={() => undefined}
+        selection={null}
+        onSelect={() => undefined}
+        hasBreakpoint={() => true}
+        hasIssue={() => false}
+        showMarkers={false}
+        onShowMarkersChange={() => undefined}
+      />,
+    ))
+    expect(rowNamed('Inner handler').querySelector('.script-outline-flag.breakpoint')).toBeNull()
+    expect(rowNamed('Inner send').querySelector('.script-outline-flag.breakpoint')).toBeNull()
+  })
 })
