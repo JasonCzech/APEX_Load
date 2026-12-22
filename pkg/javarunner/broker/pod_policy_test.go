@@ -234,3 +234,162 @@ func TestPreparationPolicyIdentityIsImmutable(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestExecutionPodImagePullSecretsValidationAndAdmission(t *testing.T) {
+	s, epoch, _ := newStore(t)
+	r := reserve(t, s, epoch)
+	cfg := podConfig()
+	cfg.ImagePullSecrets = []string{"jfrog.corp-pull", "backup-pull"}
+	expected, e := ExecutionPod(testConfig.Namespace, r, cfg)
+	if e != nil {
+		t.Fatalf("ExecutionPod with valid pull secrets: %v", e)
+	}
+	var pod map[string]any
+	if e = json.Unmarshal(expected, &pod); e != nil {
+		t.Fatal(e)
+	}
+	spec := pod["spec"].(map[string]any)
+	// Exact match passes.
+	if e = verifyAdmittedPod(expected, encodedPod(t, pod), false); e != nil {
+		t.Fatalf("exact pull secrets rejected: %v", e)
+	}
+	// Kubernetes SA admission appending an additional pull secret passes.
+	spec["imagePullSecrets"] = []any{
+		map[string]any{"name": "jfrog.corp-pull"},
+		map[string]any{"name": "backup-pull"},
+		map[string]any{"name": "sa-default.pull"},
+	}
+	if e = verifyAdmittedPod(expected, encodedPod(t, pod), false); e != nil {
+		t.Fatalf("appended SA pull secret rejected: %v", e)
+	}
+	// 16 configured secrets plus 1 SA-appended secret passes.
+	maxCfg := podConfig()
+	maxCfg.ImagePullSecrets = make([]string, maxConfiguredPullSecrets)
+	maxObserved := make([]any, 0, maxConfiguredPullSecrets+1)
+	for i := range maxCfg.ImagePullSecrets {
+		sName := "pull-" + strings.Repeat("a", i%3+1) + string(rune('a'+i))
+		maxCfg.ImagePullSecrets[i] = sName
+		maxObserved = append(maxObserved, map[string]any{"name": sName})
+	}
+	maxObserved = append(maxObserved, map[string]any{"name": "sa-appended.pull"})
+	maxExpected, e := ExecutionPod(testConfig.Namespace, r, maxCfg)
+	if e != nil {
+		t.Fatalf("ExecutionPod with 16 pull secrets: %v", e)
+	}
+	var maxPod map[string]any
+	if e = json.Unmarshal(maxExpected, &maxPod); e != nil {
+		t.Fatal(e)
+	}
+	maxPod["spec"].(map[string]any)["imagePullSecrets"] = maxObserved
+	if e = verifyAdmittedPod(maxExpected, encodedPod(t, maxPod), false); e != nil {
+		t.Fatalf("16 configured + 1 SA-appended pull secret rejected: %v", e)
+	}
+	// Empty expected with SA-appended pull secret passes.
+	noSecretsExpected, e := ExecutionPod(testConfig.Namespace, r, podConfig())
+	if e != nil {
+		t.Fatal(e)
+	}
+	var noSecretsPod map[string]any
+	if e = json.Unmarshal(noSecretsExpected, &noSecretsPod); e != nil {
+		t.Fatal(e)
+	}
+	noSecretsPod["spec"].(map[string]any)["imagePullSecrets"] = []any{map[string]any{"name": "sa-default.pull"}}
+	if e = verifyAdmittedPod(noSecretsExpected, encodedPod(t, noSecretsPod), false); e != nil {
+		t.Fatalf("empty expected + SA-appended pull secret rejected: %v", e)
+	}
+	// Stripped, missing, mutated, null, extra-key, or reordered configured secrets fail closed.
+	for name, val := range map[string]any{
+		"deleted":   nil,
+		"stripped":  []any{map[string]any{"name": "jfrog.corp-pull"}},
+		"reordered": []any{map[string]any{"name": "backup-pull"}, map[string]any{"name": "jfrog.corp-pull"}},
+		"mutated":   []any{map[string]any{"name": "other-pull"}, map[string]any{"name": "backup-pull"}},
+		"prepended": []any{map[string]any{"name": "sa-first"}, map[string]any{"name": "jfrog.corp-pull"}, map[string]any{"name": "backup-pull"}},
+		"extraKey":  []any{map[string]any{"name": "jfrog.corp-pull", "extra": "x"}, map[string]any{"name": "backup-pull"}},
+		"nullSlice": "null",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mutated map[string]any
+			if err := json.Unmarshal(expected, &mutated); err != nil {
+				t.Fatal(err)
+			}
+			ms := mutated["spec"].(map[string]any)
+			switch val {
+			case nil:
+				delete(ms, "imagePullSecrets")
+			case "null":
+				ms["imagePullSecrets"] = nil
+			default:
+				ms["imagePullSecrets"] = val
+			}
+			if err := verifyAdmittedPod(expected, encodedPod(t, mutated), false); !errors.Is(err, ErrState) {
+				t.Fatalf("case %s: got %v, want ErrState", name, err)
+			}
+		})
+	}
+	// 253-char multi-label DNS subdomain name passes.
+	maxLenName := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+	if len(maxLenName) != 253 {
+		t.Fatalf("test setup: len(maxLenName) = %d, want 253", len(maxLenName))
+	}
+	tooLongMultiLabel := maxLenName + "d"
+	maxLenCfg := podConfig()
+	maxLenCfg.ImagePullSecrets = []string{maxLenName}
+	if _, e = ExecutionPod(testConfig.Namespace, r, maxLenCfg); e != nil {
+		t.Fatalf("253-char multi-label secret name rejected: %v", e)
+	}
+	// Observed maxObservedPullSecrets (32) accepted, 33 rejected.
+	obs32 := make([]any, maxObservedPullSecrets)
+	for i := range obs32 {
+		obs32[i] = map[string]any{"name": "obs-" + strings.Repeat("a", i%3+1) + string(rune('a'+i%26)) + "-" + string(rune('a'+i/26))}
+	}
+	noSecretsPod["spec"].(map[string]any)["imagePullSecrets"] = obs32
+	if e = verifyAdmittedPod(noSecretsExpected, encodedPod(t, noSecretsPod), false); e != nil {
+		t.Fatalf("32 observed pull secrets rejected: %v", e)
+	}
+	noSecretsPod["spec"].(map[string]any)["imagePullSecrets"] = append(obs32, map[string]any{"name": "obs-overflow"})
+	if e = verifyAdmittedPod(noSecretsExpected, encodedPod(t, noSecretsPod), false); !errors.Is(e, ErrState) {
+		t.Fatalf("33 observed pull secrets: got %v, want ErrState", e)
+	}
+	for name, badObs := range map[string]any{
+		"invalid":    []any{map[string]any{"name": "Invalid_Secret"}},
+		"emptyName":  []any{map[string]any{"name": ""}},
+		"tooLong":    []any{map[string]any{"name": tooLongMultiLabel}},
+		"nonString":  []any{map[string]any{"name": 123}},
+		"emptyEntry": []any{map[string]any{}},
+	} {
+		t.Run("reject_observed_"+name, func(t *testing.T) {
+			var mutated map[string]any
+			if err := json.Unmarshal(noSecretsExpected, &mutated); err != nil {
+				t.Fatal(err)
+			}
+			mutated["spec"].(map[string]any)["imagePullSecrets"] = badObs
+			if err := verifyAdmittedPod(noSecretsExpected, encodedPod(t, mutated), false); !errors.Is(err, ErrState) {
+				t.Fatalf("observed case %s: got %v, want ErrState", name, err)
+			}
+		})
+	}
+	// Reject invalid, duplicate, and >16 pull secrets in ExecutionPod.
+	tooMany := make([]string, 17)
+	for i := range tooMany {
+		tooMany[i] = "pull-" + strings.Repeat("a", i%3+1) + string(rune('a'+i))
+	}
+	for name, bad := range map[string][]string{
+		"empty":         {""},
+		"invalid":       {"Invalid_Secret"},
+		"uppercase":     {"UpperCase"},
+		"leadingHyphen": {"-bad"},
+		"trailingDot":   {"bad."},
+		"newline":       {"good\n"},
+		"tooLong":       {tooLongMultiLabel},
+		"duplicate":     {"jfrog.corp-pull", "jfrog.corp-pull"},
+		"tooMany":       tooMany,
+	} {
+		t.Run("reject_"+name, func(t *testing.T) {
+			c := podConfig()
+			c.ImagePullSecrets = bad
+			if _, err := ExecutionPod(testConfig.Namespace, r, c); !errors.Is(err, ErrState) {
+				t.Fatalf("case %s: got %v, want ErrState", name, err)
+			}
+		})
+	}
+}

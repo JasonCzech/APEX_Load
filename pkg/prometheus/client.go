@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type Client struct {
 	credentials Credentials
 	http        *http.Client
 	azure       azcore.TokenCredential
+	azureScope  string
 	authState   *tokenState
 	rate        *rateState
 }
@@ -60,6 +62,9 @@ func (c *Client) boundedContext(ctx context.Context) (context.Context, context.C
 	return context.WithValue(ctx, budgetKey{}, &pollBudget{c.cfg.MaxRequestsPerPoll}), cancel
 }
 func NewClient(cfg Config, cred Credentials) (*Client, error) {
+	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
+		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	}
 	cfg = cfg.Defaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -112,7 +117,12 @@ func NewClient(cfg Config, cred Credentials) (*Client, error) {
 		}
 		return nil, ErrUnreachable
 	}
-	c, err := newClient(cfg, cred, &http.Client{Transport: transport})
+	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		AllowTargetAddr: func(_ string, addr netip.Addr) bool {
+			return allowedAddress(addr, prefixes, u.Scheme == "http")
+		},
+	})
+	c, err := newClient(cfg, cred, &http.Client{Transport: rt})
 	if err != nil {
 		return nil, err
 	}
@@ -145,18 +155,26 @@ func newClient(cfg Config, cred Credentials, h *http.Client) (*Client, error) {
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c := &Client{cfg: cfg, credentials: cred, http: &hc, rate: &rateState{inflight: make(chan struct{}, 1)}, authState: &tokenState{}}
 	if cfg.AuthType == AuthAzure {
-		var err error
+		cloudCfg, _, _, scope, err := azureCloudConfigFromEnv()
+		if err != nil {
+			return nil, err
+		}
+		if scope == "" {
+			return nil, errors.New("unsupported AZURE_AUTHORITY_HOST for Azure Managed Prometheus")
+		}
+		c.azureScope = scope
+		clientOpts := azcore.ClientOptions{Cloud: cloudCfg}
 		switch cfg.AzureCredentialMode {
 		case "workload_identity":
-			c.azure, err = azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{ClientOptions: azcore.ClientOptions{Cloud: cloud.AzurePublic}, ClientID: cfg.ClientID, TenantID: cfg.AzureTenantID})
+			c.azure, err = azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{ClientOptions: clientOpts, ClientID: cfg.ClientID, TenantID: cfg.AzureTenantID})
 		case "managed_identity":
-			opts := &azidentity.ManagedIdentityCredentialOptions{}
+			opts := &azidentity.ManagedIdentityCredentialOptions{ClientOptions: clientOpts}
 			if cfg.ClientID != "" {
 				opts.ID = azidentity.ClientID(cfg.ClientID)
 			}
 			c.azure, err = azidentity.NewManagedIdentityCredential(opts)
 		case "service_principal":
-			c.azure, err = azidentity.NewClientSecretCredential(cfg.AzureTenantID, cfg.ClientID, cred.ClientSecret, &azidentity.ClientSecretCredentialOptions{ClientOptions: azcore.ClientOptions{Cloud: cloud.AzurePublic}})
+			c.azure, err = azidentity.NewClientSecretCredential(cfg.AzureTenantID, cfg.ClientID, cred.ClientSecret, &azidentity.ClientSecretCredentialOptions{ClientOptions: clientOpts})
 		}
 		if err != nil {
 			return nil, errors.New("Azure credential initialization failed")
@@ -364,7 +382,11 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	if c.azure == nil {
 		return "", errors.New("Azure credential is unavailable")
 	}
-	token, err := c.azure.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{AzureScope}})
+	scope := c.azureScope
+	if scope == "" {
+		scope = AzureScope
+	}
+	token, err := c.azure.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{scope}})
 	if err != nil {
 		return "", ErrAuthentication
 	}
@@ -603,7 +625,12 @@ var tokens = struct {
 }{entries: map[[32]byte]*tokenState{}}
 
 func sharedTokenState(cfg Config, cred Credentials) *tokenState {
-	key := sha256.Sum256([]byte(QuotaKey(cfg, cred) + "\x00" + cred.ClientSecret))
+	_, authorityHost, _, scope, err := azureCloudConfigFromEnv()
+	if err != nil {
+		// Isolate invalid authority configurations instead of sharing an empty-key bucket.
+		return &tokenState{}
+	}
+	key := sha256.Sum256([]byte(QuotaKey(cfg, cred) + "\x00" + cred.ClientSecret + "\x00" + authorityHost + "\x00" + scope))
 	tokens.Lock()
 	defer tokens.Unlock()
 	if state := tokens.entries[key]; state != nil {
@@ -614,4 +641,46 @@ func sharedTokenState(cfg Config, cred Credentials) *tokenState {
 		tokens.entries[key] = state
 	}
 	return state
+}
+
+// azureCloudConfigFromEnv derives the Azure cloud configuration, workspace DNS
+// suffix, and OAuth token scope from AZURE_AUTHORITY_HOST. Malformed or
+// non-HTTPS values are rejected without echoing the raw environment value.
+func azureCloudConfigFromEnv() (cloud.Configuration, string, string, string, error) {
+	raw := strings.TrimSpace(os.Getenv("AZURE_AUTHORITY_HOST"))
+	if raw == "" {
+		return cloud.AzurePublic, "https://login.microsoftonline.com", ".prometheus.monitor.azure.com", AzureScope, nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Opaque != "" || parsed.Hostname() == "" || parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return cloud.Configuration{}, "", "", "", errors.New("invalid AZURE_AUTHORITY_HOST")
+	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return cloud.Configuration{}, "", "", "", errors.New("invalid AZURE_AUTHORITY_HOST")
+	}
+	rawHost := parsed.Hostname()
+	if strings.HasSuffix(rawHost, "..") {
+		return cloud.Configuration{}, "", "", "", errors.New("invalid AZURE_AUTHORITY_HOST")
+	}
+	host := strings.ToLower(strings.TrimSuffix(rawHost, "."))
+	if host == "" {
+		return cloud.Configuration{}, "", "", "", errors.New("invalid AZURE_AUTHORITY_HOST")
+	}
+	port := parsed.Port()
+	if port != "" && port != "443" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	normalized := "https://" + host
+	switch normalized {
+	case "https://login.microsoftonline.com":
+		return cloud.AzurePublic, normalized, ".prometheus.monitor.azure.com", "https://prometheus.monitor.azure.com/.default", nil
+	case "https://login.microsoftonline.us":
+		return cloud.AzureGovernment, normalized, ".prometheus.monitor.azure.us", "https://prometheus.monitor.azure.us/.default", nil
+	case "https://login.chinacloudapi.cn":
+		return cloud.AzureChina, normalized, ".prometheus.monitor.azure.cn", "https://prometheus.monitor.azure.cn/.default", nil
+	default:
+		return cloud.Configuration{ActiveDirectoryAuthorityHost: normalized}, normalized, "", "", nil
+	}
 }
