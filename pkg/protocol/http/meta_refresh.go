@@ -245,6 +245,7 @@ func (h *HTTP) metaRefreshClient() *HTTP {
 		authType:                   h.authType,
 		authHeader:                 h.authHeader,
 		httpVersion:                h.httpVersion,
+		proxyMode:                  h.proxyMode,
 		quicSettings:               h.quicSettings,
 		http3:                      h.http3,
 		http3Err:                   h.http3Err,
