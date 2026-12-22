@@ -59,9 +59,10 @@ type ScriptDebugBreakpoint struct {
 	ActionIndex int    `json:"action_index"`
 	// Optional sub-request / sub-step targeting within a container action. When
 	// both are absent the breakpoint is a whole-action breakpoint (stops once, at
-	// the first executed leaf). RequestIndex targets an http_sequence child;
-	// StepPath targets a control-flow leaf by its static path (fires every loop
-	// iteration). RequestIndex is also expressible as StepPath ["requests[i]"].
+	// the first executed leaf). RequestIndex targets a top-level http_sequence
+	// child (len(StepPath) <= 1); StepPath targets a nested http_sequence child
+	// or control-flow leaf by its static path (fires every loop iteration).
+	// A top-level RequestIndex is also expressible as StepPath ["requests[i]"].
 	RequestIndex *int     `json:"request_index,omitempty"`
 	StepPath     []string `json:"step_path,omitempty"`
 }
@@ -3069,7 +3070,7 @@ func (s *ScriptDebugSession) hasBreakpointLocked(action engine.ReplayDebugAction
 		case len(breakpoint.StepPath) > 0:
 			matches = stepPathEqual(breakpoint.StepPath, action.StepPath)
 		case breakpoint.RequestIndex != nil:
-			matches = action.RequestIndex != nil && *breakpoint.RequestIndex == *action.RequestIndex
+			matches = action.RequestIndex != nil && *breakpoint.RequestIndex == *action.RequestIndex && len(action.StepPath) <= 1
 		default:
 			matches = action.LeafOrdinal == 0
 		}

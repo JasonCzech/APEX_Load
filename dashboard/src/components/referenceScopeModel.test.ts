@@ -270,3 +270,176 @@ describe('secret bound values', () => {
     expect(found.map(item => item.message)).toEqual(['{{secret.crm.login:tenant}}: secret crm.login has no bound value tenant'])
   })
 })
+
+describe('stepsBefore insideSlot and ws_on_message alignment', () => {
+  it('scopes insideSlot to the chosen branch or lane without leaking sibling branch outputs', () => {
+    const subject = script({
+      actions: [
+        {
+          name: 'Check',
+          type: 'control_if',
+          target: '',
+          control: {
+            condition: { op: 'exists', left: '{{var.ok}}' },
+            steps: [step('ThenRead')],
+            else: [step('ElseRead')],
+          },
+        },
+      ],
+    })
+    expect(stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 }, insideSlot: 'then' }).map(item => item.action.name)).toEqual(['ThenRead'])
+    expect(stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 }, insideSlot: 'else' }).map(item => item.action.name)).toEqual(['ElseRead'])
+
+    const parallel = script({
+      actions: [
+        {
+          name: 'Fanout',
+          type: 'control_parallel',
+          target: '',
+          control: {
+            branches: [
+              { name: 'A', steps: [step('ReadA')] },
+              { name: 'B', steps: [step('ReadB')] },
+            ],
+            concurrency: 2,
+          },
+        },
+      ],
+    })
+    expect(stepsBefore(parallel, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 }, insideSlot: 'branches[1].steps' }).map(item => item.action.name)).toEqual(['ReadB'])
+    // Omitting insideSlot defaults to the container's primary slot (branches[0], case[0], or default).
+    expect(stepsBefore(parallel, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 } }).map(item => item.action.name)).toEqual(['ReadA'])
+
+    const switchScript = script({
+      actions: [
+        {
+          name: 'Switch',
+          type: 'control_switch',
+          target: '',
+          control: {
+            cases: [
+              { condition: { op: 'exists', left: '{{var.a}}' }, steps: [step('Case0Read')] },
+              { condition: { op: 'exists', left: '{{var.b}}' }, steps: [step('Case1Read')] },
+            ],
+            default: [step('DefaultRead')],
+          },
+        },
+      ],
+    })
+    expect(stepsBefore(switchScript, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 } }).map(item => item.action.name)).toEqual(['Case0Read'])
+    expect(stepsBefore(switchScript, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 }, insideSlot: 'case[1]' }).map(item => item.action.name)).toEqual(['Case1Read'])
+    expect(stepsBefore(switchScript, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 }, insideSlot: 'default' }).map(item => item.action.name)).toEqual(['DefaultRead'])
+  })
+
+  it('uses then[...] segments for ws_on_message callbacks', () => {
+    const subject = script({
+      protocol: 'websocket',
+      actions: [
+        {
+          name: 'OnMsg',
+          type: 'ws_on_message',
+          target: '',
+          control: { steps: [step('First'), step('Second')] },
+        },
+      ],
+    })
+    expect(stepsBefore(subject, { phase: 'action', position: 'after', anchor: { phase: 'action', actionIndex: 0, stepPath: ['then[0]'] } }).map(item => item.action.name)).toEqual(['First'])
+  })
+
+  it('defaults insideSlot to requests for http_sequence when omitted', () => {
+    const subject = script({
+      protocol: 'http',
+      actions: [
+        step('Prev'),
+        {
+          name: 'Seq',
+          type: 'http_sequence',
+          target: '',
+          params: { requests: [step('Req1'), step('Req2')] },
+        },
+      ],
+    })
+    const omitted = stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 1 } }).map(item => item.action.name)
+    const explicit = stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 1 }, insideSlot: 'requests' }).map(item => item.action.name)
+    expect(omitted).toEqual(['Prev'])
+    expect(omitted).toEqual(explicit)
+  })
+
+  it('scopes http_async_start callback variables, request extractors, and uppercase control_if children', () => {
+    const subject = script({
+      protocol: 'http',
+      actions: [
+        {
+          name: 'Poll',
+          type: 'http_async_start',
+          target: '',
+          params: {
+            id: 'poll_1',
+            request: {
+              name: 'Req',
+              type: 'GET',
+              method: 'GET',
+              target: '/poll',
+              extractors: [{ name: 'job_state', type: 'json_path', source: 'body', expression: '$.state' }],
+            },
+          },
+          control: {
+            branches: [
+              { name: 'on_response', steps: [step('HandleResp')] },
+              { name: 'on_body_chunk', steps: [step('HandleChunk')] },
+              { name: 'on_request', steps: [step('PrepareReq')] },
+            ],
+          },
+        },
+        {
+          name: 'UpperIf',
+          type: ' CONTROL_IF ',
+          target: '',
+          control: {
+            condition: { op: 'exists', left: '{{var.job_state}}' },
+            steps: [step('ThenRead')],
+          },
+        },
+      ],
+    })
+    const respScope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0, stepPath: ['branches[0].steps[0]'] })
+    const respVars = expressions(respScope, 'steps')
+    expect(respVars).toContain('var.async_conversation_id')
+    expect(respVars).toContain('var.async_response_status')
+    expect(respVars).toContain('var.async_response_success')
+    expect(respVars).toContain('var.async_response_body')
+    expect(respVars).toContain('var.job_state')
+    expect(respScope.laterVariables.has('var.job_state')).toBe(false)
+    expect(respVars).not.toContain('var.async_chunk')
+
+    const chunkScope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0, stepPath: ['branches[1].steps[0]'] })
+    const chunkVars = expressions(chunkScope, 'steps')
+    expect(chunkVars).toContain('var.async_conversation_id')
+    expect(chunkVars).toContain('var.async_chunk')
+    expect(chunkVars).not.toContain('var.async_response_status')
+    expect(chunkScope.laterVariables.has('var.job_state')).toBe(true)
+
+    const onReqScope = buildReferenceScope(subject, { phase: 'action', actionIndex: 0, stepPath: ['branches[2].steps[0]'] })
+    expect(onReqScope.byExpression.get('var.job_state')?.mayBeUnset).toBe(true)
+    expect(onReqScope.laterVariables.has('var.job_state')).toBe(false)
+
+    // pattern: 'once' never re-runs on_request after params.request extractors.
+    const onceAsync = script({
+      protocol: 'http',
+      actions: [{
+        ...subject.actions![0],
+        params: { ...(subject.actions![0].params as Record<string, unknown>), pattern: 'once' },
+      }],
+    })
+    const onceOnReq = buildReferenceScope(onceAsync, { phase: 'action', actionIndex: 0, stepPath: ['branches[2].steps[0]'] })
+    expect(onceOnReq.byExpression.has('var.job_state')).toBe(false)
+    expect(onceOnReq.laterVariables.has('var.job_state')).toBe(true)
+
+    expect(stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 } }).map(item => item.action.name)).toContain('HandleResp')
+    expect(stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 0 } }).map(item => item.action.name)).not.toContain('HandleChunk')
+
+    const afterVars = expressions(buildReferenceScope(subject, { phase: 'action', actionIndex: 1 }), 'steps')
+    expect(afterVars).toContain('var.job_state')
+    expect(stepsBefore(subject, { phase: 'action', position: 'inside', anchor: { phase: 'action', actionIndex: 1 } }).map(item => item.action.name)).toContain('ThenRead')
+  })
+})

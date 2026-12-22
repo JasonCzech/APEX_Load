@@ -48,6 +48,26 @@ describe('recordedScriptSteps', () => {
     ])
     expect(recordedScriptSteps(null)).toEqual([])
   })
+
+  it('keeps ws_on_message as a single registration step instead of flattening callbacks', () => {
+    const script = {
+      name: 'WS Recorded',
+      version: '1.0.0',
+      protocol: 'websocket',
+      config: {},
+      actions: [
+        {
+          name: 'On chat message',
+          type: 'ws_on_message',
+          target: '',
+          control: { steps: [{ name: 'Reply', type: 'ws_send', target: 'hi' }] },
+        } as ScriptActionDefinition,
+      ],
+    } as unknown as ScriptDefinition
+    expect(recordedScriptSteps(script).map(row => [row.index, row.name, row.method])).toEqual([
+      [1, 'On chat message', 'WS_ON_MESSAGE'],
+    ])
+  })
 })
 
 describe('formatStepThinkTime', () => {

@@ -72964,6 +72964,10 @@ paths:
                             type: string
                         discriminator:
                           type: string
+                        effective_protocols:
+                          type: array
+                          items:
+                            type: string
                         execution_note:
                           type: string
                         execution_posture:
