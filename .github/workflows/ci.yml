@@ -1200,7 +1200,7 @@ jobs:
             scripts/ci/go-test-api.sh --tags postgres_integration --run '^TestScaleOutMultiSlotD5SoakPostgres$' -timeout=15m -count=1
 
   containers:
-    name: Container (${{ matrix.binary }}, ${{ matrix.profile }})
+    name: Container (${{ matrix.binary }}, ${{ matrix.profile }}${{ matrix.variant }})
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-24.04' || 'apexload-ci-unprivileged' }}
     timeout-minutes: 60
@@ -1211,6 +1211,11 @@ jobs:
           - binary: controller
             profile: standard
             dockerfile: Dockerfile
+          # The shipped controller image; variant keeps its artifact name unique.
+          - binary: controller
+            profile: standard
+            variant: -native
+            dockerfile: Dockerfile.controller
           - binary: generator
             profile: standard
             dockerfile: Dockerfile
@@ -1274,7 +1279,7 @@ jobs:
         with:
           image: apexload-${{ matrix.binary }}:ci-${{ matrix.profile }}
           format: spdx-json
-          output-file: sbom-${{ matrix.binary }}-${{ matrix.profile }}.spdx.json
+          output-file: sbom-${{ matrix.binary }}-${{ matrix.profile }}${{ matrix.variant }}.spdx.json
           upload-artifact: false
 
       # Image vulnerability gate, the same at every scan site
@@ -1320,8 +1325,8 @@ jobs:
         if: always()
         uses: ./.github/actions/upload-artifact
         with:
-          name: sbom-${{ matrix.binary }}-${{ matrix.profile }}
-          path: sbom-${{ matrix.binary }}-${{ matrix.profile }}.spdx.json
+          name: sbom-${{ matrix.binary }}-${{ matrix.profile }}${{ matrix.variant }}
+          path: sbom-${{ matrix.binary }}-${{ matrix.profile }}${{ matrix.variant }}.spdx.json
           if-no-files-found: error
           retention-days: 30
 

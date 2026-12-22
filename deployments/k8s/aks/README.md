@@ -53,8 +53,21 @@ token for Azure APIs. See
 
 1. **Provision** — `terraform apply` in `deployments/azure/terraform`, then
    `$(terraform output -raw kubeconfig_command)`.
-2. **Images** — `make docker-push-acr ACR_NAME=<registry>` (or let CI do it;
-   see `.github/workflows/deploy-aks.yml`).
+2. **Images** — choose one image tag and use it for both the push and the
+   render in step 5. The default make tag contains the build date, so it does
+   not match the commit tag and can differ from one day to the next.
+   ```bash
+   TAG="$(git rev-parse --short HEAD)"
+   make docker-push-acr ACR_NAME=<registry> VERSION="$TAG"
+   ```
+   This builds the controller and generator on this machine with BuildKit for
+   `linux/amd64` and pushes them (or let CI do it; see
+   `.github/workflows/deploy-aks.yml`). It needs Docker with buildx, the Azure
+   CLI, and push permission on the registry. `az acr build` cannot build these
+   Dockerfiles, because it does not use BuildKit. To build through private
+   mirrors, see `deployments/ARTIFACTORY_BUILDS.md`. `VERSION`
+   is also the version the product displays; the full commit is recorded
+   separately.
 3. **Configure** — prefer the render script below. If you edit manifests
    directly, replace the `CHANGE-ME` values in `configmap.yaml`,
    `kustomization.yaml` (ACR login server), and `controller-ingress.yaml`
@@ -67,9 +80,11 @@ token for Azure APIs. See
      --from-literal=APEXLOAD_REDIS_URL="$(terraform output -raw apexload_redis_url)" \
      --from-literal=APEXLOAD_GRPC_AUTH_TOKEN="$(openssl rand -hex 32)"
    ```
-5. **Render + apply** —
+5. **Render + apply** — with the same `TAG` as step 2, and an installation ID
+   that is unique to this deployment and stays the same on every later render:
    ```bash
-   scripts/render-aks-manifests.sh --output /tmp/apexload-aks.yaml --image-tag "$(git rev-parse --short HEAD)"
+   export APEXLOAD_FLEET_ID=aks-production-1
+   scripts/render-aks-manifests.sh --output /tmp/apexload-aks.yaml --image-tag "$TAG"
    kubectl apply -f /tmp/apexload-aks.yaml
    ```
 6. **Prometheus for KEDA** — the ScaledObject queries
@@ -445,10 +460,12 @@ terraform output -raw acr_login_server       # → images newName prefix
 Full migration steps (data, archives, cutover): [Migrating from on-prem Kubernetes](#migrating-from-on-prem-kubernetes).
 
 For Kustomize deployments, prefer the render script so placeholders are checked
-before anything is applied:
+before anything is applied. `--image-tag` must be the tag the images were
+pushed with (`TAG` in [Fresh deployment](#fresh-deployment)), and
+`APEXLOAD_FLEET_ID` must be set to this installation's ID:
 
 ```bash
-scripts/render-aks-manifests.sh --output /tmp/apexload-aks.yaml --image-tag "$(git rev-parse --short HEAD)"
+scripts/render-aks-manifests.sh --output /tmp/apexload-aks.yaml --image-tag "$TAG"
 kubectl apply -f /tmp/apexload-aks.yaml
 ```
 
@@ -641,9 +658,10 @@ and static `APEXLOAD_GENERATORS` targets (see
     steps need network line of sight to the private API server (a jump host
     or runner in the VNet), or `az aks command invoke`.
   - With `acr_private_endpoint_enabled = true`, image pushes must come from
-    inside the network; GitHub-hosted runners cannot reach the registry, and
-    `az acr build` can only if it runs on a dedicated ACR agent pool in the
-    VNet.
+    inside the network: run `make docker-push-acr` on a machine or self-hosted
+    runner that can reach the private endpoint. GitHub-hosted runners cannot
+    reach the registry. `az acr build` is not an alternative, because it
+    cannot build Dockerfiles that use `RUN --mount`.
 - **Observability**: a Log Analytics workspace and diagnostic settings are
   created for AKS, ACR, PostgreSQL, Redis, Storage, and Key Vault.
 - **Prometheus**: the KEDA ScaledObject expects a Prometheus query endpoint.

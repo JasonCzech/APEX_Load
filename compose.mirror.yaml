@@ -1,0 +1,46 @@
+# Optional overlay: build the compose.yaml images through private mirrors.
+# Settings are the APEXLOAD_BUILD_* variables; see
+# deployments/ARTIFACTORY_BUILDS.md. `make docker-local-up` adds this file when
+# one of them is exported or given to make; it does not look in .env. By hand,
+# where Compose reads .env too:
+#   docker compose -f compose.yaml -f compose.mirror.yaml up --build -d
+# Images that are only pulled (Alpine init, Prometheus) keep their references.
+x-mirror-build: &mirror-build
+  args:
+    BASE_REGISTRY: ${APEXLOAD_BUILD_BASE_REGISTRY:-docker.io}
+    GOPROXY: ${APEXLOAD_BUILD_GOPROXY:-https://proxy.golang.org,direct}
+    GOSUMDB: ${APEXLOAD_BUILD_GOSUMDB:-sum.golang.org}
+    NPM_CONFIG_REGISTRY: ${APEXLOAD_BUILD_NPM_CONFIG_REGISTRY:-https://registry.npmjs.org/}
+    APK_MIRROR: ${APEXLOAD_BUILD_APK_MIRROR:-}
+    JFROG_USER: ${APEXLOAD_BUILD_JFROG_USER:-token}
+    JFROG_LOGIN_HOSTS: ${APEXLOAD_BUILD_JFROG_LOGIN_HOSTS:-}
+  secrets:
+    - jfrog_token
+    - artifactory_ca
+
+services:
+  controller:
+    build: *mirror-build
+
+  generator:
+    build: *mirror-build
+
+  java-vuser-runner:
+    build:
+      args:
+        BASE_REGISTRY: ${APEXLOAD_BUILD_BASE_REGISTRY:-docker.io}
+        GOPROXY: ${APEXLOAD_BUILD_GOPROXY:-https://proxy.golang.org,direct}
+        GOSUMDB: ${APEXLOAD_BUILD_GOSUMDB:-sum.golang.org}
+        APK_MIRROR: ${APEXLOAD_BUILD_APK_MIRROR:-}
+        JFROG_USER: ${APEXLOAD_BUILD_JFROG_USER:-token}
+        JFROG_LOGIN_HOSTS: ${APEXLOAD_BUILD_JFROG_LOGIN_HOSTS:-}
+      secrets:
+        - jfrog_token
+        - artifactory_ca
+
+# An empty file counts as an absent secret. Never put a value in empty-secret.
+secrets:
+  jfrog_token:
+    file: ${APEXLOAD_BUILD_JFROG_TOKEN_FILE:-./scripts/docker/empty-secret}
+  artifactory_ca:
+    file: ${APEXLOAD_BUILD_ARTIFACTORY_CA_FILE:-./scripts/docker/empty-secret}

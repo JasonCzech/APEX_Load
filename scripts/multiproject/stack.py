@@ -26,6 +26,8 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts' / 'docker'))
+import mirror_args  # noqa: E402
 HERE = Path(__file__).resolve().parent
 COMPOSE_FILE = HERE / 'compose.yaml'
 AUDIT_OVERLAY_FILE = HERE / 'compose.audit.yaml'
@@ -540,16 +542,20 @@ class Stack:
         return run(argv, timeout=timeout, check=check, capture=capture)
 
     def build_images(self, tag):
-        """Build the controller, generator and target images from this checkout."""
+        """Build the controller, generator and target images from this checkout.
+
+        The APEXLOAD_BUILD_* mirror settings apply (deployments/ARTIFACTORY_BUILDS.md)."""
+        mirrors = mirror_args.mirror_args()
+        target = 'cmd/apexfault-target/Dockerfile'
         images = {
             'controller': 'apexload-controller:mp-' + tag,
             'generator': 'apexload-generator:mp-' + tag,
             'target': 'apexload-fault-target:mp-' + tag,
         }
         builds = [
-            (images['controller'], ['--file', 'Dockerfile', '--build-arg', 'BINARY=controller']),
-            (images['generator'], ['--file', 'Dockerfile', '--build-arg', 'BINARY=generator']),
-            (images['target'], ['--file', 'cmd/apexfault-target/Dockerfile']),
+            (images['controller'], ['--file', 'Dockerfile', '--build-arg', 'BINARY=controller', *mirrors]),
+            (images['generator'], ['--file', 'Dockerfile', '--build-arg', 'BINARY=generator', *mirrors]),
+            (images['target'], ['--file', target, *mirror_args.base_image_args(ROOT / target)]),
         ]
         with open(self.logs / 'build.log', 'a') as log:
             for image, args in builds:

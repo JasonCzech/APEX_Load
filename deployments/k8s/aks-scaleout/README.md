@@ -157,7 +157,8 @@ and it ships no controller `ScaledObject`.
    (Prometheus, which the per-slot generator `ScaledObject`s query). This
    overlay takes the place of the base in step 5.
 2. Create the Secrets above.
-3. Render with a stable installation ID, then apply the rendered file. A raw
+3. Render with a stable installation ID and the image tag that step 2 of
+   Fresh deployment pushed (`TAG`), then apply the rendered file. A raw
    `kubectl apply -k` would leave the `${APEXLOAD_FLEET_ID}` and `changeme`
    placeholders in place. The script also
    replaces the `changeme.azurecr.io` registry, worker slot generator image
@@ -166,7 +167,7 @@ and it ships no controller `ScaledObject`.
    ```bash
    export APEXLOAD_FLEET_ID=aks-production-1
    scripts/render-aks-manifests.sh --overlay-dir deployments/k8s/aks-scaleout \
-     --output /tmp/apexload-aks-scaleout.yaml --image-tag "$(git rev-parse --short HEAD)"
+     --output /tmp/apexload-aks-scaleout.yaml --image-tag "$TAG"
    kubectl apply -f /tmp/apexload-aks-scaleout.yaml
    ```
 
