@@ -49,6 +49,7 @@ const sources = import.meta.glob<string>([
   '../../deployments/k8s/local/README.md',
   '../../deployments/k8s/onprem/README.md',
   '../../deployments/k8s/aks/README.md',
+  '../../docs/AKS_NETWORK_REQUIREMENTS.md',
   '../../deployments/k8s/eks/README.md',
   '../../deployments/k8s/aks-scaleout/README.md',
   '../../deployments/k8s/eks-scaleout/README.md',
