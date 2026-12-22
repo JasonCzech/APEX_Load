@@ -86,7 +86,7 @@ export function asAssertions(value: unknown): Action['assertions'] {
 }
 
 export function httpSequenceRequests(action: Action): Action[] {
-  if (action.type !== 'http_sequence') return []
+  if ((action.type || '').trim().toLowerCase() !== 'http_sequence') return []
   const rawRequests = action.params?.requests
   if (!Array.isArray(rawRequests)) return []
   return rawRequests.filter(isRecord).map((request, index) => {
@@ -214,11 +214,13 @@ export function actionExecutionBlockerDetails(action: Action): string[] {
  * function and arguments, never a request target, headers or body.
  */
 export function isSourceFunctionAction(action: Action) {
-  return action.type.startsWith('source_') || action.type.startsWith('loadrunner_') || action.type === 'rendezvous'
+  const type = (action.type || '').trim().toLowerCase()
+  return type.startsWith('source_') || type.startsWith('loadrunner_') || type === 'rendezvous'
 }
 
 export function isControlAction(action: Action) {
-	return action.type === 'control_if' || action.type === 'control_switch' || action.type === 'control_loop' || action.type === 'control_parallel'
+  const type = (action.type || '').trim().toLowerCase()
+  return type === 'control_if' || type === 'control_switch' || type === 'control_loop' || type === 'control_parallel'
 }
 
 export function isReviewGatedJavaScriptAction(action: Action) {
@@ -243,7 +245,7 @@ export function actionSelectorFallbackCount(action: Action) {
 }
 
 export function actionDisplayType(action: Action) {
-  return action.type === 'http_sequence' ? 'HTTP sequence' : (action.type || action.method || 'action')
+  return (action.type || '').trim().toLowerCase() === 'http_sequence' ? 'HTTP sequence' : (action.type || action.method || 'action')
 }
 
 export function actionDisplayTarget(action: Action) {
@@ -253,14 +255,46 @@ export function actionDisplayTarget(action: Action) {
   return `${requests.length} requests${firstTarget ? ` • ${firstTarget}` : ''}`
 }
 
-// Humanize a raw DSL action type into a short, readable label, e.g.
-// "source_transaction" -> "Source transaction", "ws_send" -> "Ws send".
-// Used as a fallback so an outline of cryptic types stays legible to
-// less-technical authors before (or without) the action catalog.
+const ACTION_TYPE_ACRONYMS: Record<string, string> = {
+  http: 'HTTP',
+  oauth2: 'OAuth2',
+  llm: 'LLM',
+  ws: 'WS',
+  db: 'DB',
+  grpc: 'gRPC',
+  jms: 'JMS',
+  dns: 'DNS',
+  tcp: 'TCP',
+  udp: 'UDP',
+  ftp: 'FTP',
+  smtp: 'SMTP',
+  pop3: 'POP3',
+  imap: 'IMAP',
+  ldap: 'LDAP',
+  sapgui: 'SAP GUI',
+  js: 'JS',
+  xml: 'XML',
+  json: 'JSON',
+  id: 'ID',
+}
+
+const HTTP_METHOD_TOKENS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+
+// Humanize a raw DSL action type into a short, readable sentence-case label
+// with domain acronyms preserved, e.g. "source_transaction" -> "Source
+// transaction", "ws_send" -> "WS send", "http_oauth2_token" -> "HTTP OAuth2
+// token", "GET" -> "GET".
 export function humanizeActionType(type: string): string {
-  const cleaned = (type || '').replace(/_/g, ' ').trim()
-  if (!cleaned) return 'Action'
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+  const tokens = (type || '').trim().split(/[_\s]+/).filter(Boolean)
+  if (tokens.length === 0) return 'Action'
+  return tokens.map((token, index) => {
+    const upper = token.toUpperCase()
+    if (HTTP_METHOD_TOKENS.has(upper)) return upper
+    const acronym = ACTION_TYPE_ACRONYMS[token.toLowerCase()]
+    if (acronym) return acronym
+    const lower = token.toLowerCase()
+    return index === 0 ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower
+  }).join(' ')
 }
 
 // Plain-English description of an action's type, sourced from the DSL action

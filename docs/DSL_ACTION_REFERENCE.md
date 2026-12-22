@@ -31,6 +31,8 @@ Valid in every script, including JMS, Kafka, and Event Hubs; these actions execu
 
 Clears the VUser's simulated HTTP response cache at this point. Protocols without a response cache treat it as a no-op.
 
+Effective protocols: http, soap, java_http
+
 ### `control_break`
 
 Breaks out of the nearest enclosing control_loop (no-op outside a loop).
@@ -83,9 +85,13 @@ Ordered conditional branches: executes the first matching case, or the default b
 
 Clears every cookie in the VUser's HTTP session at this point (imported from web_cleanup_cookies). Protocols without a cookie store treat it as a no-op.
 
+Effective protocols: http, soap, java_http
+
 ### `cookie_set`
 
 Sets (or, with params.remove, expires) one cookie in the VUser's HTTP cookie store at this point (imported from web_add_cookie and web_remove_cookie). A later Set-Cookie from the server replaces it. Protocols without a cookie store treat it as a no-op.
+
+Effective protocols: http, soap
 
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
@@ -121,6 +127,8 @@ Requires one of: `value`, `params.format`
 
 Starts a background HTTP conversation (imported from web_reg_async_attributes, or recorded): params.request is sent repeatedly while the script continues, until http_async_stop or the end of the iteration, or once as a background request. Responses are recorded as "async <id>" (a background request's under its step's own name) and their extractors and callbacks run on the virtual user between actions. HTTP scripts only.
 
+Effective protocols: http
+
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
 | `params.id` | string | yes | Conversation ID used by http_async_stop; at most 8 repeating conversations run per virtual user. |
@@ -133,6 +141,8 @@ Starts a background HTTP conversation (imported from web_reg_async_attributes, o
 
 Stops a background HTTP conversation and applies its last responses (imported from web_stop_async).
 
+Effective protocols: http
+
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
 | `params.id` | string | yes | Conversation ID given to http_async_start. |
@@ -141,9 +151,13 @@ Stops a background HTTP conversation and applies its last responses (imported fr
 
 Closes the VUser's idle pooled HTTP connections without interrupting active requests. Protocols without a connection pool treat it as a no-op.
 
+Effective protocols: http, soap
+
 ### `http_sync`
 
 Waits until a background conversation or a WebSocket message callback sets a variable (imported from web_sync), applying conversation responses and dispatching ws_on_message callbacks while it waits.
+
+Effective protocols: http
 
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
@@ -337,6 +351,8 @@ Starts, ends, or annotates a named transaction imported from a source script.
 ### `source_verification`
 
 Registers, pauses, or resumes a positional per-VUser HTTP response check.
+
+Effective protocols: http, soap
 
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
@@ -1664,6 +1680,8 @@ Protocols: http, soap, java_http
 ### `java_vuser_run`
 
 Runs a LoadRunner Java Vuser lifecycle through the governed JVM sidecar runner.
+
+Execution posture: `external_runner_required` — Authorable and importable, but execution requires an approved draft and a compatible governed JVM sidecar runner.
 
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|

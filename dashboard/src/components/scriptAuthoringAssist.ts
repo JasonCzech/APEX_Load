@@ -9,7 +9,7 @@ import {
   type ScriptDefinition,
   type ScriptParameterDefinition,
 } from '../types/scripts'
-import { dslActionNeedsExplicitTarget, getCachedDslActionCatalog } from './dslActionCatalog'
+import { dslActionNeedsExplicitTarget, getCachedDslActionCatalog, normalizeLegacyHttpProtocol } from './dslActionCatalog'
 import { headerListToCompatibilityMap } from './scriptActionHelpers'
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import { formatMillisecondsAsSecondsDuration } from './runtimeTiming'
@@ -925,7 +925,8 @@ export function groupIssuesByPhaseAction(issues: AuthoringIssue[], script: Pick<
 
 export function buildProtocolStarterTemplates(protocol: string, nextIndex: number): ActionTemplateDefinition[] {
   const sequence = nextIndex + 1
-  switch (protocol) {
+  const normalized = normalizeLegacyHttpProtocol(protocol)
+  switch (normalized) {
     case 'browser':
       return [
         {
@@ -971,9 +972,7 @@ export function buildProtocolStarterTemplates(protocol: string, nextIndex: numbe
           action: { name: `Java_HTTP_Request_${sequence}`, type: 'POST', method: 'POST', target: '/gateway', headers: { 'Content-Type': 'application/x-java-serialized-object' }, body: '', extractors: [], assertions: [{ type: 'status_code', expected: 200 }], think_time_after: true },
         },
       ]
-    case 'jms-solace':
-    case 'jms-servicebus':
-    case 'jms-ibmmq':
+    case 'jms':
       return [
         {
           key: 'jms-publish',
@@ -986,6 +985,42 @@ export function buildProtocolStarterTemplates(protocol: string, nextIndex: numbe
           label: 'Request / reply',
           description: 'Seed a request-reply exchange with correlation metadata.',
           action: { name: `Request_Reply_${sequence}`, type: 'jms_request_reply', target: 'orders.rpc', headers: {}, body: '{"command":"ping"}', params: {}, metadata: { reply_to: 'orders.reply' }, extractors: [], assertions: [{ type: 'message_received' }], think_time_after: true },
+        },
+      ]
+    case 'kafka':
+      return [
+        {
+          key: 'kafka-produce',
+          label: 'Produce record',
+          description: 'Publish a keyed record to a Kafka topic.',
+          action: { name: `Produce_${sequence}`, type: 'kafka_produce', target: 'events', headers: {}, body: '{"id":"{{fn.uuid()}}"}', params: { key: '{{fn.uuid()}}' }, metadata: {}, extractors: [], assertions: [{ type: 'offset_advanced' }], think_time_after: true },
+        },
+        {
+          key: 'kafka-consume',
+          label: 'Consume record',
+          description: 'Read the next record from a topic and check arrival.',
+          action: { name: `Consume_${sequence}`, type: 'kafka_consume', target: 'events', headers: {}, body: '', params: { timeout_ms: 5000 }, metadata: {}, extractors: [], assertions: [{ type: 'message_received' }], think_time_after: true },
+        },
+        {
+          key: 'kafka-request-reply',
+          label: 'Request / reply',
+          description: 'Produce a request record and wait for the correlated reply.',
+          action: { name: `Kafka_RPC_${sequence}`, type: 'kafka_request_reply', target: 'requests', headers: {}, body: '{"command":"ping"}', params: { reply_to: 'replies', timeout_ms: 5000 }, metadata: {}, extractors: [], assertions: [{ type: 'message_received' }], think_time_after: true },
+        },
+      ]
+    case 'eventhubs':
+      return [
+        {
+          key: 'eventhubs-produce',
+          label: 'Produce event',
+          description: 'Publish an event to an Azure Event Hub.',
+          action: { name: `Produce_Event_${sequence}`, type: 'eventhubs_produce', target: '', headers: {}, body: '{"event":"created"}', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+        },
+        {
+          key: 'eventhubs-consume',
+          label: 'Observe event',
+          description: 'Read the next event using the configured consumer mode.',
+          action: { name: `Observe_Event_${sequence}`, type: 'eventhubs_consume', target: '', headers: {}, body: '', params: { timeout_ms: 5000 }, metadata: {}, extractors: [], assertions: [], think_time_after: true },
         },
       ]
     case 'websocket':
@@ -1066,9 +1101,39 @@ export function buildProtocolStarterTemplates(protocol: string, nextIndex: numbe
           action: { name: `FTP_Command_${sequence}`, type: 'ftp_command', target: 'localhost:21', body: 'NOOP', headers: {}, params: {}, extractors: [], assertions: [{ type: 'body_contains', value: 'ok' }], think_time_after: true },
         },
       ]
-    case 'https':
+    case 'appium':
+      return [
+        {
+          key: 'appium-tap',
+          label: 'Tap element',
+          description: 'Wait for a device element and tap it.',
+          action: { name: `Tap_${sequence}`, type: 'appium_tap', target: 'submit-button', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+        },
+        {
+          key: 'appium-type',
+          label: 'Type text',
+          description: 'Wait for a text field and type into it.',
+          action: { name: `Type_${sequence}`, type: 'appium_type', target: 'email-input', value: '{{param.user_email}}', params: { clear: true }, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+        },
+        {
+          key: 'appium-wait',
+          label: 'Wait for element',
+          description: 'Wait until a device element appears.',
+          action: { name: `Wait_${sequence}`, type: 'appium_wait', target: 'home-screen', params: {}, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+        },
+      ]
+    case 'java_vuser':
+      return [
+        {
+          key: 'java-vuser-run',
+          label: 'Run Java Vuser lifecycle',
+          description: 'Invoke a LoadRunner Java Vuser lifecycle method via the governed JVM runner.',
+          action: { name: `Java_Vuser_${sequence}`, type: 'java_vuser_run', target: 'Actions', params: { method: 'action' }, metadata: {}, extractors: [], assertions: [], think_time_after: true },
+        },
+      ]
+    case 'sap_gui':
+      return []
     case 'http':
-    default:
       return [
         {
           key: 'http-get',
@@ -1089,6 +1154,8 @@ export function buildProtocolStarterTemplates(protocol: string, nextIndex: numbe
           action: { name: `Poll_${sequence}`, type: 'GET', method: 'GET', target: '/orders/{{param.order_id}}', headers: {}, body: '', extractors: [], assertions: [{ type: 'status_code', expected: 200 }], think_time_after: true },
         },
       ]
+    default:
+      return []
   }
 }
 
