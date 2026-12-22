@@ -86,3 +86,35 @@ output "eventhubs_name" {
 output "kubeconfig_command" {
   value = local.aks_enabled ? "az aks get-credentials --resource-group ${azurerm_resource_group.main.name} --name ${azurerm_kubernetes_cluster.main[0].name}" : null
 }
+
+output "vnet_id" {
+  value = local.vnet_id
+}
+
+output "aks_system_subnet_id" {
+  value = local.aks_system_subnet_id
+}
+
+output "aks_generator_subnet_id" {
+  value = local.aks_generator_subnet_id
+}
+
+output "private_endpoints_subnet_id" {
+  value = local.private_endpoints_subnet_id
+}
+
+output "egress_route_table_id" {
+  value = try(azurerm_route_table.aks_egress[0].id, null)
+}
+
+output "acr_private_endpoint_id" {
+  value = try(azurerm_private_endpoint.acr[0].id, null)
+}
+
+output "eventhubs_private_endpoint_id" {
+  value = try(azurerm_private_endpoint.eventhubs[0].id, null)
+}
+
+output "azure_files_private_endpoint_id" {
+  value = try(azurerm_private_endpoint.file[0].id, null)
+}
