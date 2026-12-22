@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/javarunner"
@@ -56,6 +57,7 @@ func NewManagedKubernetesPreparer(store *Store, backend *KubernetesBackend, epoc
 	owned := config.Clone()
 	owned.RootCAs = config.RootCAs.Clone()
 	profile.Pod.NodeSelector = cloneSelector(profile.Pod.NodeSelector)
+	profile.Pod.ImagePullSecrets = slices.Clone(profile.Pod.ImagePullSecrets)
 	bySession := make(map[string]javarunner.DedicatedHostContext, len(contexts))
 	for _, c := range contexts {
 		if _, e := javarunner.EncodeDedicatedHostContext(c); e != nil {
