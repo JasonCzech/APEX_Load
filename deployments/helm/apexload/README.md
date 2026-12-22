@@ -199,8 +199,11 @@ load-test targets in `networkPolicy.egress.targets` (any address on TCP 80 and
 443 and UDP 443 by default, UDP 443 being HTTP/3), the controller-to-generator
 gRPC port and controller peers, plus `controllerExtraRules` and
 `generatorExtraRules`. List the controller's database, Redis, Kubernetes API
-server (when it is not on 443) and telemetry endpoints in
-`controllerExtraRules` before enabling the profiles, and add a DNS rule to both
+server (whenever `targets` does not allow TCP 443 to it — `targets.cidrs`
+empty/excluding it or `targets.tcpPorts` omitting 443 — or on its non-443 port,
+when `restartControls.enabled=true` or HA/scale-out is enabled)
+and telemetry endpoints in `controllerExtraRules` before enabling the profiles,
+and add a DNS rule to both
 extra-rule lists when the cluster resolves through NodeLocal DNSCache rather
 than the `kube-dns` pods. `exceptCidrs` entries apply to the target CIDRs of
 the same address family and must lie inside them.
@@ -343,7 +346,7 @@ out of band.
 |---|---|---|
 | `dataPlatform.keyVaultAllowedSecrets` | `""` | Exact comma-separated script-safe Key Vault secret names. Empty fail-closes Key Vault `{{secret.*}}` interpolation even when workload identity has vault read access. |
 | `dataPlatform.azureMessagingAllowedNamespaces` | `""` | Exact comma-separated Event Hubs / Service Bus namespace FQDNs allowed to receive workload-identity bearer tokens (`auth_type: aad`). Empty disables AAD messaging auth. |
-| `networkPolicy.egress.enabled` | `false` | Restricts controller and generator egress to `dns`, `targets` (TCP 80/443 and UDP 443 by default), control-plane gRPC, and explicit `controllerExtraRules` / `generatorExtraRules` (must list PostgreSQL, Redis, telemetry, and any non-443 Kubernetes API endpoint before enabling). |
+| `networkPolicy.egress.enabled` | `false` | Restricts controller and generator egress to `dns`, `targets` (TCP 80/443 and UDP 443 by default), control-plane gRPC, and explicit `controllerExtraRules` / `generatorExtraRules` (must list PostgreSQL, Redis, telemetry, and the Kubernetes API server — whenever `targets` does not allow TCP 443 to it (`targets.cidrs` empty/excluding it or `targets.tcpPorts` omitting 443) or the API server listens on a non-443 port, when `restartControls.enabled=true` or HA/scale-out is enabled — before enabling). |
 | `http3.enabled`, `http3.preflight`, `http3.quic.*` | `false`, `report`, `0`/`false` | Enables HTTP/3 (`auto+h3` and exact `3`), controls pre-run QUIC handshake preflight (`off`, `report`, or `block`), and tunes `APEXLOAD_QUIC_*` window/packet limits (`0` keeps built-in defaults). |
 | `controller.startupProbe.enabled`, `.periodSeconds`, `.timeoutSeconds`, `.failureThreshold` | `true`, `10`, `3`, `180` | Startup probe on `/api/v1/system/health`; liveness and readiness wait for it. The default 30 minutes (period × threshold) covers a first start that builds the PostgreSQL baseline on a high-latency database, which a liveness kill would roll back. |
 | `tracing.enabled`, `tracing.endpoint`, `tracing.headersSecretName` | `false`, `""`, `""` | Enables opt-in OTLP trace export across controller and generators; collector auth headers are projected from `tracing.headersSecretName` (`tracing.headersSecretKey`, default `OTEL_EXPORTER_OTLP_HEADERS`) and never stored in values or the ConfigMap. |
@@ -368,9 +371,10 @@ migration and recovery.
 ### Customer network constraints (JFrog, extra CA, proxy, NGINX)
 
 For AKS deployments behind corporate proxies, TLS inspection, private
-registries, or customer-managed NGINX (see `docs/AKS_NETWORK_REQUIREMENTS.md`
-from companion PR #598 and the ready-to-edit
-`deployments/helm/apexload/examples/aks-egress-locked.yaml` values example):
+registries, or customer-managed NGINX (see
+[AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md) and the
+ready-to-edit `deployments/helm/apexload/examples/aks-egress-locked.yaml` values
+example):
 
 - `image.pullSecrets`: list of secret-name strings or `{name: <secret>}`
   objects attached to both ServiceAccounts, the controller Deployment, and
@@ -388,7 +392,8 @@ from companion PR #598 and the ready-to-edit
   `APEXLOAD_HTTP_PROXY_MODE_DEFAULT` (`controller` and `generator`), with
   independent `controllerEnabled` / `generatorEnabled` toggles for
   `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (explicit `httpEngineDefaultMode` and
-  `integrationProxy` opt-outs are always emitted, inline URL credentials are
+  `integrationProxy` values are still emitted so opt-outs (`"none"`/`"off"`)
+  take effect even when the role toggle is `false`, inline URL credentials are
   rejected, and the loopback `java-vuser-runner` sidecar never receives proxy
   env vars). Prefer pod-level injection over
   AKS node-level `http_proxy_config` when node/OS pulls must stay on a Bastion
@@ -402,8 +407,16 @@ from companion PR #598 and the ready-to-edit
   In non-scale-out HA mode (`controller.ha.enabled=true` without
   `controller.scaleOut.enabled=true`), `Service/apexload-controller` balances
   across all replicas while `apexload-controller-active` remains `ClusterIP`
-  only; use a single controller, enable scale-out peer forwarding, or route
-  leader-only paths to `apexload-controller-active` separately.
+  only; use a single controller or route leader-only paths to
+  `apexload-controller-active` separately. When `controller.scaleOut.enabled=true`
+  and `ingress.enabled=false`, peer forwarding does **not** cover
+  `/api/v1/generator-gateway` or `/api/v1/generator-gateway/slots/{slot}` and the
+  Ingress `/internal` block is gone — expose `apexload-controller-active` and
+  each active `apexload-controller-slot-<n>` (`1..maxSlots-1`) via separate
+  internal LB Services with `externalTrafficPolicy: Cluster` (segment-bounded
+  slot matching), block `/internal` in external NGINX, and satisfy the mixed
+  `Local`+`Cluster` NetworkPolicy/NSG requirements in
+  [AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md#ingress-options).
 - `networkPolicy.ingressPodLabels` / `networkPolicy.ingressFrom`: combine
   `ingressPodLabels` with `ingressNamespace` on the same `from` peer entry
   (required when NGINX runs in a shared namespace such as `kube-system`), or

@@ -3,7 +3,7 @@ kind: Component
 # Mount an extra PEM root CA bundle (ConfigMap `apexload-extra-ca`, key `ca.crt`)
 # into controller and generator containers and configure Go (SSL_CERT_DIR) and
 # Node/Playwright driver (NODE_EXTRA_CA_CERTS). Chromium browser VUsers use their
-# own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md (companion PR #598).
+# own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md.
 patches:
   - target:
       kind: Deployment

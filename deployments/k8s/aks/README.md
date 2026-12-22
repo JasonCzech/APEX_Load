@@ -3,8 +3,9 @@
 ## Overview
 
 Production-grade manifests for running APEX Load on AKS with the full Azure
-data platform: PostgreSQL Flexible Server, Azure Cache for Redis, Blob Storage
-archives, Key Vault script secrets (workload identity — no static tokens), a
+data platform: PostgreSQL Flexible Server, Azure Managed Redis (or legacy
+Azure Cache for Redis), Blob Storage archives, Key Vault script secrets
+(workload identity — no static tokens), a
 KEDA-autoscaled generator fleet, and DNS-based fleet discovery.
 
 Controller-loss fencing is mandatory. Follow the maintenance-window rollout
@@ -16,7 +17,7 @@ The matching infrastructure lives in `deployments/azure/terraform` (see [Azure T
 ```
                         ┌─ AKS (apexload namespace) ─────────────────────┐
   users ── Ingress ──▶  │  controller ×1 active (Deployment)             │
-  (web app routing)     │     │ gRPC, dns:// discovery of headless svc   │
+  (see lifecycle note)  │     │ gRPC, dns:// discovery of headless svc   │
                         │  generator ×2–50 (StatefulSet + KEDA)          │
                         │     └ dedicated "loadgen" node pool            │
                         └──────┬───────────┬───────────┬───────────┬─────┘
@@ -31,7 +32,7 @@ The matching infrastructure lives in `deployments/azure/terraform` (see [Azure T
 | Azure service | Env vars (set in ConfigMap/Secret here) | Auth |
 |---|---|---|
 | PostgreSQL Flexible Server | `APEXLOAD_STORE=postgres`, `APEXLOAD_DATABASE_URL` | password in Secret |
-| Azure Cache for Redis | `APEXLOAD_CACHE_BACKEND=redis`, `APEXLOAD_REDIS_URL` (rediss://, port 6380) | access key in Secret |
+| Azure Managed Redis (default; or legacy Azure Cache for Redis retiring 2028-09-30) | `APEXLOAD_CACHE_BACKEND=redis`, `APEXLOAD_REDIS_URL` (`rediss://`, port `10000` for Managed Redis / `6380` for legacy Cache) | access key in Secret |
 | Blob Storage | `APEXLOAD_ARCHIVE_BACKEND=azure_blob`, `APEXLOAD_ARCHIVE_CONTAINER`, `AZURE_STORAGE_ACCOUNT` | controller workload identity |
 | Key Vault | `APEXLOAD_AZURE_KEY_VAULT_URL`, `APEXLOAD_AZURE_KEY_VAULT_AUTH=azure_identity`, controller-only `APEXLOAD_AZURE_KEY_VAULT_WRITE_ENABLED=true` | controller Secrets Officer; generator Secrets User |
 | AKS headless DNS | `APEXLOAD_GENERATORS=dns://apexload-generator.apexload.svc.cluster.local:9090` | n/a |
@@ -195,9 +196,13 @@ database dump in the opposite direction if writes happened on AKS.
   so load spikes never starve the controller; the cluster autoscaler grows the
   pool as KEDA adds pods. Remove the nodeSelector/toleration from
   `generator-statefulset.yaml` if you don't create the dedicated pool.
-- **Egress is intentionally unrestricted** — generators must reach the systems
-  under test. Lock down ingress instead (`network-policy.yaml`, API server
-  authorized IP ranges).
+- **Restricted egress, proxies, private endpoints, and customer ingress**: see
+  [AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md) for
+  the complete traffic matrix, private endpoint/DNS/NSG tables, UDR firewall
+  and explicit HTTP proxy allowlists, TLS-inspection CA setup, JFrog/ACR
+  registry options, and external vs. in-cluster NGINX ingress patterns
+  (including the November 2026 end-of-patch lifecycle caveat for AKS managed
+  Web App Routing and March 2026 retirement of upstream `kubernetes/ingress-nginx`).
 - **Browser VUsers**: the generator image bundles Alpine Chromium plus the
   Playwright driver and drives the system browser via
   `APEXLOAD_BROWSER_EXECUTABLE` — browser runs work under the hardened
@@ -239,7 +244,7 @@ The following checks verify the AKS overlay and Terraform configuration:
 | Controller/runtime | Production env posture, readiness endpoint, dashboard embed, optional dedicated metrics port. | Keep readiness as the traffic gate and add dependency details for AKS operators. |
 | Generator fleet | StatefulSet, headless service, DNS discovery, KEDA scale-out, mTLS/token gRPC. | Verify scale-out/scale-in under AKS and keep cert provisioning automated. |
 | Metadata | SQLite default, PostgreSQL backend implemented and Terraform-provisioned. | Use PostgreSQL Flexible Server for shared environments; SQLite stays local-only. |
-| Live state | Redis/Valkey backend for live snapshots, idempotency, rate limits, and WebSocket fanout. | Use Azure Cache for Redis for multi-controller or HA deployments. |
+| Live state | Redis/Valkey backend for live snapshots, idempotency, rate limits, and WebSocket fanout. | Use Azure Managed Redis (or legacy Azure Cache for Redis, retiring 2028-09-30) for multi-controller or HA deployments. |
 | Archives | Filesystem plus object backends, including Azure Blob through Go CDK. | Use Blob Storage with workload identity; keep local staging disposable. |
 | Secrets | Env resolver plus Azure Key Vault resolver using static token or DefaultAzureCredential. | Use AKS workload identity for `{{secret.*}}`; avoid static vault tokens. |
 | Observability | Prometheus metrics, ServiceMonitor, KEDA Prometheus scaler, remote-write examples. | Support either kube-prometheus-stack or Azure Monitor managed Prometheus. |
@@ -298,7 +303,7 @@ go test ./pkg/api -run '^TestHAControllerFailoverSoak$' -count=1 -timeout=30m
 This is deterministic process-loss simulation. It uses local filesystem archive
 staging and an in-memory cache so it can run without external infrastructure.
 It does not validate Kubernetes pod termination, network partitions, Azure
-Database for PostgreSQL, Azure Cache for Redis, workload identity, Blob Storage,
+Database for PostgreSQL, Azure Managed Redis / Azure Cache for Redis, workload identity, Blob Storage,
 or a live generator fleet.
 
 Before production cutover, run a separate AKS disruption exercise with at least
@@ -330,13 +335,13 @@ does not satisfy that production gate.
 
 ## Customer network Kustomize components
 
-Opt-in components under `deployments/k8s/components/` compose with `deployments/k8s/aks` for customer-controlled networks (see `docs/AKS_NETWORK_REQUIREMENTS.md` from companion PR #598):
+Opt-in components under `deployments/k8s/components/` compose with `deployments/k8s/aks` for customer-controlled networks (see [AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md)):
 
 - `../components/image-pull-secrets`: adds `imagePullSecrets` (`apexload-registry-pull`) to both ServiceAccounts, the controller Deployment, and every generator StatefulSet (including `aks-scaleout` slot workers) for JFrog Artifactory or private registries.
 - `../components/trusted-ca`: mounts ConfigMap `apexload-extra-ca` (`ca.crt`) read-only at `/etc/apexload/extra-ca` with `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` on the controller and every generator StatefulSet (Chromium browser VUsers use their own NSS database; Java Vusers use their JVM `trustStore`).
 - `../components/proxy`: injects pod-level `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (upper and lower case) plus `APEXLOAD_HTTP_PROXY_MODE_DEFAULT=none` on the controller and every generator StatefulSet and `APEXLOAD_INTEGRATION_PROXY=env` on the controller, leaving AKS node-level `http_proxy_config` disabled so node/OS binary pulls stay on the Bastion UDR.
 - `../components/ingress-class`: switches `Ingress/apexload-controller` to `ingressClassName: nginx` and combines `kube-system` `namespaceSelector` + NGINX `podSelector` on the same `NetworkPolicy` `from` peer entry (AND semantics).
-- `../components/ingress-external-nginx`: deletes the `Ingress`, switches `Service/apexload-controller` to an internal Azure `LoadBalancer` exposing only port `8080`, adds a separate `ClusterIP` `Service/apexload-controller-metrics` on `9091`, and replaces the controller ingress `NetworkPolicy` peer with an `ipBlock`. In non-scale-out HA mode (`aks-ha` without `aks-scaleout`), `Service/apexload-controller` balances across all replicas while `apexload-controller-active` remains `ClusterIP` only; use a single controller, `aks-scaleout` peer forwarding, or separate leader-only routing to `apexload-controller-active`.
+- `../components/ingress-external-nginx`: deletes the `Ingress`, switches `Service/apexload-controller` to an internal Azure `LoadBalancer` exposing only port `8080`, adds a separate `ClusterIP` `Service/apexload-controller-metrics` on `9091`, and replaces the controller ingress `NetworkPolicy` peer with an `ipBlock`. In non-scale-out HA mode (`aks-ha` without `aks-scaleout`), `Service/apexload-controller` balances across all replicas while `apexload-controller-active` remains `ClusterIP` only; use a single controller or route leader-only paths separately to `apexload-controller-active`. In `aks-scaleout` mode with the `Ingress` deleted, peer forwarding does **not** cover `/api/v1/generator-gateway` or `/api/v1/generator-gateway/slots/{slot}` and the Ingress `/internal` block is gone — expose `apexload-controller-active` and each active `apexload-controller-slot-<n>` (`1..maxSlots-1`) via separate internal LB Services with `externalTrafficPolicy: Cluster` (using segment-bounded slot matching), block `/internal` in external NGINX, and satisfy the mixed `Local`+`Cluster` NetworkPolicy/NSG requirements in [AKS network requirements](../../../docs/AKS_NETWORK_REQUIREMENTS.md#ingress-options).
 
 For Helm deployments, see `deployments/helm/apexload/examples/aks-egress-locked.yaml`.
 

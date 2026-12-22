@@ -260,11 +260,23 @@ imagePullSecrets:
 {{- $integrationProxy := trim (toString (default "" $cfg.integrationProxy)) -}}
 {{- $controllerEnabled := true -}}
 {{- if hasKey $cfg "controllerEnabled" -}}
-{{- $controllerEnabled = not (empty (index $cfg "controllerEnabled")) -}}
+{{- $val := index $cfg "controllerEnabled" -}}
+{{- if not (kindIs "invalid" $val) -}}
+{{- if not (kindIs "bool" $val) -}}
+{{- fail (printf "proxy.controllerEnabled must be a boolean, got %T" $val) -}}
+{{- end -}}
+{{- $controllerEnabled = $val -}}
+{{- end -}}
 {{- end -}}
 {{- $generatorEnabled := true -}}
 {{- if hasKey $cfg "generatorEnabled" -}}
-{{- $generatorEnabled = not (empty (index $cfg "generatorEnabled")) -}}
+{{- $val := index $cfg "generatorEnabled" -}}
+{{- if not (kindIs "invalid" $val) -}}
+{{- if not (kindIs "bool" $val) -}}
+{{- fail (printf "proxy.generatorEnabled must be a boolean, got %T" $val) -}}
+{{- end -}}
+{{- $generatorEnabled = $val -}}
+{{- end -}}
 {{- end -}}
 {{- $proxyURLPattern := "^https?://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?:(?::[0-9A-Fa-f]{1,4}){1,6})|:(?:(?::[0-9A-Fa-f]{1,4}){1,7}|:))\\])(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?(?:/[^?#\\\\\\s\\x00-\\x1F\\x7F]*)?$" -}}
 {{- if and (ne $httpProxy "") (not (regexMatch $proxyURLPattern $httpProxy)) -}}

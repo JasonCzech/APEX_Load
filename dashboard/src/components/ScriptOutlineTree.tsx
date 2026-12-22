@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 
 import { isMacLike } from '../hooks/KeyboardShortcutProvider'
-import { debugSequenceKey, type DebugRailRenderRow, type ScriptPhaseActionRow } from './scriptEditorWorkbench'
+import { debugRailItemTakesBreakpoint, debugSequenceKey, debugStepPathKey, type DebugRailRenderRow, type ScriptPhaseActionRow } from './scriptEditorWorkbench'
 import { carryGroupKeys, outlineContainerKeys, outlineNodeRows, outlineRowSelectable, outlineStartsCollapsed, splitMeasureName, visibleOutlineRows, type OutlineMeasure, type OutlineModel, type OutlineRow } from './scriptOutlineModel'
 import {
   formatTransactionSlaPctInput,
@@ -171,7 +171,7 @@ interface Props {
  */
 function outlineRowTakesBreakpoint(row: OutlineRow): boolean {
   const item = row.select
-  return Boolean(item) && row.kind !== 'phase' && row.kind !== 'transaction' && row.kind !== 'subtransaction' && item!.kind !== 'container' && !row.allRequests
+  return Boolean(item) && row.kind !== 'phase' && row.kind !== 'transaction' && row.kind !== 'subtransaction' && !row.allRequests && debugRailItemTakesBreakpoint(item!)
 }
 
 function selectsSame(item: DebugRailRenderRow | undefined, selection: ScriptOutlineSelection) {
@@ -510,10 +510,22 @@ export default function ScriptOutlineTree({ model, resetKey, query, expandedCont
     breakpoint: debug.breakpoint(row),
     status: debug.status(row),
   } : null
+  const nestedBreakpoint = (row: OutlineRow): boolean => {
+    const item = row.select
+    if (!item || item.kind === 'action' || !debugRailItemTakesBreakpoint(item)) return false
+    if (hasBreakpoint(row.key)) return true
+    return item.kind === 'container' && item.stepPath.length > 0 && hasBreakpoint(debugStepPathKey(item.row.phase, item.row.actionIndex, item.stepPath))
+  }
   const rowFlags = (row: OutlineRow, gutter: OutlineBreakpoint | null = null) => ({
     // A row with a breakpoint gutter shows its own breakpoint there; the flag
-    // stays for groups, which hold the breakpoints of the steps inside them.
-    breakpoint: row.kind === 'phase' || gutter ? false : row.rows.some(item => hasBreakpoint(debugSequenceKey(item.phase, item.actionIndex))) || (row.kind === 'nested' && hasBreakpoint(row.key)),
+    // stays for groups (holding breakpoints inside them) and nested rows in
+    // Author mode (matching only that row's own step, never siblings or
+    // unbreakable ws_on_message callback rows).
+    breakpoint: row.kind === 'phase' || gutter
+      ? false
+      : row.kind === 'nested'
+        ? nestedBreakpoint(row)
+        : row.rows.some(item => hasBreakpoint(debugSequenceKey(item.phase, item.actionIndex))),
     issue: row.kind !== 'phase' && row.rows.some(hasIssue),
   })
   // A row's width besides its name: indent, toggle, occurrence, badge, flags, the

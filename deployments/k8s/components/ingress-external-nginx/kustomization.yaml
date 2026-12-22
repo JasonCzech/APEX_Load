@@ -7,8 +7,15 @@ kind: Component
 # overlay to match your environment.
 # Note: in non-scale-out HA mode (`aks-ha` without `aks-scaleout`), this Service
 # balances across all replicas while `apexload-controller-active` stays ClusterIP;
-# use a single controller, `aks-scaleout` peer forwarding, or route leader-only
-# paths separately to `apexload-controller-active`.
+# use a single controller or route leader-only paths separately to
+# `apexload-controller-active`. In `aks-scaleout` mode with the Ingress deleted,
+# peer forwarding does NOT cover `/api/v1/generator-gateway` or
+# `/api/v1/generator-gateway/slots/{slot}` and the Ingress `/internal` block is
+# gone: expose `apexload-controller-active` and each active
+# `apexload-controller-slot-<n>` via separate internal LB Services with
+# `externalTrafficPolicy: Cluster` (segment-bounded slot matching), block
+# `/internal` in external NGINX, and follow the mixed `Local`+`Cluster`
+# NetworkPolicy/NSG guidance in `docs/AKS_NETWORK_REQUIREMENTS.md#ingress-options`.
 resources:
   - controller-metrics-service.yaml
 patches:

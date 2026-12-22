@@ -122,7 +122,8 @@ func mustCustomerNetDoc(t *testing.T, docs []customerNetDoc, kind, name string) 
 	return doc
 }
 
-func docEnvMap(doc customerNetDoc, containerName string) map[string]string {
+func mustDocEnvMap(t *testing.T, doc customerNetDoc, containerName string) map[string]string {
+	t.Helper()
 	for _, c := range doc.Spec.Template.Spec.Containers {
 		if c.Name != containerName {
 			continue
@@ -133,7 +134,31 @@ func docEnvMap(doc customerNetDoc, containerName string) map[string]string {
 		}
 		return out
 	}
+	t.Fatalf("missing container %q in %s/%s", containerName, doc.Kind, doc.Metadata.Name)
 	return nil
+}
+
+func assertNoSidecarProxyOrCA(t *testing.T, gen customerNetDoc) {
+	t.Helper()
+	sidecarEnv := mustDocEnvMap(t, gen, "java-vuser-runner")
+	for _, k := range []string{
+		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
+		"APEXLOAD_INTEGRATION_PROXY", "APEXLOAD_HTTP_PROXY_MODE_DEFAULT",
+		"SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+	} {
+		if _, present := sidecarEnv[k]; present {
+			t.Fatalf("java-vuser-runner sidecar unexpectedly inherited %s: %#v", k, sidecarEnv)
+		}
+	}
+	for _, c := range gen.Spec.Template.Spec.Containers {
+		if c.Name == "java-vuser-runner" {
+			for _, m := range c.VolumeMounts {
+				if m.Name == "extra-ca" {
+					t.Fatalf("java-vuser-runner sidecar mounted extra-ca: %#v", c.VolumeMounts)
+				}
+			}
+		}
+	}
 }
 
 func customerNetBaseHelmArgs() []string {
@@ -228,7 +253,7 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 			if !foundMount {
 				t.Fatalf("%s missing read-only extra-ca volumeMount", tc.name)
 			}
-			env := docEnvMap(tc.doc, tc.name)
+			env := mustDocEnvMap(t, tc.doc, tc.name)
 			if env["SSL_CERT_DIR"] != "/etc/ssl/certs:/etc/apexload/extra-ca" {
 				t.Fatalf("%s SSL_CERT_DIR = %q", tc.name, env["SSL_CERT_DIR"])
 			}
@@ -236,32 +261,24 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 				t.Fatalf("%s NODE_EXTRA_CA_CERTS = %q", tc.name, env["NODE_EXTRA_CA_CERTS"])
 			}
 		}
-		ctrlEnv := docEnvMap(ctrl, "controller")
+		ctrlEnv := mustDocEnvMap(t, ctrl, "controller")
 		if ctrlEnv["HTTPS_PROXY"] != "http://proxy.corp.internal:3128" || ctrlEnv["https_proxy"] != "http://proxy.corp.internal:3128" ||
 			ctrlEnv["HTTP_PROXY"] != "http://proxy.corp.internal:3128" || ctrlEnv["http_proxy"] != "http://proxy.corp.internal:3128" ||
 			ctrlEnv["NO_PROXY"] != "localhost,127.0.0.1,.svc.cluster.local" || ctrlEnv["no_proxy"] != "localhost,127.0.0.1,.svc.cluster.local" ||
 			ctrlEnv["APEXLOAD_INTEGRATION_PROXY"] != "env" || ctrlEnv["APEXLOAD_HTTP_PROXY_MODE_DEFAULT"] != "none" {
 			t.Fatalf("controller proxy env unexpected: %#v", ctrlEnv)
 		}
-		genEnv := docEnvMap(gen, "generator")
-		if _, ok := genEnv["HTTPS_PROXY"]; ok {
-			t.Fatalf("generator unexpectedly received HTTPS_PROXY with generatorEnabled=false")
+		genEnv := mustDocEnvMap(t, gen, "generator")
+		for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+			if _, ok := genEnv[k]; ok {
+				t.Fatalf("generator unexpectedly received %s with generatorEnabled=false", k)
+			}
 		}
 		if genEnv["APEXLOAD_HTTP_PROXY_MODE_DEFAULT"] != "none" {
 			t.Fatalf("explicit httpEngineDefaultMode=none must still render when generatorEnabled=false, got %q", genEnv["APEXLOAD_HTTP_PROXY_MODE_DEFAULT"])
 		}
-		if sidecarEnv := docEnvMap(gen, "java-vuser-runner"); sidecarEnv["HTTPS_PROXY"] != "" || sidecarEnv["HTTP_PROXY"] != "" ||
-			sidecarEnv["NO_PROXY"] != "" || sidecarEnv["SSL_CERT_DIR"] != "" || sidecarEnv["NODE_EXTRA_CA_CERTS"] != "" {
-			t.Fatalf("java-vuser-runner sidecar must not inherit proxy or extra-ca env: %#v", sidecarEnv)
-		}
+		assertNoSidecarProxyOrCA(t, gen)
 		for _, c := range gen.Spec.Template.Spec.Containers {
-			if c.Name == "java-vuser-runner" {
-				for _, m := range c.VolumeMounts {
-					if m.Name == "extra-ca" {
-						t.Fatalf("java-vuser-runner sidecar must not mount extra-ca: %#v", c.VolumeMounts)
-					}
-				}
-			}
 			if c.Name == "generator" {
 				foundMount := false
 				for _, m := range c.VolumeMounts {
@@ -347,11 +364,133 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 		if _, ok := findCustomerNetDoc(t, docs, "NetworkPolicy", "apexload-controller-egress"); !ok {
 			t.Fatal("example must render apexload-controller-egress")
 		}
+		var ctrlEgressRaw map[string]any
+		dec := yaml.NewDecoder(bytes.NewReader(out))
+		for {
+			var doc map[string]any
+			if err := dec.Decode(&doc); err != nil {
+				if err == io.EOF {
+					break
+				}
+				t.Fatalf("decode raw YAML: %v", err)
+			}
+			if doc["kind"] == "NetworkPolicy" {
+				if meta, ok := doc["metadata"].(map[string]any); ok && meta["name"] == "apexload-controller-egress" {
+					ctrlEgressRaw = doc
+					break
+				}
+			}
+		}
+		var foundAPIServerRule bool
+		if spec, ok := ctrlEgressRaw["spec"].(map[string]any); ok {
+			if egressRules, ok := spec["egress"].([]any); ok {
+				for _, item := range egressRules {
+					rule, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					hasCIDR := false
+					if tos, ok := rule["to"].([]any); ok {
+						for _, toItem := range tos {
+							if toMap, ok := toItem.(map[string]any); ok {
+								if ipBlock, ok := toMap["ipBlock"].(map[string]any); ok && ipBlock["cidr"] == "10.42.9.0/24" {
+									hasCIDR = true
+								}
+							}
+						}
+					}
+					if !hasCIDR {
+						continue
+					}
+					if ports, ok := rule["ports"].([]any); ok {
+						for _, pItem := range ports {
+							if pMap, ok := pItem.(map[string]any); ok && pMap["protocol"] == "TCP" && pMap["port"] == 443 {
+								foundAPIServerRule = true
+							}
+						}
+					}
+				}
+			}
+		}
+		if !foundAPIServerRule {
+			rawBytes, _ := yaml.Marshal(ctrlEgressRaw)
+			t.Fatalf("apexload-controller-egress must pair 10.42.9.0/24 with TCP port 443, got:\n%s", rawBytes)
+		}
 		if _, ok := findCustomerNetDoc(t, docs, "NetworkPolicy", "apexload-generator-egress"); !ok {
 			t.Fatal("example must render apexload-generator-egress")
 		}
 		if strings.Contains(string(out), "0.0.0.0/0") || strings.Contains(string(out), "::/0") {
 			t.Fatal("examples/aks-egress-locked.yaml must not allow 0.0.0.0/0 or ::/0 egress")
+		}
+	})
+
+	t.Run("skip-schema-validation treats null proxy toggles as true and rejects non-bool", func(t *testing.T) {
+		args := append(customerNetBaseHelmArgs(),
+			"--skip-schema-validation",
+			"--set", "proxy.httpProxy=http://proxy.corp.example:3128",
+			"--set-json", "proxy.controllerEnabled=null",
+			"--set-json", "proxy.generatorEnabled=null",
+		)
+		out, err := exec.Command(helm, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("null proxy toggles must default to true under --skip-schema-validation: %v\n%s", err, out)
+		}
+		nullDocs := decodeCustomerNetDocs(t, out)
+		nullCtrl := mustCustomerNetDoc(t, nullDocs, "Deployment", "apexload-controller")
+		nullGen := mustCustomerNetDoc(t, nullDocs, "StatefulSet", "apexload-generator")
+		if got := mustDocEnvMap(t, nullCtrl, "controller")["HTTP_PROXY"]; got != "http://proxy.corp.example:3128" {
+			t.Fatalf("expected HTTP_PROXY on controller with null toggle, got %q", got)
+		}
+		if got := mustDocEnvMap(t, nullGen, "generator")["HTTP_PROXY"]; got != "http://proxy.corp.example:3128" {
+			t.Fatalf("expected HTTP_PROXY on generator with null toggle, got %q", got)
+		}
+		ctrlOffArgs := append(customerNetBaseHelmArgs(),
+			"--skip-schema-validation",
+			"--set", "proxy.httpProxy=http://proxy.corp.example:3128",
+			"--set", "proxy.httpsProxy=http://proxy.corp.example:3128",
+			"--set-json", `proxy.noProxy="localhost,127.0.0.1"`,
+			"--set", "proxy.integrationProxy=off",
+			"--set-json", "proxy.controllerEnabled=false",
+			"--set-json", "proxy.generatorEnabled=true",
+		)
+		ctrlOffOut, err := exec.Command(helm, ctrlOffArgs...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("controllerEnabled=false generatorEnabled=true failed: %v\n%s", err, ctrlOffOut)
+		}
+		ctrlOffDocs := decodeCustomerNetDocs(t, ctrlOffOut)
+		ctrlOff := mustCustomerNetDoc(t, ctrlOffDocs, "Deployment", "apexload-controller")
+		genOn := mustCustomerNetDoc(t, ctrlOffDocs, "StatefulSet", "apexload-generator")
+		ctrlOffEnv := mustDocEnvMap(t, ctrlOff, "controller")
+		for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+			if _, present := ctrlOffEnv[k]; present {
+				t.Fatalf("controller unexpectedly received %s with controllerEnabled=false", k)
+			}
+		}
+		if ctrlOffEnv["APEXLOAD_INTEGRATION_PROXY"] != "off" {
+			t.Fatalf("expected APEXLOAD_INTEGRATION_PROXY=off when controllerEnabled=false, got %q", ctrlOffEnv["APEXLOAD_INTEGRATION_PROXY"])
+		}
+		genOnEnv := mustDocEnvMap(t, genOn, "generator")
+		if genOnEnv["HTTP_PROXY"] != "http://proxy.corp.example:3128" || genOnEnv["http_proxy"] != "http://proxy.corp.example:3128" ||
+			genOnEnv["HTTPS_PROXY"] != "http://proxy.corp.example:3128" || genOnEnv["https_proxy"] != "http://proxy.corp.example:3128" ||
+			genOnEnv["NO_PROXY"] != "localhost,127.0.0.1" || genOnEnv["no_proxy"] != "localhost,127.0.0.1" {
+			t.Fatalf("expected all 6 proxy env vars on generator when generatorEnabled=true, got %#v", genOnEnv)
+		}
+		if _, leaked := genOnEnv["APEXLOAD_INTEGRATION_PROXY"]; leaked {
+			t.Fatalf("generator must not receive APEXLOAD_INTEGRATION_PROXY: %#v", genOnEnv)
+		}
+		for _, tc := range []struct{ flag, want string }{
+			{`proxy.controllerEnabled="no"`, "proxy.controllerEnabled must be a boolean"},
+			{`proxy.generatorEnabled="no"`, "proxy.generatorEnabled must be a boolean"},
+		} {
+			badArgs := append(customerNetBaseHelmArgs(),
+				"--skip-schema-validation",
+				"--set", "proxy.httpProxy=http://proxy.corp.example:3128",
+				"--set-json", tc.flag,
+			)
+			badOut, err := exec.Command(helm, badArgs...).CombinedOutput()
+			if err == nil || !strings.Contains(string(badOut), tc.want) {
+				t.Fatalf("expected %s to fail containing %q, err=%v out:\n%s", tc.flag, tc.want, err, badOut)
+			}
 		}
 	})
 
@@ -499,7 +638,7 @@ func TestKustomizeCustomerNetworkComponentsRender(t *testing.T) {
 					{"StatefulSet", "apexload-generator", "generator"},
 				} {
 					doc := mustCustomerNetDoc(t, docs, tc.kind, tc.name)
-					env := docEnvMap(doc, tc.container)
+					env := mustDocEnvMap(t, doc, tc.container)
 					if env["SSL_CERT_DIR"] != "/etc/ssl/certs:/etc/apexload/extra-ca" || env["NODE_EXTRA_CA_CERTS"] != "/etc/apexload/extra-ca/ca.crt" {
 						t.Fatalf("%s/%s missing CA env: %#v", tc.kind, tc.name, env)
 					}
@@ -529,7 +668,7 @@ func TestKustomizeCustomerNetworkComponentsRender(t *testing.T) {
 					{"StatefulSet", "apexload-generator", "generator"},
 				} {
 					doc := mustCustomerNetDoc(t, docs, tc.kind, tc.name)
-					env := docEnvMap(doc, tc.container)
+					env := mustDocEnvMap(t, doc, tc.container)
 					for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "APEXLOAD_HTTP_PROXY_MODE_DEFAULT"} {
 						if env[k] == "" {
 							t.Fatalf("%s/%s missing %s: %#v", tc.kind, tc.name, k, env)
@@ -658,7 +797,7 @@ components:
 			if len(sts.Spec.Template.Spec.ImagePullSecrets) != 1 || sts.Spec.Template.Spec.ImagePullSecrets[0].Name != "apexload-registry-pull" {
 				t.Fatalf("%s missing imagePullSecrets: %#v", stsName, sts.Spec.Template.Spec.ImagePullSecrets)
 			}
-			env := docEnvMap(sts, "generator")
+			env := mustDocEnvMap(t, sts, "generator")
 			if env["SSL_CERT_DIR"] != "/etc/ssl/certs:/etc/apexload/extra-ca" ||
 				env["NODE_EXTRA_CA_CERTS"] != "/etc/apexload/extra-ca/ca.crt" ||
 				env["APEXLOAD_HTTP_PROXY_MODE_DEFAULT"] != "none" ||
@@ -684,19 +823,6 @@ components:
 			t.Fatalf("kubectl kustomize aks-java-vuser: %v\n%s", err, out)
 		}
 		gen := mustCustomerNetDoc(t, decodeCustomerNetDocs(t, out), "StatefulSet", "apexload-generator")
-		sidecarEnv := docEnvMap(gen, "java-vuser-runner")
-		if sidecarEnv["HTTPS_PROXY"] != "" || sidecarEnv["HTTP_PROXY"] != "" || sidecarEnv["NO_PROXY"] != "" ||
-			sidecarEnv["SSL_CERT_DIR"] != "" || sidecarEnv["NODE_EXTRA_CA_CERTS"] != "" {
-			t.Fatalf("java-vuser-runner sidecar inherited proxy or extra-ca env: %#v", sidecarEnv)
-		}
-		for _, c := range gen.Spec.Template.Spec.Containers {
-			if c.Name == "java-vuser-runner" {
-				for _, m := range c.VolumeMounts {
-					if m.Name == "extra-ca" {
-						t.Fatalf("java-vuser-runner sidecar mounted extra-ca: %#v", c.VolumeMounts)
-					}
-				}
-			}
-		}
+		assertNoSidecarProxyOrCA(t, gen)
 	})
 }

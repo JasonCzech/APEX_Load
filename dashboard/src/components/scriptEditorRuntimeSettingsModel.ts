@@ -15,7 +15,7 @@ import type {
 import { jmsConfigForProtocol, jmsProviderForProtocol } from './scriptEditorHelpers'
 import {
   containerChildSteps,
-  debugContainerKind,
+  outlineContainerKind,
 } from './scriptEditorWorkbench'
 import { createKafkaDraft } from './scriptDraftFactories'
 import { summarizeScriptTransactionSlaCoverage } from './scriptTransactionSlaModel'
@@ -23,15 +23,7 @@ import { effectiveThinkTimeLabel } from './thinkTimeConfig'
 import { formatLogLevel } from './runtimeSettingsModel'
 import { effectiveHttpProxyMode } from './proxyCredentialSecrets'
 import {
-  EMPTY_ACTION,
-  EMPTY_BROWSER_ACTION,
-  EMPTY_DATABASE_ACTION,
-  EMPTY_GRPC_ACTION,
-  EMPTY_APPIUM_ACTION,
-  EMPTY_JMS_ACTION,
-  EMPTY_NETWORK_ACTION,
-  EMPTY_SOAP_ACTION,
-  EMPTY_WEBSOCKET_ACTION,
+  emptyActionForProtocol,
 } from './scriptActionTemplates'
 
 import {
@@ -575,7 +567,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
         : existingSoap?.fault_handling,
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_SOAP_ACTION), name: 'SOAP_Request' }]
+      next.actions = [emptyActionForProtocol(protocol, 'SOAP_Request')]
       selectedFirstAction = true
     }
   }
@@ -596,7 +588,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       preserve_binary_result: next.config.java_http?.preserve_binary_result ?? true,
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_ACTION), name: 'Java_HTTP_Request', type: 'POST', method: 'POST' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Java_HTTP_Request')]
       selectedFirstAction = true
     }
   }
@@ -604,7 +596,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
   if (jmsProviderForProtocol(protocol)) {
     next.config.jms = jmsConfigForProtocol(protocol, next.config.jms || {}) || undefined
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_JMS_ACTION), name: 'Publish_Message' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Publish_Message')]
       selectedFirstAction = true
     }
   }
@@ -624,13 +616,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       mock: next.config.eventhubs?.mock ?? true,
     }
     if (next.actions.length === 0) {
-      next.actions = [{
-        ...structuredClone(EMPTY_ACTION),
-        name: 'Publish_Event',
-        type: 'eventhubs_produce',
-        params: {},
-        metadata: {},
-      }]
+      next.actions = [emptyActionForProtocol(protocol, 'Publish_Event')]
       selectedFirstAction = true
     }
   }
@@ -648,7 +634,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       reconnect: next.config.websocket?.reconnect ?? true,
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_WEBSOCKET_ACTION), name: 'Connect_WebSocket' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Connect_WebSocket')]
       selectedFirstAction = true
     }
   }
@@ -676,7 +662,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       authority: next.config.grpc?.authority || '',
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_GRPC_ACTION), name: 'Unary_Call' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Unary_Call')]
       selectedFirstAction = true
     }
   }
@@ -695,7 +681,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       rollback_on_teardown: next.config.database?.rollback_on_teardown ?? true,
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_DATABASE_ACTION), name: 'Query_Database' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Query_Database')]
       selectedFirstAction = true
     }
   }
@@ -715,7 +701,7 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       base_dn: next.config.network?.base_dn || '',
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_NETWORK_ACTION), name: 'Network_Health' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Network_Health')]
       selectedFirstAction = true
     }
   }
@@ -728,13 +714,13 @@ function applyProtocolDefaults(script: ScriptDefinition, protocol: string): Scri
       element_timeout_ms: next.config.appium?.element_timeout_ms,
     }
     if (next.actions.length === 0) {
-      next.actions = [{ ...structuredClone(EMPTY_APPIUM_ACTION), name: 'Tap' }]
+      next.actions = [emptyActionForProtocol(protocol, 'Tap')]
       selectedFirstAction = true
     }
   }
 
   if (protocol === 'browser' && next.actions.length === 0) {
-    next.actions = [{ ...structuredClone(EMPTY_BROWSER_ACTION), name: 'Navigate' }]
+    next.actions = [emptyActionForProtocol(protocol, 'Navigate')]
     selectedFirstAction = true
   }
 
@@ -1340,7 +1326,7 @@ export function scriptHasLLMActions(
   const visit = (actions?: ScriptActionDefinition[]): boolean =>
     (actions || []).some(action => {
       if (actionIsLLM(action)) return true
-      const kind = debugContainerKind(action)
+      const kind = outlineContainerKind(action)
       if (kind) return visit(containerChildSteps(action, kind).map(step => step.action))
       return visit(action.control?.steps) || visit(action.control?.else)
     })

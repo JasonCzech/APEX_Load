@@ -6,7 +6,7 @@
 # - Optional TLS-inspection root CA mounted into controller and generator pods
 #
 # Replace all placeholder hostnames, IDs, CIDRs, and secret/ConfigMap names before installing.
-# See docs/AKS_NETWORK_REQUIREMENTS.md (companion PR #598) for full firewall, DNS, NSG, and CA guidance.
+# See docs/AKS_NETWORK_REQUIREMENTS.md for full firewall, DNS, NSG, and CA guidance.
 
 image:
   registry: artifactory.corp.example/apexload
@@ -91,6 +91,19 @@ networkPolicy:
         ports:
           - protocol: TCP
             port: 3128
+      # Kubernetes API server (TCP 443, non-proxyable). Required whenever
+      # targets do not allow TCP 443 to it (targets.cidrs empty/excluding it,
+      # or targets.tcpPorts omitting 443, or a non-443 API port) and
+      # restartControls.enabled=true (default) or HA/scale-out EndpointSlice
+      # publishing is enabled. Replace with your cluster's API server /
+      # private-endpoint CIDR, or set restartControls.enabled=false if unused
+      # without HA.
+      - to:
+          - ipBlock:
+              cidr: 10.42.9.0/24
+        ports:
+          - protocol: TCP
+            port: 443
     generatorExtraRules:
       # Private Endpoints subnet: Key Vault read-only, optional Event Hubs.
       - to:

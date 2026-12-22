@@ -18,7 +18,7 @@ image:
 # Optional extra CA certificate bundle (for example a TLS-inspecting firewall or
 # corporate proxy root CA) mounted read-only at /etc/apexload/extra-ca on
 # controller and generator containers with SSL_CERT_DIR and NODE_EXTRA_CA_CERTS.
-# Chromium browser VUsers use their own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md (companion PR #598).
+# Chromium browser VUsers use their own NSS store; see docs/AKS_NETWORK_REQUIREMENTS.md.
 trustedCA:
   configMap: ""
   key: ca.crt
@@ -139,8 +139,15 @@ controller:
   # Note: in non-scale-out HA mode (controller.ha.enabled=true with
   # controller.scaleOut.enabled=false), Service/apexload-controller balances across
   # all replicas while apexload-controller-active remains ClusterIP-only; use a
-  # single controller, enable scale-out peer forwarding, or route leader-only
-  # paths separately to apexload-controller-active.
+  # single controller or route leader-only paths separately to
+  # apexload-controller-active. When controller.scaleOut.enabled=true and
+  # ingress.enabled=false, peer forwarding does NOT cover
+  # /api/v1/generator-gateway or /api/v1/generator-gateway/slots/{slot} and the
+  # Ingress /internal block is gone: expose apexload-controller-active and each
+  # active apexload-controller-slot-<n> (1..maxSlots-1) via separate internal LB
+  # Services with externalTrafficPolicy: Cluster (segment-bounded slot matching),
+  # block /internal in external NGINX, and follow the mixed Local+Cluster
+  # NetworkPolicy/NSG guidance in docs/AKS_NETWORK_REQUIREMENTS.md#ingress-options.
   service:
     type: ClusterIP
     annotations: {}
@@ -434,8 +441,11 @@ networkPolicy:
       # and exact-3 work wherever the egress profile is enabled.
       udpPorts: [443]
     # NetworkPolicy egress rules added verbatim to each profile. The
-    # controller usually needs its database, Redis and, on clusters whose
-    # API server listens on another port than 443, the Kubernetes API, e.g.
+    # controller usually needs its database, Redis, and — whenever targets does
+    # not allow TCP 443 to it (targets.cidrs empty/excluding it or
+    # targets.tcpPorts omitting 443), or the API server listens on a port other
+    # than 443 — the Kubernetes API server (when restartControls.enabled=true
+    # or HA/scale-out is enabled), e.g.
     #   controllerExtraRules:
     #     - to: [{ipBlock: {cidr: 10.20.0.0/24}}]
     #       ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 6380}]

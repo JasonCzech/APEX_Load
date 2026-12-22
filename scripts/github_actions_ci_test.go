@@ -1069,13 +1069,14 @@ func TestContainerBuildIsSelfContainedAndProfiled(t *testing.T) {
 	// avoid. That .mjs test owns `node image tag == .nvmrc`; this one owns the
 	// container supply-chain contract (alpine variant, full 64-hex digest, and
 	// that the pinned image is the stage the dashboard is built in).
-	nodeBuilder := regexp.MustCompile(`(?m)^FROM node:` + regexp.QuoteMeta(pinnedNodeVersion(t)) + `-alpine[0-9.]+@sha256:[0-9a-f]{64} AS dashboard-builder\b`)
+	nodeBuilder := regexp.MustCompile(`(?m)^FROM (?:\$\{BASE_REGISTRY\}/)?node:` + regexp.QuoteMeta(pinnedNodeVersion(t)) + `-alpine[0-9.]+@sha256:[0-9a-f]{64} AS dashboard-builder\b`)
 	if !nodeBuilder.MatchString(dockerfile) {
-		t.Errorf("Dockerfile must build the dashboard on FROM node:%s-alpine<version>@sha256:<64-hex digest> AS dashboard-builder", pinnedNodeVersion(t))
+		t.Errorf("Dockerfile must build the dashboard on FROM [${BASE_REGISTRY}/]node:%s-alpine<version>@sha256:<64-hex digest> AS dashboard-builder", pinnedNodeVersion(t))
 	}
 	for _, required := range []string{
+		"ARG BASE_REGISTRY=docker.io",
 		"golang:1.26.12-alpine3.24@sha256:",
-		"FROM alpine:3.24@sha256:",
+		"FROM ${BASE_REGISTRY}/alpine:3.24@sha256:",
 		"AS dashboard-builder",
 		"COPY dashboard/scripts/check-node-version.mjs ./dashboard/scripts/check-node-version.mjs",
 		"npm --prefix dashboard run check:node",
