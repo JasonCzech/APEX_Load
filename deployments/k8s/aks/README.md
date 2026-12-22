@@ -531,6 +531,31 @@ and static `APEXLOAD_GENERATORS` targets (see
   data-plane endpoints plus PostgreSQL firewall rules; set
   `public_network_allowed_cidrs` to restrict Storage and Key Vault public
   endpoints in that mode.
+- **Current limits of the customer-network options** (plan around these until
+  the module closes them):
+  - The cluster uses a system-assigned identity and the module grants it no
+    network role. An internal load balancer Service stays `Pending` until you
+    grant the cluster identity `Network Contributor` on the VNet (or read/join
+    on the subnet) after the first apply.
+  - With a module-created VNet and `aks_outbound_type = "userDefinedRouting"`,
+    the module does not peer the VNet to the network that holds the firewall.
+    If `egress_firewall_private_ip` is outside the VNet, create the VNet first
+    (`terraform apply -target=azurerm_virtual_network.main`), peer it, then run
+    the full apply; otherwise nodes have no egress while they bootstrap.
+  - `existing_private_dns_zone_ids` with a module-created VNet does not link
+    that VNet to your zones. Link it yourself (after the VNet exists) or point
+    the VNet at DNS servers that can resolve the zones.
+  - The managed node NSGs contain allow rules only. `inbound_source_cidrs`
+    does not block other VNet, peered or on-premises sources until you add an
+    inbound deny, and the load-balancer-probe and Pod CIDR allow rules must be
+    added first; see the NSG table in the network requirements guide.
+  - With `aks_private_cluster_enabled = true`, `kubectl` and the render/apply
+    steps need network line of sight to the private API server (a jump host
+    or runner in the VNet), or `az aks command invoke`.
+  - With `acr_private_endpoint_enabled = true`, image pushes must come from
+    inside the network; GitHub-hosted runners cannot reach the registry, and
+    `az acr build` can only if it runs on a dedicated ACR agent pool in the
+    VNet.
 - **Observability**: a Log Analytics workspace and diagnostic settings are
   created for AKS, ACR, PostgreSQL, Redis, Storage, and Key Vault.
 - **Prometheus**: the KEDA ScaledObject expects a Prometheus query endpoint.
