@@ -117,7 +117,146 @@ describe('buildDebugOutline', () => {
     const runTo = outline([], { breakpoints: [...breakpoints, { phase: 'action', action_index: 3, request_index: 1, once: true }] })
     expect(runTo.breakpointTarget(row('All requests'))).toEqual({ phase: 'action', actionIndex: 3, requests: 2, set: true })
 
+    // A nested breakpoint carrying both step_path and request_index must not count toward top-level All requests.
+    const withNestedBoth = outline([], { breakpoints: [...breakpoints, { phase: 'action', action_index: 3, request_index: 1, step_path: ['then[0]', 'requests[1]'] }] })
+    expect(withNestedBoth.breakpointTarget(row('All requests'))).toEqual({ phase: 'action', actionIndex: 3, requests: 2, set: true })
+
+    // Duplicate top-level request_index entries count as one distinct request.
+    const withDup = outline([], { breakpoints: [...breakpoints, { phase: 'action', action_index: 3, request_index: 0 }] })
+    expect(withDup.breakpoint(row('All requests'))).toEqual({ state: 'partial', title: 'Add a breakpoint on all 2 requests (1 set)' })
+
     expect(debug.breakpointTarget(row('Capture'))).toEqual({ phase: 'action', actionIndex: 3, requestIndex: 1 })
     expect(debug.breakpointTarget(row('Poll'))).toEqual({ phase: 'action', actionIndex: 4, stepPath: ['loop[0]'] })
+  })
+
+  it('allows breakpointing top-level and nested ws_on_message registration rows while keeping callback rows unbreakable and without false not-run status', () => {
+    const wsScript = {
+      name: 'ws-debug',
+      protocol: 'websocket',
+      actions: [
+        {
+          name: 'Top handler',
+          type: 'ws_on_message',
+          control: { steps: [{ name: 'Top ack', type: 'ws_send', target: 'ping' }] },
+        },
+        {
+          name: 'Maybe handler',
+          type: 'control_if',
+          control: {
+            condition: { op: 'exists', left: '{{var.ok}}' },
+            steps: [
+              {
+                name: 'Nested handler',
+                type: 'ws_on_message',
+                control: { steps: [{ name: 'Nested ack', type: 'ws_send', target: 'pong' }] },
+              },
+            ],
+          },
+        },
+      ] as unknown as ScriptActionDefinition[],
+    } as unknown as ScriptDefinition
+    const wsModel = buildOutlineModel(buildScriptPhaseActionRows(wsScript))
+    const wsRows = visibleOutlineRows(wsModel, {
+      isExpanded: () => true,
+      expandedContainers: new Set(['action:0', 'action:1', 'action:1|then[0]']),
+      query: '',
+    })
+    const wsRow = (title: string): OutlineRow => {
+      const found = wsRows.find(candidate => candidate.title === title)
+      if (!found) throw new Error(`no row ${title}`)
+      return found
+    }
+
+    const events = [
+      event(0, true, { action_type: 'ws_on_message' }),
+      event(1, false, { action_type: 'ws_on_message', step_path: ['then[0]'] }),
+    ]
+    const debug = outline(events, {
+      breakpoints: [{ phase: 'action', action_index: 1, step_path: ['then[0]'] }],
+      breakpointKeys: new Set(['action:1#then[0]']),
+      terminal: true,
+    })
+
+    expect(debug.breakpointTarget(wsRow('Top handler'))).toEqual({ phase: 'action', actionIndex: 0 })
+    expect(debug.breakpoint(wsRow('Top handler'))).toEqual({ state: 'none', title: 'Add breakpoint on Top handler' })
+    expect(debug.status(wsRow('Top handler'))).toBe('pass')
+    expect(debug.eventIndex(wsRow('Top handler').select!)).toBe(0)
+
+    expect(debug.breakpointTarget(wsRow('Nested handler'))).toEqual({ phase: 'action', actionIndex: 1, stepPath: ['then[0]'] })
+    expect(debug.breakpoint(wsRow('Nested handler'))).toEqual({ state: 'active', title: 'Remove breakpoint on Nested handler' })
+    expect(debug.status(wsRow('Nested handler'))).toBe('fail')
+    expect(debug.eventIndex(wsRow('Nested handler').select!)).toBe(1)
+
+    expect(debug.breakpointTarget(wsRow('Top ack'))).toBeNull()
+    expect(debug.breakpoint(wsRow('Top ack'))).toBeNull()
+    expect(debug.status(wsRow('Top ack'))).toBeNull()
+    expect(debug.eventIndex(wsRow('Top ack').select!)).toBeUndefined()
+
+    expect(debug.breakpointTarget(wsRow('Nested ack'))).toBeNull()
+    expect(debug.breakpoint(wsRow('Nested ack'))).toBeNull()
+    expect(debug.status(wsRow('Nested ack'))).toBeNull()
+    expect(debug.eventIndex(wsRow('Nested ack').select!)).toBeUndefined()
+  })
+
+  it('keeps sibling nested http_sequence requests distinct and http_async_start callbacks unbreakable', () => {
+    const seq = (name: string) => ({ name, type: 'http_sequence', params: { requests: [{ name: `${name} R0`, type: 'GET', method: 'GET', target: `/${name}` }] } })
+    const mixed = {
+      name: 'nested-seq-async',
+      protocol: 'http',
+      actions: [
+        {
+          name: 'Branch',
+          type: 'control_if',
+          control: { condition: { op: 'exists', left: '{{var.ok}}' }, steps: [seq('ThenSeq')], else: [seq('ElseSeq')] },
+        },
+        {
+          name: 'AsyncPoll',
+          type: 'http_async_start',
+          params: { id: 'p', request: { name: 'R', type: 'GET', method: 'GET', target: '/p' } },
+          control: { branches: [{ name: 'on_response', steps: [{ name: 'LogResp', type: 'source_message' }] }] },
+        },
+      ] as unknown as ScriptActionDefinition[],
+    } as unknown as ScriptDefinition
+    const mixedModel = buildOutlineModel(buildScriptPhaseActionRows(mixed))
+    const mixedRows = visibleOutlineRows(mixedModel, {
+      isExpanded: () => true,
+      expandedContainers: new Set(['action:0', 'action:0|then[0]', 'action:0|else[0]', 'action:1']),
+      query: '',
+    })
+    const getRow = (title: string): OutlineRow => {
+      const found = mixedRows.find(candidate => candidate.title === title)
+      if (!found) throw new Error(`no row ${title}`)
+      return found
+    }
+
+    const events = [
+      event(0, true, { request_index: 0, step_path: ['then[0]', 'requests[0]'] }),
+      event(0, false, { request_index: 0, step_path: ['else[0]', 'requests[0]'] }),
+      event(1, true, { action_type: 'http_async_start' }),
+    ]
+    const debug = outline(events, {
+      breakpoints: [{ phase: 'action', action_index: 0, step_path: ['then[0]', 'requests[0]'] }],
+      breakpointKeys: new Set(['action:0#then[0]/requests[0]']),
+      terminal: true,
+    })
+
+    expect(debug.breakpointTarget(getRow('ThenSeq R0'))).toEqual({ phase: 'action', actionIndex: 0, stepPath: ['then[0]', 'requests[0]'] })
+    expect(debug.breakpoint(getRow('ThenSeq R0'))?.state).toBe('active')
+    expect(debug.status(getRow('ThenSeq R0'))).toBe('pass')
+    expect(debug.eventIndex(getRow('ThenSeq R0').select!)).toBe(0)
+
+    expect(debug.breakpointTarget(getRow('ElseSeq R0'))).toEqual({ phase: 'action', actionIndex: 0, stepPath: ['else[0]', 'requests[0]'] })
+    expect(debug.breakpoint(getRow('ElseSeq R0'))?.state).toBe('none')
+    expect(debug.status(getRow('ElseSeq R0'))).toBe('fail')
+    expect(debug.eventIndex(getRow('ElseSeq R0').select!)).toBe(1)
+
+    expect(debug.breakpointTarget(getRow('AsyncPoll'))).toEqual({ phase: 'action', actionIndex: 1 })
+    expect(debug.status(getRow('AsyncPoll'))).toBe('pass')
+    expect(debug.eventIndex(getRow('AsyncPoll').select!)).toBe(2)
+
+    expect(debug.breakpointTarget(getRow('LogResp'))).toBeNull()
+    expect(debug.breakpoint(getRow('LogResp'))).toBeNull()
+    expect(debug.status(getRow('LogResp'))).toBeNull()
+    expect(debug.eventIndex(getRow('LogResp').select!)).toBeUndefined()
   })
 })
