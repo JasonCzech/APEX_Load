@@ -2005,6 +2005,9 @@ growth after a restart is measured from the earlier base.
 **The crash gate.** To fail a run on any crash, add a device SLA "Maximum `app_crashes`
 equal to 0" (or at most 0) that fails the run. A crashing step already fails its own
 transaction; the SLA also catches crashes between steps and gates CI on the count.
+It does not notice a lost device: when the device server dies mid-run, no crash was
+counted and the crash SLA passes. Add a sampled SLA beside it, such as a memory maximum,
+which is then not judged and leaves the run **Inconclusive**.
 
 What a device SLA cannot judge depends on where the SLA comes from, as for other metric
 SLAs. A scenario's own SLA that cannot judge a device reports it: a **Fail the run** SLA

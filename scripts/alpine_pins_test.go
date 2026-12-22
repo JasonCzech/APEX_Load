@@ -9,7 +9,7 @@ import (
 // The generator, Java images and initialization helpers share a base image.
 // Dependabot updates the root Dockerfile separately from the other consumers.
 func TestAlpineBaseImagePinsAgree(t *testing.T) {
-	pin := regexp.MustCompile(`(?m)^FROM (alpine:[0-9]+\.[0-9]+@sha256:[a-f0-9]{64})\r?$`)
+	pin := regexp.MustCompile(`(?m)^FROM (?:\$\{BASE_REGISTRY\}/)?(alpine:[0-9]+\.[0-9]+@sha256:[a-f0-9]{64})\r?$`)
 	root, err := os.ReadFile("../Dockerfile")
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +27,8 @@ func TestAlpineBaseImagePinsAgree(t *testing.T) {
 		{"../compose.yaml", `(?m)^  bruno-artifacts-init:\r?\n    image: (\S+)\r?$`, 1},
 		{"multiproject/stack.py", `(?m)^\s*'MP_INIT_IMAGE': '([^']+)',`, 1},
 		{"../deployments/docker/ha-lab/tools/Dockerfile", `(?m)^FROM (alpine:\S+)`, 1},
-		{"../runners/java_vuser/Dockerfile", `(?m)^FROM (alpine:\S+)`, 2},
-		{"../runners/java_vuser/Dockerfile.supervisor", `(?m)^FROM (alpine:\S+)`, 2},
+		{"../runners/java_vuser/Dockerfile", `(?m)^FROM (?:\$\{BASE_REGISTRY\}/)?(alpine:\S+)`, 2},
+		{"../runners/java_vuser/Dockerfile.supervisor", `(?m)^FROM (?:\$\{BASE_REGISTRY\}/)?(alpine:\S+)`, 2},
 	} {
 		data, err := os.ReadFile(tc.file)
 		if err != nil {

@@ -1,1 +1,0 @@
-import{t as e}from"./SectionTimelineStageBody-M6L5NTQ1.js";import{lt as t}from"./vendor-DTckC60E.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`time`})}export{r as default};
