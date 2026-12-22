@@ -6,11 +6,13 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -405,41 +407,73 @@ func applyHTTPVersion(transport *http.Transport, config map[string]any) (string,
 	return version, nil
 }
 
-func applyProxy(transport *http.Transport, config map[string]any) error {
-	proxyMode, _ := config["proxy_mode"].(string)
-	switch strings.TrimSpace(proxyMode) {
+const httpProxyModeDefaultEnv = "APEXLOAD_HTTP_PROXY_MODE_DEFAULT"
+
+func defaultHTTPProxyModeFromEnv() (string, error) {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(httpProxyModeDefaultEnv)))
+	switch raw {
+	case "", "none":
+		return "none", nil
+	case "system":
+		return "system", nil
+	default:
+		return "", fmt.Errorf("invalid %s value: must be \"none\" or \"system\"", httpProxyModeDefaultEnv)
+	}
+}
+
+func applyProxy(transport *http.Transport, config map[string]any) (string, error) {
+	proxyModeRaw, _ := config["proxy_mode"].(string)
+	proxyMode := strings.ToLower(strings.TrimSpace(proxyModeRaw))
+	proxyURL, _ := config["proxy_url"].(string)
+	switch proxyMode {
 	case "none":
 		transport.Proxy = nil
-		return nil
+		return "none", nil
 	case "system":
 		transport.Proxy = proxyWithNoProxy(systemProxyFromEnvironment(), parseNoProxyPatterns(config))
-		return nil
-	case "custom", "":
-		// Custom proxy stays URL-driven; empty mode preserves legacy behavior.
+		return "system", nil
+	case "pac":
+		transport.Proxy = nil
+		return "pac", nil
+	case "custom":
+		// Custom proxy stays URL-driven below.
+	case "":
+		if proxyURL == "" {
+			defaultMode, err := defaultHTTPProxyModeFromEnv()
+			if err != nil {
+				return "", err
+			}
+			if defaultMode == "system" {
+				transport.Proxy = proxyWithNoProxy(systemProxyFromEnvironment(), parseNoProxyPatterns(config))
+				return "system", nil
+			}
+			transport.Proxy = nil
+			return "none", nil
+		}
+		// Empty mode with explicit proxy_url preserves legacy URL-driven custom behavior.
 	default:
 		transport.Proxy = nil
-		return nil
+		return "none", nil
 	}
 
-	proxyURL, ok := config["proxy_url"].(string)
-	if !ok || proxyURL == "" {
+	if proxyURL == "" {
 		if proxyMode == "custom" {
-			return fmt.Errorf("proxy_mode custom requires proxy_url")
+			return "", fmt.Errorf("proxy_mode custom requires proxy_url")
 		}
-		return nil
+		return "none", nil
 	}
 
 	parsedProxy, err := url.Parse(proxyURL)
 	if err != nil {
-		return fmt.Errorf("parse proxy URL: %w", err)
+		return "", fmt.Errorf("parse proxy URL: %w", err)
 	}
 	if parsedProxy.Host == "" {
-		return fmt.Errorf("proxy URL must be absolute and include a host")
+		return "", fmt.Errorf("proxy URL must be absolute and include a host")
 	}
 	switch strings.ToLower(parsedProxy.Scheme) {
 	case "http", "https", "socks5", "socks5h":
 	default:
-		return fmt.Errorf("unsupported proxy URL scheme %q", parsedProxy.Scheme)
+		return "", fmt.Errorf("unsupported proxy URL scheme %q", parsedProxy.Scheme)
 	}
 
 	proxyUser, _ := config["proxy_username"].(string)
@@ -449,7 +483,7 @@ func applyProxy(transport *http.Transport, config map[string]any) error {
 	}
 
 	transport.Proxy = proxyWithNoProxy(http.ProxyURL(parsedProxy), parseNoProxyPatterns(config))
-	return nil
+	return "custom", nil
 }
 
 // systemProxyFromEnvironment snapshots the process proxy configuration when a
@@ -463,7 +497,12 @@ func systemProxyFromEnvironment() func(*http.Request) (*url.URL, error) {
 		if req == nil || req.URL == nil {
 			return nil, nil
 		}
-		return proxyForURL(req.URL)
+		proxyURL, err := proxyForURL(req.URL)
+		if err != nil {
+			// Do not expose raw httpproxy errors, which can quote credentialed proxy URLs.
+			return nil, errors.New("invalid system proxy configuration")
+		}
+		return proxyURL, nil
 	}
 }
 

@@ -132,8 +132,11 @@ func classifyConfluenceTransportError(prefix string, err error) error {
 		return nil
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "outside approved network policy") {
+	if strings.Contains(msg, "outside approved network policy") || strings.Contains(msg, "blocked by network policy") || strings.Contains(msg, "destination host mismatch") {
 		return errors.New(prefix + ": destination is outside approved network policy")
+	}
+	if strings.Contains(msg, "integration proxy") {
+		return errors.New(prefix + ": integration proxy connection failed")
 	}
 	if strings.Contains(msg, "could not be resolved") {
 		return errors.New(prefix + ": destination host could not be resolved")
