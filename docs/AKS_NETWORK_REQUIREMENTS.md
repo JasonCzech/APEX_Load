@@ -19,27 +19,30 @@ It covers every supported combination of:
 - **Images**: APEX Load published images mirrored to JFrog, or in-house builds.
 - **Infrastructure**: customer landing zone (BYO VNet/subnets/DNS) or APEX Load Terraform.
 
-> **Deployment status note:** Runtime proxy and Artifactory build capabilities
-> are already merged on `main`:
-> - **Merged (PR #599):** `APEXLOAD_INTEGRATION_PROXY`,
+> **Deployment status note:** All runtime, build, chart, Kustomize, and
+> Terraform capabilities referenced in this guide are merged on `main`:
+> - **PR #598:** This network requirements guide
+>   (`docs/AKS_NETWORK_REQUIREMENTS.md`) and aligned AKS README guidance.
+> - **PR #599:** `APEXLOAD_INTEGRATION_PROXY`,
 >   `APEXLOAD_HTTP_PROXY_MODE_DEFAULT`, and control-plane gRPC proxy bypass
 >   (`grpc.WithNoProxy()` scoped to controller-to-generator `generatorrpc`
 >   channels; controller-to-controller peer transport stays proxy-free while gRPC
 >   SUT load traffic continues honoring `HTTPS_PROXY`).
-> - **Merged (PR #604):** Artifactory build args and BuildKit secret auth
+> - **PR #604:** Artifactory build args and BuildKit secret auth
 >   (`deployments/ARTIFACTORY_BUILDS.md`).
-> - **Merged (PR #601):** Extra pod CA mounts (`/etc/apexload/extra-ca`),
+> - **PR #601:** Extra pod CA mounts (`/etc/apexload/extra-ca`),
 >   `imagePullSecrets`, Helm service/NetworkPolicy/proxy options
 >   (`controller.service.*`, `networkPolicy.ingressPodLabels`,
 >   `networkPolicy.ingressFrom`, `proxy.*`), and Kustomize components
 >   (`deployments/k8s/components/{proxy,ingress-class,ingress-external-nginx,trusted-ca,image-pull-secrets}`).
->
-> Several Terraform capabilities referenced in this guide are still pending in
-> companion changes: UDR/BYO-network/proxy/NSG Terraform variables (including
-> `aks_outbound_type`, `aks_http_proxy_config` incl. `trusted_ca`,
-> `aks_web_app_routing_enabled`, `inbound_destination_ports`,
-> `application_proxy_cidrs`, `application_proxy_ports`). Confirm your release
-> includes those features before enabling them in Terraform variables.
+> - **PR #603:** UDR/BYO-network/proxy/NSG Terraform variables (including
+>   `aks_outbound_type`, `egress_firewall_private_ip`, `aks_http_proxy_config`
+>   with `trusted_ca`, `aks_private_cluster_enabled`,
+>   `aks_web_app_routing_enabled`, `inbound_source_cidrs`,
+>   `inbound_destination_ports`, `inbound_allow_generator_subnet`,
+>   `application_proxy_cidrs`, `application_proxy_ports`), default-on (opt-out)
+>   Private Endpoint for `file` (`azure_files_private_endpoint_enabled = true`),
+>   and opt-in Private Endpoints for `acr` and `eventhubs`.
 
 ---
 
@@ -352,12 +355,16 @@ two standard AKS layers rather than contradicting alternatives:
 | Azure Event Hubs (opt-in) | `namespace` | `privatelink.servicebus.windows.net` | TCP `443`, `5671`, `9093` | Controller, Generator (requires `Standard` or `Premium` SKU; `Basic` does not support Private Endpoints) |
 | Private AKS API Server (optional) | `management` | `privatelink.<region>.azmk8s.io` | TCP `443` | AKS nodes, operators, CI |
 
-> **Terraform baseline note:** Prior to the companion Terraform change,
+> **Terraform defaults note:** In `network_mode=private`,
 > `deployments/azure/terraform/networking.tf` provisions Private Endpoints and
-> Private DNS zones only for `postgres`, `redis`, `blob`, and `keyvault`, and
-> `acr_sku` defaults to `Standard` (ACR Private Endpoints require `Premium`).
-> Provision `file`, `acr`, `eventhubs`, and private-cluster `management`
-> endpoints/zones separately until that change is applied.
+> Private DNS zones for `postgres`, `redis`, `blob`, `file`
+> (`azure_files_private_endpoint_enabled`, default `true`), and `keyvault`, plus
+> opt-in `acr` (`acr_private_endpoint_enabled`, default `false`, promotes
+> `acr_sku` to `Premium` when enabled) and `eventhubs` (when
+> `eventhubs_enabled=true`). Private AKS API server DNS zones (`management`) are
+> created by AKS (`"System"`) or set to `"None"`; custom zone IDs via
+> `existing_private_dns_zone_ids["aks"]` or `aks_private_dns_zone_id` require a
+> `UserAssigned` cluster identity with `Private DNS Zone Contributor`.
 
 If Private DNS zones live in a central hub/landing-zone subscription rather
 than the AKS VNet, either link each zone to the AKS VNet or configure customer
@@ -403,13 +410,22 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 > exclusive** enum values, use **`Enabled`** whenever you need both NSG rules
 > 100–4096 and PE UDR overrides active at the same time (and if steering PE
 > traffic through a Bastion NVA that performs SNAT, add the NVA's SNAT
-> IP/subnet to PE Inbound rows `100`–`140`). The baseline
-> `deployments/azure/terraform/networking.tf` leaves it at the default
-> `Disabled`, so rules 100–4096 below do not take effect until enabled.
+> IP/subnet to PE Inbound rows `100`–`140`). Whenever `local.manage_nsgs` is
+> `true` (the default on Terraform-managed subnets in `network_mode="private"`
+> when `aks_outbound_type` is `"userDefinedRouting"` or `"none"`),
+> `deployments/azure/terraform/networking.tf` automatically sets
+> `private_endpoint_network_policies = "NetworkSecurityGroupEnabled"` and
+> `nsgs.tf` attaches the managed PE NSG (including `deny-vnet-to-pe` at
+> priority `4096`). On Terraform-managed PE subnets it remains `"Disabled"`
+> when `local.manage_nsgs` is `false` (default `loadBalancer` or explicit
+> `manage_nsgs = false`); in `public` mode no PE subnet is created, and BYO
+> VNet PE subnets retain their pre-existing setting. Operators who also add
+> PE UDR overrides must switch from `"NetworkSecurityGroupEnabled"` to
+> `"Enabled"`.
 >
 | Subnet NSG | Direction | Priority | Source | Destination | Port / Proto | Action | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `aks-system` | Inbound | 100 | Client / upstream reverse-proxy CIDRs (`Internet` for public LB) | `aks-system` | TCP `80`, `443` (or `NodePort`s / `8080` behind LB) | Allow | Client and reverse-proxy traffic to ingress (`inbound_destination_ports`, e.g. `80`/`443` for Case A with Floating IP enabled, `30080`/`30443` for Case B `NodePort`s or Case A with Floating IP disabled) or internal LB Service (`8080`). **Azure Standard LB preserves the original client source IP**, so allowing only the LB VIP/subnet drops all traffic (probes use `AzureLoadBalancer` in row `110`). |
+| `aks-system` | Inbound | 100 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; note Terraform's `inbound_source_cidrs` accepts CIDRs only, not service tags) | `aks-system` | TCP `80`, `443` (or `NodePort`s / `8080` behind LB) | Allow | Client and reverse-proxy traffic to ingress (`inbound_destination_ports`, e.g. `80`/`443` for Case A with Floating IP enabled, `30080`/`30443` for Case B `NodePort`s or Case A with Floating IP disabled) or internal LB Service (`8080`). **Azure Standard LB preserves the original client source IP**, so allowing only the LB VIP/subnet drops all traffic (probes use `AzureLoadBalancer` in row `110`). |
 | `aks-system` | Inbound | 110 | `AzureLoadBalancer` | `aks-system` | Any | Allow | Mandatory Azure LB health probes (do not block). |
 | `aks-system` | Inbound | 120 | `VirtualNetwork` | `aks-system` | Any | Allow | Intra-cluster control-plane, peer, and monitoring traffic (on deny-default NSGs under Azure CNI Overlay, also add row 125 below). |
 | `aks-system` | Inbound | 125 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): unencapsulated `Pod CIDR ↔ Pod CIDR` (e.g. CoreDNS, Prometheus/KEDA `9090`/`9091`, peer `8080`/`8090`) and `Node CIDR → Pod CIDR` (e.g. `externalTrafficPolicy: Cluster` forwarding on `8080`). |
@@ -421,7 +437,7 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 | `aks-system` | Outbound | 115 | `aks-system` | Explicit proxy CIDR (`application_proxy_cidrs`) | Proxy port (`application_proxy_ports`, e.g. TCP `3128` / `8080`) | Allow | Active **together with** row `110` in the hybrid Bastion UDR + application HTTP proxy model (and whenever using an explicit HTTP(S) proxy). |
 | `aks-generators` | Inbound | 100 | `aks-system` (and Pod CIDR) | `aks-generators` (and Pod CIDR) | TCP `9090` | Allow | Controller gRPC control plane (port `9092` is node-local kubelet probing inside `aks-generators`; pod-to-pod uses overlay Pod CIDR). |
 | `aks-generators` | Inbound | 110 | `AzureLoadBalancer` | `aks-generators` | Any | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (and for Case A when NGINX does not use `externalTrafficPolicy: Local`). |
-| `aks-generators` | Inbound | 115 | Client / upstream reverse-proxy CIDRs (`Internet` for public LB) | `aks-generators` | TCP `80`, `443` (Case A NGINX) or `8080` (`aks-ha` / `aks-scaleout`), or `NodePort` `30000–32767` if Floating IP disabled | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (use the allocated `NodePort` if `azure-disable-load-balancer-floating-ip: "true"` is set). |
+| `aks-generators` | Inbound | 115 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; Terraform's `inbound_source_cidrs` accepts CIDRs only — set `inbound_allow_generator_subnet = false` to omit this rule when `loadgen` is excluded or `externalTrafficPolicy: Local` is used) | `aks-generators` | TCP `80`, `443` (Case A NGINX) or `8080` (`aks-ha` / `aks-scaleout`), or `NodePort` `30000–32767` if Floating IP disabled | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (use the allocated `NodePort` if `azure-disable-load-balancer-floating-ip: "true"` is set). |
 | `aks-generators` | Inbound | 125 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR, Node CIDRs | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): `Node CIDR ↔ Node CIDR` (e.g. Cilium health probes, node-level metrics scrapes), `Node CIDR → Pod CIDR`, and `Pod CIDR ↔ Pod CIDR` (e.g. controller gRPC `9090` or cluster system DaemonSet/agent traffic). |
 | `aks-generators` | Outbound | 100 | `aks-generators` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Key Vault secrets, ACR image pulls, optional Event Hubs. |
 | `aks-generators` | Outbound | 102 | `aks-generators` | `aks-system` (and Pod CIDR) | TCP `8080` (or Case A NGINX pod ports) | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): cross-node forwarding when `loadgen` is not excluded from external Load Balancers (forwarded destination is the controller or NGINX pod's overlay Pod CIDR IP). |
@@ -490,10 +506,11 @@ Allow only the integrations enabled by your team:
        `custom_ca_trust_certificates_base64`) if the Bastion inspects node/image
        egress.
      - **Cluster-wide explicit HTTP(S) proxy (`aks_http_proxy_config` enabled):**
-       Pass the proxy root CA via `aks_http_proxy_config.trusted_ca` (companion
-       change; base64-encoded PEM on the AKS cluster `http_proxy_config`
-       block). Note that AKS and Terraform reject `http_proxy_config` if
-       `trusted_ca` is set without `http_proxy` or `https_proxy`.
+       Pass the proxy root CA via `aks_http_proxy_config.trusted_ca` (accepts
+       raw PEM — auto-base64 encoded — or pre-encoded base64 on the AKS cluster
+       `http_proxy_config` block). Note that AKS and Terraform reject
+       `http_proxy_config` if `trusted_ca` is set without `http_proxy` or
+       `https_proxy`.
      - **Transparent-UDR-only (no explicit proxy):** Use AKS Custom CA Trust
        (`--custom-ca-trust-certificates` / `custom_ca_trust_certificates_base64`).
    - Provide the **application proxy's** root CA (plus the Bastion NVA's root CA

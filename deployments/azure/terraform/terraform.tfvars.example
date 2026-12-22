@@ -23,6 +23,46 @@ location    = "eastus2"
 # trusted egress CIDRs. Empty keeps evaluation-mode public endpoints open.
 # public_network_allowed_cidrs = ["203.0.113.0/24"]
 
+# Customer network constraints (see docs/AKS_NETWORK_REQUIREMENTS.md):
+# 1) Hybrid Bastion UDR + pod-level HTTP proxy (leave aks_http_proxy_config = null
+#    so node/OS binary pulls stay on the UDR):
+# aks_outbound_type          = "userDefinedRouting"
+# egress_firewall_private_ip = "10.50.0.4"
+# aks_web_app_routing_enabled = false
+# inbound_source_cidrs       = ["10.50.2.0/24"]
+# inbound_destination_ports  = ["80", "443"]
+# application_proxy_cidrs    = ["10.50.1.10/32"]
+# application_proxy_ports    = ["3128"]
+#
+# 2) Private cluster + ACR Artifact Cache bootstrap (supply a pre-configured
+#    ACR with MCR/MAR cache rules, a Private Endpoint, and anonymous pull enabled
+#    for bootstrap; using a UserAssigned kubelet identity with AcrPull requires
+#    editing aks.tf away from SystemAssigned):
+# aks_private_cluster_enabled         = true
+# aks_web_app_routing_enabled         = false
+# acr_private_endpoint_enabled        = true
+# aks_bootstrap_artifact_source       = "Cache"
+# aks_bootstrap_container_registry_id = "/subscriptions/.../registries/bootstrap-acr"
+#
+# 3) Bring-your-own landing-zone VNet, subnets, and Private DNS zones:
+# existing_vnet_id                     = "/subscriptions/.../virtualNetworks/customer-vnet"
+# existing_aks_system_subnet_id        = "/subscriptions/.../subnets/aks-system"
+# existing_aks_generator_subnet_id     = "/subscriptions/.../subnets/aks-generators"
+# existing_private_endpoints_subnet_id = "/subscriptions/.../subnets/private-endpoints"
+# existing_private_dns_zone_ids = {
+#   postgres = "/subscriptions/.../privateDnsZones/privatelink.postgres.database.azure.com"
+#   redis    = "/subscriptions/.../privateDnsZones/privatelink.redis.azure.net"
+#   blob     = "/subscriptions/.../privateDnsZones/privatelink.blob.core.windows.net"
+#   file     = "/subscriptions/.../privateDnsZones/privatelink.file.core.windows.net"
+#   keyvault = "/subscriptions/.../privateDnsZones/privatelink.vaultcore.azure.net"
+# }
+# private_dns_vnet_link_ids only links Terraform-managed zones; if all 5
+# default zones are listed above, hub links are created only when
+# acr_private_endpoint_enabled = true or eventhubs_enabled = true.
+# private_dns_vnet_link_ids = {
+#   hub = "/subscriptions/.../virtualNetworks/dns-hub-vnet"
+# }
+
 # Allow your workstation/CI through the PostgreSQL firewall during migration.
 # postgres_allowed_cidrs = {
 #   office = "203.0.113.0/24"
