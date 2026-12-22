@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +19,15 @@ import (
 const remoteOutboundAllowPrivateHostsEnv = "APEXLOAD_LIBRARY_REMOTE_ALLOW_PRIVATE_HOSTS"
 
 type guardedHTTPClientCacheKey struct {
-	timeout      time.Duration
-	allowPrivate bool
+	timeout          time.Duration
+	allowPrivate     bool
+	integrationProxy string
+	httpProxy        string
+	httpsProxy       string
+	noProxy          string
+	httpProxyLower   string
+	httpsProxyLower  string
+	noProxyLower     string
 }
 
 var guardedHTTPClients sync.Map
@@ -65,7 +74,21 @@ func validateOutboundRemoteHost(host string) error {
 // Redirects are additionally bounded as defense-in-depth.
 func newGuardedHTTPClient(timeout time.Duration) *http.Client {
 	allowPrivate := remoteOutboundAllowsPrivateHosts()
-	key := guardedHTTPClientCacheKey{timeout: timeout, allowPrivate: allowPrivate}
+	mode, valid := netpolicy.IntegrationProxyMode()
+	if !valid {
+		mode = "invalid"
+	}
+	key := guardedHTTPClientCacheKey{
+		timeout:          timeout,
+		allowPrivate:     allowPrivate,
+		integrationProxy: mode,
+		httpProxy:        os.Getenv("HTTP_PROXY"),
+		httpsProxy:       os.Getenv("HTTPS_PROXY"),
+		noProxy:          os.Getenv("NO_PROXY"),
+		httpProxyLower:   os.Getenv("http_proxy"),
+		httpsProxyLower:  os.Getenv("https_proxy"),
+		noProxyLower:     os.Getenv("no_proxy"),
+	}
 	if cached, ok := guardedHTTPClients.Load(key); ok {
 		return cached.(*http.Client)
 	}
@@ -77,14 +100,11 @@ func newGuardedHTTPClient(timeout time.Duration) *http.Client {
 func buildGuardedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
-		// Deliberately NOT http.ProxyFromEnvironment: with an HTTP(S)_PROXY set,
-		// the transport would dial the proxy and issue CONNECT to the real target,
-		// so the proxy — not our IP-checking DialContext — makes the final
-		// connection, silently defeating the SSRF guard for DNS-name targets.
-		// The sibling GitHub/webhook/external-metric clients likewise set no proxy.
-		// (Trade-off: control-plane federation/remote-run egress cannot be routed
-		// through an HTTP_PROXY; on-prem egress proxying must be done at the network
-		// layer, not via these env vars.)
+		// Proxy stays nil by default ("off") so our IP-checking DialContext
+		// defeats DNS-rebinding SSRF. Operators explicitly behind an HTTP(S)
+		// proxy opt in via APEXLOAD_INTEGRATION_PROXY=env, which runs
+		// netpolicy.WrapIntegrationTransport's pre-CONNECT validation before
+		// delegating DNS resolution and egress enforcement to the proxy.
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
@@ -118,9 +138,14 @@ func buildGuardedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Clie
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
+	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		AllowTargetAddr: func(_ string, addr netip.Addr) bool {
+			return allowPrivate || netpolicy.IsPublicAddr(addr)
+		},
+	})
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     transport,
+		Transport:     rt,
 		CheckRedirect: sameOriginRedirectPolicy,
 	}
 }

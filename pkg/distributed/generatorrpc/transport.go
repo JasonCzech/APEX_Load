@@ -350,6 +350,7 @@ func dialOptionsFromEnv(allowAuthenticatedTunnel bool) ([]grpc.DialOption, error
 		return nil, err
 	}
 	options := []grpc.DialOption{
+		grpc.WithNoProxy(),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(grpcMessageSize(archiveArtifactUnaryReceiveMaxSize))),
 		grpc.WithConnectParams(grpc.ConnectParams{
