@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.7"
+  # 1.9 is the first release whose variable validations may refer to other variables.
+  required_version = ">= 1.9"
 
   required_providers {
     azurerm = {

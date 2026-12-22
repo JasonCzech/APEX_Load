@@ -68,6 +68,7 @@ resource "azurerm_key_vault_secret" "eventhubs_send" {
     azurerm_private_endpoint.keyvault,
     azurerm_private_dns_zone_virtual_network_link.keyvault,
     azurerm_private_dns_zone_virtual_network_link.hub_links,
+    azurerm_private_dns_zone_virtual_network_link.existing_zones,
   ]
 }
 
@@ -83,6 +84,7 @@ resource "azurerm_key_vault_secret" "eventhubs_listen" {
     azurerm_private_endpoint.keyvault,
     azurerm_private_dns_zone_virtual_network_link.keyvault,
     azurerm_private_dns_zone_virtual_network_link.hub_links,
+    azurerm_private_dns_zone_virtual_network_link.existing_zones,
   ]
 }
 

@@ -154,6 +154,7 @@ resource "azurerm_container_app" "controller" {
     azurerm_private_endpoint.acr,
     azurerm_private_dns_zone_virtual_network_link.acr,
     azurerm_private_dns_zone_virtual_network_link.hub_links,
+    azurerm_private_dns_zone_virtual_network_link.existing_zones,
   ]
 
   lifecycle {
@@ -231,6 +232,7 @@ resource "azurerm_container_app" "generator_warm" {
     azurerm_private_endpoint.acr,
     azurerm_private_dns_zone_virtual_network_link.acr,
     azurerm_private_dns_zone_virtual_network_link.hub_links,
+    azurerm_private_dns_zone_virtual_network_link.existing_zones,
   ]
 
   lifecycle {
@@ -313,6 +315,7 @@ resource "azurerm_container_app_job" "generator_burst" {
     azurerm_private_endpoint.acr,
     azurerm_private_dns_zone_virtual_network_link.acr,
     azurerm_private_dns_zone_virtual_network_link.hub_links,
+    azurerm_private_dns_zone_virtual_network_link.existing_zones,
   ]
 }
 

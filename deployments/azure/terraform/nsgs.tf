@@ -7,6 +7,16 @@ locals {
   pe_aks_system_ports = var.controller_compute == "aks" ? local.pe_controller_ports : local.pe_generator_ports
   pe_aca_ports        = var.controller_compute == "container_apps" ? local.pe_controller_ports : local.pe_generator_ports
   aks_intra_prefixes  = compact(concat(var.aks_system_subnet_prefixes, var.generator_compute == "aks" ? var.aks_generator_subnet_prefixes : []))
+
+  # Set only on clusters that pass aks_pod_cidr; otherwise the AKS default.
+  aks_effective_pod_cidr = coalesce(var.aks_pod_cidr, "10.244.0.0/16")
+  # With generators on Container Apps/Instances, an AKS cluster exists only to run
+  # the controller, so these are always clients of a controller on AKS.
+  paas_generator_prefixes = concat(
+    local.container_apps_generators ? var.container_apps_subnet_prefixes : [],
+    local.container_instances_enabled ? var.container_instances_subnet_prefixes : []
+  )
+  inbound_deny_unlisted_vnet_sources = coalesce(var.inbound_deny_unlisted_vnet_sources, length(var.inbound_source_cidrs) > 0)
 }
 
 # Route table sending AKS node egress through the customer Bastion/NVA firewall
@@ -71,7 +81,10 @@ resource "azurerm_network_security_rule" "aks_system_allow_customer_inbound" {
   network_security_group_name = azurerm_network_security_group.aks_system[0].name
 }
 
-# Azure's default priority 65001 AllowAzureLoadBalancerInBound rule permits LB probes.
+# With the deny rule in place the destination is "*": nodes also reach load
+# balancer frontend addresses (Floating IP keeps them as the destination) and pod
+# addresses. That does not widen access, because the NSG only sees traffic that is
+# already going to this subnet's nodes and the rule still lists its sources.
 resource "azurerm_network_security_rule" "aks_system_allow_intra_aks_inbound" {
   count                        = local.manage_nsgs && local.create_aks_system_subnet ? 1 : 0
   name                         = "allow-intra-aks-inbound"
@@ -82,9 +95,88 @@ resource "azurerm_network_security_rule" "aks_system_allow_intra_aks_inbound" {
   source_port_range            = "*"
   destination_port_range       = "*"
   source_address_prefixes      = local.aks_intra_prefixes
-  destination_address_prefixes = var.aks_system_subnet_prefixes
+  destination_address_prefix   = local.inbound_deny_unlisted_vnet_sources ? "*" : null
+  destination_address_prefixes = local.inbound_deny_unlisted_vnet_sources ? null : var.aks_system_subnet_prefixes
   resource_group_name          = azurerm_resource_group.main.name
   network_security_group_name  = azurerm_network_security_group.aks_system[0].name
+}
+
+# The VirtualNetwork tag covers the probe address 168.63.129.16, so with the deny
+# rule below the probes need their own allow; Azure's default 65001 comes too late.
+resource "azurerm_network_security_rule" "aks_system_allow_load_balancer_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_system_subnet && local.inbound_deny_unlisted_vnet_sources ? 1 : 0
+  name                        = "allow-azure-load-balancer-inbound"
+  priority                    = 110
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefix       = "AzureLoadBalancer"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_system[0].name
+}
+
+# Azure CNI Overlay does not encapsulate pod traffic, so subnet NSGs see pod CIDR
+# sources. The destination is "*" for the same reason as in the rule above.
+resource "azurerm_network_security_rule" "aks_system_allow_pod_cidr_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_system_subnet && local.inbound_deny_unlisted_vnet_sources ? 1 : 0
+  name                        = "allow-pod-cidr-inbound"
+  priority                    = 125
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefixes     = [local.aks_effective_pod_cidr]
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_system[0].name
+}
+
+# Container Apps / Container Instances generators in this VNet dial the
+# controller through its ingress, so they are clients of the system pool too.
+resource "azurerm_network_security_rule" "aks_system_allow_paas_generators_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_system_subnet && local.inbound_deny_unlisted_vnet_sources && length(local.paas_generator_prefixes) > 0 ? 1 : 0
+  name                        = "allow-paas-generators-inbound"
+  priority                    = 130
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_ranges     = var.inbound_destination_ports
+  source_address_prefixes     = local.paas_generator_prefixes
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_system[0].name
+}
+
+# Overrides Azure's default AllowVnetInBound (65000), which admits every address
+# the VirtualNetwork tag covers: the VNet, peered VNets, on-premises ranges and,
+# with a 0.0.0.0/0 route, potentially any address. Created after the allow rules
+# so an existing cluster is never left with the deny alone.
+resource "azurerm_network_security_rule" "aks_system_deny_vnet_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_system_subnet && local.inbound_deny_unlisted_vnet_sources ? 1 : 0
+  name                        = "deny-unlisted-vnet-inbound"
+  priority                    = 4000
+  direction                   = "Inbound"
+  access                      = "Deny"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefix       = "VirtualNetwork"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_system[0].name
+
+  depends_on = [
+    azurerm_network_security_rule.aks_system_allow_customer_inbound,
+    azurerm_network_security_rule.aks_system_allow_load_balancer_inbound,
+    azurerm_network_security_rule.aks_system_allow_intra_aks_inbound,
+    azurerm_network_security_rule.aks_system_allow_pod_cidr_inbound,
+    azurerm_network_security_rule.aks_system_allow_paas_generators_inbound,
+  ]
 }
 
 resource "azurerm_network_security_rule" "aks_system_allow_outbound_private_endpoints" {
@@ -125,6 +217,7 @@ resource "azurerm_subnet_network_security_group_association" "aks_system" {
   depends_on = [
     azurerm_network_security_rule.aks_system_allow_customer_inbound,
     azurerm_network_security_rule.aks_system_allow_intra_aks_inbound,
+    azurerm_network_security_rule.aks_system_deny_vnet_inbound,
     azurerm_network_security_rule.aks_system_allow_outbound_private_endpoints,
     azurerm_network_security_rule.aks_system_allow_outbound_app_proxy,
   ]
@@ -155,7 +248,6 @@ resource "azurerm_network_security_rule" "aks_generators_allow_customer_inbound"
   network_security_group_name = azurerm_network_security_group.aks_generators[0].name
 }
 
-# Azure's default priority 65001 AllowAzureLoadBalancerInBound rule permits LB probes.
 resource "azurerm_network_security_rule" "aks_generators_allow_intra_aks_inbound" {
   count                        = local.manage_nsgs && local.create_aks_generator_subnet ? 1 : 0
   name                         = "allow-intra-aks-inbound"
@@ -166,9 +258,70 @@ resource "azurerm_network_security_rule" "aks_generators_allow_intra_aks_inbound
   source_port_range            = "*"
   destination_port_range       = "*"
   source_address_prefixes      = local.aks_intra_prefixes
-  destination_address_prefixes = var.aks_generator_subnet_prefixes
+  destination_address_prefix   = local.inbound_deny_unlisted_vnet_sources ? "*" : null
+  destination_address_prefixes = local.inbound_deny_unlisted_vnet_sources ? null : var.aks_generator_subnet_prefixes
   resource_group_name          = azurerm_resource_group.main.name
   network_security_group_name  = azurerm_network_security_group.aks_generators[0].name
+}
+
+# The VirtualNetwork tag covers the probe address 168.63.129.16, so with the deny
+# rule below the probes need their own allow; Azure's default 65001 comes too late.
+resource "azurerm_network_security_rule" "aks_generators_allow_load_balancer_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_generator_subnet && local.inbound_deny_unlisted_vnet_sources ? 1 : 0
+  name                        = "allow-azure-load-balancer-inbound"
+  priority                    = 110
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefix       = "AzureLoadBalancer"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_generators[0].name
+}
+
+# Azure CNI Overlay does not encapsulate pod traffic, so subnet NSGs see pod CIDR
+# sources. The destination is "*" for the same reason as in the rule above.
+resource "azurerm_network_security_rule" "aks_generators_allow_pod_cidr_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_generator_subnet && local.inbound_deny_unlisted_vnet_sources ? 1 : 0
+  name                        = "allow-pod-cidr-inbound"
+  priority                    = 125
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefixes     = [local.aks_effective_pod_cidr]
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_generators[0].name
+}
+
+# Overrides Azure's default AllowVnetInBound (65000), which admits every address
+# the VirtualNetwork tag covers: the VNet, peered VNets, on-premises ranges and,
+# with a 0.0.0.0/0 route, potentially any address. Created after the allow rules
+# so an existing cluster is never left with the deny alone.
+resource "azurerm_network_security_rule" "aks_generators_deny_vnet_inbound" {
+  count                       = local.manage_nsgs && local.create_aks_generator_subnet && local.inbound_deny_unlisted_vnet_sources ? 1 : 0
+  name                        = "deny-unlisted-vnet-inbound"
+  priority                    = 4000
+  direction                   = "Inbound"
+  access                      = "Deny"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefix       = "VirtualNetwork"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks_generators[0].name
+
+  depends_on = [
+    azurerm_network_security_rule.aks_generators_allow_customer_inbound,
+    azurerm_network_security_rule.aks_generators_allow_load_balancer_inbound,
+    azurerm_network_security_rule.aks_generators_allow_intra_aks_inbound,
+    azurerm_network_security_rule.aks_generators_allow_pod_cidr_inbound,
+  ]
 }
 
 resource "azurerm_network_security_rule" "aks_generators_allow_outbound_private_endpoints" {
@@ -209,6 +362,7 @@ resource "azurerm_subnet_network_security_group_association" "aks_generators" {
   depends_on = [
     azurerm_network_security_rule.aks_generators_allow_customer_inbound,
     azurerm_network_security_rule.aks_generators_allow_intra_aks_inbound,
+    azurerm_network_security_rule.aks_generators_deny_vnet_inbound,
     azurerm_network_security_rule.aks_generators_allow_outbound_private_endpoints,
     azurerm_network_security_rule.aks_generators_allow_outbound_app_proxy,
   ]
@@ -292,7 +446,7 @@ resource "azurerm_network_security_group" "private_endpoints" {
       access                     = "Allow"
       protocol                   = "Tcp"
       source_port_range          = "*"
-      destination_port_ranges    = ["443", "5432"]
+      destination_port_ranges    = local.pe_controller_ports
       source_address_prefixes    = var.private_endpoint_allowed_source_cidrs
       destination_address_prefix = "*"
     }

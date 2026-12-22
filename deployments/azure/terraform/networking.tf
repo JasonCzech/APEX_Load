@@ -21,12 +21,23 @@ locals {
   aci_generator_subnet_id     = local.private_network_enabled && local.container_instances_enabled ? (var.existing_aci_generator_subnet_id != null ? var.existing_aci_generator_subnet_id : try(azurerm_subnet.container_instances[0].id, null)) : null
   private_endpoints_subnet_id = local.private_network_enabled ? (var.existing_private_endpoints_subnet_id != null ? var.existing_private_endpoints_subnet_id : try(azurerm_subnet.private_endpoints[0].id, null)) : null
 
+  # Node subnet IDs in a form known at plan time: created subnets have no ID yet, so
+  # they are matched by the end of the ID they will get.
+  aks_node_subnet_id_suffixes = concat([
+    coalesce(var.existing_aks_system_subnet_id, "/resourceGroups/${local.name}-rg/providers/Microsoft.Network/virtualNetworks/${local.name}-vnet/subnets/aks-system"),
+    ], var.generator_compute != "aks" ? [] : [
+    coalesce(var.existing_aks_generator_subnet_id, "/resourceGroups/${local.name}-rg/providers/Microsoft.Network/virtualNetworks/${local.name}-vnet/subnets/aks-generators"),
+  ])
+
+  # The registry zone serves the APEX Load registry and the bootstrap registry.
+  acr_dns_zone_needed = local.effective_acr_pe_enabled || local.create_bootstrap_registry_pe
+
   create_postgres_dns_zone  = local.private_network_enabled && lookup(var.existing_private_dns_zone_ids, "postgres", null) == null
   create_redis_dns_zone     = local.private_network_enabled && lookup(var.existing_private_dns_zone_ids, "redis", null) == null
   create_blob_dns_zone      = local.private_network_enabled && lookup(var.existing_private_dns_zone_ids, "blob", null) == null
   create_file_dns_zone      = local.effective_azure_files_pe_enabled && lookup(var.existing_private_dns_zone_ids, "file", null) == null
   create_keyvault_dns_zone  = local.private_network_enabled && local.existing_keyvault_dns_zone_id == null
-  create_acr_dns_zone       = local.effective_acr_pe_enabled && lookup(var.existing_private_dns_zone_ids, "acr", null) == null
+  create_acr_dns_zone       = local.acr_dns_zone_needed && lookup(var.existing_private_dns_zone_ids, "acr", null) == null
   create_eventhubs_dns_zone = local.effective_eventhubs_pe_enabled && lookup(var.existing_private_dns_zone_ids, "eventhubs", null) == null
 
   postgres_dns_zone_id  = local.private_network_enabled ? try(coalesce(lookup(var.existing_private_dns_zone_ids, "postgres", null), try(azurerm_private_dns_zone.postgres[0].id, null)), null) : null
@@ -34,8 +45,37 @@ locals {
   blob_dns_zone_id      = local.private_network_enabled ? try(coalesce(lookup(var.existing_private_dns_zone_ids, "blob", null), try(azurerm_private_dns_zone.blob[0].id, null)), null) : null
   file_dns_zone_id      = local.effective_azure_files_pe_enabled ? try(coalesce(lookup(var.existing_private_dns_zone_ids, "file", null), try(azurerm_private_dns_zone.file[0].id, null)), null) : null
   keyvault_dns_zone_id  = local.private_network_enabled ? try(coalesce(local.existing_keyvault_dns_zone_id, try(azurerm_private_dns_zone.keyvault[0].id, null)), null) : null
-  acr_dns_zone_id       = local.effective_acr_pe_enabled ? try(coalesce(lookup(var.existing_private_dns_zone_ids, "acr", null), try(azurerm_private_dns_zone.acr[0].id, null)), null) : null
+  acr_dns_zone_id       = local.acr_dns_zone_needed ? try(coalesce(lookup(var.existing_private_dns_zone_ids, "acr", null), try(azurerm_private_dns_zone.acr[0].id, null)), null) : null
   eventhubs_dns_zone_id = local.effective_eventhubs_pe_enabled ? try(coalesce(lookup(var.existing_private_dns_zone_ids, "eventhubs", null), try(azurerm_private_dns_zone.eventhubs[0].id, null)), null) : null
+
+  # Customer zones that this deployment's private endpoints use. The managed VNet
+  # must be linked to each of them or its nodes cannot resolve the endpoints. The
+  # "aks" zone is left out: AKS links that one to the cluster VNet itself.
+  existing_dns_zone_ids_in_use = {
+    for key, id in {
+      postgres  = local.private_network_enabled ? lookup(var.existing_private_dns_zone_ids, "postgres", null) : null
+      redis     = local.private_network_enabled ? lookup(var.existing_private_dns_zone_ids, "redis", null) : null
+      blob      = local.private_network_enabled ? lookup(var.existing_private_dns_zone_ids, "blob", null) : null
+      file      = local.effective_azure_files_pe_enabled ? lookup(var.existing_private_dns_zone_ids, "file", null) : null
+      keyvault  = local.private_network_enabled ? local.existing_keyvault_dns_zone_id : null
+      acr       = local.acr_dns_zone_needed ? lookup(var.existing_private_dns_zone_ids, "acr", null) : null
+      eventhubs = local.effective_eventhubs_pe_enabled ? lookup(var.existing_private_dns_zone_ids, "eventhubs", null) : null
+    } : key => id if id != null
+  }
+  # Azure resource IDs: /subscriptions/<2>/resourceGroups/<4>/providers/.../<8>
+  existing_dns_zone_vnet_links = local.create_vnet && var.existing_private_dns_zone_vnet_links_enabled ? {
+    for key, id in local.existing_dns_zone_ids_in_use : key => {
+      subscription_id = split("/", id)[2]
+      resource_group  = split("/", id)[4]
+      zone_name       = split("/", id)[8]
+    }
+  } : {}
+
+  # True when the firewall next hop is inside the managed VNet's address space.
+  egress_firewall_in_vnet = var.egress_firewall_private_ip != null && anytrue([
+    for cidr in var.vnet_address_space :
+    try(cidrhost("${var.egress_firewall_private_ip}/${split("/", cidr)[1]}", 0) == cidrhost(cidr, 0), false)
+  ])
 
   # Deterministic keys for extra hub/DNS-resolver VNet links on managed zones.
   managed_dns_zone_names = merge(
@@ -67,6 +107,42 @@ resource "azurerm_virtual_network" "main" {
   location            = azurerm_resource_group.main.location
   address_space       = var.vnet_address_space
   tags                = local.tags
+}
+
+# Optional peering between the managed VNet and the hub VNet that holds the
+# customer firewall. Azure passes traffic only once both halves exist.
+resource "azurerm_virtual_network_peering" "spoke_to_hub" {
+  count                        = local.create_vnet && var.hub_vnet_id != null ? 1 : 0
+  name                         = "${local.name}-to-hub"
+  resource_group_name          = azurerm_resource_group.main.name
+  virtual_network_name         = azurerm_virtual_network.main[0].name
+  remote_virtual_network_id    = var.hub_vnet_id
+  allow_virtual_network_access = true
+  allow_forwarded_traffic      = var.hub_peering_allow_forwarded_traffic
+  allow_gateway_transit        = false
+  use_remote_gateways          = var.hub_peering_use_remote_gateways
+
+  # use_remote_gateways is accepted only once the hub half offers its gateway.
+  depends_on = [azurerm_virtual_network_peering.hub_to_spoke]
+}
+
+resource "azurerm_virtual_network_peering" "hub_to_spoke" {
+  count                        = local.create_vnet && var.hub_vnet_id != null && var.hub_peering_create_reverse ? 1 : 0
+  name                         = "hub-to-${local.name}"
+  resource_group_name          = split("/", var.hub_vnet_id)[4]
+  virtual_network_name         = split("/", var.hub_vnet_id)[8]
+  remote_virtual_network_id    = azurerm_virtual_network.main[0].id
+  allow_virtual_network_access = true
+  allow_forwarded_traffic      = false
+  allow_gateway_transit        = var.hub_peering_use_remote_gateways
+  use_remote_gateways          = false
+
+  lifecycle {
+    precondition {
+      condition     = lower(split("/", var.hub_vnet_id)[2]) == lower(data.azurerm_client_config.current.subscription_id)
+      error_message = "hub_peering_create_reverse=true works only when the hub VNet is in the subscription Terraform deploys to. Set it to false and have the hub owner create the hub-to-spoke half."
+    }
+  }
 }
 
 resource "azurerm_subnet" "aks_system" {
@@ -274,6 +350,25 @@ resource "azurerm_private_dns_zone_virtual_network_link" "hub_links" {
   }
 }
 
+# Links from the managed VNet to customer-owned zones (existing_private_dns_zone_ids),
+# created in each zone's own resource group.
+resource "azurerm_private_dns_zone_virtual_network_link" "existing_zones" {
+  for_each              = local.existing_dns_zone_vnet_links
+  name                  = "${local.name}-${each.key}"
+  resource_group_name   = each.value.resource_group
+  private_dns_zone_name = each.value.zone_name
+  virtual_network_id    = local.vnet_id
+  registration_enabled  = false
+  tags                  = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = lower(each.value.subscription_id) == lower(data.azurerm_client_config.current.subscription_id)
+      error_message = "existing_private_dns_zone_ids[\"${each.key}\"] is in another subscription, where Terraform cannot create the VNet link. Set existing_private_dns_zone_vnet_links_enabled=false and have the zone owner link the VNet (output vnet_id) to every supplied zone."
+    }
+  }
+}
+
 resource "azurerm_private_endpoint" "postgres" {
   count               = local.private_network_enabled ? 1 : 0
   name                = "${local.name}-pg-pe"
@@ -435,6 +530,38 @@ resource "azurerm_private_endpoint" "acr" {
   private_service_connection {
     name                           = "${local.name}-acr"
     private_connection_resource_id = azurerm_container_registry.main.id
+    subresource_names              = ["registry"]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name                 = "default"
+    private_dns_zone_ids = [local.acr_dns_zone_id]
+  }
+
+  depends_on = [azurerm_subnet_network_security_group_association.private_endpoints]
+
+  lifecycle {
+    precondition {
+      condition     = local.private_endpoints_subnet_id != null
+      error_message = "existing_private_endpoints_subnet_id is required when existing_vnet_id is set and network_mode=\"private\"."
+    }
+  }
+}
+
+# Customer bootstrap registry (aks_bootstrap_container_registry_id), so nodes
+# resolve it through the same privatelink.azurecr.io zone as the APEX registry.
+resource "azurerm_private_endpoint" "bootstrap_registry" {
+  count               = local.create_bootstrap_registry_pe ? 1 : 0
+  name                = "${local.name}-bootstrap-acr-pe"
+  resource_group_name = azurerm_resource_group.main.name
+  location            = azurerm_resource_group.main.location
+  subnet_id           = local.private_endpoints_subnet_id
+  tags                = local.tags
+
+  private_service_connection {
+    name                           = "${local.name}-bootstrap-acr"
+    private_connection_resource_id = local.effective_aks_bootstrap_registry_id
     subresource_names              = ["registry"]
     is_manual_connection           = false
   }
