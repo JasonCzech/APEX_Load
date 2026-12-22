@@ -1,0 +1,121 @@
+# Example values for AKS under customer network constraints:
+# - Customer NGINX Ingress Controller pods in kube-system (disable AKS Web App Routing)
+# - Hybrid two-layer egress: Bastion UDR for node/OS/binary traffic + pod-level HTTP proxy
+#   for application HTTPS traffic (keep AKS node-level http_proxy_config disabled)
+# - JFrog Artifactory image pulls via imagePullSecrets
+# - Optional TLS-inspection root CA mounted into controller and generator pods
+#
+# Replace all placeholder hostnames, IDs, CIDRs, and secret/ConfigMap names before installing.
+# See docs/AKS_NETWORK_REQUIREMENTS.md for full firewall, DNS, NSG, and CA guidance.
+
+image:
+  registry: artifactory.corp.example/apexload
+  tag: "0.1.0-enterprise"
+  pullSecrets:
+    - name: jfrog-registry-pull
+
+dataPlatform:
+  azureStorageAccount: replacewithstorageacct
+  keyVaultUrl: https://replace-with-vault.vault.azure.net
+  archiveBackend: azure_blob
+  store: postgres
+  cacheBackend: redis
+
+workloadIdentity:
+  enabled: true
+  controllerClientId: 00000000-0000-0000-0000-000000000001
+  generatorClientId: 00000000-0000-0000-0000-000000000002
+
+trustedCA:
+  # ConfigMap holding ca.crt (concatenate both PEM root CAs into ca.crt if
+  # both the Bastion NVA and application HTTP proxy inspect TLS).
+  configMap: apexload-extra-ca
+  key: ca.crt
+
+proxy:
+  httpProxy: http://proxy.corp.example:3128
+  httpsProxy: http://proxy.corp.example:3128
+  noProxy: localhost,127.0.0.1,::1,10.244.0.0/16,10.0.0.0/16,10.42.0.0/16,.svc,.svc.cluster.local,.cluster.local,168.63.129.16,169.254.169.254,.postgres.database.azure.com,.redis.azure.net,.redis.cache.windows.net,.blob.core.windows.net,.file.core.windows.net,.vault.azure.net,.vaultcore.azure.net,.azurecr.io,.servicebus.windows.net,.azmk8s.io
+  # Keep generator load traffic off the HTTP proxy unless SUTs require it.
+  # Set generatorEnabled: false only if generator Entra ID token exchange exits via the Bastion UDR.
+  httpEngineDefaultMode: none
+  integrationProxy: env
+  controllerEnabled: true
+  generatorEnabled: true
+
+ingress:
+  enabled: true
+  className: nginx
+  host: apexload.corp.example
+  tls:
+    enabled: true
+    secretName: apexload-tls
+
+networkPolicy:
+  enabled: true
+  # Combined on the SAME `from` peer entry (AND semantics) so CoreDNS and
+  # other kube-system pods cannot reach controller port 8080.
+  ingressNamespace: kube-system
+  ingressPodLabels:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+  monitoringNamespace: monitoring
+  egress:
+    enabled: true
+    # Explicitly scope target egress so the NetworkPolicy does not fall back to
+    # defaults/upgrade.yaml's 0.0.0.0/0 and ::/0. Keep cidrs empty when all
+    # outbound HTTP/HTTPS traverses the internal proxy below, or list only
+    # internal system-under-test CIDRs reachable directly.
+    targets:
+      cidrs: []
+      tcpPorts: [80, 443]
+      udpPorts: []
+    controllerExtraRules:
+      # Private Endpoints subnet: PostgreSQL, Azure Managed Redis, Blob/Key Vault/Files.
+      - to:
+          - ipBlock:
+              cidr: 10.42.8.0/24
+        ports:
+          - protocol: TCP
+            port: 5432
+          - protocol: TCP
+            port: 10000
+          - protocol: TCP
+            port: 443
+          - protocol: TCP
+            port: 445
+      # Internal application HTTP(S) proxy.
+      - to:
+          - ipBlock:
+              cidr: 10.50.1.10/32
+        ports:
+          - protocol: TCP
+            port: 3128
+      # Kubernetes API server (TCP 443, non-proxyable). Required whenever
+      # targets do not allow TCP 443 to it (targets.cidrs empty/excluding it,
+      # or targets.tcpPorts omitting 443, or a non-443 API port) and
+      # restartControls.enabled=true (default) or HA/scale-out EndpointSlice
+      # publishing is enabled. Replace with your cluster's API server /
+      # private-endpoint CIDR, or set restartControls.enabled=false if unused
+      # without HA.
+      - to:
+          - ipBlock:
+              cidr: 10.42.9.0/24
+        ports:
+          - protocol: TCP
+            port: 443
+    generatorExtraRules:
+      # Private Endpoints subnet: Key Vault read-only, optional Event Hubs.
+      - to:
+          - ipBlock:
+              cidr: 10.42.8.0/24
+        ports:
+          - protocol: TCP
+            port: 443
+      # Internal application HTTP(S) proxy (omit if proxy.generatorEnabled=false).
+      - to:
+          - ipBlock:
+              cidr: 10.50.1.10/32
+        ports:
+          - protocol: TCP
+            port: 3128
