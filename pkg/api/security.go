@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -339,5 +340,16 @@ func newHostAllowlistedHTTPClientWithTLS(allowedHosts []string, tlsConfig *tls.C
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: sameOriginRedirectPolicy}
+	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		AllowTargetAddr: func(host string, addr netip.Addr) bool {
+			if allowPrivateOutbound() {
+				return true
+			}
+			if _, ok := allow[strings.ToLower(host)]; ok {
+				return true
+			}
+			return netpolicy.IsPublicAddr(addr)
+		},
+	})
+	return &http.Client{Timeout: timeout, Transport: rt, CheckRedirect: sameOriginRedirectPolicy}
 }

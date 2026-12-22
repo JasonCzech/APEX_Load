@@ -75,7 +75,9 @@ func TestOwnedHARSDKForkIntegrityAndPackaging(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(data), "COPY go.mod go.sum ./\nCOPY third_party/playwright-go/ ./third_party/playwright-go/\nRUN go mod download") {
+		sdkIdx := strings.Index(string(data), "COPY go.mod go.sum ./\nCOPY third_party/playwright-go/ ./third_party/playwright-go/\n")
+		dlIdx := strings.Index(string(data), "go mod download")
+		if sdkIdx < 0 || dlIdx <= sdkIdx {
 			t.Fatalf("local SDK missing before dependency download in %s", rel)
 		}
 	}

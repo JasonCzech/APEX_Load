@@ -11,11 +11,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 )
 
 const (
@@ -100,6 +103,9 @@ func aiAgentTLSConfig(settings AIAgentSettings) (*tls.Config, error) {
 }
 
 func newAIAgentHTTPClient(settings AIAgentSettings, timeout time.Duration) (*http.Client, error) {
+	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
+		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	}
 	settings = normalizeAIAgentSettings(settings)
 	if err := validateAIAgentTransportURL(settings); err != nil {
 		return nil, err
@@ -152,7 +158,21 @@ func newAIAgentAllowlistedHTTPClient(allowedHosts []string, tlsConfig *tls.Confi
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: sameOriginRedirectPolicy}
+	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		AllowTargetAddr: func(host string, addr netip.Addr) bool {
+			if isAIAgentBlockedMetadataIP(net.IP(addr.AsSlice())) {
+				return false
+			}
+			if allowPrivateOutbound() {
+				return true
+			}
+			if _, ok := allow[strings.ToLower(host)]; ok {
+				return true
+			}
+			return netpolicy.IsPublicAddr(addr)
+		},
+	})
+	return &http.Client{Timeout: timeout, Transport: rt, CheckRedirect: sameOriginRedirectPolicy}
 }
 
 // aiAgentMetadataDialControl runs at connect time on the resolved address. It
@@ -834,7 +854,15 @@ func sanitizeAIAgentTransportError(ctx context.Context, err error) error {
 	if strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") {
 		return fmt.Errorf("upstream AI provider request timed out")
 	}
-	if strings.Contains(lower, "redirect") || strings.Contains(lower, "non-public") || strings.Contains(lower, "not allowed") {
+	if strings.Contains(lower, "redirect") ||
+		strings.Contains(lower, "non-public") ||
+		strings.Contains(lower, "not allowed") ||
+		strings.Contains(lower, "blocked by network policy") ||
+		strings.Contains(lower, "integration proxy address") ||
+		strings.Contains(lower, "integration proxy host is empty") ||
+		strings.Contains(lower, "integration proxy url must include a host") ||
+		strings.Contains(lower, "invalid integration proxy") ||
+		strings.Contains(lower, "unsupported integration proxy") {
 		return fmt.Errorf("upstream AI provider request was blocked by outbound security policy")
 	}
 	if strings.Contains(lower, "x509") || strings.Contains(lower, "tls") || strings.Contains(lower, "certificate") {
