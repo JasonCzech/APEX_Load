@@ -174,6 +174,7 @@ type ExecutionPodConfig struct {
 	Image, TLSSecret, ServiceAccount string
 	CPUmilli, ScratchBytes           int64
 	NodeSelector                     map[string]string
+	ImagePullSecrets                 []string
 	Context                          *javarunner.DedicatedHostContext
 }
 
@@ -197,12 +198,26 @@ func validNodeSelector(key, value string) bool {
 	return true
 }
 
+const (
+	maxConfiguredPullSecrets = 16
+	maxObservedPullSecrets   = 32
+)
+
 var imageDigest = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9./:_-]{0,254}@sha256:[a-f0-9]{64}$`)
 
 func ExecutionPod(namespace string, r Record, cfg ExecutionPodConfig) ([]byte, error) {
 	digest, digestErr := hex.DecodeString(r.Binding.ConfigurationSHA256)
-	if digestErr != nil || len(digest) != 32 || !namespaceName.MatchString(namespace) || !namespaceName.MatchString(r.PodName) || !name.MatchString(r.ID) || !name.MatchString(r.BrokerEpoch) || r.MemoryBytes <= 0 || !imageDigest.MatchString(cfg.Image) || !namespaceName.MatchString(cfg.TLSSecret) || !namespaceName.MatchString(cfg.ServiceAccount) || cfg.CPUmilli < 1 || cfg.CPUmilli > 1000000 || cfg.ScratchBytes < 1 || cfg.ScratchBytes > 1<<40 || len(cfg.NodeSelector) > 32 {
+	if digestErr != nil || len(digest) != 32 || !namespaceName.MatchString(namespace) || !namespaceName.MatchString(r.PodName) || !name.MatchString(r.ID) || !name.MatchString(r.BrokerEpoch) || r.MemoryBytes <= 0 || !imageDigest.MatchString(cfg.Image) || !namespaceName.MatchString(cfg.TLSSecret) || !namespaceName.MatchString(cfg.ServiceAccount) || cfg.CPUmilli < 1 || cfg.CPUmilli > 1000000 || cfg.ScratchBytes < 1 || cfg.ScratchBytes > 1<<40 || len(cfg.NodeSelector) > 32 || len(cfg.ImagePullSecrets) > maxConfiguredPullSecrets {
 		return nil, ErrState
+	}
+	var pullSecrets []map[string]string
+	seenPullSecrets := map[string]bool{}
+	for _, secretName := range cfg.ImagePullSecrets {
+		if len(secretName) > 253 || !dnsSubdomainName.MatchString(secretName) || seenPullSecrets[secretName] {
+			return nil, ErrState
+		}
+		seenPullSecrets[secretName] = true
+		pullSecrets = append(pullSecrets, map[string]string{"name": secretName})
 	}
 	selector := map[string]string{"kubernetes.io/os": "linux"}
 	for key, value := range cfg.NodeSelector {
@@ -222,19 +237,23 @@ func ExecutionPod(namespace string, r Record, cfg ExecutionPodConfig) ([]byte, e
 		return nil, ErrState
 	}
 	resources := map[string]string{"cpu": strconv.FormatInt(cfg.CPUmilli, 10) + "m", "memory": strconv.FormatInt(r.MemoryBytes, 10), "ephemeral-storage": strconv.FormatInt(cfg.ScratchBytes, 10)}
+	spec := map[string]any{
+		"restartPolicy": "Never", "automountServiceAccountToken": false, "serviceAccountName": cfg.ServiceAccount, "enableServiceLinks": false,
+		"hostNetwork": false, "hostPID": false, "hostIPC": false, "shareProcessNamespace": false, "terminationGracePeriodSeconds": int64(5), "nodeSelector": selector,
+		"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": int64(10001), "runAsGroup": int64(10001), "fsGroup": int64(10001), "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
+		"containers": []any{map[string]any{"name": "java-host", "image": cfg.Image, "imagePullPolicy": "IfNotPresent", "command": []string{"/apexload-java-host-supervisor"}, "args": args, "workingDir": "/scratch",
+			"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
+			"resources":       map[string]any{"requests": resources, "limits": resources},
+			"volumeMounts":    []any{map[string]any{"name": "scratch", "mountPath": "/scratch"}, map[string]any{"name": "scratch", "mountPath": "/tmp"}, map[string]any{"name": "transport", "mountPath": "/transport", "readOnly": true}}}},
+		"volumes": []any{map[string]any{"name": "scratch", "emptyDir": map[string]string{"sizeLimit": strconv.FormatInt(cfg.ScratchBytes, 10)}}, map[string]any{"name": "transport", "secret": map[string]any{"secretName": cfg.TLSSecret, "defaultMode": int64(0440)}}},
+	}
+	if len(pullSecrets) > 0 {
+		spec["imagePullSecrets"] = pullSecrets
+	}
 	return json.Marshal(map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": map[string]any{"namespace": namespace, "name": r.PodName, "labels": map[string]string{"app.kubernetes.io/name": "apexload-java-execution"}, "annotations": map[string]string{hostAnnotation: r.ID, epochAnnotation: r.BrokerEpoch}},
-		"spec": map[string]any{
-			"restartPolicy": "Never", "automountServiceAccountToken": false, "serviceAccountName": cfg.ServiceAccount, "enableServiceLinks": false,
-			"hostNetwork": false, "hostPID": false, "hostIPC": false, "shareProcessNamespace": false, "terminationGracePeriodSeconds": int64(5), "nodeSelector": selector,
-			"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": int64(10001), "runAsGroup": int64(10001), "fsGroup": int64(10001), "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
-			"containers": []any{map[string]any{"name": "java-host", "image": cfg.Image, "imagePullPolicy": "IfNotPresent", "command": []string{"/apexload-java-host-supervisor"}, "args": args, "workingDir": "/scratch",
-				"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
-				"resources":       map[string]any{"requests": resources, "limits": resources},
-				"volumeMounts":    []any{map[string]any{"name": "scratch", "mountPath": "/scratch"}, map[string]any{"name": "scratch", "mountPath": "/tmp"}, map[string]any{"name": "transport", "mountPath": "/transport", "readOnly": true}}}},
-			"volumes": []any{map[string]any{"name": "scratch", "emptyDir": map[string]string{"sizeLimit": strconv.FormatInt(cfg.ScratchBytes, 10)}}, map[string]any{"name": "transport", "secret": map[string]any{"secretName": cfg.TLSSecret, "defaultMode": int64(0440)}}},
-		},
+		"spec":     spec,
 	})
 }
 
