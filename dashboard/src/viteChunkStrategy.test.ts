@@ -15,6 +15,10 @@ describe('chunkNameForModule', () => {
     expect(chunkNameForModule('/repo/dashboard/src/components/httpVersionModel.ts')).toBe('http-version-model')
   })
 
+  it('keeps the proxy mode model out of the chart-model chunk the Scripts route must not load', () => {
+    expect(chunkNameForModule('/repo/dashboard/src/components/proxyModeModel.ts')).toBe('http-version-model')
+  })
+
   it.each([
     'hooks/apiContext.ts',
     'hooks/useApi.ts',

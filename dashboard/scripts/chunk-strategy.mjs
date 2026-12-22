@@ -112,6 +112,15 @@ export function chunkNameForModule(id) {
   if (id.endsWith('/src/components/httpVersionModel.ts')) {
     return 'http-version-model'
   }
+  // The proxy mode model is the same kind of leaf: it imports nothing, and
+  // proxyCredentialSecrets.ts uses it on the Scripts library route. Left
+  // automatic, it joins run-report-chart-models (through
+  // scenarioOverrideOptions.ts) and puts that whole chunk on the route. It
+  // shares the HTTP version formatter's chunk rather than adding another
+  // entry to the shell's preload table.
+  if (id.endsWith('/src/components/proxyModeModel.ts')) {
+    return 'http-version-model'
+  }
   // Vite injects this module into both the entry and lazy routes. Leaving it
   // in the entry creates the same reverse dependency even after shared hooks
   // have been separated. Match only Vite's actual virtual module identity.

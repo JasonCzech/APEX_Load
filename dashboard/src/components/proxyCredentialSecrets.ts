@@ -1,5 +1,5 @@
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
-import { normalizedProxyMode, unknownProxyMode } from './runtime-settings/scenarioOverrideOptions'
+import { normalizedProxyMode, unknownProxyMode } from './proxyModeModel'
 
 /**
  * When a proxy username or password secret is needed, shared by every surface
