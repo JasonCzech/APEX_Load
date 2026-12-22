@@ -23,6 +23,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/debugserver"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/kubeops"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	browserprotocol "github.com/jasonczech/apexload/pkg/protocol/browser"
 	_ "github.com/jasonczech/apexload/pkg/protocol/builtin"
 	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
@@ -57,6 +58,18 @@ func main() {
 		slog.Error("controller stopped with an error", "err", err)
 		os.Exit(1)
 	}
+}
+
+// validateOutboundProxyEnvironment refuses an invalid proxy mode at startup, not
+// when the first run or integration call needs it. The reverse generator setting
+// is read by generators only, but deployments often share one environment, so an
+// invalid value there is a warning.
+func validateOutboundProxyEnvironment() error {
+	if _, err := netpolicy.ReverseGeneratorProxyMode(); err != nil {
+		slog.Warn("a setting that only generators read has an invalid value; generators with reverse connectivity will not start with it", "setting", netpolicy.ReverseGeneratorProxyEnv)
+	}
+	_, engineErr := httpprotocol.DefaultProxyModeFromEnv()
+	return errors.Join(engineErr, netpolicy.ValidateIntegrationProxyMode())
 }
 
 func runController() (runErr error) {
@@ -103,6 +116,10 @@ func runController() (runErr error) {
 	if err := httpprotocol.ValidateHTTP3OperatorEnvironment(); err != nil {
 		return fmt.Errorf("invalid HTTP/3 operator configuration: %w", err)
 	}
+	if err := validateOutboundProxyEnvironment(); err != nil {
+		return fmt.Errorf("invalid outbound proxy configuration: %w", err)
+	}
+	netpolicy.UseCheckedDefaultTransportProxy()
 	build := buildinfo.Get()
 	tracingConfig, err := telemetry.LoadConfig(os.Getenv, "apexload-controller", build.Version)
 	if err != nil {

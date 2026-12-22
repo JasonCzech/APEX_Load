@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -782,5 +784,34 @@ func TestRunControllerRefusesPlainHTTPPeerHopInProduction(t *testing.T) {
 	err := runController()
 	if err == nil || !strings.Contains(err.Error(), "requires TLS on the controller peer hop") {
 		t.Fatalf("runController with a plain-HTTP peer hop in production = %v, want the peer TLS refusal", err)
+	}
+}
+
+func TestValidateOutboundProxyEnvironment(t *testing.T) {
+	const reverse = "APEXLOAD_REVERSE_GENERATOR_PROXY"
+	settings := []string{"APEXLOAD_HTTP_PROXY_MODE_DEFAULT", "APEXLOAD_INTEGRATION_PROXY", reverse}
+	for _, invalid := range append([]string{""}, settings...) {
+		t.Run(invalid, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
+			for _, name := range settings {
+				t.Setenv(name, "")
+			}
+			if invalid != "" {
+				t.Setenv(invalid, "http://user:s3cr3t@proxy")
+			}
+			err := validateOutboundProxyEnvironment()
+			if wantErr := invalid != "" && invalid != reverse; (err != nil) != wantErr || err != nil && !strings.Contains(err.Error(), invalid) {
+				t.Fatalf("err = %v, want an error = %v", err, wantErr)
+			}
+			if warned := strings.Contains(logs.String(), "setting="+reverse); warned != (invalid == reverse) {
+				t.Fatalf("warned = %v: %s", warned, &logs)
+			}
+			if err != nil && strings.Contains(err.Error(), "s3cr3t") || strings.Contains(logs.String(), "s3cr3t") {
+				t.Fatalf("the value was shown: %v %s", err, &logs)
+			}
+		})
 	}
 }

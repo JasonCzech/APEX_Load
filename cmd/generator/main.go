@@ -18,6 +18,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/hostnet"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol/browser"
 	_ "github.com/jasonczech/apexload/pkg/protocol/builtin"
 	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
@@ -69,6 +70,13 @@ func main() {
 		slog.Error("invalid HTTP/3 operator configuration", "err", err)
 		os.Exit(1)
 	}
+	outboundProxy, err := loadOutboundProxySettings()
+	if err != nil {
+		slog.Error("invalid outbound proxy configuration", "err", err)
+		os.Exit(1)
+	}
+	warnUnusableProxyEnvironment()
+	netpolicy.UseCheckedDefaultTransportProxy()
 	build := buildinfo.Get()
 	tracingConfig, err := telemetry.LoadConfig(os.Getenv, "apexload-generator", build.Version)
 	if err != nil {
@@ -207,6 +215,7 @@ func main() {
 	if listener != nil {
 		go func() { errCh <- grpcServer.Serve(listener) }()
 	}
+	reverseProxyLog := "not_used"
 	var reverseListener *generatorrpc.ConnListener
 	if connectivityMode == "reverse" || connectivityMode == "both" {
 		reverseListener = generatorrpc.NewConnListener(nil)
@@ -221,6 +230,7 @@ func main() {
 			URL: os.Getenv(controllerURLEnv), GeneratorID: generatorID,
 			ExecutionTargetID: os.Getenv(executionTargetIDEnv), ExecutionSlot: executionSlot, EnrollmentToken: os.Getenv(gatewayTokenEnv),
 			Lifecycle: os.Getenv(generatorLifecycleEnv), LaunchNonce: os.Getenv(generatorLaunchNonceEnv),
+			ProxyMode:  outboundProxy.reverseGenerator,
 			Production: strings.EqualFold(strings.TrimSpace(appEnv), "production") || strings.EqualFold(strings.TrimSpace(appEnv), "prod"),
 		}
 		if err := connector.validate(); err != nil {
@@ -228,6 +238,7 @@ func main() {
 			_ = closeJavaHosts()
 			os.Exit(1)
 		}
+		reverseProxyLog = connector.proxyLogValue()
 		go func() { errCh <- grpcServer.Serve(reverseListener) }()
 		go func() {
 			if err := runReverseGeneratorConnector(ctx, reverseListener, connector); err != nil && !errors.Is(err, context.Canceled) {
@@ -239,7 +250,7 @@ func main() {
 		errCh <- healthGRPCServer.Serve(healthListener)
 	}()
 
-	slog.Info("apexload generator starting", "addr", cfg.ListenAddr, "health_addr", healthAddr, "generator_id", generatorID, "max_vusers", cfg.MaxVUsers, "grpc_transport", security.String(), "connectivity_mode", connectivityMode)
+	slog.Info("apexload generator starting", "addr", cfg.ListenAddr, "health_addr", healthAddr, "generator_id", generatorID, "max_vusers", cfg.MaxVUsers, "grpc_transport", security.String(), "connectivity_mode", connectivityMode, "http_engine_proxy_mode_default", outboundProxy.httpEngineDefault, "reverse_generator_proxy_mode", outboundProxy.reverseGenerator, "reverse_generator_proxy", reverseProxyLog)
 
 	waitForNaturalDrain := false
 	serverFailed := false

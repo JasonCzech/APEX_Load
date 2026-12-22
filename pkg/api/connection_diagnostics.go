@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 )
 
 type ConnectionTestRequest struct {
@@ -83,7 +85,13 @@ func (s *Server) handleConnectionTest(w http.ResponseWriter, r *http.Request) {
 	} else if username != "" {
 		req.SetBasicAuth(username, password)
 	}
-	response, err := newHostAllowlistedHTTPClient(hosts, 5*time.Second).Do(req)
+	response, err := newHostAllowlistedHTTPClient("connection_diagnostics", hosts, 5*time.Second).Do(req)
+	if refused := netpolicy.UnresolvedIntegrationTarget(err); refused != nil {
+		// Not writeError, which hides every 5xx message. This one holds only the
+		// host the administrator saved and the setting to change.
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Connection test failed: " + refused.Error()})
+		return
+	}
 	if err != nil {
 		writeError(w, 502, "Connection test failed. Check the saved URL, network access, TLS and controller credentials.")
 		return

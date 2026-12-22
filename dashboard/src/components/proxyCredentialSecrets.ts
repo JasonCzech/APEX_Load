@@ -1,4 +1,5 @@
 import type { ScriptConfig, ScriptDefinition } from '../types/scripts'
+import { normalizedProxyMode, unknownProxyMode } from './runtime-settings/scenarioOverrideOptions'
 
 /**
  * When a proxy username or password secret is needed, shared by every surface
@@ -43,19 +44,21 @@ function trimmed(value: unknown): string {
 /** Whether the HTTP runtime sends config.http.proxy username/password. */
 export function httpProxyCredentialsActive(config: ScriptConfig | null | undefined): boolean {
   const http = config?.http
-  const mode = trimmed(http?.proxy_mode)
+  const mode = normalizedProxyMode(http?.proxy_mode)
   return mode === 'custom' || (mode === '' && trimmed(http?.proxy?.url) !== '')
 }
 
 /**
  * The HTTP proxy mode the runtime applies: an unset mode with a proxy URL is a
  * custom proxy (applyProxy in pkg/protocol/http/config.go, dsl.HTTPProxyModeLabel);
- * an unset mode without one is no proxy.
+ * an unset mode without one is '', the fleet default (none or system). A mode the
+ * engine does not know is no proxy.
  */
 export function effectiveHttpProxyMode(config: ScriptConfig | null | undefined): string {
-  const mode = trimmed(config?.http?.proxy_mode)
+  if (unknownProxyMode(config?.http?.proxy_mode)) return 'none'
+  const mode = normalizedProxyMode(config?.http?.proxy_mode)
   if (mode) return mode
-  return trimmed(config?.http?.proxy?.url) !== '' ? 'custom' : 'none'
+  return trimmed(config?.http?.proxy?.url) !== '' ? 'custom' : ''
 }
 
 /** Whether the browser runtime uses config.browser.proxy username/password. */
@@ -65,12 +68,13 @@ export function browserProxyCredentialsActive(config: ScriptConfig | null | unde
 
 /** The Proxy mode as the Runtime Settings select names it, for notes. */
 export function httpProxyModeLabel(mode: string | null | undefined): string {
-  const value = trimmed(mode)
-  if (value === '' || value === 'none') return 'No proxy'
+  const value = normalizedProxyMode(mode)
+  if (value === '') return 'Default'
+  if (value === 'none') return 'No proxy'
   if (value === 'system') return 'System'
   if (value === 'pac') return 'PAC'
   if (value === 'custom') return 'Custom'
-  return value
+  return `Unknown (${unknownProxyMode(mode)})`
 }
 
 /** Every secret reference in a proxy username or password, with whether it is in use. */

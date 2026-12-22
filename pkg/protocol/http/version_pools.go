@@ -132,7 +132,7 @@ func (h *HTTP) initializeHTTPPolicyPools(ctx context.Context, config map[string]
 	h.connections = newHTTPConnectionBudget(settings.maxConnsPerHost, settings.maxIdleConns)
 	h.policyPools = make(map[string]*httpPolicyPool, 3)
 	pacSource := ""
-	if protocol.ConfigString(config, "proxy_mode") == "pac" {
+	if proxyMode == "pac" {
 		pacSource, err = fetchPAC(ctx, protocol.ConfigString(config, "proxy_pac_url"), h.allowedTargetHosts)
 		if err != nil {
 			return err

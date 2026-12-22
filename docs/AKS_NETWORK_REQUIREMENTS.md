@@ -186,8 +186,8 @@ Required setup:
   by default, which disables Key Vault interpolation; managed
   `AzureKeyVaultStore` reads/rotations do not consult that allowlist).
 - **Microsoft Entra ID:** Outbound TCP `443` to `login.microsoftonline.com`
-  (or `login.microsoftonline.us` / `login.chinacloudapi.cn` for sovereign
-  clouds) for workload-identity token exchange and Entra SSO sign-in.
+  (or `login.microsoftonline.us`, or `login.partner.microsoftonline.cn` /
+  `login.chinacloudapi.cn`, for sovereign clouds) for workload-identity token exchange and Entra SSO sign-in.
 - **AKS control plane & bootstrap:** AKS requires outbound access to Microsoft
   Container Registry (`mcr.microsoft.com`, `*.data.mcr.microsoft.com`,
   `mcr-0001.mcr-msedge.net`), `management.azure.com`,
@@ -287,11 +287,18 @@ two standard AKS layers rather than contradicting alternatives:
        excluded via `NO_PROXY`: **WebSocket** and **gRPC** load-test traffic,
        HTTP-protocol **OAuth token fetches**, **Kafka OAuth** and **schema
        registry** calls, the **browser session-JWT bridge**, **Appium**
-       WebDriver calls, reverse-connected generator enrollment, and **OTLP
-       trace exports** when `APEXLOAD_OTEL_ENABLED=true`. For gRPC SUT load
-       traffic and `otlptracegrpc`, `grpc-go` checks `HTTPS_PROXY` (not
-       `HTTP_PROXY` alone) because it builds an `https://` target URL for proxy
-       lookup.
+       WebDriver calls, and **OTLP trace exports** when
+       `APEXLOAD_OTEL_ENABLED=true`. For gRPC SUT load traffic and
+       `otlptracegrpc`, `grpc-go` checks `HTTPS_PROXY` (not `HTTP_PROXY`
+       alone) because it builds an `https://` target URL for proxy lookup.
+       Reverse-connected generator enrollment also uses the environment proxy
+       by default. Set `APEXLOAD_REVERSE_GENERATOR_PROXY=off` on the generator
+       to dial the controller directly, or list the controller host in
+       `NO_PROXY`. The generator logs the value in effect at startup. A
+       `socks5://` proxy works for HTTP and WebSocket load traffic and for
+       reverse enrollment, but not for gRPC, OTLP gRPC export or the
+       controller's integration clients; use an `http://` or `https://`
+       proxy.
     3. `proxy.generatorEnabled: true` + `APEXLOAD_HTTP_PROXY_MODE_DEFAULT=system`
        — both generator SDK/Entra calls and HTTP load-test traffic exit through
        the application HTTP proxy.
@@ -602,7 +609,7 @@ differ by cloud. Use the per-cloud tables on the same Microsoft page.
 
 ### 2. Application-required FQDNs
 
-- `login.microsoftonline.com` (TCP `443`) — workload-identity token exchange and Entra SSO (`login.microsoftonline.us` / `login.chinacloudapi.cn` for sovereign clouds); traverses the explicit application HTTP proxy for pods with `proxy.*Enabled: true`, or the Bastion UDR when `proxy.generatorEnabled: false`
+- `login.microsoftonline.com` (TCP `443`) — workload-identity token exchange and Entra SSO (`login.microsoftonline.us`, or `login.partner.microsoftonline.cn` / `login.chinacloudapi.cn`, for sovereign clouds); traverses the explicit application HTTP proxy for pods with `proxy.*Enabled: true`, or the Bastion UDR when `proxy.generatorEnabled: false`
 - Your JFrog Artifactory FQDN (TCP `443`) — if pulling application images from JFrog instead of ACR PE (node-level image pulls traverse the Bastion UDR when `aks_http_proxy_config` stays disabled)
 - Private Endpoint FQDNs (`*.postgres.database.azure.com`, `*.redis.azure.net`, `*.redis.cache.windows.net`, `*.blob.core.windows.net`, `*.file.core.windows.net`, `*.vault.azure.net`, `*.vaultcore.azure.net`, `*.azurecr.io`, `*.servicebus.windows.net`) — should resolve via Private DNS and traverse the PE subnet directly rather than the firewall
 
@@ -618,19 +625,30 @@ Allow only the integrations enabled by your team:
 - **Optional AI agent (disabled by default):** the configured LLM provider endpoint. Defaults are `api.openai.com` (`openai_compatible`), `api.anthropic.com` (`anthropic`) and `generativelanguage.googleapis.com` (`gemini`); a custom base URL replaces them
 - **Systems under test:** target hostnames/IPs for load and browser tests
 
-> **Security note for `APEXLOAD_INTEGRATION_PROXY=env`:** by default these
-> integration clients connect directly and refuse targets that resolve to
-> private, loopback, link-local or metadata addresses, except hosts or CIDRs
-> an administrator has approved for that integration. With `env`, requests go
-> to the proxy unless `NO_PROXY` matches the target (those still connect
-> directly with the strict check). The controller first applies the same
-> address policy to IP literals, localhost names and any name it can resolve,
-> but if the lookup **fails or times out** (for example a name only the proxy
-> can resolve) the request is forwarded anyway and the proxy does the
-> resolving. In this mode the proxy's own destination policy
-> is the enforcement point for unresolvable names: configure it to refuse
-> internal ranges and the metadata address. The Kustomize `proxy` component
-> turns `env` on; Helm leaves it off unless `proxy.integrationProxy` is set.
+> **Security note for `APEXLOAD_INTEGRATION_PROXY=env` and `env-strict`:** by
+> default these integration clients connect directly and refuse targets that
+> resolve to private, loopback, link-local or metadata addresses, except hosts
+> or CIDRs an administrator has approved for that integration. With `env` or
+> `env-strict`, requests go to the proxy unless `NO_PROXY` matches the target
+> (those still connect directly with the strict check). The controller first
+> applies the same address policy to IP literals, localhost names and any
+> name it can resolve. The two modes differ when the lookup **fails or times
+> out**, for example for a name only the proxy can resolve. `env` forwards
+> the request and logs a warning with the integration and target host, at
+> most once per host every 5 minutes (beyond 1,024 hosts, one shared summary
+> line). If the name resolved within the last 10 minutes, its earlier
+> addresses are still checked first; this memory is best effort.
+> `env-strict` refuses the request. Use `env-strict` when the controller can resolve every
+> integration host. In both modes the proxy resolves the name again itself,
+> so configure the proxy to refuse internal ranges and the metadata address.
+> The Kustomize `proxy` component turns `env` on; Helm leaves it off unless
+> `proxy.integrationProxy` is set. A system administrator can read the
+> validated proxy and CA configuration at
+> `GET /api/v1/system/outbound-connectivity`; the anonymous readiness route
+> shows only a status. Percent-encode special characters in proxy passwords,
+> and make sure a proxy URL stored in a Secret has no trailing newline: Go
+> ignores such a value and connects directly. The admin endpoint reports
+> both cases.
 
 For pod-level egress allow-listing inside the cluster, the Helm chart has an
 opt-in `networkPolicy.egress` profile. Two examples are provided:

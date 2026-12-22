@@ -133,7 +133,7 @@ export function buildScriptRuntimeSummary(
     ? 'System proxy'
     : httpProxyMode === 'pac' ? 'PAC script' : httpProxyMode === 'custom' && script.config.http?.proxy?.url
       ? 'Proxy configured'
-      : 'Default'
+      : httpProxyMode === 'none' ? 'No proxy' : 'Default'
   // Worded like every other summary ("Gaussian · 3000 ms (3 s) × 1"), and
   // "No think-time delay" for a script whose think time runs none.
   const thinkTimeLabel = effectiveThinkTimeLabel(script.config)

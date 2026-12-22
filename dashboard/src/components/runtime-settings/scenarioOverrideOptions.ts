@@ -88,6 +88,32 @@ export const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
   { value: 'custom', label: 'Custom proxy' },
 ]
 
+/**
+ * A stored proxy mode as the engine reads it (applyProxy in
+ * pkg/protocol/http/config.go): case and surrounding spaces do not matter.
+ */
+export function normalizedProxyMode(mode: unknown): string {
+  return typeof mode === 'string' ? mode.trim().toLowerCase() : ''
+}
+
+/** The stored mode when the engine does not know it. The engine then uses no proxy. */
+export function unknownProxyMode(mode: unknown): string {
+  const known = normalizedProxyMode(mode)
+  return known === '' || PROXY_MODE_OPTIONS.some(option => option.value === known) ? '' : String(mode).trim()
+}
+
+/**
+ * The Author view's option for an unset proxy mode, naming what applies: the
+ * script's own proxy URL, else the fleet default (applyProxy in
+ * pkg/protocol/http/config.go). An unknown default is not guessed.
+ */
+export function unsetProxyModeLabel(hasProxyURL: boolean, fleetDefault: 'none' | 'system' | undefined): string {
+  if (hasProxyURL) return 'Default (custom proxy URL)'
+  if (fleetDefault === 'system') return 'Default (system proxy)'
+  if (fleetDefault === 'none') return 'Default (no proxy)'
+  return 'Default'
+}
+
 /** HTTP authentication schemes; "None" (the explicit empty value) is offered apart from these. */
 export const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [
   { value: 'basic', label: 'Basic' },

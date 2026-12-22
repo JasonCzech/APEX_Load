@@ -539,7 +539,7 @@ func queryELKWithClient(ctx context.Context, runner *TestRunner, cfg *ELKCapture
 		return elkQueryResult{}, err
 	}
 	if client == nil {
-		client = newHostAllowlistedHTTPClient([]string{parsed.Hostname()}, 5*time.Second)
+		client = newHostAllowlistedHTTPClient("elastic_monitoring", []string{parsed.Hostname()}, 5*time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -160,8 +160,8 @@ func NewClient(cfg Config, creds Credentials) (*Client, error) {
 	if err := validateCredentials(creds); err != nil {
 		return nil, err
 	}
-	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
-		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	if err := netpolicy.ValidateIntegrationProxyMode(); err != nil {
+		return nil, err
 	}
 	dialer := &net.Dialer{Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConns: 4, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: time.Duration(cfg.TimeoutSeconds) * time.Second, MaxResponseHeaderBytes: 64 << 10}
@@ -169,6 +169,7 @@ func NewClient(cfg Config, creds Credentials) (*Client, error) {
 		return dialPublic(ctx, network, address, net.DefaultResolver.LookupNetIP, dialer.DialContext)
 	}
 	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		Integration: "dynatrace",
 		AllowTargetAddr: func(_ string, ip netip.Addr) bool {
 			return netpolicy.IsPublicAddr(ip) && ip != netip.MustParseAddr("168.63.129.16") && ip != netip.MustParseAddr("fd00:ec2::254")
 		},
@@ -369,6 +370,9 @@ func (c *Client) request(ctx context.Context, platform bool, method, path string
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if refused := netpolicy.UnresolvedIntegrationTarget(err); refused != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnreachable, refused)
+		}
 		return nil, ErrUnreachable
 	}
 	return c.readResponse(resp)
@@ -449,6 +453,9 @@ func (c *Client) platformToken(ctx context.Context) (string, error) {
 		defer release()
 		resp, err := c.http.Do(req)
 		if err != nil {
+			if refused := netpolicy.UnresolvedIntegrationTarget(err); refused != nil {
+				return nil, fmt.Errorf("%w: %w", ErrUnreachable, refused)
+			}
 			return nil, ErrUnreachable
 		}
 		data, err := c.readResponse(resp)

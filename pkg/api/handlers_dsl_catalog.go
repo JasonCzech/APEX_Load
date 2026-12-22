@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
 )
 
 // dslActionCatalogResponse is the payload of GET /api/v1/dsl/actions: the
@@ -45,11 +46,22 @@ func (s *Server) handleListDSLActions(w http.ResponseWriter, r *http.Request) {
 // blank placeholder) for fields a script does not set.
 type dslConfigDefaultsResponse struct {
 	Config dsl.ScriptConfig `json:"config"`
+	// HTTPProxyModeDefault is the proxy mode of a script that sets neither
+	// http.proxy_mode nor http.proxy.url: "none" or "system", from this
+	// controller's APEXLOAD_HTTP_PROXY_MODE_DEFAULT. It is not part of Config,
+	// because a proxy URL takes precedence over it. Generators read their own
+	// environment, which deployments set to the same value.
+	HTTPProxyModeDefault string `json:"http_proxy_mode_default"`
 }
 
 // handleConfigDefaults returns the engine's default ScriptConfig.
 func (s *Server) handleConfigDefaults(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, dslConfigDefaultsResponse{Config: dsl.DefaultScriptConfig()})
+	proxyMode, err := httpprotocol.DefaultProxyModeFromEnv()
+	if err != nil {
+		// Startup refuses an invalid value, so only an embedding host gets here.
+		proxyMode = "none"
+	}
+	writeJSON(w, http.StatusOK, dslConfigDefaultsResponse{Config: dsl.DefaultScriptConfig(), HTTPProxyModeDefault: proxyMode})
 }
 
 // dslConfigCatalogResponse is the payload of GET /api/v1/dsl/config-catalog:

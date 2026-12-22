@@ -357,6 +357,28 @@ func TestHTTPVersionPoolsProxyCapOneAcrossTargetsAndPolicies(t *testing.T) {
 	}
 }
 
+// A stored mode is not always lower case. The script must still be fetched, not
+// recorded as used while requests go direct.
+func TestMixedCasePACModeFetchesTheScript(t *testing.T) {
+	var fetched atomic.Int32
+	status := stdhttp.StatusOK
+	pac := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+		fetched.Add(1)
+		w.WriteHeader(status)
+		fmt.Fprint(w, `function FindProxyForURL(url, host) { return "DIRECT"; }`)
+	}))
+	defer pac.Close()
+	config := map[string]any{"proxy_mode": "PAC", "proxy_pac_url": pac.URL, protocol.TargetPolicyConfigKey: []string{"127.0.0.1"}}
+	h := versionHTTP(t, config)
+	if fetched.Load() == 0 || h.proxyMode != "pac" {
+		t.Fatalf("fetched = %d, mode = %q", fetched.Load(), h.proxyMode)
+	}
+	status = stdhttp.StatusNotFound
+	if err := (&HTTP{}).Init(context.Background(), config); err == nil {
+		t.Fatal("a failed PAC fetch was ignored")
+	}
+}
+
 func TestHTTPVersionPoolsPACClonesKeepPolicyAndBoundOwnership(t *testing.T) {
 	server := versionTLS(t, stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) { fmt.Fprint(w, r.ProtoMajor) }))
 	pac := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {

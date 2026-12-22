@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/netpolicy/netpolicytest"
 )
 
 type closeTrackingBody struct {
@@ -36,6 +38,13 @@ func TestIntegrationProxyModeValidation(t *testing.T) {
 		mode, valid := IntegrationProxyMode()
 		if !valid || mode != "env" {
 			t.Fatalf("got (%q, %v), want (\"env\", true)", mode, valid)
+		}
+	})
+	t.Run("env-strict accepted", func(t *testing.T) {
+		t.Setenv(IntegrationProxyEnv, "Env-Strict")
+		mode, valid := IntegrationProxyMode()
+		if !valid || mode != "env-strict" {
+			t.Fatalf("got (%q, %v), want (\"env-strict\", true)", mode, valid)
 		}
 	})
 	t.Run("invalid fails closed without echoing raw value", func(t *testing.T) {
@@ -77,6 +86,42 @@ func TestWrapIntegrationTransportOffIgnoresEnvProxy(t *testing.T) {
 	}
 	if base.Proxy != nil {
 		t.Fatal("expected off mode to force base.Proxy = nil")
+	}
+}
+
+// The same non-loopback request reaches a real proxy in env mode and is dialed
+// directly in off mode.
+func TestWrapIntegrationTransportModeSelectsProxyOrDirectDial(t *testing.T) {
+	for _, tc := range []struct {
+		mode      string
+		wantProxy bool
+	}{{"env", true}, {"env-strict", true}, {"off", false}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			host := tc.mode + ".mode-select.test"
+			netpolicytest.UseResolver(t, map[string]string{host: "93.184.216.34"})
+			proxy := netpolicytest.NewProxy(t)
+			netpolicytest.SetProxyEnv(t, proxy.URL)
+			t.Setenv(IntegrationProxyEnv, tc.mode)
+			var direct atomic.Value
+			base := &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+				direct.Store(addr)
+				return nil, errors.New("direct dial")
+			}}
+			rt := WrapIntegrationTransport(base, IntegrationProxyPolicy{
+				AllowTargetAddr: func(_ string, addr netip.Addr) bool { return IsPublicAddr(addr) },
+			})
+			resp, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+			if err == nil {
+				resp.Body.Close()
+			}
+			if got := proxy.Hits(host) > 0; got != tc.wantProxy {
+				t.Fatalf("reached the proxy = %v, want %v (err=%v)", got, tc.wantProxy, err)
+			}
+			// A dial to the proxy's own address does not count as direct.
+			if got := direct.Load() == host+":80"; got == tc.wantProxy {
+				t.Fatalf("dialed the target directly = %v (addr %v), want %v", got, direct.Load(), !tc.wantProxy)
+			}
+		})
 	}
 }
 

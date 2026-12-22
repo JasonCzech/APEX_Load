@@ -62,8 +62,8 @@ func (c *Client) boundedContext(ctx context.Context) (context.Context, context.C
 	return context.WithValue(ctx, budgetKey{}, &pollBudget{c.cfg.MaxRequestsPerPoll}), cancel
 }
 func NewClient(cfg Config, cred Credentials) (*Client, error) {
-	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
-		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	if err := netpolicy.ValidateIntegrationProxyMode(); err != nil {
+		return nil, err
 	}
 	cfg = cfg.Defaults()
 	if err := cfg.Validate(); err != nil {
@@ -118,6 +118,7 @@ func NewClient(cfg Config, cred Credentials) (*Client, error) {
 		return nil, ErrUnreachable
 	}
 	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		Integration: "prometheus",
 		AllowTargetAddr: func(_ string, addr netip.Addr) bool {
 			return allowedAddress(addr, prefixes, u.Scheme == "http")
 		},
@@ -477,6 +478,9 @@ func (c *Client) query(ctx context.Context, path string, params url.Values) (env
 		if ctx.Err() != nil {
 			return e, ctx.Err()
 		}
+		if refused := netpolicy.UnresolvedIntegrationTarget(err); refused != nil {
+			return e, fmt.Errorf("%w: %w", ErrUnreachable, refused)
+		}
 		return e, ErrUnreachable
 	}
 	defer resp.Body.Close()
@@ -674,13 +678,21 @@ func azureCloudConfigFromEnv() (cloud.Configuration, string, string, string, err
 	}
 	normalized := "https://" + host
 	switch normalized {
-	case "https://login.microsoftonline.com":
-		return cloud.AzurePublic, normalized, ".prometheus.monitor.azure.com", "https://prometheus.monitor.azure.com/.default", nil
-	case "https://login.microsoftonline.us":
-		return cloud.AzureGovernment, normalized, ".prometheus.monitor.azure.us", "https://prometheus.monitor.azure.us/.default", nil
-	case "https://login.chinacloudapi.cn":
-		return cloud.AzureChina, normalized, ".prometheus.monitor.azure.cn", "https://prometheus.monitor.azure.cn/.default", nil
+	// The documented endpoint of each cloud plus its aliases in the Entra
+	// instance-discovery metadata. The configured alias stays the authority, so
+	// tokens are requested from the host the operator allowed through the firewall.
+	case "https://login.microsoftonline.com", "https://login.windows.net", "https://login.microsoft.com":
+		return azureCloudWithAuthority(cloud.AzurePublic, normalized), normalized, ".prometheus.monitor.azure.com", "https://prometheus.monitor.azure.com/.default", nil
+	case "https://login.microsoftonline.us", "https://login.usgovcloudapi.net":
+		return azureCloudWithAuthority(cloud.AzureGovernment, normalized), normalized, ".prometheus.monitor.azure.us", "https://prometheus.monitor.azure.us/.default", nil
+	case "https://login.partner.microsoftonline.cn", "https://login.chinacloudapi.cn":
+		return azureCloudWithAuthority(cloud.AzureChina, normalized), normalized, ".prometheus.monitor.azure.cn", "https://prometheus.monitor.azure.cn/.default", nil
 	default:
 		return cloud.Configuration{ActiveDirectoryAuthorityHost: normalized}, normalized, "", "", nil
 	}
+}
+
+func azureCloudWithAuthority(config cloud.Configuration, authority string) cloud.Configuration {
+	config.ActiveDirectoryAuthorityHost = authority
+	return config
 }

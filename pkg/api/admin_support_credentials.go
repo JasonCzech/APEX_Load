@@ -520,7 +520,7 @@ func (s *Server) handleDeleteAdminSupportCredentials(w http.ResponseWriter, r *h
 }
 
 func newAdminSupportNoRedirectHTTPClient(timeout time.Duration) *http.Client {
-	client := newSSRFSafeHTTPClient(timeout)
+	client := newSSRFSafeHTTPClient("admin_support", timeout)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}

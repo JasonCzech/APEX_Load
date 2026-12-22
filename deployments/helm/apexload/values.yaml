@@ -45,7 +45,10 @@ proxy:
   # unset; "none" or "system"). Script proxy_mode always takes precedence.
   httpEngineDefaultMode: ""
   # Opt-in proxy routing for SSRF-guarded controller integrations ("" leaves
-  # unset; "off" or "env").
+  # unset; "off", "env" or "env-strict"). "env" forwards a target the
+  # controller cannot resolve to the proxy unchecked (and logs it);
+  # "env-strict" refuses it. Use "env-strict" when the controller can resolve
+  # every integration host.
   integrationProxy: ""
   controllerEnabled: true
   generatorEnabled: true

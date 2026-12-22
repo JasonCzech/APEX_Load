@@ -20,6 +20,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/internal/boundedcache"
 	"github.com/jasonczech/apexload/pkg/internal/boundedtext"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/protocol/jsonextract"
 )
@@ -112,7 +113,7 @@ func (w *WebSocket) Init(_ context.Context, config map[string]any) error {
 	subprotocol, _ := stringConfig(config, "websocket_subprotocol")
 	compression, _ := boolConfig(config, "websocket_compression")
 	w.dialer = &gorillawebsocket.Dialer{
-		Proxy:             protocol.NewTargetPolicyProxy(http.ProxyFromEnvironment, w.allowedTargetHosts),
+		Proxy:             protocol.NewTargetPolicyProxy(netpolicy.ProxyFromEnvironment, w.allowedTargetHosts),
 		HandshakeTimeout:  w.writeTimeout,
 		EnableCompression: compression,
 	}

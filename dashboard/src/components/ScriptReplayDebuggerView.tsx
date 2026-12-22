@@ -31,7 +31,7 @@ import { parameterUsages } from './parameterIntegrity'
 import { formatParameterTypeLabel, parameterOptionLabel } from './parameterChoiceCopy'
 import type { StepPosition } from './referenceScopeModel'
 import { ParameterDefinitionGuide } from './ParameterDefinitionGuide'
-import { useEngineConfigDefaults } from './debugEngineDefaults'
+import { useEngineConfigDefaults, useHttpProxyModeDefault } from './debugEngineDefaults'
 import { hasPacingSessionOverride, promoteSessionOverrides, resetSessionOverride, sessionOverrideCount } from './debugSessionOverrides'
 import { debugHttpRunConfiguration, debugPacingLabel, debugRetriesLabel, debugRunSourceLabel, debugSessionBaseURL, debugSessionOverridesLabel, debugThinkTimeLabel } from './debugRunConfigurationModel'
 import TabList from './ux/TabList'
@@ -767,8 +767,9 @@ export function ScriptReplayDebuggerView({
     ? `${concurrencyConfig.vusers} VUsers · ${formatConcurrencyStopCondition(concurrencyConfig)} · ${concurrencyConfig.think_time === 'ignore' ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${activeSummarySessionOverrides ? ` · ${activeSummarySessionOverrides} session ${activeSummarySessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
     : `1 VUser · ${replayOptions.ignoreThinkTime ? 'Think time ignored' : 'Script think time'} · ${replayOptions.logLevel} logging${replayOptions.startPaused ? ' · Start paused' : ''} · ${debugContinuesAfterFailure(replayOptions, script) ? 'Continues' : 'Stops'} after a failure${activeSummarySessionOverrides ? ` · ${activeSummarySessionOverrides} session ${activeSummarySessionOverrides === 1 ? 'override' : 'overrides'}` : ''}`
   const engineDefaults = useEngineConfigDefaults()
+  const httpProxyModeDefault = useHttpProxyModeDefault()
   // What the shown run applied: the recorded run's session overrides, else the next run's.
-  const runConfigLayers = { session: runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides, script: script.config, engine: engineDefaults }
+  const runConfigLayers = { session: runRecord ? runRecord.options.runtimeOverrides : replayOptions.runtimeOverrides, script: script.config, engine: engineDefaults, httpProxyModeDefault }
   const runConfigAllowPacingOverrides = multiVUser
   const promoteToScript = onPromoteSessionOverrides ? () => {
     // Nothing is written, so nothing is cleared: the overrides stay until the Source edits are applied or reset.

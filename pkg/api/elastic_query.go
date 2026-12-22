@@ -315,7 +315,7 @@ func (s *Server) searchElastic(ctx context.Context, job storage.RunMonitorJob, b
 	}
 	client := s.elasticHTTPClient
 	if client == nil {
-		client = newHostAllowlistedHTTPClient([]string{parsed.Hostname()}, 10*time.Second)
+		client = newHostAllowlistedHTTPClient("elastic_query", []string{parsed.Hostname()}, 10*time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

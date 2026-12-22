@@ -23,6 +23,9 @@ var systemObservabilityAPIRouteCatalog = apiRouteCatalog{
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/inventory", "handleGetSystemInventory", viewerGlobalAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleGetSystemInventory)
 		}),
+		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/outbound-connectivity", "handleGetOutboundConnectivity", systemAdminAccess(), func(s *Server) http.Handler {
+			return http.HandlerFunc(s.handleGetOutboundConnectivity)
+		}),
 		newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/system/controllers", "handleListControllerInstances", systemAdminAccess(), func(s *Server) http.Handler {
 			return http.HandlerFunc(s.handleListControllerInstances)
 		}),

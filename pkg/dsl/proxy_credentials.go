@@ -131,7 +131,7 @@ func sortedUniqueAdvisoryCodes(values []string) []string {
 // with a proxy URL, authenticates to a proxy. No proxy, System and PAC never
 // send these credentials.
 func HTTPProxyCredentialsActive(cfg HTTPConfig) bool {
-	switch strings.TrimSpace(cfg.ProxyMode) {
+	switch strings.ToLower(strings.TrimSpace(cfg.ProxyMode)) {
 	case "custom":
 		return true
 	case "":
@@ -167,7 +167,7 @@ func InactiveProxyCredentialPaths(script *Script) []string {
 
 // HTTPProxyModeLabel names an HTTP proxy mode as the script editor shows it.
 func HTTPProxyModeLabel(cfg HTTPConfig) string {
-	switch strings.TrimSpace(cfg.ProxyMode) {
+	switch strings.ToLower(strings.TrimSpace(cfg.ProxyMode)) {
 	case "system":
 		return "System"
 	case "pac":
@@ -178,6 +178,8 @@ func HTTPProxyModeLabel(cfg HTTPConfig) string {
 		if strings.TrimSpace(cfg.Proxy.URL) != "" {
 			return "Custom"
 		}
+		// The fleet default, none or system. Neither sends script credentials.
+		return "Default"
 	}
 	return "No proxy"
 }

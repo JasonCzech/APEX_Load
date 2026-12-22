@@ -570,7 +570,7 @@ func (s *Server) handleImportGrafanaDashboardByUID(w http.ResponseWriter, r *htt
 		return
 	}
 	upstreamReq.Header.Set("Authorization", "Bearer "+settings.token())
-	client := newHostAllowlistedHTTPClient(settings.allowlistHosts(), time.Duration(settings.TimeoutSeconds)*time.Second)
+	client := newHostAllowlistedHTTPClient("grafana_dashboard_import", settings.allowlistHosts(), time.Duration(settings.TimeoutSeconds)*time.Second)
 	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "failed to fetch Grafana dashboard")

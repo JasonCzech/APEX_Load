@@ -53,7 +53,7 @@ func newPowerBIClient(settings PowerBISettings) *powerBIClient {
 	}
 	return &powerBIClient{
 		settings: settings,
-		http:     newHostAllowlistedHTTPClient(settings.allowlistHosts(), timeout),
+		http:     newHostAllowlistedHTTPClient("power_bi", settings.allowlistHosts(), timeout),
 		now:      time.Now,
 	}
 }

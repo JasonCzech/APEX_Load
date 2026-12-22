@@ -30,7 +30,7 @@ type externalMetricTarget struct {
 
 func newExternalMetricCollector(client *http.Client) *externalMetricCollector {
 	if client == nil {
-		client = newSSRFSafeHTTPClient(2 * time.Second)
+		client = newSSRFSafeHTTPClient("external_metrics", 2*time.Second)
 	}
 	return &externalMetricCollector{client: client}
 }

@@ -25,7 +25,7 @@ func newGrafanaGraphDataSource(settings GrafanaSettings) *grafanaGraphDataSource
 	for _, host := range settings.allowlistHosts() {
 		allow[strings.ToLower(host)] = struct{}{}
 	}
-	return &grafanaGraphDataSource{settings: settings, client: newHostAllowlistedHTTPClient(settings.allowlistHosts(), timeout), allow: allow}
+	return &grafanaGraphDataSource{settings: settings, client: newHostAllowlistedHTTPClient("grafana", settings.allowlistHosts(), timeout), allow: allow}
 }
 
 func (g *grafanaGraphDataSource) ID() string { return "grafana_proxy" }

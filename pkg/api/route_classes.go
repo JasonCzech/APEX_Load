@@ -675,6 +675,7 @@ var routeClassificationAnySet = map[string]bool{
 	"GET /api/v1/system/execution-targets/{id}/capacity":                                                    true,
 	"GET /api/v1/system/health":                                                                             true,
 	"GET /api/v1/system/library/remotes/{id}/workspaces":                                                    true,
+	"GET /api/v1/system/outbound-connectivity":                                                              true,
 	"GET /api/v1/system/parity-status":                                                                      true,
 	"GET /api/v1/system/readiness":                                                                          true,
 	"GET /api/v1/system/settings":                                                                           true,

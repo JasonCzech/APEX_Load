@@ -316,11 +316,11 @@ func libraryRemoteArchiveTimeout() time.Duration {
 }
 
 func libraryRemoteJSONHTTPClient(timeout time.Duration) *http.Client {
-	return newGuardedHTTPClient(timeout)
+	return newGuardedHTTPClient("library_remote", timeout)
 }
 
 func libraryRemoteArchiveHTTPClient(timeout time.Duration) *http.Client {
-	return newGuardedHTTPClient(timeout)
+	return newGuardedHTTPClient("library_remote", timeout)
 }
 
 func ctxOrBackground(ctx context.Context) context.Context {
