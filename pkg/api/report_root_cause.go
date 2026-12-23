@@ -779,6 +779,17 @@ var rcaMetricTitles = map[string]string{
 	"depth":                     "queue depth",
 	"lag":                       "consumer lag at the broker",
 	"dead_letter":               "dead-lettered messages",
+	"query_ms":                  "query time",
+	"call_ms":                   "call time",
+	"first_message_ms":          "time to first message",
+	"deadline_exceeded_rate":    "deadlines exceeded",
+	"handshake_ms":              "handshake time",
+	"ping_rtt_ms":               "ping round trip",
+	"write_wait_ms":             "wait to write",
+	"reconnects":                "reconnections",
+	"enclosing_ms":              "call time with encoding",
+	"encoding_ms":               "encoding time",
+	"console_error":             "console errors",
 	"problem":                   "problems",
 	"alert":                     "firing alerts",
 	"alert_pending":             "pending alerts",
@@ -820,6 +831,10 @@ func rcaSeriesTitle(id string) string {
 		if i := slices.IndexFunc(parts[2:len(parts)-1], func(p string) bool { return p == rca.SeriesMessaging || p == rca.SeriesBroker }) + 2; i >= 2 {
 			parts = slices.Delete(slices.Clone(parts), i, i+1)
 		}
+	}
+	// dependency/<protocol>:<target>/<protocol>/<metric>.
+	if segment := len(parts) - 2; parts[0] == rca.NodeDependency && segment >= 2 && slices.ContainsFunc(protocolMeasures[:], func(m protocolMeasure) bool { return m.protocol == parts[segment] }) && strings.HasPrefix(parts[1], parts[segment]+":") {
+		parts = slices.Delete(slices.Clone(parts), segment, segment+1)
 	}
 	// transaction/<name>/errors/<class>: one kind of a transaction's failures.
 	if title, ok := rcaErrorClassTitles[metric]; ok && len(parts) >= 4 && parts[len(parts)-2] == "errors" && (parts[0] == rca.NodeTransaction || parts[0] == rca.NodeAction) {

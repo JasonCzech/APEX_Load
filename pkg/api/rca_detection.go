@@ -253,6 +253,18 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		if limit >= 0 {
 			limit -= len(messages)
 		}
+		// So does what the other protocols recorded of theirs.
+		protocols, protocolDetail, cut := rows.protocols.series()
+		input.Limitations = append(input.Limitations, cut...)
+		if limit >= 0 && len(protocols) > limit {
+			ownDropped += len(protocols) - limit
+			input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("the series budget left out %d series protocols gave of their dependencies", len(protocols)-limit)})
+			protocols = protocols[:limit]
+		}
+		own, detail = append(own, protocols...), append(detail, protocolDetail...)
+		if limit >= 0 {
+			limit -= len(protocols)
+		}
 		brokers, dropped, cut, err := readBrokerSeries(ctx, record, manifest, rows.messaging, budgeter, limit, budget.MaxSeriesPoints)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return input, ctxErr

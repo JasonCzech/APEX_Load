@@ -814,3 +814,29 @@ func TestDatabaseConfiguredDSNFollowsEngineRedactor(t *testing.T) {
 		t.Fatalf("URL userinfo shape scrub no longer hides the DSN password: %v", err)
 	}
 }
+
+// Results name a database by its hosts, never by what else its DSN holds, also
+// when the DSN is a secret's.
+func TestDependencyTargetIsTheHostAlone(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"postgres://ann:pw-1@DB1.shop.local:5432/orders?sslmode=disable":                 "db1.shop.local",
+		"postgres://ann:pw-1@b.shop.local:5432,a.shop.local:5433/orders?sslmode=disable": "a.shop.local,b.shop.local",
+		"host=db1.shop.local user=ann password=pw-1 dbname=orders":                       "db1.shop.local",
+		"user=ann password=pw-1 dbname=orders":                                           "pgx",
+		"{{secret.DB}}":                                                                  "pgx",
+		"":                                                                               "pgx",
+	} {
+		if got := dependencyTarget("pgx", dsn); got != want {
+			t.Errorf("%q: %q, want %q", dsn, got, want)
+		}
+	}
+	if got := dependencyTarget("sqlite", ":memory:"); got != "sqlite" {
+		t.Errorf("%q", got)
+	}
+	db := &Database{}
+	err := db.Init(context.Background(), map[string]any{"database_driver": "postgres", "database_dsn_secret": "postgres://ann:pw-1@127.0.0.1:1/orders?connect_timeout=1"})
+	result, execErr := db.Execute(context.Background(), &protocol.Action{Name: "Query", Type: "db_query"})
+	if err == nil || execErr != nil || result.DependencyTarget != "127.0.0.1" {
+		t.Fatalf("%v %v %+v", err, execErr, result)
+	}
+}

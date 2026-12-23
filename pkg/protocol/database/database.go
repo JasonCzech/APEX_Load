@@ -1,12 +1,15 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +58,7 @@ type Database struct {
 	tx                       *sql.Tx
 	driver                   string
 	dsn                      string
+	target                   string
 	queryTimeout             time.Duration
 	maxRows                  int
 	readOnly                 bool
@@ -172,6 +176,7 @@ func (d *Database) Init(ctx context.Context, config map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("database query_timeout_ms %w", err)
 	}
+	d.target = dependencyTarget(d.driver, d.dsn)
 	db, err := sql.Open(d.driver, d.dsn)
 	if err != nil {
 		return d.redactError(err)
@@ -207,7 +212,7 @@ func (d *Database) Execute(ctx context.Context, action *protocol.Action) (*proto
 		ActionName:       protocol.ActionName(action),
 		StartTime:        start,
 		DependencyType:   "database",
-		DependencyTarget: d.driver,
+		DependencyTarget: cmp.Or(d.target, d.driver),
 		Extractions:      make(map[string]string),
 		Success:          true,
 	}
@@ -776,6 +781,21 @@ func (d *Database) execContext(ctx context.Context, query string, args ...any) (
 		return d.tx.ExecContext(ctx, query, args...)
 	}
 	return d.db.ExecContext(ctx, query, args...)
+}
+
+// databaseHostPattern is a plain host name or address: anything else a DSN held
+// is never published.
+var databaseHostPattern = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_.:-]*[a-z0-9_])?$`)
+
+// dependencyTarget is what results name as the database they reached: the DSN's
+// hosts, sorted and joined, never its user, password, port or path. It is the
+// driver when the DSN names none (SQLite) or not only plain hosts.
+func dependencyTarget(driver, dsn string) string {
+	hosts, err := protocol.TargetDSNHosts(driver, dsn)
+	if err != nil || len(hosts) == 0 || slices.ContainsFunc(hosts, func(host string) bool { return len(host) > 253 || !databaseHostPattern.MatchString(host) }) {
+		return driver
+	}
+	return strings.Join(hosts, ",")
 }
 
 func normalizeDriver(driver string) string {

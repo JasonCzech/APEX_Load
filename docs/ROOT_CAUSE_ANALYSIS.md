@@ -246,6 +246,43 @@ evidence.
   (`broker_entity_unmatched`). At most 128 entities are read, the run's own
   first. A change of fewer than about ten messages of depth or lag is noise.
   Brokers do not report rebalances here.
+- **Other protocols.** What the results of other protocols recorded of a
+  dependency gives `dependency/<label>/<protocol>/<measure>`. Times can be
+  causes: `database/query_ms`; `grpc/call_ms` (unary and client-streaming calls)
+  and `grpc/first_message_ms` (the other streams, whose length is the script's
+  doing); `websocket/handshake_ms`, which is connection time,
+  `websocket/ping_rtt_ms` and `websocket/write_wait_ms`; and
+  `java_http/enclosing_ms`. That one is detail when the requests recorded a time
+  to first byte, as it then only restates the server time with the client's own
+  encoding in it. `grpc/deadline_exceeded_rate`, `websocket/reconnects` per 100
+  requests and `java_http/encoding_ms` are detail, the last because it is the
+  load generator's work. Each is a mean or rate over its window's rows, on
+  windows widened, pooled and matched with the baseline's as above, and judged
+  against its sampling error.
+  A browser action names no dependency, so the hosts its page loaded from
+  become dependencies `browser:<host>`, called by that action, with
+  `browser/total_ms` (each action's mean over the host's resources, cached ones
+  left out) and `browser/error_rate` (failed or HTTP 4xx/5xx; a cancelled
+  resource is not counted). Only the host is kept, never a path, query or user.
+  At most 200 resources are read of an action, and the 64 busiest hosts are
+  judged, and in the graph (`browser_hosts_cut`). Browsers archive a bounded
+  sample of what a page loads, so counts are lower bounds:
+  `browser_dependencies_partial` says when resources were over the bound, not
+  archived, or still loading as the action ended. The pages' console errors are
+  the detail series `event/browser/console_error`.
+  A database dependency is named by the hosts of its DSN, sorted and joined,
+  never by its user, path or anything else of it; by its driver when it has no
+  host, as SQLite. Older archives name the driver alone
+  (`database_target_unresolved`). A mapping decision made for `database:<driver>`
+  still applies when the run reached exactly one database host and nothing was
+  decided about that host, and a baseline run's only database is compared with
+  the run's only one when one of them has just the driver's name.
+- **Page metrics as symptoms.** LCP and INP are advisory. An analysis
+  requested with `browser_symptoms: true` reads them as latency symptoms of
+  their group's browser actions, but only when no transaction or action of the
+  run has values enough at one load to be judged itself
+  (`browser_symptoms_unused` otherwise). They still need the qualified clocks
+  every page metric needs to be judged over time.
 - **Client-observed causes.** The same rows give, per dependency,
   `retry_rate` (the engine's attempts beyond the first, per 100 requests),
   `throttled_rate` (the percentage of attempts throttled, such as HTTP 429)
@@ -1031,7 +1068,7 @@ returning v1.
 
 | Route | Access | Returns |
 | --- | --- | --- |
-| `POST /api/v1/tests/{id}/archive/root-cause/analyses` | Editor | 202 with the queued analysis; body `{enrich, baseline_test_id}`. Identical frozen inputs return the existing analysis with 200 |
+| `POST /api/v1/tests/{id}/archive/root-cause/analyses` | Editor | 202 with the queued analysis; body `{enrich, baseline_test_id, browser_symptoms}`. Identical frozen inputs return the existing analysis with 200 |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}` | Viewer | State (`queued`, `running`, `completed`, `failed`, `cancelled`), inputs and, once completed, the `apexload.root_cause.v2` assessment |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel` | Editor | The cancelled analysis; 409 when it already ended |
 | `GET /api/v1/tests/{id}/archive/root-cause/v2` | Viewer | The latest completed analysis, or `{"state":"none"}` |

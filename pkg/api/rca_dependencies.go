@@ -854,10 +854,10 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 		out = append(out, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d joint action-dimension series gave way to other evidence within the series budget", joint)})
 	}
 	if dependencies > 0 {
-		out = append(out, rca.Limitation{Code: limitationDependencyDetailCut, Detail: fmt.Sprintf("%d dependency detail series (total time, throughput, protocol fallbacks, new connections) gave way within the series budget", dependencies)})
+		out = append(out, rca.Limitation{Code: limitationDependencyDetailCut, Detail: fmt.Sprintf("%d dependency detail series (total time, throughput, protocol fallbacks, new connections and what protocols recorded besides time) gave way within the series budget", dependencies)})
 	}
 	if events > 0 {
-		out = append(out, rca.Limitation{Code: limitationProviderEventsCut, Detail: fmt.Sprintf("%d series of pending alerts gave way within the series budget", events)})
+		out = append(out, rca.Limitation{Code: limitationProviderEventsCut, Detail: fmt.Sprintf("%d series of pending alerts or console errors gave way within the series budget", events)})
 	}
 	if percentiles > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationPercentilesUnavailable, Detail: fmt.Sprintf("%d p50 and p99 series gave way within the series budget", percentiles)})

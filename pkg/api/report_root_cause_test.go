@@ -88,10 +88,13 @@ func TestReportRootCauseFromV2(t *testing.T) {
 		t.Errorf("event evidence %q", text)
 	}
 	for id, want := range map[string]string{
-		"dependency/jms_queue:shop/orders/messaging/age_ms": "jms_queue:shop/orders · message age",
-		"dependency/kafka_topic:orders/broker/billing/lag":  "kafka_topic:orders/billing · consumer lag at the broker",
-		"broker/bus-1/orders/depth":                         "bus-1/orders · queue depth",
-		"dependency/broker/server_ms":                       "broker · server time",
+		"dependency/jms_queue:shop/orders/messaging/age_ms":  "jms_queue:shop/orders · message age",
+		"dependency/kafka_topic:orders/broker/billing/lag":   "kafka_topic:orders/billing · consumer lag at the broker",
+		"broker/bus-1/orders/depth":                          "bus-1/orders · queue depth",
+		"dependency/browser:cdn.shop.local/browser/total_ms": "browser:cdn.shop.local · total time",
+		"dependency/grpc:orders:9000/grpc/call_ms":           "grpc:orders:9000 · call time",
+		"event/browser/console_error":                        "browser · console errors",
+		"dependency/broker/server_ms":                        "broker · server time",
 	} {
 		if title := rcaSeriesTitle(id); title != want {
 			t.Errorf("%s: %q", id, title)

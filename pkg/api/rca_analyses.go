@@ -89,6 +89,9 @@ const (
 // dependency series, and the brokers' snapshots are part of the input digest.
 // Intervals with too few results for a p95 are gaps, unless most are, and each
 // transaction gives its p50 and p99 too, on windows that hold enough.
+// Databases are named by host rather than driver, and what gRPC, WebSocket,
+// Java, database and browser actions recorded of their dependencies, the hosts
+// pages loaded from included, are dependency series.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -133,6 +136,9 @@ func projectListed(variable, project string) bool {
 type rcaAnalysisRequest struct {
 	Enrich         bool   `json:"enrich"`
 	BaselineTestID string `json:"baseline_test_id,omitempty"`
+	// BrowserSymptoms reads the pages' LCP and INP as latency symptoms when no
+	// transaction of the run can be judged; they are advisory otherwise.
+	BrowserSymptoms bool `json:"browser_symptoms,omitempty"`
 }
 
 // rcaEvidence is one frozen evidence revision: what the run's archive and
@@ -578,7 +584,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 			request.BaselineTestID = selection.SelectedTestID
 		}
 	}
-	inputs := rca.InputDigests{Archive: archiveDigest, Engine: rcaEngineVersion, SignatureSet: signatures.Version}
+	inputs := rca.InputDigests{BrowserSymptoms: request.BrowserSymptoms, Archive: archiveDigest, Engine: rcaEngineVersion, SignatureSet: signatures.Version}
 	if selection != nil {
 		raw, _ := json.Marshal(selection)
 		inputs.BrowserSelection = sha256BytesHex(raw)
@@ -1201,8 +1207,8 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	rows := newRCARowCollectors(manifest, summaries, archiveArrivalModel(manifest.Provenance.Workload))
 	if err := forEachArchiveTransactionContext(readCtx, record, func(tx *TransactionEvent) error {
 		counter.add(tx.Timestamp)
-		calls.add(tx)
 		rows.add(tx)
+		calls.add(tx, rows.protocols.pageHosts...)
 		return readCtx.Err()
 	}); err != nil {
 		return nil, nil, readErr(err)
@@ -1249,6 +1255,8 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		Steps:       rows.steps.evidence(),
 		Errors:      rows.errors.evidence(),
 		Percentiles: rows.percentiles.evidence(),
+
+		BrowserSymptoms: payload.Inputs.BrowserSymptoms,
 	}
 	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows); err != nil {
 		return nil, nil, err
@@ -1296,6 +1304,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if err != nil {
 		return nil, nil, err
 	}
+	rows.protocols.attachPages(documents)
 	input.Detection.Series = append(input.Detection.Series, documents...)
 	input.Detection.Limitations = append(input.Detection.Limitations, limitations...)
 	input.Detection.DocumentsIncomplete, input.Detection.DocumentsUnreadable = rcaDocumentEvidenceLoss(limitations)
@@ -1315,6 +1324,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if frozen && evidence.DatasetsTruncated {
 		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationImportedDatasetsCut, Detail: fmt.Sprintf("more than %d analysis datasets are associated with the run; the first %d by ID were judged", rcaMaxImportedDatasets, rcaMaxImportedDatasets)})
 	}
+	calls.keepPageHosts(rows.protocols.judgedHosts())
 	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings)
 	input.Graph.Generators = generators.names
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
@@ -1695,13 +1705,13 @@ var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudg
 	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
-	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true,
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
 	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
 var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
-	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true,
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
 	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says

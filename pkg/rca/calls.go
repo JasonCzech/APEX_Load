@@ -323,6 +323,11 @@ func (w symptomWalk) ownChange(dependency string, change *stepChange) (ms, failu
 			if _, measured := change.ms[call.action]; i > 0 || !measured {
 				return 0, 0, false
 			}
+			// A page's action waits for many hosts, and its time is not all of
+			// one of them.
+			if strings.HasPrefix(dependency, DependencyNodeID(DependencyBrowser+":")) && slices.ContainsFunc(w.own[ActionNodeID(call.action)], func(id string) bool { return id != dependency }) {
+				return 0, 0, false
+			}
 			seen[call.action], known = true, true
 			ms += change.ms[call.action]
 			failures += change.errors[call.action]

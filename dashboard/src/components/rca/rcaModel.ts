@@ -168,12 +168,20 @@ export function parseRcaSeries(id: string): RcaSeriesRef {
     const at = parts.findIndex((part, i) => i > 1 && i < parts.length - 1 && (part === 'messaging' || part === 'broker'))
     if (at > 0) return { dimension: 'dependency', name: [...parts.slice(1, at), ...parts.slice(at + 1, -1)].join('/'), metric: parts[parts.length - 1] }
   }
+  // dependency/<protocol>:<target>/<protocol>/<metric>.
+  const segment = parts[parts.length - 2]
+  if (parts[0] === 'dependency' && parts.length >= 4 && PROTOCOL_SEGMENTS.has(segment) && parts[1].startsWith(`${segment}:`)) {
+    return { dimension: 'dependency', name: parts.slice(1, -2).join('/'), metric: parts[parts.length - 1] }
+  }
   if (parts.length >= 3) return { dimension: parts[0], name: parts.slice(1, -1).join('/'), metric: parts[parts.length - 1] }
   return { dimension: '', name: id, metric: '' }
 }
 
 // Go rcaMessagingMetrics.
 const MESSAGING_METRICS = new Set(['offset_lag', 'age_ms', 'redelivery_rate', 'ack_ms', 'depth', 'lag', 'dead_letter'])
+
+// The protocols of Go protocolMeasures.
+const PROTOCOL_SEGMENTS = new Set(['database', 'grpc', 'websocket', 'java_http', 'browser'])
 
 // Go rcaErrorClassTitles.
 const ERROR_CLASS_LABELS: Record<string, string> = {
@@ -224,6 +232,17 @@ const METRIC_LABELS: Record<string, string> = {
   depth: 'queue depth',
   lag: 'consumer lag at the broker',
   dead_letter: 'dead-lettered messages',
+  query_ms: 'query time',
+  call_ms: 'call time',
+  first_message_ms: 'time to first message',
+  deadline_exceeded_rate: 'deadlines exceeded',
+  handshake_ms: 'handshake time',
+  ping_rtt_ms: 'ping round trip',
+  write_wait_ms: 'wait to write',
+  reconnects: 'reconnections',
+  enclosing_ms: 'call time with encoding',
+  encoding_ms: 'encoding time',
+  console_error: 'console errors',
   problem: 'problems',
   alert: 'firing alerts',
   alert_pending: 'pending alerts',

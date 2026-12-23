@@ -55,6 +55,7 @@ func EngineVersion() string {
 		Steps      []any
 		Errors     []any
 		Messaging  []any
+		Protocols  []any
 		Shape      []any
 		Browser    BrowserBaselineParams
 	}{
@@ -69,6 +70,7 @@ func EngineVersion() string {
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct},
 		[]any{MaxMessagingDimensions, MaxMessagingCandidates, MaxBrokerEntities, BrokerMaxAgePolls},
+		[]any{MaxBrowserHosts, MaxBrowserHostCandidates, MaxBrowserRowEntries, MaxBrowserSymptomActions, browserSymptomMetrics},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		DefaultBrowserBaselineParams,
@@ -124,8 +126,11 @@ type InputDigests struct {
 	Baseline         string `json:"baseline,omitempty"`
 	Mapping          string `json:"mapping,omitempty"`
 	Policy           string `json:"policy,omitempty"`
-	Engine           string `json:"engine"`
-	SignatureSet     string `json:"signature_set,omitempty"`
+	// BrowserSymptoms says the analysis was asked to read page metrics as
+	// symptoms.
+	BrowserSymptoms bool   `json:"browser_symptoms,omitempty"`
+	Engine          string `json:"engine"`
+	SignatureSet    string `json:"signature_set,omitempty"`
 }
 
 // Acceptance is the run's SLA verdict.
@@ -291,6 +296,9 @@ type AnalysisInput struct {
 	// Percentiles are the latencies of the same transactions, and
 	// BaselinePercentiles the baseline run's.
 	Percentiles, BaselinePercentiles *PercentileEvidence
+	// BrowserSymptoms asks for the run's LCP and INP to be read as latency
+	// symptoms when no transaction can be judged.
+	BrowserSymptoms bool
 }
 
 // Analyze builds an assessment within budget: acceptance, validity, the
@@ -325,6 +333,10 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "detection: the analysis budget ran out first"})
 	} else {
 		var limitations []Limitation
+		if input.BrowserSymptoms {
+			input.Detection.Series, limitations = browserSymptoms(input.Detection, DefaultDetectParams)
+			out.Limitations = append(out.Limitations, limitations...)
+		}
 		out.Anomalies, out.Detection, limitations = Detect(input.Detection, DefaultDetectParams, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
 		// Which steps account for each transaction's change.

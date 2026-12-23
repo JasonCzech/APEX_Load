@@ -149,8 +149,9 @@ func newGraphCallCollector() *graphCallCollector {
 }
 
 // add records the call an archived row made: its action, the dependency it
-// reached and the business transaction that enclosed it.
-func (c *graphCallCollector) add(tx *TransactionEvent) {
+// reached and the business transaction that enclosed it. pageHosts are the hosts
+// a browser action's page loaded from, each a call of its own.
+func (c *graphCallCollector) add(tx *TransactionEvent, pageHosts ...string) {
 	population := eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType)
 	var call rca.GraphCall
 	switch population {
@@ -164,10 +165,27 @@ func (c *graphCallCollector) add(tx *TransactionEvent) {
 	if call.Action == "" && call.Transaction == "" {
 		return
 	}
-	c.record(call)
-	if (call.Action == "" || call.Transaction == "") && !timeAnatomyRequestExcluded(tx) {
-		c.place(tx, call)
+	calls := []rca.GraphCall{call}
+	if population == "action" {
+		for _, host := range pageHosts {
+			page := call
+			page.DependencyType, page.Target = rca.DependencyBrowser, host
+			calls = append(calls, page)
+		}
 	}
+	for _, call := range calls {
+		c.record(call)
+		if (call.Action == "" || call.Transaction == "") && !timeAnatomyRequestExcluded(tx) {
+			c.place(tx, call)
+		}
+	}
+}
+
+// keepPageHosts drops the calls to page hosts that are not judged.
+func (c *graphCallCollector) keepPageHosts(judged map[string]bool) {
+	maps.DeleteFunc(c.calls, func(call rca.GraphCall, _ bool) bool {
+		return call.DependencyType == rca.DependencyBrowser && !judged[call.Target]
+	})
 }
 
 // incomplete reports whether a transaction may have made a call no row ties
@@ -477,7 +495,8 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 
 // archiveGraphInput gathers a run's frozen graph evidence.
 func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping) rca.GraphInput {
-	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list(), Mappings: mappings}
+	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list()}
+	input.Mappings = aliasDatabaseMappings(mappings, input.Calls)
 	input.Sources, input.Entities, input.Relations = archiveGraphTopology(manifest)
 	if calls.incomplete() {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCallMembershipIncomplete, Detail: "some rows name no VUser, or were too many to follow, so which transaction made every call is not known and no dependency was ruled out for one"})

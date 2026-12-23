@@ -583993,6 +583993,8 @@ paths:
               properties:
                 baseline_test_id:
                   type: string
+                browser_symptoms:
+                  type: boolean
                 enrich:
                   type: boolean
       responses:
@@ -584890,6 +584892,8 @@ paths:
                             type: string
                           browser_selection:
                             type: string
+                          browser_symptoms:
+                            type: boolean
                           engine:
                             type: string
                           evidence_revision:
@@ -585187,6 +585191,8 @@ paths:
                         type: string
                       browser_selection:
                         type: string
+                      browser_symptoms:
+                        type: boolean
                       engine:
                         type: string
                       evidence_revision:
@@ -586561,6 +586567,8 @@ paths:
                             type: string
                           browser_selection:
                             type: string
+                          browser_symptoms:
+                            type: boolean
                           engine:
                             type: string
                           evidence_revision:
@@ -587782,6 +587790,8 @@ paths:
                             type: string
                           browser_selection:
                             type: string
+                          browser_symptoms:
+                            type: boolean
                           engine:
                             type: string
                           evidence_revision:
@@ -588079,6 +588089,8 @@ paths:
                         type: string
                       browser_selection:
                         type: string
+                      browser_symptoms:
+                        type: boolean
                       engine:
                         type: string
                       evidence_revision:
@@ -589863,6 +589875,8 @@ paths:
                             type: string
                           browser_selection:
                             type: string
+                          browser_symptoms:
+                            type: boolean
                           engine:
                             type: string
                           evidence_revision:
@@ -590160,6 +590174,8 @@ paths:
                         type: string
                       browser_selection:
                         type: string
+                      browser_symptoms:
+                        type: boolean
                       engine:
                         type: string
                       evidence_revision:

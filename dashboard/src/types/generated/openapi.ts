@@ -36218,6 +36218,7 @@ export interface operations {
                 "archive": string;
                 "baseline"?: string;
                 "browser_selection"?: string;
+                "browser_symptoms"?: boolean;
                 "engine": string;
                 "evidence_revision": number;
                 "mapping"?: string;
@@ -36303,6 +36304,7 @@ export interface operations {
               "archive": string;
               "baseline"?: string;
               "browser_selection"?: string;
+              "browser_symptoms"?: boolean;
               "engine": string;
               "evidence_revision": number;
               "mapping"?: string;
@@ -47508,6 +47510,7 @@ export interface operations {
       content: {
         "application/json": {
           "baseline_test_id"?: string;
+          "browser_symptoms"?: boolean;
           "enrich"?: boolean;
         };
       };
@@ -94558,6 +94561,7 @@ export interface operations {
                 "archive": string;
                 "baseline"?: string;
                 "browser_selection"?: string;
+                "browser_symptoms"?: boolean;
                 "engine": string;
                 "evidence_revision": number;
                 "mapping"?: string;
@@ -94643,6 +94647,7 @@ export interface operations {
               "archive": string;
               "baseline"?: string;
               "browser_selection"?: string;
+              "browser_symptoms"?: boolean;
               "engine": string;
               "evidence_revision": number;
               "mapping"?: string;
@@ -95076,6 +95081,7 @@ export interface operations {
                 "archive": string;
                 "baseline"?: string;
                 "browser_selection"?: string;
+                "browser_symptoms"?: boolean;
                 "engine": string;
                 "evidence_revision": number;
                 "mapping"?: string;
@@ -95161,6 +95167,7 @@ export interface operations {
               "archive": string;
               "baseline"?: string;
               "browser_selection"?: string;
+              "browser_symptoms"?: boolean;
               "engine": string;
               "evidence_revision": number;
               "mapping"?: string;
@@ -95606,6 +95613,7 @@ export interface operations {
                 "archive": string;
                 "baseline"?: string;
                 "browser_selection"?: string;
+                "browser_symptoms"?: boolean;
                 "engine": string;
                 "evidence_revision": number;
                 "mapping"?: string;

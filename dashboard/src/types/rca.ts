@@ -16,6 +16,7 @@ export interface RcaInputDigests {
   baseline?: string
   mapping?: string
   policy?: string
+  browser_symptoms?: boolean
   engine: string
   signature_set?: string
 }
