@@ -114,7 +114,8 @@ token for Azure APIs. See
      APEXLOAD_SMOKE_TARGET_URL=https://app.corp.example/healthz ./deployments/k8s/smoke-test.sh
      ```
      Set `APEXLOAD_SMOKE_EXPECT_STATUS` when that URL does not return 200.
-     The URL must not carry a user name or password.
+     The URL must not carry a user name or password, and it must answer
+     within the script's 5-second response-time limit.
    - **Secured controller** — set `APEXLOAD_BEARER_TOKEN` or `APEXLOAD_API_KEY`
      (the variables `apexctl` reads) for an account that may create and run
      tests, and `APEXLOAD_SMOKE_PROJECT_ID` for its project.

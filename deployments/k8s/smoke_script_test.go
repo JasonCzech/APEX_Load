@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -39,6 +41,7 @@ type smokeController struct {
 	pollIndex    int
 	scriptStatus int
 	scriptBody   string
+	testBody     string
 }
 
 // smokePoll is one answer to a status poll. transactions and errors are the
@@ -84,6 +87,10 @@ func (c *smokeController) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"id":"script-1"}`)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tests":
 		w.WriteHeader(http.StatusCreated)
+		if c.testBody != "" {
+			_, _ = io.WriteString(w, c.testBody)
+			return
+		}
 		_, _ = io.WriteString(w, `{"id":"test-1","status":"PENDING"}`)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tests/test-1/start":
 		_, _ = io.WriteString(w, `{"status":"starting","test_id":"test-1"}`)
@@ -127,6 +134,18 @@ func (c *smokeController) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// answerCreatesWith overrides the answers to the script upload and the test
+// creation; a zero status or empty body keeps the default.
+func (c *smokeController) answerCreatesWith(scriptStatus int, scriptBody, testBody string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if scriptStatus != 0 {
+		c.scriptStatus = scriptStatus
+	}
+	c.scriptBody = scriptBody
+	c.testBody = testBody
+}
+
 func (c *smokeController) recorded() []smokeRequest {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -142,9 +161,10 @@ func (c *smokeController) find(method, path string) (smokeRequest, bool) {
 	return smokeRequest{}, false
 }
 
-// runSmokeScript runs deployments/k8s/smoke-test.sh against the fake
-// controller and returns its exit code, stdout and stderr.
-func runSmokeScript(t *testing.T, controller *smokeController, env map[string]string, args ...string) (int, string, string) {
+// smokeCommand prepares deployments/k8s/smoke-test.sh to run against the fake
+// controller, with its own home and temporary directories. It returns the
+// command, its output buffers and the temporary directory.
+func smokeCommand(t *testing.T, ctx context.Context, controller *smokeController, env map[string]string, args ...string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the smoke script is a POSIX shell script")
@@ -158,21 +178,25 @@ func runSmokeScript(t *testing.T, controller *smokeController, env map[string]st
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 	command := exec.CommandContext(ctx, "sh", append([]string{script}, args...)...)
 	// Run from an unrelated directory: the default script file must not
 	// depend on the caller standing in the repository root.
 	command.Dir = t.TempDir()
+	home := t.TempDir()
+	scratch := t.TempDir()
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(name)
-		if strings.HasPrefix(upper, "APEXLOAD_") || strings.HasSuffix(upper, "_PROXY") {
+		if strings.HasPrefix(upper, "APEXLOAD_") || strings.HasSuffix(upper, "_PROXY") ||
+			upper == "HOME" || upper == "CURL_HOME" || upper == "TMPDIR" {
 			continue
 		}
 		command.Env = append(command.Env, entry)
 	}
 	command.Env = append(command.Env,
+		"HOME="+home,
+		"CURL_HOME="+home,
+		"TMPDIR="+scratch,
 		"APEXLOAD_CONTROLLER_URL="+controller.server.URL,
 		"APEXLOAD_SMOKE_POLL_INTERVAL=0.05",
 	)
@@ -182,7 +206,30 @@ func runSmokeScript(t *testing.T, controller *smokeController, env map[string]st
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
-	err = command.Run()
+	return command, &stdout, &stderr, scratch
+}
+
+// requireNoSmokeLeftovers fails when the script left its private working
+// directory, which holds the credential headers, behind.
+func requireNoSmokeLeftovers(t *testing.T, scratch string) {
+	t.Helper()
+	entries, err := os.ReadDir(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		t.Fatalf("the smoke script left %s behind in its temporary directory", entry.Name())
+	}
+}
+
+// runSmokeScript runs the smoke script to its end and returns its exit code,
+// stdout and stderr.
+func runSmokeScript(t *testing.T, controller *smokeController, env map[string]string, args ...string) (int, string, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	command, stdout, stderr, scratch := smokeCommand(t, ctx, controller, env, args...)
+	err := command.Run()
 	if ctx.Err() != nil {
 		t.Fatalf("the smoke script did not finish within a minute\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
 	}
@@ -194,6 +241,7 @@ func runSmokeScript(t *testing.T, controller *smokeController, env map[string]st
 		}
 		code = exit.ExitCode()
 	}
+	requireNoSmokeLeftovers(t, scratch)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -358,16 +406,97 @@ func TestSmokeScriptFailures(t *testing.T) {
 	if err := os.WriteFile(notAScript, []byte(`[1]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	notAWrapper := filepath.Join(t.TempDir(), "not-a-wrapper.json")
+	if err := os.WriteFile(notAWrapper, []byte(`{"script":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name         string
 		polls        []smokePoll
 		scriptStatus int
 		scriptBody   string
+		testBody     string
 		env          map[string]string
 		args         []string
 		wantStderr   []string
 		wantNoUpload bool
 	}{
+		{
+			name: "the first group recorded nothing",
+			polls: []smokePoll{
+				{status: "COMPLETE", cumulative: true, runTransactions: 59, groups: map[string]int{"generator-a": 0, "generator-b": 59}},
+			},
+			wantStderr: []string{"group generator-a recorded no transactions while the run as a whole recorded 59"},
+		},
+		{
+			name: "one group is missing from the report",
+			polls: []smokePoll{
+				{status: "COMPLETE", cumulative: true, runTransactions: 59, groups: map[string]int{"generator-a": 59}},
+			},
+			wantStderr: []string{"group generator-b recorded no transactions"},
+		},
+		{
+			name:       "login page answers the test creation",
+			polls:      []smokePoll{{status: "COMPLETE", transactions: 5}},
+			testBody:   "<html>Sign in</html>",
+			wantStderr: []string{"without a test id", "login or proxy page"},
+		},
+		{
+			name:         "target URL whose password holds a slash",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_SMOKE_TARGET_URL": "https://user:secret-pw/x@health.corp.test/healthz"},
+			wantStderr:   []string{"APEXLOAD_SMOKE_TARGET_URL has a port that is not a number"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "target URL whose password starts with digits and a slash",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_SMOKE_TARGET_URL": "https://user:12345/secret-pw@health.corp.test/healthz"},
+			wantStderr:   []string{"APEXLOAD_SMOKE_TARGET_URL must not contain a user name or password"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "controller URL whose password starts with digits and a slash",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_CONTROLLER_URL": "http://admin:12/secret-pw@controller.corp.test"},
+			wantStderr:   []string{"APEXLOAD_CONTROLLER_URL must not contain a user name or password"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "controller URL that is not HTTP",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_CONTROLLER_URL": "ftp://controller.corp.test"},
+			wantStderr:   []string{"APEXLOAD_CONTROLLER_URL must start with http:// or https://"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "target URL with white space",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_SMOKE_TARGET_URL": "https://health.corp.test/healthz "},
+			wantStderr:   []string{"APEXLOAD_SMOKE_TARGET_URL must not contain white space"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "token with a carriage return",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_API_KEY": "secret-token\rX-Injected: 1"},
+			wantStderr:   []string{"APEXLOAD_API_KEY must not contain line breaks"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "threshold too large to compare",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			env:          map[string]string{"APEXLOAD_SMOKE_MIN_TRANSACTIONS": "99999999999999999999"},
+			wantStderr:   []string{"APEXLOAD_SMOKE_MIN_TRANSACTIONS must be a whole number of at most nine digits"},
+			wantNoUpload: true,
+		},
+		{
+			name:         "script wrapper that holds no script",
+			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
+			args:         []string{notAWrapper},
+			wantStderr:   []string{"script file is not a JSON script object"},
+			wantNoUpload: true,
+		},
 		{
 			name: "errors seen before the counters reset",
 			polls: []smokePoll{
@@ -434,7 +563,7 @@ func TestSmokeScriptFailures(t *testing.T) {
 			name:         "script file that is not an object",
 			polls:        []smokePoll{{status: "COMPLETE", transactions: 5}},
 			args:         []string{notAScript},
-			wantStderr:   []string{"script file is not a JSON object"},
+			wantStderr:   []string{"script file is not a JSON script object"},
 			wantNoUpload: true,
 		},
 		{
@@ -501,10 +630,7 @@ func TestSmokeScriptFailures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			controller := newSmokeController(t, tc.polls...)
-			if tc.scriptStatus != 0 {
-				controller.scriptStatus = tc.scriptStatus
-			}
-			controller.scriptBody = tc.scriptBody
+			controller.answerCreatesWith(tc.scriptStatus, tc.scriptBody, tc.testBody)
 			code, stdout, stderr := runSmokeScript(t, controller, tc.env, tc.args...)
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
@@ -593,6 +719,84 @@ func TestSmokeScriptTolerances(t *testing.T) {
 			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 		}
 	})
+	t.Run("group counts that reset on the last poll", func(t *testing.T) {
+		controller := newSmokeController(t,
+			smokePoll{status: "RUNNING", cumulative: true, runTransactions: 10, groups: map[string]int{"generator-a": 5, "generator-b": 5}},
+			smokePoll{status: "COMPLETE", cumulative: true, groups: map[string]int{"generator-a": 0, "generator-b": 0}},
+		)
+		code, stdout, stderr := runSmokeScript(t, controller, nil)
+		if code != 0 || !strings.Contains(stdout, "smoke_test=passed state=COMPLETE transactions=10 errors=0") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+	})
+	t.Run("no group counts reported", func(t *testing.T) {
+		controller := newSmokeController(t, smokePoll{status: "COMPLETE", transactions: 4})
+		code, stdout, stderr := runSmokeScript(t, controller, nil)
+		if code != 0 || !strings.Contains(stderr, "no per-group counts, so only the run total was checked") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+	})
+	t.Run("counters that are not usable numbers", func(t *testing.T) {
+		controller := newSmokeController(t, smokePoll{raw: `{"id":"test-1","status":"complete","live_metrics":{` +
+			`"run_total_transactions":1e30,"run_total_errors":"many",` +
+			`"groups":{"generator-a":{"run_transactions":1e30},"generator-b":{"run_transactions":7.9}}}}`})
+		code, stdout, stderr := runSmokeScript(t, controller, nil)
+		if code != 0 || !strings.Contains(stdout, "smoke_test=passed state=COMPLETE transactions=999999999 errors=0") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+	})
+	t.Run("IPv6 target URL without a port", func(t *testing.T) {
+		controller := newSmokeController(t, smokePoll{status: "COMPLETE", transactions: 4})
+		code, stdout, stderr := runSmokeScript(t, controller, map[string]string{
+			"APEXLOAD_SMOKE_TARGET_URL": "http://[fd00::1]/healthz?email=a@b.test",
+		})
+		if code != 0 || !strings.Contains(stdout, "target=http://[fd00::1]\n") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+		upload, _ := controller.find(http.MethodPost, "/api/v1/scripts")
+		if !strings.Contains(string(upload.Body), `"target": "/healthz?email=a@b.test"`) {
+			t.Fatalf("target path and query not kept: %s", upload.Body)
+		}
+	})
+	t.Run("own script whose config is not an object is left to the controller", func(t *testing.T) {
+		scriptFile := filepath.Join(t.TempDir(), "own-script.json")
+		if err := os.WriteFile(scriptFile, []byte(`{"script":{"config":"x"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		controller := newSmokeController(t, smokePoll{status: "COMPLETE", transactions: 4})
+		code, stdout, stderr := runSmokeScript(t, controller, nil, scriptFile)
+		if code != 0 || !strings.Contains(stdout, "target=the script target\n") || strings.Contains(stderr, "jq:") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+	})
+	t.Run("own script whose password holds a slash", func(t *testing.T) {
+		scriptFile := filepath.Join(t.TempDir(), "own-script.json")
+		if err := os.WriteFile(scriptFile, []byte(`{"name":"Own","protocol":"http","config":{"base_url":"https://svc:own/secret@app.test"},"actions":[]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		controller := newSmokeController(t, smokePoll{status: "COMPLETE"})
+		code, stdout, stderr := runSmokeScript(t, controller, nil, scriptFile)
+		if code != 1 || !strings.Contains(stdout, "target=the script target\n") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+		if strings.Contains(stdout+stderr, "secret") {
+			t.Fatalf("output repeats the script's password:\n%s\n%s", stdout, stderr)
+		}
+	})
+	t.Run("own script with credentials in its URL", func(t *testing.T) {
+		scriptFile := filepath.Join(t.TempDir(), "own-script.json")
+		if err := os.WriteFile(scriptFile, []byte(`{"name":"Own","protocol":"http","config":{"base_url":"https://svc:own-secret@app.test"},"actions":[]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		controller := newSmokeController(t, smokePoll{status: "COMPLETE"})
+		code, stdout, stderr := runSmokeScript(t, controller, nil, scriptFile)
+		if code != 1 || !strings.Contains(stdout, "target=https://app.test\n") || !strings.Contains(stderr, "from https://app.test:") {
+			t.Fatalf("exit code = %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+		if strings.Contains(stdout+stderr, "own-secret") {
+			t.Fatalf("output repeats the script's password:\n%s\n%s", stdout, stderr)
+		}
+	})
 	t.Run("a status poll that is not JSON is retried", func(t *testing.T) {
 		controller := newSmokeController(t,
 			smokePoll{raw: "<html>Bad gateway</html>"},
@@ -613,6 +817,34 @@ func TestSmokeScriptTolerances(t *testing.T) {
 		})
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+	})
+	t.Run("localhost and IPv6 loopback controllers skip the proxy too", func(t *testing.T) {
+		deadProxy := map[string]string{"http_proxy": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9"}
+		controller := newSmokeController(t, smokePoll{status: "COMPLETE", transactions: 4})
+		env := map[string]string{"APEXLOAD_CONTROLLER_URL": strings.Replace(controller.server.URL, "127.0.0.1", "localhost", 1)}
+		for name, value := range deadProxy {
+			env[name] = value
+		}
+		if code, stdout, stderr := runSmokeScript(t, controller, env); code != 0 {
+			t.Fatalf("localhost: exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+		}
+
+		listener, err := net.Listen("tcp6", "[::1]:0")
+		if err != nil {
+			t.Skipf("no IPv6 loopback on this machine: %v", err)
+		}
+		v6 := &smokeController{t: t, polls: []smokePoll{{status: "COMPLETE", transactions: 4}}, scriptStatus: http.StatusCreated}
+		v6.server = httptest.NewUnstartedServer(http.HandlerFunc(v6.serve))
+		_ = v6.server.Listener.Close()
+		v6.server.Listener = listener
+		v6.server.Start()
+		t.Cleanup(v6.server.Close)
+		if !strings.HasPrefix(v6.server.URL, "http://[::1]:") {
+			t.Fatalf("unexpected IPv6 server URL %q", v6.server.URL)
+		}
+		if code, stdout, stderr := runSmokeScript(t, v6, deadProxy); code != 0 {
+			t.Fatalf("[::1]: exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 		}
 	})
 	t.Run("credentials are trimmed", func(t *testing.T) {
@@ -651,4 +883,36 @@ func TestSmokeScriptTolerances(t *testing.T) {
 			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 		}
 	})
+}
+
+func TestSmokeScriptCleansUpWhenTheTerminalCloses(t *testing.T) {
+	controller := newSmokeController(t, smokePoll{status: "RUNNING", transactions: 3})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	command, stdout, stderr, scratch := smokeCommand(t, ctx, controller, map[string]string{
+		"APEXLOAD_BEARER_TOKEN": "token-value",
+	})
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, polled := controller.find(http.MethodGet, "/api/v1/tests/test-1"); polled {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = command.Process.Kill()
+			t.Fatalf("the smoke script never polled the run\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := command.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	err := command.Wait()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 130 {
+		t.Fatalf("after SIGHUP: err = %v, want exit code 130\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	requireNoSmokeLeftovers(t, scratch)
 }

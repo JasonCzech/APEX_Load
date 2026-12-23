@@ -55,7 +55,30 @@ require_cmd() {
 
 require_number() {
   case "$2" in
-    '' | *[!0-9]*) die "$1 must be a whole number, got '$2'" ;;
+    '' | *[!0-9]* | ??????????*) die "$1 must be a whole number of at most nine digits, got '$2'" ;;
+  esac
+}
+
+# require_plain_url NAME URL refuses a URL this script will not print or send
+# as given: no scheme, white space, or a user name and password. A port that
+# is not a number is how a password holding "/" shows up.
+require_plain_url() {
+  case "$2" in
+    *[[:space:]]*) die "$1 must not contain white space" ;;
+    http://?* | https://?*) ;;
+    *) die "$1 must start with http:// or https://" ;;
+  esac
+  plain_authority=$(authority_of "$2")
+  plain_port=${plain_authority##*]}
+  case "$plain_port" in
+    *:*) plain_port=${plain_port##*:} ;;
+    *) plain_port=0 ;;
+  esac
+  case "$plain_authority" in
+    *@*) die "$1 must not contain a user name or password" ;;
+  esac
+  case "$plain_port" in
+    '' | *[!0-9]*) die "$1 has a port that is not a number; a user name or password is not allowed in it" ;;
   esac
 }
 
@@ -95,25 +118,21 @@ if [ -n "${APEXLOAD_SMOKE_TARGET_TRANSACTIONS:-}" ]; then
 fi
 
 case "$CONTROLLER_URL" in
-  http://?* | https://?*) ;;
-  *) die "APEXLOAD_CONTROLLER_URL must start with http:// or https://" ;;
-esac
-controller_authority=$(authority_of "$CONTROLLER_URL")
-case "$controller_authority" in
   *@*) die "APEXLOAD_CONTROLLER_URL must not contain a user name or password; use APEXLOAD_BEARER_TOKEN or APEXLOAD_API_KEY" ;;
 esac
+require_plain_url APEXLOAD_CONTROLLER_URL "$CONTROLLER_URL"
+controller_authority=$(authority_of "$CONTROLLER_URL")
 
 [ -f "$SCRIPT_FILE" ] || die "script file not found: $SCRIPT_FILE"
-jq -e 'type == "object"' "$SCRIPT_FILE" >/dev/null 2>&1 || die "script file is not a JSON object: $SCRIPT_FILE"
+jq -e 'type == "object" and ((has("script") | not) or (.script | type == "object"))' "$SCRIPT_FILE" >/dev/null 2>&1 ||
+  die "script file is not a JSON script object: $SCRIPT_FILE"
 
 if [ -n "$TARGET_URL" ]; then
   [ "$#" -eq 0 ] || die "APEXLOAD_SMOKE_TARGET_URL replaces the default script's target; with your own script file, set the target in that file instead"
-  case "$TARGET_URL" in
-    http://?* | https://?*) ;;
-    *) die "APEXLOAD_SMOKE_TARGET_URL must start with http:// or https://" ;;
-  esac
-  case "$(authority_of "$TARGET_URL")" in
-    *@*) die "APEXLOAD_SMOKE_TARGET_URL must not contain a user name or password" ;;
+  require_plain_url APEXLOAD_SMOKE_TARGET_URL "$TARGET_URL"
+  # An "@" before the query can be the end of a password that holds "/".
+  case "${TARGET_URL%%[?#]*}" in
+    *@*) die "APEXLOAD_SMOKE_TARGET_URL must not contain a user name or password; write an @ in the path as %40" ;;
   esac
 elif [ -n "${APEXLOAD_SMOKE_EXPECT_STATUS:-}" ]; then
   die "APEXLOAD_SMOKE_EXPECT_STATUS applies only with APEXLOAD_SMOKE_TARGET_URL; otherwise the status check is the one in the script file"
@@ -237,7 +256,13 @@ jq --arg url "$TARGET_URL" --argjson status "$EXPECT_STATUS" --arg project "$PRO
 }
 [ -s "$work/script.json" ] || die "could not build the smoke script from $SCRIPT_FILE; check APEXLOAD_SMOKE_TARGET_URL"
 
-target_base=$(jq -r '.script.config.base_url // "the script target"' "$work/script.json")
+# The name printed for the target never includes a user name or password that
+# a script file of your own may carry in its base URL.
+target_base=$(jq -r '
+  (.script.config | if type == "object" then .base_url else null end)
+  | if type == "string" and . != "" then sub("://[^/?#]*@"; "://") else "the script target" end
+  | if test("@") then "the script target" else . end
+' "$work/script.json" 2>/dev/null) || die "could not read the target from $SCRIPT_FILE"
 echo "controller=$CONTROLLER_URL"
 echo "target=$target_base"
 
@@ -335,15 +360,19 @@ SUMMARY
   poll=$((poll + 1))
 done
 
-unreachable_hint="check that the firewall or proxy allows it, the proxy mode and CA bundle on the generators, and the expected status; set APEXLOAD_SMOKE_TARGET_URL to a URL the cluster may reach"
+unreachable_hint="check that the firewall or proxy allows it, the proxy mode and CA bundle on the generators, the expected status, and that it answers within the script's response-time limit; set APEXLOAD_SMOKE_TARGET_URL to a URL the cluster may reach"
 if [ "$transactions" -lt "$MIN_TRANSACTIONS" ]; then
   die "the run ended COMPLETE with $transactions transactions (need $MIN_TRANSACTIONS). The generators could not get a passing response from $target_base: $unreachable_hint"
 fi
-for group_result in "generator-a=$group_a" "generator-b=$group_b"; do
-  if [ "${group_result#*=}" -eq 0 ]; then
-    die "group ${group_result%%=*} recorded no transactions while the run as a whole recorded $transactions. The generator that ran it could not get a passing response from $target_base: $unreachable_hint"
-  fi
-done
+if [ "$group_a" -lt 0 ] && [ "$group_b" -lt 0 ]; then
+  echo "smoke: the controller reported no per-group counts, so only the run total was checked" >&2
+else
+  for group_result in "generator-a=$group_a" "generator-b=$group_b"; do
+    if [ "${group_result#*=}" -le 0 ]; then
+      die "group ${group_result%%=*} recorded no transactions while the run as a whole recorded $transactions. The generator that ran it could not get a passing response from $target_base: $unreachable_hint"
+    fi
+  done
+fi
 if [ "$errors" -gt "$MAX_ERRORS" ]; then
   die "the run ended COMPLETE with $errors errors (allowed: $MAX_ERRORS) and $transactions transactions against $target_base; open run $test_id in the dashboard for the failing requests"
 fi
