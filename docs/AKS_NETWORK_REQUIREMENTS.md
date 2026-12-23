@@ -79,12 +79,11 @@ connect to PostgreSQL or Redis.
      bypasses UDRs on `private-endpoints`. **If using NVA SNAT together with
      `privateEndpointNetworkPolicies = "Enabled"`, add the Bastion NVA's SNAT
      IP/subnet to `private-endpoints` Inbound NSG rules `100`–`140`**, or row
-     `4096` (`Deny Any`) will drop the SNATed traffic. The repository
-     Terraform cannot express this: its only extra-source input,
-     `private_endpoint_allowed_source_cidrs`, opens TCP `443` and `5432` only,
-     so Redis (`10000`/`6380`) and SMB (`445`) from a SNAT address would still
-     be denied. For this case set `manage_nsgs = false` and attach a
-     customer-managed NSG to `private-endpoints`. If a single SNAT
+     `4096` (`Deny Any`) will drop the SNATed traffic. In the repository
+     Terraform, put the SNAT address in
+     `private_endpoint_allowed_source_cidrs`; it opens every port of the
+     endpoints that are deployed (`443`, `5432`, Redis `10000` or `6380`, SMB
+     `445`, Event Hubs `5671`/`9093`). If a single SNAT
      IP/subnet is shared by `aks-system` and `aks-generators`, enforce
      `aks-system`-only access to `5432`, `6380`/`10000`, and `445` in the
      Bastion NVA firewall policy (or assign distinct SNAT IPs per node subnet).
@@ -201,10 +200,14 @@ Required setup:
   Azure Load Balancer Service on your own VNet (either ingress topology below
   when it uses an internal LB) needs the AKS **cluster identity** to hold
   `Network Contributor` on the VNet, or at least read/join on the subnet.
-  Without it the Service stays `Pending`. The repository Terraform creates the
-  cluster with a system-assigned identity and does **not** grant this role
-  yet; grant it after the first apply (a pre-created user-assigned identity
-  would need `aks.tf` edited, because the identity type is fixed).
+  Without it the Service stays `Pending`. The repository Terraform grants this
+  in the customer-network modes (`userDefinedRouting`/`none`, bring-your-own
+  VNet, private cluster) and when managed NGINX is `Internal`. For other
+  internal load balancers on a default cluster set
+  `aks_manage_network_role_assignments = true`, and list a separate load
+  balancer subnet in `aks_load_balancer_subnet_ids`. If Terraform may not
+  assign roles on your VNet, set it to `false` and have the owner grant what
+  the `aks_control_plane_required_role_assignments` output lists.
 - **Load-test traffic (generators -> systems under test):** Generators send
   high-volume HTTP/1.1, HTTP/2, HTTP/3 (UDP `443`), WebSocket, gRPC, or
   messaging traffic to target systems under test (SUTs). If load traffic
@@ -389,9 +392,11 @@ two standard AKS layers rather than contradicting alternatives:
 > opt-in `acr` (`acr_private_endpoint_enabled`, default `false`, promotes
 > `acr_sku` to `Premium` when enabled) and `eventhubs` (when
 > `eventhubs_enabled=true`). Private AKS API server DNS zones (`management`) are
-> created by AKS (`"System"`) or set to `"None"`; custom zone IDs via
-> `existing_private_dns_zone_ids["aks"]` or `aks_private_dns_zone_id` require a
-> `UserAssigned` cluster identity with `Private DNS Zone Contributor`.
+> created by AKS (`"System"`), omitted (`"None"`, which also needs
+> `aks_private_cluster_public_fqdn_enabled = true`), or your own zone via
+> `aks_private_dns_zone_id` or `existing_private_dns_zone_ids["aks"]`; for
+> your own zone the module creates the `UserAssigned` identity and grants
+> `Private DNS Zone Contributor`.
 
 ### DNS forwarding for centrally owned zones
 
@@ -459,20 +464,19 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 > subnet that tag can match **any** address. Allow rows alone therefore do
 > not restrict who reaches the nodes. To make row `100` a real restriction,
 > keep the allow rows `100`–`125` and add the deny row `4000` shown below.
-> The repository Terraform creates only a client-source rule (Terraform
-> priority `100`, when `inbound_source_cidrs` is set) and a node-to-node rule
-> (Terraform priority `120`) on each node subnet; on `aks-generators` these
-> numbers differ from the table below, so give added rules other priorities
-> (`110` and `125` are free). It does not create the
-> `AzureLoadBalancer` row, the Pod CIDR row (`125`) or a deny, so
-> `inbound_source_cidrs` does not by itself block other VNet, peered or
-> on-premises sources. Before adding the deny to the managed NSG, first add
-> the `AzureLoadBalancer` row and the Pod CIDR row to **both** node NSGs:
-> a deny at `4000` is evaluated before Azure's default probe rule (`65001`),
-> and the `VirtualNetwork` tag includes the probe address `168.63.129.16` and
-> can include the Pod CIDR, so health probes and cross-node pod traffic would
-> otherwise be dropped. Alternatively use `manage_nsgs = false` with your own
-> NSG.
+> On the node NSGs it manages, the repository Terraform creates these rows
+> when `inbound_source_cidrs` is set: clients (`100`), `AzureLoadBalancer`
+> (`110`), AKS nodes (`120`), Pod CIDR (`125`, from `aks_pod_cidr`, default
+> `10.244.0.0/16`) and the deny (`4000`), all with destination Any. On
+> `aks-generators` the numbers differ from the table below. `aks-system` also
+> gets `130` for Container Apps/Instances generators in the VNet.
+> `inbound_deny_unlisted_vnet_sources` overrides the deny. Nothing is created
+> on a bring-your-own VNet or on a default `loadBalancer` cluster without
+> `manage_nsgs = true`; there `inbound_source_cidrs` has no effect and
+> Terraform warns. On your own NSG, add the probe and Pod CIDR rows to both
+> node subnets before the deny: `4000` is evaluated before Azure's default
+> probe rule (`65001`), and the `VirtualNetwork` tag includes the probe
+> address `168.63.129.16` and can include the Pod CIDR.
 
 > **NSG evaluation order under UDR vs. explicit HTTP proxy:** In Azure,
 > outbound NSG rules are evaluated *before* UDR routing against the packet's
@@ -518,7 +522,7 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 | `aks-system` | Inbound | 110 | `AzureLoadBalancer` | `aks-system` | Any | Allow | Mandatory Azure LB health probes (do not block). |
 | `aks-system` | Inbound | 120 | `aks-system` and `aks-generators` node subnet CIDRs (not the `VirtualNetwork` tag, which also covers peered and on-premises ranges) | `aks-system` | Any | Allow | Intra-cluster node-to-node, control-plane, peer, and monitoring traffic (with the deny row `4000`, also add row 125 below). |
 | `aks-system` | Inbound | 125 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): unencapsulated `Pod CIDR ↔ Pod CIDR` (e.g. CoreDNS, Prometheus/KEDA `9090`/`9091`, peer `8080`/`8090`) and `Node CIDR → Pod CIDR` (e.g. `externalTrafficPolicy: Cluster` forwarding on `8080`). |
-| `aks-system` | Inbound | 4000 | `VirtualNetwork` | Any | Any | Deny | Makes row `100` effective by overriding the default `AllowVnetInBound`. Add only after rows `100`–`125` are in place; row `110` (`AzureLoadBalancer`) must stay above it. With API Server VNet Integration, first add an allow for the API server subnet. On a private cluster whose node subnet has private-endpoint network policies enabled, also allow operator and CI sources to TCP `443` (the API server private endpoint sits in the node subnet). Not created by the repository Terraform today. |
+| `aks-system` | Inbound | 4000 | `VirtualNetwork` | Any | Any | Deny | Makes row `100` effective by overriding the default `AllowVnetInBound`. Add only after rows `100`–`125` are in place; row `110` (`AzureLoadBalancer`) must stay above it. With API Server VNet Integration, first add an allow for the API server subnet. On a private cluster whose node subnet has private-endpoint network policies enabled, also allow operator and CI sources to TCP `443` (the API server private endpoint sits in the node subnet). Created by the repository Terraform on managed node NSGs when `inbound_source_cidrs` is set. |
 | `aks-system` | Outbound | 100 | `aks-system` | `private-endpoints` | TCP `5432`, `6380`, `10000`, `443`, `445`, `5671`, `9093` | Allow | Private Endpoints for PostgreSQL, Redis, Blob, Files, Key Vault, ACR, and Event Hubs (HTTPS/AMQP/Kafka). |
 | `aks-system` | Outbound | 105 | `aks-system` (and Pod CIDR) | `aks-generators` (and Pod CIDR) | TCP `9090` | Allow | Controller-to-generator gRPC control plane (pod-to-pod traffic originates from and targets the overlay Pod CIDR under Azure CNI Overlay). |
 | `aks-system` | Outbound | 106 | `aks-system` (and Pod CIDR) | `aks-system` (and Pod CIDR) | TCP `8080`, `8090` | Allow | Scale-out controller-to-controller peer traffic (optional; originates from and targets the overlay Pod CIDR under Azure CNI Overlay). |
@@ -529,7 +533,7 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 | `aks-generators` | Inbound | 110 | `AzureLoadBalancer` | `aks-generators` | Any | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (and for Case A when NGINX does not use `externalTrafficPolicy: Local`). |
 | `aks-generators` | Inbound | 115 | Client / upstream reverse-proxy CIDRs (`Internet` service tag for public LB; Terraform's `inbound_source_cidrs` accepts CIDRs only — set `inbound_allow_generator_subnet = false` to omit this rule when `loadgen` is excluded or `externalTrafficPolicy: Local` is used) | Any (frontend IP with Floating IP) | TCP `80`, `443` (Case A NGINX) or `8080` (`aks-ha` / `aks-scaleout`), or `NodePort` `30000–32767` if Floating IP disabled | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): required if `loadgen` is **not** excluded from external Load Balancers via node-pool label `node.kubernetes.io/exclude-from-external-load-balancers=true` (use the allocated `NodePort` if `azure-disable-load-balancer-floating-ip: "true"` is set). |
 | `aks-generators` | Inbound | 125 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR, Node CIDRs | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): `Node CIDR ↔ Node CIDR` (e.g. Cilium health probes, node-level metrics scrapes), `Node CIDR → Pod CIDR`, and `Pod CIDR ↔ Pod CIDR` (e.g. controller gRPC `9090` or cluster system DaemonSet/agent traffic). |
-| `aks-generators` | Inbound | 4000 | `VirtualNetwork` | Any | Any | Deny | Same purpose as `aks-system` row `4000`. Requires rows `100` and `125` (and `110`/`115` when they apply) above it. Not created by the repository Terraform today. |
+| `aks-generators` | Inbound | 4000 | `VirtualNetwork` | Any | Any | Deny | Same purpose as `aks-system` row `4000`. Requires rows `100` and `125` (and `110`/`115` when they apply) above it. Created by the repository Terraform on managed node NSGs when `inbound_source_cidrs` is set. |
 | `aks-generators` | Outbound | 100 | `aks-generators` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Key Vault secrets, ACR image pulls, optional Event Hubs (plus the Blob checkpoint account for Event Hubs processor-mode scripts). |
 | `aks-generators` | Outbound | 102 | `aks-generators` | `aks-system` (and Pod CIDR) | TCP `8080` (or Case A NGINX pod ports) | Allow | Conditional (Case A `externalTrafficPolicy: Cluster` even on single-controller, plus `aks-ha` / `aks-scaleout`): cross-node forwarding when `loadgen` is not excluded from external Load Balancers (forwarded destination is the controller or NGINX pod's overlay Pod CIDR IP). |
 | `aks-generators` | Outbound | 104 | Overlay Pod CIDR, Node CIDRs | Overlay Pod CIDR, Node CIDRs | Any | Allow | Conditional (deny-default NSGs under Azure CNI Overlay): `Node CIDR ↔ Node CIDR` (e.g. Cilium health probes), `Node CIDR → Pod CIDR`, and `Pod CIDR ↔ Pod CIDR` (incl. pod-to-CoreDNS `UDP/TCP 53`). |
@@ -541,7 +545,7 @@ to pod IPs on `8080`), and `Pod CIDR ↔ Pod CIDR` (for example controller
 | `private-endpoints` | Inbound | 120 | `aks-system` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Blob Storage, Key Vault, ACR, and optional Event Hubs (HTTPS/AMQP/Kafka). |
 | `private-endpoints` | Inbound | 130 | `aks-system` | `private-endpoints` | TCP `445` | Allow | Azure Files SMB (`aks-ha` shared PVC). |
 | `private-endpoints` | Inbound | 140 | `aks-generators` | `private-endpoints` | TCP `443`, `5671`, `9093` | Allow | Key Vault read-only, ACR pulls, optional Event Hubs. |
-| `private-endpoints` | Inbound | 4096 | Any | `private-endpoints` | Any | Deny | Default-deny other lateral traffic into PE subnet (if PE traffic crosses a SNATing Bastion NVA, add the NVA SNAT IP/subnet to rows `100`–`140` above; if both node subnets share one SNAT IP/subnet, enforce `aks-system`-only access to `5432`, `6380`/`10000`, and `445` in the NVA firewall policy or use distinct SNAT IPs per subnet; the repository Terraform cannot add Redis or SMB ports for a SNAT source, so that case needs a customer-managed NSG). |
+| `private-endpoints` | Inbound | 4096 | Any | `private-endpoints` | Any | Deny | Default-deny other lateral traffic into PE subnet (if PE traffic crosses a SNATing Bastion NVA, add the NVA SNAT IP/subnet to rows `100`–`140` above; if both node subnets share one SNAT IP/subnet, enforce `aks-system`-only access to `5432`, `6380`/`10000`, and `445` in the NVA firewall policy or use distinct SNAT IPs per subnet; in the repository Terraform use `private_endpoint_allowed_source_cidrs`). |
 
 ---
 
@@ -821,6 +825,7 @@ NGINX appliance in front of an internal load balancer has to set them itself:
   balancer when the annotation is absent.
 - The AKS cluster identity needs `Network Contributor` on the VNet (or
   read/join on the subnet); see "Other connections and platform requirements".
+  The repository Terraform grants it in the customer-network modes.
 - `NetworkPolicy/apexload-controller-ingress` must admit the NGINX source
   (`networkPolicy.ingressFrom` with `externalTrafficPolicy: Local`). The
   chart default admits only the managed-NGINX namespace, which would drop all

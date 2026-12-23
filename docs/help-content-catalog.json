@@ -671,6 +671,7 @@
       "Migrating from on-prem Kubernetes",
       "Operational notes",
       "Integration readiness",
+      "Customer network Kustomize components",
       "Azure Monitor managed Prometheus overlay"
     ]
   },

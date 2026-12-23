@@ -23,32 +23,85 @@ location    = "eastus2"
 # trusted egress CIDRs. Empty keeps evaluation-mode public endpoints open.
 # public_network_allowed_cidrs = ["203.0.113.0/24"]
 
-# Customer network constraints (see docs/AKS_NETWORK_REQUIREMENTS.md):
-# 1) Hybrid Bastion UDR + pod-level HTTP proxy (leave aks_http_proxy_config = null
-#    so node/OS binary pulls stay on the UDR):
-# aks_outbound_type          = "userDefinedRouting"
-# egress_firewall_private_ip = "10.50.0.4"
-# aks_web_app_routing_enabled = false
-# inbound_source_cidrs       = ["10.50.2.0/24"]
-# inbound_destination_ports  = ["80", "443"]
-# application_proxy_cidrs    = ["10.50.1.10/32"]
-# application_proxy_ports    = ["3128"]
+# Customer network constraints (see docs/AKS_NETWORK_REQUIREMENTS.md). Each
+# numbered block is a separate starting point; addresses are examples. In all of
+# them the cluster gets a user-assigned identity with Network Contributor on the
+# AKS subnets, which an in-cluster NGINX behind an internal load balancer needs.
 #
-# 2) Private cluster + ACR Artifact Cache bootstrap (supply a pre-configured
-#    ACR with MCR/MAR cache rules, a Private Endpoint, and anonymous pull enabled
-#    for bootstrap; using a UserAssigned kubelet identity with AcrPull requires
-#    editing aks.tf away from SystemAssigned):
+# 1) UDR to a customer firewall in a hub VNet (10.50.0.0/16 here) + pod-level
+#    HTTP proxy, on the VNet this module creates (10.42.0.0/16). Leave
+#    aks_http_proxy_config = null so node/OS binary pulls stay on the UDR.
+# aks_outbound_type           = "userDefinedRouting"
+# egress_firewall_private_ip  = "10.50.0.4"
+# hub_vnet_id                 = "/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/virtualNetworks/hub-vnet"
+# hub_peering_create_reverse  = true # needs rights on the hub, in this subscription
+# aks_web_app_routing_enabled = false
+# inbound_source_cidrs        = ["10.50.2.0/24"] # also denies all other VNet/peered/on-premises sources
+# inbound_destination_ports   = ["80", "443"]
+# application_proxy_cidrs     = ["10.50.1.10/32"]
+# application_proxy_ports     = ["3128"]
+#    If the hub owner must create the hub half of the peering, drop
+#    hub_peering_create_reverse and work in two steps:
+#      a. terraform apply -target=azurerm_virtual_network.main
+#         The hub owner then peers the hub to that VNet (output vnet_id), allowing
+#         gateway transit if you set hub_peering_use_remote_gateways = true.
+#      b. Set the line below and run the full apply; it adds the spoke half.
+#    If the firewall is reachable another way, drop hub_vnet_id too and set it:
+# egress_firewall_connectivity_confirmed = true
+#    If internal load balancers use their own subnet (azure-load-balancer-internal-subnet):
+# aks_load_balancer_subnet_ids = {
+#   ingress = "/subscriptions/.../virtualNetworks/.../subnets/ingress"
+# }
+#
+# 2) Network-isolated private cluster that bootstraps from your own Premium ACR
+#    (cache rule mcr.microsoft.com/* -> aks-managed-repository/*). Created here: a
+#    private endpoint for it, in the same privatelink.azurecr.io zone as the APEX
+#    registry, and a kubelet identity with AcrPull on it.
+# aks_outbound_type                   = "none"
 # aks_private_cluster_enabled         = true
 # aks_web_app_routing_enabled         = false
 # acr_private_endpoint_enabled        = true
 # aks_bootstrap_artifact_source       = "Cache"
-# aks_bootstrap_container_registry_id = "/subscriptions/.../registries/bootstrap-acr"
+# aks_bootstrap_container_registry_id = "/subscriptions/.../resourceGroups/.../providers/Microsoft.ContainerRegistry/registries/bootstrapacr"
+#    Leaving this mode later: the cluster keeps that kubelet identity for life. First
+#    set the line below, or Terraform deletes an identity the nodes still use. Then set
+#    aks_bootstrap_artifact_source = "Direct". Never just remove it: the cluster
+#    would stay on Cache without the pull role and private endpoint it needs:
+# aks_bootstrap_kubelet_identity_enabled = true
+#    Any existing cluster without that identity, including one adopting this registry
+#    now, must use false instead, or it is replaced. Grant its own kubelet identity
+#    (output aks_kubelet_identity) the pull role by hand before the apply, and import
+#    the assignment:
+# aks_bootstrap_kubelet_identity_enabled = false
+#    If you may not assign roles, set aks_manage_network_role_assignments = false and
+#    either supply identities that already hold the roles:
+# existing_aks_control_plane_identity_id           = "/subscriptions/.../userAssignedIdentities/aks-control-plane"
+# existing_aks_control_plane_identity_principal_id = "00000000-0000-0000-0000-000000000000"
+# existing_aks_kubelet_identity = {
+#   id           = "/subscriptions/.../userAssignedIdentities/aks-kubelet"
+#   client_id    = "00000000-0000-0000-0000-000000000000"
+#   principal_id = "00000000-0000-0000-0000-000000000000"
+# }
+#    or create the identities first, have the owner grant what the output
+#    aks_control_plane_required_role_assignments lists, then run the full apply:
+#      terraform apply \
+#        -target=azurerm_user_assigned_identity.aks_control_plane \
+#        -target=azurerm_user_assigned_identity.aks_kubelet \
+#        -target=azurerm_subnet.aks_system -target=azurerm_subnet.aks_generators \
+#        -target=azurerm_route_table.aks_egress
 #
-# 3) Bring-your-own landing-zone VNet, subnets, and Private DNS zones:
+# 3) Bring-your-own landing-zone VNet, subnets, and Private DNS zones. Attach the
+#    0.0.0.0/0 route table to the AKS subnets, and link the zones to the VNet (or
+#    make its DNS servers resolve them), before the apply:
+# aks_outbound_type                    = "userDefinedRouting"
+# aks_web_app_routing_enabled          = false
 # existing_vnet_id                     = "/subscriptions/.../virtualNetworks/customer-vnet"
 # existing_aks_system_subnet_id        = "/subscriptions/.../subnets/aks-system"
 # existing_aks_generator_subnet_id     = "/subscriptions/.../subnets/aks-generators"
 # existing_private_endpoints_subnet_id = "/subscriptions/.../subnets/private-endpoints"
+# existing_aks_route_table_ids = {
+#   egress = "/subscriptions/.../routeTables/customer-egress"
+# }
 # existing_private_dns_zone_ids = {
 #   postgres = "/subscriptions/.../privateDnsZones/privatelink.postgres.database.azure.com"
 #   redis    = "/subscriptions/.../privateDnsZones/privatelink.redis.azure.net"
@@ -56,12 +109,24 @@ location    = "eastus2"
 #   file     = "/subscriptions/.../privateDnsZones/privatelink.file.core.windows.net"
 #   keyvault = "/subscriptions/.../privateDnsZones/privatelink.vaultcore.azure.net"
 # }
-# private_dns_vnet_link_ids only links Terraform-managed zones; if all 5
-# default zones are listed above, hub links are created only when
-# acr_private_endpoint_enabled = true or eventhubs_enabled = true.
+#    If you may not assign roles on the VNet, set this and have its owner grant
+#    the aks_control_plane_required_role_assignments output:
+# aks_manage_network_role_assignments = false
+#
+# existing_private_dns_zone_ids also works with the VNet this module creates: the
+# module then links that VNet to each zone. Set this to false if the links are
+# managed centrally, or if a zone is in another subscription:
+# existing_private_dns_zone_vnet_links_enabled = false
+#
+# private_dns_vnet_link_ids links extra VNets to the zones this module creates,
+# never to zones listed in existing_private_dns_zone_ids.
 # private_dns_vnet_link_ids = {
 #   hub = "/subscriptions/.../virtualNetworks/dns-hub-vnet"
 # }
+#
+# 4) Private cluster API server name in a central DNS zone:
+# aks_private_cluster_enabled = true
+# aks_private_dns_zone_id     = "/subscriptions/.../privateDnsZones/privatelink.eastus2.azmk8s.io"
 
 # Allow your workstation/CI through the PostgreSQL firewall during migration.
 # postgres_allowed_cidrs = {

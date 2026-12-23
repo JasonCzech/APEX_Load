@@ -118,3 +118,52 @@ output "eventhubs_private_endpoint_id" {
 output "azure_files_private_endpoint_id" {
   value = try(azurerm_private_endpoint.file[0].id, null)
 }
+
+output "aks_control_plane_identity" {
+  description = "Cluster (control-plane) identity type and principal ID; null when AKS is not deployed."
+  value = local.aks_enabled ? {
+    type         = local.aks_control_plane_identity_type
+    principal_id = local.aks_control_plane_user_assigned ? local.aks_control_plane_user_assigned_principal_id : try(azurerm_kubernetes_cluster.main[0].identity[0].principal_id, null)
+  } : null
+}
+
+output "aks_control_plane_required_role_assignments" {
+  description = "Roles the cluster's identities need, by scope: the control-plane identity, and with aks_bootstrap_container_registry_id also the kubelet identity. managed_by_terraform=false means someone else must grant them to principal_id before an internal load balancer, customer DNS zone, or customer bootstrap registry works. principal_id is null for an identity that AKS creates with the cluster: see aks_control_plane_identity and aks_kubelet_identity. Available before the cluster exists (see aks_manage_network_role_assignments)."
+  value = local.aks_enabled ? merge(
+    {
+      for key, item in local.aks_control_plane_role_scopes : key => {
+        identity             = "control-plane"
+        principal_id         = local.aks_control_plane_user_assigned_principal_id
+        scope                = item.scope
+        role                 = item.role
+        managed_by_terraform = local.aks_manage_network_role_assignments
+      }
+    },
+    local.effective_aks_bootstrap_registry_id != null ? {
+      bootstrap-registry-pull = {
+        identity             = "kubelet"
+        principal_id         = local.aks_kubelet_identity_enabled ? local.aks_kubelet_identity.principal_id : null
+        scope                = local.effective_aks_bootstrap_registry_id
+        role                 = var.aks_bootstrap_registry_pull_role
+        managed_by_terraform = local.aks_manage_bootstrap_registry_pull
+      }
+    } : {}
+  ) : {}
+}
+
+output "aks_kubelet_identity" {
+  description = "Kubelet identity in effect: whether it was created before the cluster (pre_created) and its principal ID; null when AKS is not deployed."
+  value = local.aks_enabled ? {
+    pre_created  = local.aks_kubelet_identity_enabled
+    principal_id = local.aks_kubelet_identity_enabled ? local.aks_kubelet_identity.principal_id : try(azurerm_kubernetes_cluster.main[0].kubelet_identity[0].object_id, null)
+  } : null
+}
+
+output "hub_peering_id" {
+  description = "Spoke-to-hub peering. It carries traffic only once the hub-to-spoke half exists too."
+  value       = try(azurerm_virtual_network_peering.spoke_to_hub[0].id, null)
+}
+
+output "aks_bootstrap_registry_private_endpoint_id" {
+  value = try(azurerm_private_endpoint.bootstrap_registry[0].id, null)
+}

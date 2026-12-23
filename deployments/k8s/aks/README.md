@@ -513,13 +513,18 @@ and static `APEXLOAD_GENERATORS` targets (see
   - `existing_vnet_id`, `existing_*_subnet_id`, `existing_private_dns_zone_ids`,
     and `private_dns_vnet_link_ids` for bring-your-own landing-zone networks
     and central DNS hubs.
-  - `aks_private_cluster_enabled` (custom AKS Private DNS zone IDs require a
-    `UserAssigned` identity with `Private DNS Zone Contributor`),
+  - `aks_private_cluster_enabled`, with `aks_private_dns_zone_id` set to
+    `System` (default), `None` (also needs
+    `aks_private_cluster_public_fqdn_enabled = true`) or the ID of your own
+    zone (the module creates the identity and grants
+    `Private DNS Zone Contributor`),
     `aks_web_app_routing_enabled`, `aks_bootstrap_artifact_source=Cache`
-    (requires a pre-configured `aks_bootstrap_container_registry_id` with
-    MCR/MAR cache rules, a Private Endpoint, and anonymous pull enabled —
-    using a pre-assigned `UserAssigned` kubelet identity with `AcrPull`
-    requires editing `aks.tf` away from `SystemAssigned`), and managed
+    (uses your Premium ACR in `aks_bootstrap_container_registry_id` with the
+    cache rule `mcr.microsoft.com/*` to `aks-managed-repository/*`; the module
+    creates a kubelet identity with the pull role and, with
+    `acr_private_endpoint_enabled = true` and no central `acr` zone, the
+    registry's private endpoint. Without a registry ID, AKS manages the
+    registry, which requires `acr_private_endpoint_enabled = false`), and managed
     NSGs (`manage_nsgs` defaults to `true` for `userDefinedRouting`/`none`
     managed subnets and `false` for `loadBalancer`, `network_mode="public"`,
     or BYO subnets (explicit `manage_nsgs=true` is rejected for `public` mode
@@ -533,24 +538,105 @@ and static `APEXLOAD_GENERATORS` targets (see
   data-plane endpoints plus PostgreSQL firewall rules; set
   `public_network_allowed_cidrs` to restrict Storage and Key Vault public
   endpoints in that mode.
-- **Current limits of the customer-network options** (plan around these until
-  the module closes them):
-  - The cluster uses a system-assigned identity and the module grants it no
-    network role. An internal load balancer Service stays `Pending` until you
-    grant the cluster identity `Network Contributor` on the VNet (or read/join
-    on the subnet) after the first apply.
-  - With a module-created VNet and `aks_outbound_type = "userDefinedRouting"`,
-    the module does not peer the VNet to the network that holds the firewall.
-    If `egress_firewall_private_ip` is outside the VNet, create the VNet first
-    (`terraform apply -target=azurerm_virtual_network.main`), peer it, then run
-    the full apply; otherwise nodes have no egress while they bootstrap.
-  - `existing_private_dns_zone_ids` with a module-created VNet does not link
-    that VNet to your zones. Link it yourself (after the VNet exists) or point
-    the VNet at DNS servers that can resolve the zones.
-  - The managed node NSGs contain allow rules only. `inbound_source_cidrs`
-    does not block other VNet, peered or on-premises sources until you add an
-    inbound deny, and the load-balancer-probe and Pod CIDR allow rules must be
-    added first; see the NSG table in the network requirements guide.
+- **Customer-network options: what the module does and where it stops:**
+  - In the customer-network modes (`userDefinedRouting`/`none`,
+    bring-your-own VNet, private cluster) the cluster uses a user-assigned
+    identity with `Network Contributor` on the AKS subnets and route table.
+    Default clusters keep the system-assigned identity without network roles,
+    except when managed NGINX is `Internal` or `aks_load_balancer_subnet_ids`
+    is set. For any other internal load balancer on a default cluster, set
+    `aks_manage_network_role_assignments = true`. If you cannot assign roles,
+    set it to `false` and have the owner grant the
+    `aks_control_plane_required_role_assignments` output. With your own
+    bootstrap registry these roles must exist before the cluster is created,
+    so either supply identities that already hold them
+    (`existing_aks_control_plane_identity_id` with its principal ID, and
+    `existing_aks_kubelet_identity`), or work in two steps: run the command
+    below, have the owner grant what the output lists, then run the full
+    apply. Use all five targets, also on a bring-your-own VNet; otherwise
+    Terraform does not update the output.
+
+    ```bash
+    terraform apply \
+      -target=azurerm_user_assigned_identity.aks_control_plane \
+      -target=azurerm_user_assigned_identity.aks_kubelet \
+      -target=azurerm_subnet.aks_system \
+      -target=azurerm_subnet.aks_generators \
+      -target=azurerm_route_table.aks_egress
+    ```
+  - If internal load balancers use their own subnet
+    (`azure-load-balancer-internal-subnet`), list it in
+    `aks_load_balancer_subnet_ids`. Do not list the AKS subnets themselves.
+  - A cluster created with the module's kubelet identity (the default with
+    `aks_bootstrap_container_registry_id`) keeps it for life. **Before** you
+    remove the registry or leave `Cache`, set
+    `aks_bootstrap_kubelet_identity_enabled = true` explicitly; otherwise
+    Terraform deletes an identity the nodes still use and all image pulls from
+    ACR fail. To leave `Cache`, always set
+    `aks_bootstrap_artifact_source = "Direct"` explicitly, then reimage every
+    node pool right after the apply (`az aks upgrade --node-image-only`). Do
+    not just remove the bootstrap variables: the cluster would stay on
+    `Cache`, but Terraform would delete what `Cache` needs (the registry pull
+    role, its private endpoint, and possibly the DNS zone), so new and
+    reimaged nodes could not start. Terraform rejects a missing
+    `aks_bootstrap_artifact_source` while the registry ID or a pre-created
+    kubelet identity is still set, but it cannot detect that all of them were
+    removed.
+  - With a module-created VNet and `userDefinedRouting`, a firewall outside
+    the VNet needs both halves of a peering before the cluster is created. Set
+    `hub_vnet_id` and `hub_peering_create_reverse = true` (hub in the same
+    subscription). If the hub owner creates their half: run
+    `terraform apply -target=azurerm_virtual_network.main`, have them peer the
+    hub to that VNet (allowing gateway transit if you set
+    `hub_peering_use_remote_gateways`), then set
+    `egress_firewall_connectivity_confirmed = true` and run the full apply.
+  - A module-created VNet is linked to the zones in
+    `existing_private_dns_zone_ids`. Set
+    `existing_private_dns_zone_vnet_links_enabled = false` if the links
+    already exist, are managed centrally, or a zone is in another
+    subscription.
+  - On managed node NSGs, `inbound_source_cidrs` also denies all other VNet,
+    peered and on-premises sources, including SSH;
+    `inbound_deny_unlisted_vnet_sources = false` turns that off. On default
+    `loadBalancer` clusters without `manage_nsgs = true`, and on a
+    bring-your-own VNet, `inbound_source_cidrs` has no effect and Terraform
+    warns.
+  - `aks_http_proxy_config.no_proxy` is applied only when the proxy is first
+    configured; change it later with `az aks update`. `http_proxy` must be an
+    `http://` URL, and proxy URLs must not contain credentials.
+  - The module does not grant the roles the Azure Files CSI driver needs for
+    the `azurefile-private-endpoint` component; see
+    [Customer network Kustomize components](#customer-network-kustomize-components).
+  - **Upgrading a cluster created with earlier versions of these options:**
+    - Any existing cluster without a pre-created kubelet identity, including
+      one that is only now adopting `aks_bootstrap_container_registry_id`,
+      must set `aks_bootstrap_kubelet_identity_enabled = false` first;
+      otherwise the new kubelet identity **replaces the cluster**. Before the
+      apply, grant the cluster's own kubelet identity the pull role on the
+      registry by hand, then import that assignment into
+      `azurerm_role_assignment.aks_managed_kubelet_bootstrap_registry_pull[0]`.
+      Terraform can grant it only after it has updated the cluster.
+    - With `userDefinedRouting` and managed NGINX, the next apply moves NGINX
+      to an internal load balancer and its address changes; set
+      `aks_web_app_routing_default_nginx_controller = "AnnotationControlled"`
+      to keep the current behaviour.
+    - The switch to a user-assigned identity is in place, but AKS can keep
+      using the old identity for several hours; set
+      `aks_control_plane_identity_type = "SystemAssigned"` to avoid it (not
+      possible with your own AKS private DNS zone).
+    - `terraform apply` fails if a VNet link to a supplied zone already
+      exists; import it or set
+      `existing_private_dns_zone_vnet_links_enabled = false`.
+    - `terraform apply` fails with `RoleAssignmentExists` (409) if one of the
+      module's roles was already granted by hand. Import the assignment into
+      the resource named in the error, delete the manual one, or set
+      `aks_manage_network_role_assignments = false`.
+    - If `aks_bootstrap_container_registry_id` is set without
+      `aks_bootstrap_artifact_source`, Terraform now stops with an error (the
+      registry was ignored before). Set `"Cache"` to use it, or `"Direct"`.
+    - Resource IDs must use Azure's documented spelling, for example
+      `resourceGroups`, not `resourcegroups`. Some IDs with other casing were
+      accepted before.
   - With `aks_private_cluster_enabled = true`, `kubectl` and the render/apply
     steps need network line of sight to the private API server (a jump host
     or runner in the VNet), or `az aks command invoke`.

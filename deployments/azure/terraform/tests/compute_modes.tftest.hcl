@@ -246,6 +246,8 @@ run "customer_udr_nsgs_and_private_endpoints" {
     network_mode                          = "private"
     aks_outbound_type                     = "userDefinedRouting"
     egress_firewall_private_ip            = "10.50.0.4"
+    hub_vnet_id                           = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/hub-rg/providers/Microsoft.Network/virtualNetworks/hub-vnet"
+    hub_peering_create_reverse            = true
     aks_web_app_routing_enabled           = false
     inbound_source_cidrs                  = ["10.50.2.0/24"]
     inbound_destination_ports             = ["80", "443", "30000-32767"]
@@ -288,12 +290,12 @@ run "customer_udr_nsgs_and_private_endpoints" {
   assert {
     condition = anytrue([
       for r in azurerm_network_security_group.private_endpoints[0].security_rule :
-      r.name == "allow-operators-to-pe" && contains(r.destination_port_ranges, "443") && contains(r.destination_port_ranges, "5432")
-    ]) && anytrue([
+      r.name == "allow-operators-to-pe" && toset(r.destination_port_ranges) == toset(["443", "5432", "10000", "445", "5671", "9093"])
+      ]) && anytrue([
       for r in azurerm_network_security_group.private_endpoints[0].security_rule :
       r.name == "deny-vnet-to-pe" && r.priority == 4096 && r.access == "Deny"
     ])
-    error_message = "PE NSG must allow operator CIDRs on 443/5432 and deny remaining VNet traffic at priority 4096."
+    error_message = "PE NSG must allow operator CIDRs on every deployed endpoint port and deny remaining VNet traffic at priority 4096."
   }
 
   assert {
@@ -558,11 +560,12 @@ run "reject_custom_aks_dns_zone_with_system_identity" {
   }
 
   variables {
-    controller_compute          = "aks"
-    generator_compute           = "aks"
-    network_mode                = "private"
-    aks_private_cluster_enabled = true
-    aks_private_dns_zone_id     = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
+    controller_compute              = "aks"
+    generator_compute               = "aks"
+    network_mode                    = "private"
+    aks_private_cluster_enabled     = true
+    aks_control_plane_identity_type = "SystemAssigned"
+    aks_private_dns_zone_id         = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
   }
 
   expect_failures = [azurerm_kubernetes_cluster.main]
@@ -925,13 +928,16 @@ run "reject_manage_nsgs_with_app_routing_and_empty_inbound_cidrs" {
   }
 
   variables {
-    controller_compute          = "aks"
-    generator_compute           = "aks"
-    network_mode                = "private"
-    aks_outbound_type           = "userDefinedRouting"
-    egress_firewall_private_ip  = "10.50.0.4"
-    aks_web_app_routing_enabled = true
-    inbound_source_cidrs        = []
+    controller_compute                           = "aks"
+    generator_compute                            = "aks"
+    network_mode                                 = "private"
+    aks_outbound_type                            = "userDefinedRouting"
+    egress_firewall_private_ip                   = "10.50.0.4"
+    hub_vnet_id                                  = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/hub-rg/providers/Microsoft.Network/virtualNetworks/hub-vnet"
+    hub_peering_create_reverse                   = true
+    aks_web_app_routing_enabled                  = true
+    aks_web_app_routing_default_nginx_controller = "External"
+    inbound_source_cidrs                         = []
   }
 
   expect_failures = [azurerm_kubernetes_cluster.main]
@@ -1011,10 +1017,11 @@ run "reject_custom_aks_zone_via_existing_dns_map_with_system_identity" {
   }
 
   variables {
-    controller_compute          = "aks"
-    generator_compute           = "aks"
-    network_mode                = "private"
-    aks_private_cluster_enabled = true
+    controller_compute              = "aks"
+    generator_compute               = "aks"
+    network_mode                    = "private"
+    aks_private_cluster_enabled     = true
+    aks_control_plane_identity_type = "SystemAssigned"
     existing_private_dns_zone_ids = {
       aks = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/dns-rg/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
     }
@@ -1040,6 +1047,8 @@ run "inbound_allow_generator_subnet_false_omits_generator_inbound_rule" {
     network_mode                   = "private"
     aks_outbound_type              = "userDefinedRouting"
     egress_firewall_private_ip     = "10.50.0.4"
+    hub_vnet_id                    = "/subscriptions/00000000-0000-0000-0000-000000000003/resourceGroups/hub-rg/providers/Microsoft.Network/virtualNetworks/hub-vnet"
+    hub_peering_create_reverse     = true
     aks_web_app_routing_enabled    = false
     inbound_source_cidrs           = ["10.50.2.0/24"]
     inbound_allow_generator_subnet = false
