@@ -1411,6 +1411,221 @@ A step that finds its element waits for it to be ready too: an element that is o
 screen but still opening, covered, or redrawn is tried again until the step's element
 timeout runs out.
 
+**How device steps are timed.** A step's time is what the person sees: a tap ends when
+the next screen is ready, not when the Appium server answers. An app launch is timed
+that way when it names its ready element (`params.ready`); otherwise it is timed as
+before, since launching an app already in front changes nothing on screen. Name
+the element that shows the next screen in the step's `params.ready` (with
+`params.ready_using` for its locator) and the step ends when it appears;
+otherwise it ends when the screen has changed from the one before the step and then
+stops changing for the stable window (500 ms by default; the time counted runs to the
+first moment the final screen showed, not to the end of the window). A tap that leaves the
+screen exactly as it was while it waits on a slow backend is not counted as settled: if
+the screen has not changed when the step's element wait runs out, the step fails as a
+timeout. Any visible change counts as the next screen, though: a button the tap
+disables, an inline "Signing in…" label, a field gaining focus or a box being ticked.
+So for any tap that waits on a backend, name the element of the screen after it in
+`params.ready`. Set `params.settle: none` on a tap that leaves the screen as it is (a tap on
+the selected tab), or it fails after its whole wait. A loading spinner is not the next screen
+when APEX can recognize it: an Android `ProgressBar` reporting 0 (or an empty level), or
+an iOS activity indicator that has not stopped (checked on the English "Progress halted"
+value). Other loading animations (a pull-to-refresh circle, a Lottie animation, a
+skeleton shimmer, a Flutter indicator) look like a still screen in the page source and
+settle the step; use `params.ready` on those screens. With a recognized spinner, the step
+runs until the screen after it. That may be the same screen again, and is timed as a successful step whether it was a
+refresh, a failed request shown only in a message, or a background indicator; name an
+element only the expected screen has in `params.ready` to tell them apart. A progress
+bar showing a level, such as a storage bar, is part of the screen like any other
+content, so a page-load bar that pauses for the stable window settles the step there;
+use `params.ready` for such screens too. A
+screen that never stops changing (a carousel, an animation) fails the step as a
+timeout, which a step retry does not repeat, since the tap was carried out; nor does
+it repeat a tap that was sent but got no answer, which the device may have carried
+out. A step
+with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
+second for its screen. With `params.ready`, name an element only the next screen has:
+one already on the old screen is found at once. The Appium server's round trip, measured at the start of each
+iteration, is subtracted, so a distant device cloud does not make the app look slower.
+Finding the element and confirming the screen is overhead and is left out of the step
+and of any transaction around it, in load runs and debug runs alike. Typing and mobile
+commands are timed as before unless they set `params.settle` or name a ready element
+(`params.ready`, which times them until it is found); waits,
+screenshots and closing the app always time the whole step. Choosing the Appium
+protocol for a script in the script editor makes each step its own transaction
+(**Auto transactions: per action**), so each step's time is reported on its own. A
+script created any other way (through the API, an import, AI authoring or `apexctl`)
+does not get this: set `config.run_logic.auto_transactions` to `"per_action"` in it
+yourself; otherwise its only transactions are the iteration and any you mark, so no
+step's perceived time is judged on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
+the default: **The whole step, as before** restores the earlier timing. Each settled
+step's evidence (`device_step`) shows the perceived time, the server's command time,
+the round trip subtracted and the timing's resolution. A stable step whose screen could
+not be read before its tap, even on a second try, is marked `baseline_unavailable`: the
+check that the screen changed was skipped, so the step may have settled on the old
+screen, and its time is unverified. A step timed to its next screen, including a step
+whose tap was carried out but whose screen never came, carries the dimension
+`device_transition: true`, as does a transaction block containing one such step; a block
+containing two or more carries `device_transition: multiple`. A step that failed before
+its tap was sent (its element never found) or whose tap the server refused is not
+marked. On Android, the driver's
+wait for the app to go idle is switched off while the screen is watched (it would add
+its quiet time to every step) and put back afterwards. iOS has not been checked yet;
+its driver also waits for the app to be idle and may add the same delay. With the
+**Screenshots** probe, anything that moves on its own (a blinking cursor in a focused
+field, the status-bar clock) counts as a change and can keep the screen from ever
+settling: prefer the page source, or name the ready element. Device steps inside a
+parallel block keep their overhead in the transaction around the block, and that
+transaction is not marked a transition. Every Appium
+script with a tap, or any timing setting, needs generators that advertise
+`device_timing_v1`, so one run never mixes the two timings. A script judged by the
+built-in 2-second target below also needs generators that advertise
+`device_transition_sla_v1`, so every generator judges its transitions the same way.
+
+**The built-in 2-second target.** With no response-time SLA of your own, every screen
+change of an Appium script is judged against 2 seconds: each transaction marked
+`device_transition: true` meets the target when its perceived time is 2,000 ms or
+less, and the transaction passes when at least 95% of its successful samples do. The
+results appear with your other transaction SLAs (live, in the run's SLA table and in
+the report) with the source **builtin**, and the run setup lists the rule as **Each
+device transition / Built-in (Appium)**. Only transitions are judged: the iteration
+transaction, a step that did not settle on a screen (a wait, a screenshot, a launch
+without `params.ready`) is never counted, nor is a transaction block spanning several
+screen changes (`device_transition: multiple`): its time is several screens, not one,
+so give the block a target of its own to judge it, and a failed transition is left out of the
+share as with any transaction SLA, so the target needs nothing written in the script. It judges one transaction per step only when the script has
+per-step transactions (**Auto transactions: per action**, the default for new Appium
+scripts) or transaction blocks around its steps; an older script with neither has only
+its iteration transaction, and the built-in judges nothing: no SLA row appears, the
+live view and the charts show no SLA line, and the run's verdict is **Not assessed** rather than
+inconclusive. The run setup then shows, in place of the built-in row, a note that the
+group has no per-step transactions and to set **Auto transactions** to **Per action**.
+While a run with per-step transactions is under way, the live SLA line starts with the
+first judged transition. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
+
+- **Turn it off or replace it** by setting a default target of your own
+  (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group
+  runtime-settings override, or the scenario's transaction SLA): an authored default
+  replaces the built-in everywhere and judges every named transaction, as for any other
+  protocol. To leave one step out, disable it:
+  `config.transaction_sla.transactions["Open cart"].disabled: true`. Clearing the
+  default target in a scenario or group override (the field listed with no value)
+  does not turn the built-in off: it removes an authored default, so the built-in
+  applies again. Authoring a default or disabling a transaction are the ways to stop it.
+- **A slow launch.** Launching an app commonly takes longer than 2 seconds. Give launch
+  transactions an explicit target (`config.transaction_sla.transactions["Launch"].threshold_ms: 8000`);
+  a transaction with its own target is judged on every sample, settled or not, while
+  every other transition keeps the built-in 2 seconds.
+- **Short observer runs.** A one-device observer run gives each step few samples, so a
+  single slow screen can drop a step below 95%. Set a lower required share for such runs
+  (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
+  transaction); that keeps the built-in target.
+
+**Device metrics.** While the session runs, APEX samples the app and the device:
+CPU (`cpu_pct`, the app's share of the whole device in percent: 100 means every core
+is busy, not one core, so an app keeping one of four cores busy shows 25), memory
+(`mem_pss_mb`, the app's proportional set size in MiB), battery level and temperature
+(`battery_pct`, `battery_temp_c`), network bytes received and sent (`net_rx_bytes`,
+`net_tx_bytes`, the change since the previous sample) and frames (`janky_frames_pct`
+and `frame_p90_ms`, over the frames drawn since the previous sample; the first frame
+values of a session cover the frames since it opened). Each sample also carries
+`interval_ms`, the time since the session's previous sample, which is the span its
+network and frame values cover: a source that did not answer in the previous sample
+(it failed, was cut off or was resting) gives no network or frame value in the next
+one, only a new starting point. Runtime settings ›
+Protocol behavior & session › **Device metrics** turns it on or off
+(`config.appium.metrics.enabled`); left unset it is on for the **Local** provider and
+off for **Generic**. **Device metrics interval** (`config.appium.metrics.interval_ms`)
+is how often a sample is due: every 5 seconds by default, from 1000 to 600000 ms (at
+most once a second, at least once every 10 minutes). A
+script that samples (metrics on, or left unset with the Local provider) needs
+generators that advertise `device_metrics_v1`, so every virtual user of the run
+samples alike; one with metrics turned off does not.
+
+- **Only between steps.** An Appium session takes one command at a time, so a sample
+  never runs inside a step: samples use the gaps (think time, pacing, the end of an
+  iteration). A tick that falls inside a step makes a sample owed: the next step
+  (or the next iteration's start) takes it before its own first command, so steps
+  that run back to back still get a sample per tick, on average one per interval
+  (each up to half an interval plus a step's length late, and never two within
+  half an interval). At most one sample is owed at a time.
+  A step that is ready while a sample is running waits for it, and a step that takes
+  an owed sample waits for that too; either way its time starts with its own first
+  command, so the wait is not counted, neither in the step nor in the transaction
+  or iteration around it (the step's result shows it as `step_wait_ms`). The
+  observer's journey slows by up to one sample round per interval; its measured
+  times do not. Each step's result says how many samples the session has taken and
+  how many ticks got none.
+- **Where each value comes from.** When the session opens, APEX tries each metric's
+  sources in order and keeps the first that works. Memory, battery and network come
+  from Appium (`mobile: getPerformanceData`, `mobile: batteryInfo`). Appium's own CPU
+  figure covers only apps that used CPU in the last few minutes, so CPU comes from
+  `top` when it answers (with other providers, from Appium's figure: an average
+  over `dumpsys cpuinfo`'s window of several minutes, not per interval, and 0 while
+  the app runs but is idle); frames come from `dumpsys
+  gfxinfo` and the battery temperature from `dumpsys thermalservice`. Those three run
+  through `mobile: shell`, which APEX sends **only with the Local provider**, and which
+  works only when Appium was started with
+  `--allow-insecure=uiautomator2:adb_shell`. Memory, CPU and frames are the app's own
+  (the app in `appium:appPackage`, else the app in front when the session opened);
+  battery and network are the whole device's. Network bytes come from Android's
+  recorded statistics, which it updates in steps, so a sample often shows 0 and a
+  later one the traffic since.
+- **What is missing, and why.** The session's device record (`device_observer`
+  evidence on its first step) lists `metric_sources`: each metric's source and whether
+  it is the app's or the device's, or why the device could not supply it (for example
+  "shell sources are tried only with the local provider", or the start flag above).
+  iOS reports almost nothing through Appium, so on iOS most metrics say so. A source
+  that fails three samples in a row is not tried again. A sample's commands may take
+  500 ms (not counting `top`'s own 250 ms measuring window, or the server round
+  trip, which is measured whatever `hub_correction` says, and answers that found no
+  app); when three samples in a row go over, the slowest source of the third (never
+  memory) is dropped for the rest of the session, and several slow sources are shed
+  one at a time; a sample under the budget starts the count over. If memory alone takes longer, nothing is
+  dropped and the record notes it until memory is fast again; such samples have no
+  500 ms limit (only the 5-second cut-off below). A sample is cut off
+  after 5 seconds: the source still running is blamed only if it used at least half
+  of that itself (it is then not asked again, memory after three such samples), and
+  sampling pauses until the next step's command has been answered; that step
+  carries the warning `appium_device_sample_timed_out`, because the device may still
+  have been finishing the abandoned command. If the session-open check runs out of
+  time, the sources it did not get to say "not probed" and are tried again after
+  the next step; one that hung there (or failed once) is not asked again in that
+  session, and if finding the app hung, the app's metrics say there is no app
+  package. The app not running (stopped, or
+  crashed and not yet back) is not a failure: its metrics are missing from those
+  samples and return with the app. Appium takes about a second to say the app is
+  not there (measured: memory and CPU each about 1.1 s), so such a source then sits
+  out the next two samples. An app that never runs (a wrong or uninstalled package)
+  therefore costs about 2.2 seconds of device time every third sample; steps that
+  wait for it do not count the wait, and the record's note explains. The "three
+  samples" counted for that note are samples in which the source was asked: with
+  the pauses, about 35 seconds at the default interval. After three samples in a row without the app's
+  process the record notes it (`app_note`): the app is not running, or check
+  `appium:appPackage`, since a wrong package, or an app whose process has another
+  name, looks the same; the note goes once the process has been seen twice. Each
+  change re-attaches the record to the next step that runs (to the published
+  attempt, if that step is retried).
+- **Where the samples go.** Each step's result carries the samples taken in the gap
+  before it (`client_metrics.device`), each with its values, their sources and the
+  generator's time; a step that was retried carries the samples, record and
+  warning of its earlier attempts too. Each result's `skipped_ticks`
+  counts the ticks that got no sample: another tick fell inside a step before the
+  owed sample was taken, or sampling was paused. Samples taken
+  after the virtual user's last step are handed over when it ends, before its session
+  closes. Each live interval sums the samples per device (by device label): each
+  metric's average, maximum and latest value with its source, and the sample,
+  skipped-tick and lost-sample counts. The live metrics and the saved history carry
+  this as `device`, the archive's interval summaries keep it, and the archived run
+  report sums it over the run (or the window you scope the report to) as
+  `device_metrics`. In a distributed run each generator's samples count once, in the
+  interval in which the controller receives them. If another controller takes over the
+  run (high availability), samples the old controller received but had not yet
+  published can be missing from the live metrics and history, or an interval it
+  already published can be counted again; the archived run report is unaffected. At
+  most 64 devices are kept apart; samples of further devices count under
+  `__other__`. The dashboard does not chart
+  them yet: read them from the run's metrics, history or report JSON.
+
 When a step fails, its error class says why:
 
 - **timeout**: the element did not appear, show the expected text, or become ready in

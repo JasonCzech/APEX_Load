@@ -141,6 +141,10 @@ type VUser struct {
 	abandoning bool
 	// lifetime identifies this VUser's lifetime (see protocol.Result).
 	lifetime uint64
+	// deviceSampler names this VUser's protocol instance within its
+	// lifetime for device sampler counts (protocol.DeviceMetrics.Sampler):
+	// 0 for the VUser, a fresh value for each parallel branch run.
+	deviceSampler uint64
 	// transactionSpanStart, while set, is the real start of the transaction
 	// being recorded (see recordTransactionSpan).
 	transactionSpanStart time.Time
@@ -261,8 +265,10 @@ type VUser struct {
 	QuotaPacer             *QuotaPacer
 	llmConversationVars    map[string]struct{}
 	llmConversationHistory map[string][]LLMConversationMessage
-	// llmQuotaWait is the time the current action queued for quota; it is
-	// excluded from transaction times like think time (takeLLMQuotaWait).
+	// llmQuotaWait is the time the current action queued for quota, plus
+	// any time its protocol reported as excluded (protocol.Result.ExcludedTime,
+	// noteProtocolTiming); it is excluded from transaction times like think
+	// time (takeLLMQuotaWait).
 	llmQuotaWait time.Duration
 	// A concurrent child's executor and a parallel branch record when they
 	// queued, so their parent can tell when none of them was busy.

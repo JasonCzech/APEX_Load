@@ -3,7 +3,15 @@ package appium
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +141,254 @@ func TestRealAppiumObserverDrivesSettings(t *testing.T) {
 	realStep(t, device, protocol.Action{Name: "After reopen", Type: "appium_screenshot"})
 	if err := device.Teardown(context.Background()); err != nil {
 		t.Fatalf("teardown: %v", err)
+	}
+}
+
+// TestRealAppiumSettleOnSettingsNavigation times ten taps into a Settings
+// screen on a real server, settling stable and on a ready element, then the
+// same through a proxy adding 200 ms to every server round trip: the
+// command time grows with the latency, the perceived time does not.
+func TestRealAppiumSettleOnSettingsNavigation(t *testing.T) {
+	config := realAppiumConfig(t)
+	direct := settleNavigationRuns(t, config, "direct")
+	server, _ := config["appium_server_url"].(string)
+	target, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	delayed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(100 * time.Millisecond) // there
+		proxy.ServeHTTP(w, r)
+		time.Sleep(100 * time.Millisecond) // and back
+	}))
+	t.Cleanup(delayed.Close)
+	slow := maps.Clone(config)
+	slow["appium_server_url"] = delayed.URL
+	far := settleNavigationRuns(t, slow, "200ms")
+	for _, mode := range []string{SettleStable, SettleReady} {
+		near, distant := direct[mode], far[mode]
+		t.Logf("%s: ui median %.0f ms → %.0f ms; command median %.0f ms → %.0f ms; resolution up to %.0f / %.0f ms",
+			mode, near.uiMedian, distant.uiMedian, near.commandMedian, distant.commandMedian, near.resolutionMax, distant.resolutionMax)
+		if distant.commandMedian-near.commandMedian < 150 {
+			t.Errorf("%s: the added latency did not show in the command time", mode)
+		}
+		// The done-when: added hub latency moves perceived time by no more
+		// than the timing's resolution.
+		if shift := math.Abs(distant.uiMedian - near.uiMedian); shift > max(near.resolutionMax, distant.resolutionMax) {
+			t.Errorf("%s: perceived time moved %.0f ms with the latency, more than its resolution", mode, shift)
+		}
+	}
+}
+
+type settleStats struct {
+	uiMedian, commandMedian, resolutionMax float64
+}
+
+func settleNavigationRuns(t *testing.T, config map[string]any, label string) map[string]settleStats {
+	t.Helper()
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("%s init: %v", label, err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	t.Logf("%s: hub round trip %s", label, device.hubRTT.Round(time.Millisecond))
+	back := protocol.Action{Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressKey", "args": map[string]any{"keycode": 4}}}
+	home := protocol.Action{Name: "Home", Type: "appium_wait", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+	stats := map[string]settleStats{}
+	for _, mode := range []string{SettleStable, SettleReady} {
+		tap := protocol.Action{Name: "Open network", Type: "appium_tap", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+		if mode == SettleReady {
+			tap.Params["ready"] = `new UiSelector().text("Internet")`
+			tap.Params["ready_using"] = "-android uiautomator"
+		}
+		var ui, command []float64
+		resolution := 0.0
+		for range 10 {
+			realStep(t, device, home)
+			result := realStep(t, device, tap)
+			evidence, _ := result.ProtocolEvidence[DeviceStepEvidence].(map[string]any)
+			if evidence["settle"] != mode || !result.DeviceTransition {
+				t.Fatalf("%s %s: evidence %v", label, mode, evidence)
+			}
+			ui = append(ui, evidence["ui_ms"].(float64))
+			command = append(command, evidence["command_ms"].(float64))
+			resolution = max(resolution, evidence["ui_resolution_ms"].(float64))
+			realStep(t, device, back)
+		}
+		slices.Sort(ui)
+		slices.Sort(command)
+		t.Logf("%s %s ui_ms %v", label, mode, ui)
+		stats[mode] = settleStats{uiMedian: ui[len(ui)/2], commandMedian: command[len(command)/2], resolutionMax: resolution}
+	}
+	return stats
+}
+
+// TestRealAppiumSamplerReturnsMemoryAndBattery samples the Settings app on
+// a real server with the local provider: memory, battery and network come
+// from getPerformanceData and batteryInfo; with the server's adb_shell
+// feature on (--allow-insecure=uiautomator2:adb_shell), CPU, frames and the
+// battery temperature come from mobile: shell. Every metric left out says
+// why.
+func TestRealAppiumSamplerReturnsMemoryAndBattery(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.sampler == nil {
+		t.Fatal("metrics are off for the local provider")
+	}
+	device.stopSampler()
+	record := device.SessionRecord()
+	t.Logf("app %s (from %s) on %s", record.AppPackage, record.AppPackageFrom, record.DeviceLabel)
+	for _, metric := range protocol.DeviceMetricNames {
+		source := record.MetricSources[metric]
+		if source.Source == "" && source.Unavailable == "" {
+			t.Errorf("%s has neither a source nor a reason", metric)
+		}
+		t.Logf("%-16s source %-40q scope %-6s unavailable %q", metric, source.Source, source.Scope, source.Unavailable)
+	}
+	for _, metric := range []string{protocol.DeviceMetricMemPSSMB, protocol.DeviceMetricBatteryPct, protocol.DeviceMetricNetRxBytes, protocol.DeviceMetricNetTxBytes} {
+		if record.MetricSources[metric].Source == "" {
+			t.Errorf("%s is unavailable: %s", metric, record.MetricSources[metric].Unavailable)
+		}
+	}
+
+	// Steps that draw frames, with gaps the sampler uses between them.
+	realStep(t, device, protocol.Action{Name: "Open search", Type: "appium_tap", Target: "com.android.settings:id/search_bar_title", Params: map[string]any{"using": "id"}})
+	for range 2 {
+		time.Sleep(time.Second)
+		started := time.Now()
+		sampleOnce(device)
+		t.Logf("sample round took %s", time.Since(started).Round(time.Millisecond))
+	}
+	result := realStep(t, device, protocol.Action{Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressKey", "args": map[string]any{"keycode": 4}, "settle": "none"}})
+	if result.ClientMetrics == nil || result.ClientMetrics.Device == nil {
+		t.Fatal("the step carries no device samples")
+	}
+	samples := result.ClientMetrics.Device.Samples
+	if len(samples) != 2 {
+		t.Fatalf("samples = %d", len(samples))
+	}
+	for i, sample := range samples {
+		t.Logf("sample %d (%.0f ms, %.0f ms after the previous round): %v", i, sample.RoundMs, sample.IntervalMs, sample.Values)
+		// Both are rounds after the probe, so each has an interval.
+		if sample.IntervalMs <= 0 {
+			t.Errorf("sample %d has no interval", i)
+		}
+	}
+	last := samples[len(samples)-1].Values
+	for _, metric := range []string{protocol.DeviceMetricMemPSSMB, protocol.DeviceMetricBatteryPct, protocol.DeviceMetricNetRxBytes, protocol.DeviceMetricNetTxBytes} {
+		if _, ok := last[metric]; !ok {
+			t.Errorf("the last sample has no %s", metric)
+		}
+	}
+	if last[protocol.DeviceMetricMemPSSMB] < 10 || last[protocol.DeviceMetricBatteryPct] <= 0 {
+		t.Errorf("implausible values: %v", last)
+	}
+	if record.MetricSources[protocol.DeviceMetricCPUPct].Source == "mobile: shell top" {
+		if _, ok := last[protocol.DeviceMetricCPUPct]; !ok {
+			t.Error("top is kept but the sample has no cpu_pct")
+		}
+		if _, ok := last[protocol.DeviceMetricBatteryTempC]; !ok {
+			t.Error("thermalservice is kept but the sample has no battery_temp_c")
+		}
+	}
+}
+
+// TestRealAppiumMeminfoByPid reads the app's memory through the pid
+// fallback on a real device (needs the local provider's shell feature) and
+// compares it with getPerformanceData memoryinfo when that still answers.
+func TestRealAppiumMeminfoByPid(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.sampler == nil || device.sampler.app == "" {
+		t.Fatal("no sampler or no app package")
+	}
+	device.stopSampler()
+	app := device.sampler.app
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	byPid, err := shellMeminfoSource.read(ctx, device, app)
+	if err != nil {
+		t.Fatalf("meminfo by pid for %s: %v", app, err)
+	}
+	pss := byPid[protocol.DeviceMetricMemPSSMB]
+	if pss <= 0 {
+		t.Fatalf("meminfo by pid = %v", byPid)
+	}
+	t.Logf("%s PSS by pid: %.1f MB", app, pss)
+	if byName, err := perfMemorySource.read(ctx, device, app); err == nil {
+		other := byName[protocol.DeviceMetricMemPSSMB]
+		t.Logf("%s PSS by getPerformanceData: %.1f MB", app, other)
+		if math.Abs(other-pss) > 0.25*max(other, pss) {
+			t.Fatalf("the two memory readings differ by more than 25%%: %.1f against %.1f MB", pss, other)
+		}
+	} else {
+		t.Logf("getPerformanceData memoryinfo failed (the pid source is the fallback): %v", err)
+	}
+	// pidof of a package that has no process is the app not running.
+	if _, err := shellMeminfoSource.read(ctx, device, "com.example.apexload.notinstalled"); !errors.Is(err, errNoAppProcess) {
+		t.Fatalf("a package without a process = %v; want errNoAppProcess", err)
+	}
+}
+
+// TestRealAppiumSamplerKeepsUpWithBackToBackSteps runs Settings steps back
+// to back for about 20 s, with no think time or pacing gap, sampling every
+// 2 s: the ticks fall inside steps, so each round is owed and taken at the
+// next step's start (before its clock). At least 6 rounds after the probe
+// must come back (about one per tick, 10 in 20 s, is expected), where a
+// sampler that only used gaps got almost none.
+func TestRealAppiumSamplerKeepsUpWithBackToBackSteps(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	config["appium_metrics_interval_ms"] = float64(2000)
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	if device.sampler == nil {
+		t.Fatal("metrics are off for the local provider")
+	}
+	home := protocol.Action{Name: "Home", Type: "appium_wait", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+	open := protocol.Action{Name: "Open network", Type: "appium_tap", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+	back := protocol.Action{Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressKey", "args": map[string]any{"keycode": 4}, "settle": "none"}}
+	started := time.Now()
+	rounds, waited, skipped := 0, 0.0, 0
+	for time.Since(started) < 20*time.Second {
+		for _, action := range []protocol.Action{home, open, back} {
+			result := realStep(t, device, action)
+			metrics := result.ClientMetrics
+			if metrics == nil || metrics.Device == nil {
+				continue
+			}
+			for _, sample := range metrics.Device.Samples {
+				// The probe's sample has no interval; the rounds after it do.
+				if sample.IntervalMs > 0 {
+					rounds++
+				}
+				if result.StartTime.Before(sample.At) {
+					t.Errorf("a sample at %s is after its step's start %s", sample.At.Format(time.StampMilli), result.StartTime.Format(time.StampMilli))
+				}
+			}
+			waited += metrics.Device.StepWaitMs
+			skipped = max(skipped, metrics.Device.SkippedTicks)
+			if milliseconds(result.ExcludedTime) < metrics.Device.StepWaitMs {
+				t.Errorf("%s: excluded %s, less than its %.0f ms wait", action.Name, result.ExcludedTime, metrics.Device.StepWaitMs)
+			}
+		}
+	}
+	t.Logf("%d rounds after the probe in %s; steps waited %.0f ms in all; %d ticks skipped", rounds, time.Since(started).Round(time.Millisecond), waited, skipped)
+	if rounds < 6 {
+		t.Fatalf("only %d sample rounds in %s of back-to-back steps at a 2 s interval", rounds, time.Since(started).Round(time.Millisecond))
 	}
 }

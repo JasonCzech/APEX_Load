@@ -1231,6 +1231,12 @@ type distributedTestRuntime struct {
 	remoteMetricsStreamsByTarget     map[string]*generatorrpc.MetricsStream
 	remoteMetricsBatchesByTarget     map[string]generatorrpc.MetricsBatch
 	remoteTransactionResponseTimeSLA map[string]*transactionResponseTimeSLAAccumulator
+	// remoteDevicePendingByTarget holds each generator's device summaries
+	// (window counts) accepted since the last installed publication, merged
+	// in arrival order; the next installed point takes them once. Stored
+	// batches never carry a device summary, so no window repeats in later
+	// points or is lost when two arrive between publications.
+	remoteDevicePendingByTarget map[string]*protocol.DeviceSummary
 	// remoteTransactionResponseTimeSLALegacyByTarget retains cumulative
 	// controller-side counters for generators that do not yet publish the
 	// cumulative SLA contract. Keeping these counters per target lets a rolling
@@ -1403,7 +1409,13 @@ type TestGroup struct {
 	// preserve browser_native_har_v1 across lightweight snapshots and terminal
 	// runtime compaction without changing the public TestGroup JSON schema.
 	browserHARCaptureRequested bool
-	script                     *dsl.Script
+	// NoDeviceTransitionTransactions is read-side: the group's shipped
+	// script emits no transaction the Appium built-in transition SLA judges
+	// (only its iteration), so the built-in has nothing to judge. Set when
+	// the group is compiled and kept past terminal compaction. False when
+	// unknown, which keeps the conservative answer.
+	NoDeviceTransitionTransactions bool `json:"no_device_transition_transactions,omitempty"`
+	script                         *dsl.Script
 	// scheduleOverriddenScriptIterations is the script-sourced per-VUser
 	// iteration cap that applyScheduleIterationAuthority removed from the
 	// compiled script because the scenario schedule owns run length (0 = none).
@@ -1576,37 +1588,41 @@ type LiveMetrics struct {
 	// the phase took time; server and download when a first byte arrived).
 	// Absent when unknown: a contributing generator predates per-phase
 	// sketches, or the window's sketch budget left them out.
-	PhasePercentiles           *engine.PhasePercentileSet            `json:"phase_percentiles,omitempty"`
-	ErrorBreakdown             map[string]int64                      `json:"error_breakdown,omitempty"`
-	Transactions               map[string]*TxMetrics                 `json:"transactions,omitempty"`
-	SLAEligible                *int64                                `json:"sla_eligible,omitempty"`
-	SLAMissed                  *int64                                `json:"sla_missed,omitempty"`
-	TransactionResponseTimeSLA []TransactionResponseTimeSLAResult    `json:"transaction_response_time_sla,omitempty"`
-	HTTPVersions               *RunArchiveHTTPVersionMix             `json:"http_versions,omitempty"` // run-to-date version mix, ratios and Protocol Mix finding
-	DependencyHealth           map[string]*TxMetrics                 `json:"dependency_health,omitempty"`
-	DependencyMap              *LiveDependencyMap                    `json:"dependency_map,omitempty"`
-	ErrorPatterns              []LiveErrorPattern                    `json:"error_patterns,omitempty"`
-	SOAPOperations             map[string]*TxMetrics                 `json:"soap_operations,omitempty"`
-	NetworkProfiles            map[string]*TxMetrics                 `json:"network_profiles,omitempty"`
-	Properties                 map[string]*TxMetrics                 `json:"properties,omitempty"`
-	ByRegion                   map[string]*TxMetrics                 `json:"by_region,omitempty"`
-	GroupMetrics               map[string]*GroupLiveMetrics          `json:"groups,omitempty"`
-	Browser                    *BrowserLiveMetrics                   `json:"browser,omitempty"`
-	BrowserByDevice            map[string]*BrowserDeviceLiveMetrics  `json:"browser_by_device,omitempty"`
-	GoalStatus                 *GoalStatus                           `json:"goal_status,omitempty"`
-	CapacityStatus             *LiveCapacityStatus                   `json:"capacity_status,omitempty"`
-	TelemetryPolicy            *TelemetryPolicyEvidence              `json:"telemetry_policy,omitempty"`
-	TelemetryStatus            *TelemetryRunHealth                   `json:"telemetry_status,omitempty"`
-	Telemetry                  *TelemetryHealth                      `json:"telemetry,omitempty"`
-	Resources                  *engine.SystemResources               `json:"resources,omitempty"`
-	GeneratorResources         map[string]*GeneratorResourceSnapshot `json:"generator_resources,omitempty"`
-	Latency                    *NetworkLatency                       `json:"latency,omitempty"`
-	ELK                        *ELKCaptureStatus                     `json:"elk,omitempty"`
-	Dynatrace                  *DynatraceCaptureStatus               `json:"dynatrace,omitempty"`
-	LoadLevels                 []ActiveLoadLevel                     `json:"load_levels,omitempty"`
-	ActiveRuntimeSeconds       float64                               `json:"-"`
-	SampleWindowSeconds        float64                               `json:"-"`
-	ErrorEvidence              []LiveErrorEvidence                   `json:"-"`
+	PhasePercentiles           *engine.PhasePercentileSet           `json:"phase_percentiles,omitempty"`
+	ErrorBreakdown             map[string]int64                     `json:"error_breakdown,omitempty"`
+	Transactions               map[string]*TxMetrics                `json:"transactions,omitempty"`
+	SLAEligible                *int64                               `json:"sla_eligible,omitempty"`
+	SLAMissed                  *int64                               `json:"sla_missed,omitempty"`
+	TransactionResponseTimeSLA []TransactionResponseTimeSLAResult   `json:"transaction_response_time_sla,omitempty"`
+	HTTPVersions               *RunArchiveHTTPVersionMix            `json:"http_versions,omitempty"` // run-to-date version mix, ratios and Protocol Mix finding
+	DependencyHealth           map[string]*TxMetrics                `json:"dependency_health,omitempty"`
+	DependencyMap              *LiveDependencyMap                   `json:"dependency_map,omitempty"`
+	ErrorPatterns              []LiveErrorPattern                   `json:"error_patterns,omitempty"`
+	SOAPOperations             map[string]*TxMetrics                `json:"soap_operations,omitempty"`
+	NetworkProfiles            map[string]*TxMetrics                `json:"network_profiles,omitempty"`
+	Properties                 map[string]*TxMetrics                `json:"properties,omitempty"`
+	ByRegion                   map[string]*TxMetrics                `json:"by_region,omitempty"`
+	GroupMetrics               map[string]*GroupLiveMetrics         `json:"groups,omitempty"`
+	Browser                    *BrowserLiveMetrics                  `json:"browser,omitempty"`
+	BrowserByDevice            map[string]*BrowserDeviceLiveMetrics `json:"browser_by_device,omitempty"`
+	// Device is the interval's device observer samples per device label
+	// (Appium): each metric's average, maximum, latest value and count,
+	// plus the sample, skipped-tick and dropped-round counts.
+	Device               *protocol.DeviceSummary               `json:"device,omitempty"`
+	GoalStatus           *GoalStatus                           `json:"goal_status,omitempty"`
+	CapacityStatus       *LiveCapacityStatus                   `json:"capacity_status,omitempty"`
+	TelemetryPolicy      *TelemetryPolicyEvidence              `json:"telemetry_policy,omitempty"`
+	TelemetryStatus      *TelemetryRunHealth                   `json:"telemetry_status,omitempty"`
+	Telemetry            *TelemetryHealth                      `json:"telemetry,omitempty"`
+	Resources            *engine.SystemResources               `json:"resources,omitempty"`
+	GeneratorResources   map[string]*GeneratorResourceSnapshot `json:"generator_resources,omitempty"`
+	Latency              *NetworkLatency                       `json:"latency,omitempty"`
+	ELK                  *ELKCaptureStatus                     `json:"elk,omitempty"`
+	Dynatrace            *DynatraceCaptureStatus               `json:"dynatrace,omitempty"`
+	LoadLevels           []ActiveLoadLevel                     `json:"load_levels,omitempty"`
+	ActiveRuntimeSeconds float64                               `json:"-"`
+	SampleWindowSeconds  float64                               `json:"-"`
+	ErrorEvidence        []LiveErrorEvidence                   `json:"-"`
 	// slaTelemetryPeaks retains, per SLA metric evaluated against
 	// per-transaction server telemetry, the worst transaction's summary. It is
 	// written only by terminal compaction (compactTerminalLiveMetricsTail), which

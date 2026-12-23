@@ -646,10 +646,12 @@ type IntervalSummaryRecord struct {
 	ByRegion          map[string]*IntervalTransactionMetrics `json:"by_region,omitempty"`
 	Browser           *BrowserLiveMetrics                    `json:"browser,omitempty"`
 	BrowserByDevice   map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
-	Telemetry         *TelemetryHealth                       `json:"telemetry,omitempty"`
-	TelemetryStatus   *TelemetryRunHealth                    `json:"telemetry_status,omitempty"`
-	ELK               *ELKCaptureStatus                      `json:"elk,omitempty"`
-	Dynatrace         *DynatraceCaptureStatus                `json:"dynatrace,omitempty"`
+	// Device is the interval's device observer summary (LiveMetrics.Device).
+	Device          *protocol.DeviceSummary `json:"device,omitempty"`
+	Telemetry       *TelemetryHealth        `json:"telemetry,omitempty"`
+	TelemetryStatus *TelemetryRunHealth     `json:"telemetry_status,omitempty"`
+	ELK             *ELKCaptureStatus       `json:"elk,omitempty"`
+	Dynatrace       *DynatraceCaptureStatus `json:"dynatrace,omitempty"`
 	// Latency is the interval's network latency probe (DNS, connect, TLS,
 	// first byte per target), as the database row's latency_json: it feeds
 	// the route-latency chart after interval-row retention. Archives written
@@ -816,31 +818,39 @@ type RunArchiveReport struct {
 	BreachWindows *RunArchiveBreachWindows `json:"breach_windows,omitempty"`
 	// Targets are the hosts and ports the run's requests called, by request
 	// count: at most 20, then one "other" row.
-	Targets                 []RunArchiveTarget                     `json:"targets,omitempty"`
-	ByAction                map[string]RunArchiveActionStats       `json:"by_action"`
-	ByGroup                 map[string]RunArchiveActionStats       `json:"by_group,omitempty"`
-	BySOAPOperation         map[string]RunArchiveActionStats       `json:"by_soap_operation,omitempty"`
-	ByProperty              map[string]RunArchiveActionStats       `json:"by_property,omitempty"`
-	ByNetworkProfile        map[string]RunArchiveActionStats       `json:"by_network_profile,omitempty"`
-	ByRegion                map[string]RunArchiveActionStats       `json:"by_region,omitempty"`
-	BySOAPFaultCode         map[string]int64                       `json:"by_soap_fault_code,omitempty"`
-	BySOAPFaultCategory     map[string]int64                       `json:"by_soap_fault_category,omitempty"`
-	SOAPFaultTimeline       []RunArchiveSOAPFaultTimelineBucket    `json:"soap_fault_timeline,omitempty"`
-	SOAPPayloadTimeline     []RunArchiveSOAPPayloadTimelineBucket  `json:"soap_payload_timeline,omitempty"`
-	BrowserByEngine         map[string]*BrowserEngineLiveMetrics   `json:"browser_by_engine,omitempty"`
-	BrowserByPlatform       map[string]*BrowserPlatformLiveMetrics `json:"browser_by_platform,omitempty"`
-	BrowserByDevice         map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
-	BrowserResources        []BrowserResourceTiming                `json:"browser_resources,omitempty"`
-	AuraActions             []AuraActionRollup                     `json:"aura_actions,omitempty"`
-	BrowserVersionSkews     []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
-	BrowserEvidenceWithheld []BrowserEvidenceWithheld              `json:"browser_evidence_withheld,omitempty"`
-	BrowserIterations       []BrowserIterationTransaction          `json:"browser_iterations,omitempty"`
-	SalesforceEPT           []SalesforceEPTCalibration             `json:"salesforce_ept,omitempty"`
-	AuraParity              []AuraParityTransaction                `json:"aura_parity,omitempty"`
-	Web2Migration           *RunArchiveWeb2MigrationEvidence       `json:"web2_migration,omitempty"`
-	OracleDB                *RunArchiveOracleDBEvidence            `json:"oracle_db,omitempty"`
-	LLM                     *RunArchiveLLMSummary                  `json:"llm,omitempty"`
-	ResourcePeaks           RunArchiveResourcePeaks                `json:"resource_peaks"`
+	Targets               []RunArchiveTarget                     `json:"targets,omitempty"`
+	ByAction              map[string]RunArchiveActionStats       `json:"by_action"`
+	ByGroup               map[string]RunArchiveActionStats       `json:"by_group,omitempty"`
+	BySOAPOperation       map[string]RunArchiveActionStats       `json:"by_soap_operation,omitempty"`
+	ByProperty            map[string]RunArchiveActionStats       `json:"by_property,omitempty"`
+	ByNetworkProfile      map[string]RunArchiveActionStats       `json:"by_network_profile,omitempty"`
+	ByRegion              map[string]RunArchiveActionStats       `json:"by_region,omitempty"`
+	BySOAPFaultCode       map[string]int64                       `json:"by_soap_fault_code,omitempty"`
+	BySOAPFaultCategory   map[string]int64                       `json:"by_soap_fault_category,omitempty"`
+	SOAPFaultTimeline     []RunArchiveSOAPFaultTimelineBucket    `json:"soap_fault_timeline,omitempty"`
+	SOAPPayloadTimeline   []RunArchiveSOAPPayloadTimelineBucket  `json:"soap_payload_timeline,omitempty"`
+	BrowserByEngine       map[string]*BrowserEngineLiveMetrics   `json:"browser_by_engine,omitempty"`
+	BrowserByPlatform     map[string]*BrowserPlatformLiveMetrics `json:"browser_by_platform,omitempty"`
+	BrowserByDevice       map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
+	BrowserResources      []BrowserResourceTiming                `json:"browser_resources,omitempty"`
+	AuraActions           []AuraActionRollup                     `json:"aura_actions,omitempty"`
+	BrowserVersionSkews   []BrowserVersionSkew                   `json:"browser_version_skews,omitempty"`
+	DeviceSessions        []DeviceSession                        `json:"device_sessions,omitempty"`
+	DeviceSessionsOmitted int                                    `json:"device_sessions_omitted,omitempty"` // VUsers past the 256 listed, plus DeviceSessionsStale
+	DeviceSessionsStale   int                                    `json:"device_sessions_stale,omitempty"`   // session records flushed at a VUser's end (newer than its last step's) left out of the archived device summaries (protocol.DeviceSummary.SessionsDropped): past a window's 32 or shed for size on a generator, or past 32 when the controller merged the generators' windows of one interval; those VUsers' listed sessions may be older
+	// DeviceMetrics is the run's device observer samples per device label,
+	// over the archived intervals in scope: each metric's average, maximum,
+	// latest value and sample count, and each device's sample, skipped-tick
+	// and dropped-round counts (the interval summaries merged).
+	DeviceMetrics           *protocol.DeviceSummary          `json:"device_metrics,omitempty"`
+	BrowserEvidenceWithheld []BrowserEvidenceWithheld        `json:"browser_evidence_withheld,omitempty"`
+	BrowserIterations       []BrowserIterationTransaction    `json:"browser_iterations,omitempty"`
+	SalesforceEPT           []SalesforceEPTCalibration       `json:"salesforce_ept,omitempty"`
+	AuraParity              []AuraParityTransaction          `json:"aura_parity,omitempty"`
+	Web2Migration           *RunArchiveWeb2MigrationEvidence `json:"web2_migration,omitempty"`
+	OracleDB                *RunArchiveOracleDBEvidence      `json:"oracle_db,omitempty"`
+	LLM                     *RunArchiveLLMSummary            `json:"llm,omitempty"`
+	ResourcePeaks           RunArchiveResourcePeaks          `json:"resource_peaks"`
 	// ReleaseTrend is the compact release-over-release trend for this run (this run
 	// vs the immediately prior run in the same release). It is nil by default:
 	// buildRunArchiveReport is a pure function of a single archive record, so the
@@ -1511,6 +1521,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 	for i := range cloned {
 		cloned[i].BrowserDocumentCaptureRequested = groupRequestsBrowserDocumentCapture(groups[i])
 		cloned[i].browserHARCaptureRequested = groupRequestsBrowserHARCapture(groups[i])
+		cloned[i].NoDeviceTransitionTransactions = groupCannotEmitDeviceTransitionTransaction(groups[i])
 		cloned[i].EffectiveEndAt = cloneTimePtr(groups[i].EffectiveEndAt)
 		cloned[i].EndedAt = cloneTimePtr(groups[i].EndedAt)
 		cloned[i].Stages = cloneLoadStages(groups[i].Stages)
