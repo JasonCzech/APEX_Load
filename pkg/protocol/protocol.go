@@ -1074,6 +1074,11 @@ type Result struct {
 	// DeviceTransition set (a step's own row), is a single transition
 	// (DeviceTransitionSingle); two or more is DeviceTransitionMultiple.
 	DeviceTransitions int `json:"-"`
+	// DeviceNotTimed marks a device step whose next screen was already
+	// there before its command (DeviceStepReadyBeforeTapKey), and a
+	// transaction holding one: its time says nothing about the screen. Set
+	// by the engine, which tags the row DeviceTransitionNotTimed.
+	DeviceNotTimed bool `json:"-"`
 	// DeviceLaunch marks a device app launch step (appium_launch_app) with
 	// the launch it was counted as: DeviceLaunchCold or DeviceLaunchWarm.
 	// The engine tags it, and a transaction holding it, with
@@ -1101,8 +1106,11 @@ type Result struct {
 // DeviceTransitionDimension is the result property the engine sets on a
 // device step timed until its screen was ready and on any transaction
 // containing one: DeviceTransitionSingle for a row holding exactly one
-// settled step, DeviceTransitionMultiple for a transaction holding several.
-// The built-in transition SLA judges only DeviceTransitionSingle rows.
+// settled step, DeviceTransitionMultiple for a transaction holding several,
+// DeviceTransitionNotTimed for a step that was not timed and a transaction
+// holding one. The built-in transition SLA judges only
+// DeviceTransitionSingle rows; no target judges a DeviceTransitionNotTimed
+// row.
 const DeviceTransitionDimension = "device_transition"
 
 // DeviceLaunchDimension is the result property the engine sets on a device
@@ -1129,6 +1137,10 @@ const (
 	// DeviceTransitionMultiple marks a transaction spanning two or more
 	// screen transitions.
 	DeviceTransitionMultiple = "multiple"
+	// DeviceTransitionNotTimed marks a step whose screen was already there
+	// before its command, and a transaction holding such a step, whatever
+	// else it holds.
+	DeviceTransitionNotTimed = "not_timed"
 )
 
 const (

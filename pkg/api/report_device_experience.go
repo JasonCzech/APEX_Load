@@ -239,6 +239,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	}
 	view.Notes = append(view.Notes, experience.AppWarnings...)
 	view.Notes = append(view.Notes, experience.AvailabilityNotes...)
+	view.Notes = append(view.Notes, experience.TimingNotes...)
 	if experience.DevicesOmitted > 0 {
 		view.Notes = append(view.Notes, fmt.Sprintf("%s not listed (past the report's device bound).", reportCountNoun(int64(experience.DevicesOmitted), "more device VUser is", "more device VUsers are")))
 	}
@@ -366,6 +367,13 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		Columns: []string{"Device", "Step", "Runs", "Failed", "No UI time", "UI P50 (ms)", "UI P90 (ms)", "UI P95 (ms)", "Within target", "Target (ms)", "Launch"},
 		Numeric: []bool{false, false, true, true, true, true, true, true, true, true, false},
 	}
+	// The runs whose screen was already there before the command have a
+	// column of their own when the run has any.
+	alreadyThere := slices.ContainsFunc(experience.Timings, func(timing DeviceExperienceTiming) bool { return timing.ReadyBeforeTap > 0 })
+	if alreadyThere {
+		view.Timings.Columns = slices.Insert(view.Timings.Columns, 5, "Already there")
+		view.Timings.Numeric = slices.Insert(view.Timings.Numeric, 5, true)
+	}
 	for _, timing := range experience.Timings {
 		percentile := func(value *float64) string {
 			if value == nil {
@@ -389,6 +397,9 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 			text(timing.Device), text(timing.Step), text(formatReportCount(timing.Count)), text(formatReportCount(timing.Failed)), text(formatReportCount(timing.NoUITime)),
 			text(percentile(timing.UIP50Ms)), text(percentile(timing.UIP90Ms)), text(percentile(timing.UIP95Ms)), text(within), text(target), text(launch),
 		}
+		if alreadyThere {
+			row = slices.Insert(row, 5, text(formatReportCount(timing.ReadyBeforeTap)))
+		}
 		spanDeviceExperienceReasons(row, view.Timings.Numeric)
 		view.Timings.Rows = append(view.Timings.Rows, row)
 		const section = "device_experience_timing"
@@ -396,6 +407,9 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "runs", formatCSVInt(timing.Count))
 		csv(section, key, "failed", formatCSVInt(timing.Failed))
 		csv(section, key, "no_ui_time", formatCSVInt(timing.NoUITime))
+		if alreadyThere {
+			csv(section, key, "ready_before_tap", formatCSVInt(timing.ReadyBeforeTap))
+		}
 		csv(section, key, "ui_p50_ms", deviceExperienceCSVFloat(timing.UIP50Ms, timing.UIUnavailable))
 		csv(section, key, "ui_p90_ms", deviceExperienceCSVFloat(timing.UIP90Ms, timing.UIUnavailable))
 		csv(section, key, "ui_p95_ms", deviceExperienceCSVFloat(timing.UIP95Ms, timing.UIUnavailable))

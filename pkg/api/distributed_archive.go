@@ -300,6 +300,9 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	if err := applyTransactionResponseTimeSLAs(workingDir, &manifest); err != nil {
 		return nil, err
 	}
+	if err := applyLatencyGoalNotTimed(workingDir, &manifest); err != nil {
+		return nil, err
+	}
 	conversion, err := newArchiveConversionBudget(archiveRoot)
 	if err != nil {
 		return nil, err
@@ -3673,7 +3676,10 @@ func addRemoteArchiveFleetRawMetricWithJudge(metric *remoteArchiveFleetRawMetric
 		metric.errors++
 	}
 	metric.totalDurationMs += transaction.DurationMs
-	metric.durations = append(metric.durations, transaction.DurationMs)
+	if !protocol.DeviceRowNotTimed(transaction.PropertyDimensions) {
+		// The window's percentiles are what its P95 goal is checked against.
+		metric.durations = append(metric.durations, transaction.DurationMs)
+	}
 	metric.phases.observe(transaction)
 	if judge != nil {
 		decision := judge.JudgeSample(transaction.BusinessTransaction, transaction.ActionName, transaction.Success, transaction.DurationMs, transaction.PropertyDimensions)
@@ -3922,15 +3928,14 @@ func remoteArchiveFleetIntervalMetricsWithManifest(bundles []remoteArchiveBundle
 		}
 	}
 	for index, values := range durations {
-		if len(values) == 0 {
-			continue
+		if len(values) > 0 {
+			sort.Float64s(values)
+			intervals[index].p50 = percentileFromSortedSamples(values, 0.50)
+			intervals[index].p90 = percentileFromSortedSamples(values, 0.90)
+			intervals[index].p95 = percentileFromSortedSamples(values, 0.95)
+			intervals[index].p99 = percentileFromSortedSamples(values, 0.99)
+			intervals[index].hasPercentiles = true
 		}
-		sort.Float64s(values)
-		intervals[index].p50 = percentileFromSortedSamples(values, 0.50)
-		intervals[index].p90 = percentileFromSortedSamples(values, 0.90)
-		intervals[index].p95 = percentileFromSortedSamples(values, 0.95)
-		intervals[index].p99 = percentileFromSortedSamples(values, 0.99)
-		intervals[index].hasPercentiles = true
 		for _, group := range intervals[index].groups {
 			if len(group.durations) == 0 {
 				continue

@@ -34,7 +34,8 @@
             "environment",
             "anomaly",
             "rca_hypothesis",
-            "auto_stop"
+            "auto_stop",
+            "device_timing"
           ]
         },
         "severity": {
@@ -55,6 +56,9 @@
           ]
         },
         "title": {
+          "type": "string"
+        },
+        "detail": {
           "type": "string"
         },
         "scope": {

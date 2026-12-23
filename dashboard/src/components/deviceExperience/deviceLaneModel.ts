@@ -183,7 +183,8 @@ export function stepStartedAt(row: Pick<DeviceStepRow, 'started_at'>): number | 
 
 /**
  * The steps placed with ui_ms as their length, earliest first. UI time, and
- * a launch's time, count from the step's command being sent, so those bars
+ * a launch's time, count from the step's command being sent, and so does the
+ * time of a step whose screen was already there, so those bars
  * start sent_offset_ms after the step (after its element lookup or launch
  * preparation); other bars, and rows from archives without the offset,
  * start at the step's start.
@@ -195,7 +196,7 @@ export function placeSteps(rows: readonly DeviceStepRow[]): PlacedStep[] {
     const ui = typeof row.ui_ms === 'number' && Number.isFinite(row.ui_ms)
     const length = ui ? row.ui_ms! : row.duration_ms
     const lengthMs = Number.isFinite(length) && length > 0 ? length : 0
-    const offset = typeof row.sent_offset_ms === 'number' && Number.isFinite(row.sent_offset_ms) && row.sent_offset_ms > 0 && (ui || row.launch) ? row.sent_offset_ms : 0
+    const offset = typeof row.sent_offset_ms === 'number' && Number.isFinite(row.sent_offset_ms) && row.sent_offset_ms > 0 && (ui || row.launch || row.ready_before_tap) ? row.sent_offset_ms : 0
     const start = startedAt + offset
     return [{ row, start, end: start + lengthMs, lengthMs, outcome: stepOutcome(row) }]
   }).sort((a, b) => a.start - b.start)

@@ -20,4 +20,4 @@ The run met its acceptance criteria; 1 finding to review.
 1. **[major] fnd_reg_6dfac97e19fa**: successful_p95 of Checkout regressed to 250 ms from baseline 190 ms (new, high)
    evidence: /tests/run-1/baseline-comparisons/cmp-1 · next: apex_get_finding(comparison_id=cmp-1, finding_id=fnd_reg_6dfac97e19fa, run_id=run-1)
 
-brief_digest 6b7ccd4d71cba4e45b5721f609aadb083f7389027f2305232fe237f5128ca8ac · schema apexload.agent_brief.v1
+brief_digest a5803394781ed071d49f18c1e85ffacc319e29ff51c997c407ea5f724a80a74b · schema apexload.agent_brief.v1

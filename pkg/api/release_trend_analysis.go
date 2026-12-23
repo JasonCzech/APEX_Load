@@ -7,6 +7,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
 // Regression thresholds for run-over-run trend analysis. Conservative defaults
@@ -46,22 +49,31 @@ type ReleaseTrendDeltas struct {
 // ReleaseTrendPoint is one run in the series, with deltas and regression flags
 // relative to the previous run.
 type ReleaseTrendPoint struct {
-	MetricPopulation string                  `json:"metric_population,omitempty"`
-	RunID            string                  `json:"run_id"`
-	RunName          string                  `json:"run_name"`
-	Status           string                  `json:"status"`
-	CompletedAt      time.Time               `json:"completed_at"`
-	Transactions     int64                   `json:"transactions"`
-	ErrorPct         float64                 `json:"error_pct"`
-	AvgResponseMs    float64                 `json:"avg_response_ms"`
-	PeakTPS          float64                 `json:"peak_tps"`
-	PeakActiveVUsers int64                   `json:"peak_active_vusers"`
-	CompletenessPct  float64                 `json:"completeness_pct"`
-	SLABreached      bool                    `json:"sla_breached"`
-	TelemetryStatus  string                  `json:"telemetry_status,omitempty"`
-	LLM              *ReleaseTrendLLMSummary `json:"llm,omitempty"`
-	Deltas           *ReleaseTrendDeltas     `json:"deltas,omitempty"`
-	Regressions      []string                `json:"regressions,omitempty"`
+	MetricPopulation string    `json:"metric_population,omitempty"`
+	RunID            string    `json:"run_id"`
+	RunName          string    `json:"run_name"`
+	Status           string    `json:"status"`
+	CompletedAt      time.Time `json:"completed_at"`
+	Transactions     int64     `json:"transactions"`
+	ErrorPct         float64   `json:"error_pct"`
+	AvgResponseMs    float64   `json:"avg_response_ms"`
+	PeakTPS          float64   `json:"peak_tps"`
+	PeakActiveVUsers int64     `json:"peak_active_vusers"`
+	CompletenessPct  float64   `json:"completeness_pct"`
+	SLABreached      bool      `json:"sla_breached"`
+	TelemetryStatus  string    `json:"telemetry_status,omitempty"`
+	// ResponseNotTimed is set when none of the run's successes was timed, so
+	// AvgResponseMs is the time its commands took and not a response time.
+	ResponseNotTimed bool `json:"response_not_timed,omitempty"`
+	// IdleWaitSteps counts the device step runs whose time may include the
+	// mobile driver's wait for the app to be still.
+	IdleWaitSteps int64 `json:"idle_wait_steps,omitempty"`
+	// ResponseNote says why the average response time is not judged against
+	// the prior run, or that both runs' times may include that wait.
+	ResponseNote string                  `json:"response_note,omitempty"`
+	LLM          *ReleaseTrendLLMSummary `json:"llm,omitempty"`
+	Deltas       *ReleaseTrendDeltas     `json:"deltas,omitempty"`
+	Regressions  []string                `json:"regressions,omitempty"`
 }
 
 // ReleaseTrend is the multi-run trend analysis for a release.
@@ -101,6 +113,7 @@ func buildReleaseTrend(releaseID string, runs []releaseTrendRun) ReleaseTrend {
 		if i > 0 {
 			prev := points[i-1]
 			if comparableTrendPoints(prev, point) {
+				point.ResponseNote, _ = trendResponseNote(prev, point)
 				point.Deltas = computeTrendDeltas(prev, point)
 				point.Regressions = detectTrendRegressions(prev, point)
 			}
@@ -121,7 +134,7 @@ func buildReleaseTrend(releaseID string, runs []releaseTrendRun) ReleaseTrend {
 	if len(points) >= 2 && comparableTrendPoints(points[0], points[len(points)-1]) {
 		first := points[0]
 		last := points[len(points)-1]
-		if first.AvgResponseMs > 0 {
+		if _, judged := trendResponseNote(first, last); judged && first.AvgResponseMs > 0 {
 			trend.Summary.AvgResponseTrendPct = (last.AvgResponseMs - first.AvgResponseMs) / first.AvgResponseMs * 100
 		}
 		trend.Summary.ErrorPctTrend = last.ErrorPct - first.ErrorPct
@@ -134,6 +147,7 @@ func trendPointFromRun(run releaseTrendRun) ReleaseTrendPoint {
 		point := *run.Point
 		point.Deltas = nil
 		point.Regressions = nil
+		point.ResponseNote = ""
 		return point
 	}
 	report := run.Report
@@ -153,6 +167,10 @@ func trendPointFromRun(run releaseTrendRun) ReleaseTrendPoint {
 	if named, ok := report.MetricPopulations["transaction"]; ok {
 		point.MetricPopulation = "transaction"
 		point.Transactions, point.ErrorPct, point.AvgResponseMs, point.PeakTPS = named.Transactions, named.ErrorPct, named.AvgResponseMs, named.PeakTPS
+		point.ResponseNotTimed = named.latencyNotTimed()
+	}
+	if report.DeviceExperience != nil {
+		point.IdleWaitSteps = report.DeviceExperience.IdleWaitSteps
 	}
 	if report.Manifest != nil {
 		point.SLABreached = report.Manifest.SLABreached
@@ -211,6 +229,28 @@ func comparableLLMTrendPoints(a, b ReleaseTrendPoint) bool {
 	return a.LLM != nil && b.LLM != nil && a.LLM.WorkloadDigest != "" && a.LLM.WorkloadDigest == b.LLM.WorkloadDigest
 }
 
+// trendResponseNote says whether the average response time of a run is
+// judged against another run's, and why not, or what to know when it is.
+func trendResponseNote(prev, cur ReleaseTrendPoint) (note string, judged bool) {
+	switch {
+	case prev.ResponseNotTimed || cur.ResponseNotTimed:
+		run := "this run"
+		if !cur.ResponseNotTimed {
+			run = "the prior run"
+		}
+		return "Avg latency is not judged: no success of " + run + " was timed (" + dsl.TransactionSLANotTimedReason + ").", false
+	case prev.IdleWaitSteps > 0 && cur.IdleWaitSteps > 0:
+		return "Avg latency of both runs may include the mobile driver's wait for the app to be still (warning " + protocol.WarningIdleWaitIncluded + ").", true
+	case prev.IdleWaitSteps > 0 || cur.IdleWaitSteps > 0:
+		run := "this run"
+		if cur.IdleWaitSteps == 0 {
+			run = "the prior run"
+		}
+		return "Avg latency is not judged: only the times of " + run + " may include the mobile driver's wait for the app to be still (warning " + protocol.WarningIdleWaitIncluded + ").", false
+	}
+	return "", true
+}
+
 func computeTrendDeltas(prev, cur ReleaseTrendPoint) *ReleaseTrendDeltas {
 	deltas := &ReleaseTrendDeltas{
 		ErrorPctDelta:      cur.ErrorPct - prev.ErrorPct,
@@ -236,7 +276,7 @@ func detectTrendRegressions(prev, cur ReleaseTrendPoint) []string {
 	if cur.ErrorPct-prev.ErrorPct > trendErrorPctRegressionPoints {
 		regressions = append(regressions, "error rate regressed")
 	}
-	if prev.AvgResponseMs > 0 && (cur.AvgResponseMs-prev.AvgResponseMs)/prev.AvgResponseMs*100 > trendAvgResponseRegressionPct {
+	if _, judged := trendResponseNote(prev, cur); judged && prev.AvgResponseMs > 0 && (cur.AvgResponseMs-prev.AvgResponseMs)/prev.AvgResponseMs*100 > trendAvgResponseRegressionPct {
 		regressions = append(regressions, "avg response time regressed")
 	}
 	if !prev.SLABreached && cur.SLABreached {
@@ -330,6 +370,7 @@ func buildRunArchiveReleaseTrendSummary(trend ReleaseTrend, runID string) *RunAr
 		baseline.Regressions = nil
 		summary.HasBaseline = true
 		summary.Baseline = &baseline
+		summary.Note = current.ResponseNote
 	} else {
 		if current.Transactions == 0 || (index > 0 && trend.Points[index-1].Transactions == 0) {
 			summary.Note = "No comparable samples: the current or prior run has no records in this metric population."

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -645,7 +646,9 @@ func loadArchiveIntervalSummariesForFiltersContext(ctx context.Context, record *
 		if quantiles[index] == nil {
 			quantiles[index] = &archiveQuantileAccumulator{}
 		}
-		quantiles[index].Add(tx.DurationMs)
+		if !protocol.DeviceRowNotTimed(tx.PropertyDimensions) {
+			quantiles[index].Add(tx.DurationMs)
+		}
 	}
 	if err := forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
 		if !includeTransaction(tx) {

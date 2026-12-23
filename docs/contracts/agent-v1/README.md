@@ -117,6 +117,7 @@ Each finding has a `kind`, a `severity` (`blocker`, `major`, `minor`, `info`) an
 | `anomaly` | advisory statistical anomalies |
 | `rca_hypothesis` | the presented root-cause hypotheses, ranked |
 | `auto_stop` | the automatic stop rule that ended the run |
+| `device_timing` | device step times that may include the driver's idle wait; `detail` says how many step runs and what to do |
 
 ### Metric SLAs
 

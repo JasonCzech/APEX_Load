@@ -584,6 +584,12 @@ export interface ReleaseTrendPoint {
   completeness_pct: number
   sla_breached: boolean
   telemetry_status?: string
+  /** None of the run's successes was timed: avg_response_ms is the time its commands took. */
+  response_not_timed?: boolean
+  /** Device step runs whose time may include the driver's wait for a still app. */
+  idle_wait_steps?: number
+  /** Why the average response time is not judged against the prior run, or what to know when it is. */
+  response_note?: string
   deltas?: ReleaseTrendDeltas
   regressions?: string[]
 }
@@ -2417,7 +2423,11 @@ export interface RunArchiveSLARow {
   error_pct: number
   result: string
   /** 'na' is the older archives' kind for both not observed and no SLA. */
-  result_kind: 'pass' | 'warn' | 'fail' | 'not_observed' | 'no_sla' | 'na' | string
+  result_kind: 'pass' | 'warn' | 'fail' | 'not_timed' | 'not_observed' | 'no_sla' | 'na' | string
+  /** Successes left out of the times: on an iPad, their screen was already there before the command. */
+  not_timed?: number
+  /** No success was timed: the times are the commands' own and the latency SLA is not judged. */
+  latency_not_timed?: boolean
   /** The result's stable key in the SLA status vocabulary (REPORT_SLA_STATUS_VOCABULARY); absent on older reports. */
   result_status?: string
   /** The P95 as a percentage of the latency SLA (P95 × 100 / limit, unrounded), when one was set. */
@@ -2437,6 +2447,8 @@ export interface RunArchiveSLARollup {
   warned: number
   failed: number
   na: number
+  /** The rows of `na` whose successes were all not timed. */
+  not_timed?: number
   worst_kind: 'pass' | 'warn' | 'fail' | 'na' | string
 }
 
@@ -3167,6 +3179,10 @@ export interface RunArchiveDeviceExperience {
   app_warnings?: string[]
   /** What the check of the listed devices before the run could not tell. */
   availability_notes?: string[]
+  /** Which step runs were not timed, and which times may include the driver's wait for a still app. */
+  timing_notes?: string[]
+  /** How many step runs' times may include that wait. */
+  idle_wait_steps?: number
   devices_omitted?: number
   timings?: DeviceExperienceTiming[]
   /** Runs of the device × step rows past the report's 512, which no row times. */
@@ -3234,6 +3250,10 @@ export interface DeviceExperienceTiming {
   count: number
   failed: number
   no_ui_time?: number
+  /** How many of the no_ui_time runs were not timed because their screen was already there before the command. */
+  ready_before_tap?: number
+  /** How many runs' times may include the driver's wait for a still app. */
+  idle_wait_included?: number
   ui_p50_ms?: number
   ui_p90_ms?: number
   ui_p95_ms?: number
@@ -3397,10 +3417,21 @@ export interface DeviceStepRow {
   hub_rtt_ms?: number
   resolution_ms?: number
   settle?: string
+  // The step's screen was already there before its command: not timed (no
+  // ui_ms, no resolution_ms) and judged against no target.
+  ready_before_tap?: boolean
+  // The first look after the command already found the screen.
+  ready_at_first_look?: boolean
+  // The times may include the driver's wait for the app to be still.
+  idle_wait_included?: boolean
+  // 'full' when the server refused the quick screen read.
+  screen_read?: 'full' | string
   recording?: string
   step?: number
   success: boolean
   error?: string
+  // The engine's device_transition tag: 'true' for a step timed to its next
+  // screen, 'not_timed' for one whose screen was already there.
   transition?: string
   network_profile?: string
   screenshot?: string

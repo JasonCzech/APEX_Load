@@ -17,7 +17,10 @@ import (
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
-var ipad = map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest"}
+var (
+	ipad          = map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest"}
+	androidTablet = map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2"}
+)
 
 func timedRun(t *testing.T, device *Appium, action protocol.Action) (*protocol.Result, time.Duration) {
 	t.Helper()
@@ -43,7 +46,8 @@ func ms(value any) time.Duration {
 // The step ends at the first look that finds the ready element, not when
 // the tap's command returned, and its overhead is reported apart.
 func TestSettleReadyTimesFirstSuccessfulPoll(t *testing.T) {
-	fake := &fakeAppium{readyAfter: 3}
+	// The first look comes before the tap.
+	fake := &fakeAppium{readyAfter: 4}
 	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false})
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +57,8 @@ func TestSettleReadyTimesFirstSuccessfulPoll(t *testing.T) {
 		t.Fatalf("tap failed: %s", result.ErrorMessage)
 	}
 	evidence := stepEvidence(t, result)
-	if evidence["settle"] != SettleReady || fake.readyLooks != 4 {
-		t.Fatalf("settle %v after %d looks, want ready after 4", evidence["settle"], fake.readyLooks)
+	if evidence["settle"] != SettleReady || fake.readyLooks != 5 {
+		t.Fatalf("settle %v after %d looks, want ready after 5", evidence["settle"], fake.readyLooks)
 	}
 	// Three misses, each followed by a 50 ms pause, come before the hit.
 	if result.Duration < 3*settlePollPause || result.Duration > wall {
@@ -105,7 +109,7 @@ func TestSettleStableTimesFirstMatchingRead(t *testing.T) {
 }
 
 func TestSettleNeverStableFailsAsTimeout(t *testing.T) {
-	fake := &fakeAppium{changing: true}
+	fake := &fakeAppium{changing: true, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +159,7 @@ func TestHubCorrectionSubtractsMedianRTT(t *testing.T) {
 }
 
 func TestHubCorrectionFloorsAtZeroWithWarning(t *testing.T) {
-	fake := &fakeAppium{statusDelay: 400 * time.Millisecond}
+	fake := &fakeAppium{statusDelay: 400 * time.Millisecond, readyAfter: 1}
 	device, err := startAppium(t, fake, ipad)
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +196,7 @@ func TestSettleNoneKeepsTheWholeStep(t *testing.T) {
 }
 
 func TestOnlyScreenChangingStepsSettleByDefault(t *testing.T) {
-	fake := &fakeAppium{}
+	fake := &fakeAppium{readyAfter: 1}
 	device, err := startAppium(t, fake, ipad)
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +271,7 @@ func TestSettleSuspendsTheUiAutomator2IdleWait(t *testing.T) {
 // is left as it is.
 func TestSettleLeavesOtherDriversIdleWaitAlone(t *testing.T) {
 	fake := &fakeAppium{idleWait: 10000}
-	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	device, err := startAppiumWith(t, fake, map[string]any{"platformName": "iOS", "appium:automationName": "Espresso"}, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +313,7 @@ func TestSettleStableWaitsForTheScreenToLeaveTheOldOne(t *testing.T) {
 // timeout: a backend slower than the wait, timed as the tap's command,
 // would read as the fastest response of the run.
 func TestSettleStableUnchangedScreenFailsAsTimeout(t *testing.T) {
-	fake := &fakeAppium{sources: []string{"<same/>"}}
+	fake := &fakeAppium{sources: []string{"<same/>"}, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
@@ -344,7 +348,7 @@ func TestSettleRereadsTheScreenBeforeEachAttempt(t *testing.T) {
 
 // A read that fails while the screen changes is read again.
 func TestSettleReadsAgainAfterATransientFailure(t *testing.T) {
-	fake := &fakeAppium{sources: []string{"<list/>", "<results/>"}}
+	fake := &fakeAppium{sources: []string{"<list/>", "<results/>"}, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
@@ -392,7 +396,7 @@ func TestSettleStableWaitsOutALoadingIndicator(t *testing.T) {
 		sources = append(sources, `<hierarchy><android.widget.ProgressBar index="0" text="0.0" displayed="true"/></hierarchy>`)
 	}
 	fake := &fakeAppium{sources: append(sources, `<hierarchy><android.widget.ProgressBar text="0.0" displayed="false"/><results/></hierarchy>`)}
-	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	device, err := startAppiumWith(t, fake, androidTablet, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +405,7 @@ func TestSettleStableWaitsOutALoadingIndicator(t *testing.T) {
 		t.Fatalf("success %v in %s, want the eight reads of the spinner counted", result.Success, result.Duration)
 	}
 	// A spinner that never goes says so.
-	spinning := &fakeAppium{sources: []string{"<list/>", `<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" visible="true"/>`}}
+	spinning := &fakeAppium{sources: []string{"<list/>", `<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" visible="true"/>`}, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device, err = startAppiumWith(t, spinning, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
@@ -419,7 +423,10 @@ func TestSettleStableWaitsOutALoadingIndicator(t *testing.T) {
 		`<android.widget.ProgressBar index="1" class="android.widget.ProgressBar" text="46.0" resource-id="android:id/progress" displayed="true" window-id="14" />`:                           false,
 		`<android.widget.ProgressBar text="100.0" displayed="true"/><android.widget.ProgressBar text="0.0" displayed="true"/>`:                                                                true,
 		`<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" visible="false"/>`:                                                                                         false,
-		`<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" value="Progress halted" visible="true"/>`:                                                                  false,
+		`<XCUIElementTypeActivityIndicator value="0" name="busy" label="Progress halted" visible="true"/>`:                                                                                    false,
+		`<XCUIElementTypeActivityIndicator value="0" name="busy" label="Angehalten" visible="true"/>`:                                                                                         false,
+		`<XCUIElementTypeActivityIndicator value="1" name="busy" label="In progress" visible="true"/>`:                                                                                        true,
+		`<XCUIElementTypeActivityIndicator value="Progress halted" visible="true"/>`:                                                                                                          false,
 		`<android.widget.ProgressBar class="android.widget.ProgressBar" visible="true"/>`:                                                                                                     false,
 		`<android.widget.TextView text="ProgressBar displayed=&quot;true&quot;" displayed="true"/>`:                                                                                           false,
 	} {
@@ -430,7 +437,7 @@ func TestSettleStableWaitsOutALoadingIndicator(t *testing.T) {
 	// A refresh: a spinner, then the same list again. The step is timed to
 	// the list's return, not failed as a screen that never changed.
 	back := &fakeAppium{sources: []string{"<list/>", "<list/>", `<android.widget.ProgressBar text="0.0" displayed="true"/>`, `<android.widget.ProgressBar text="0.0" displayed="true"/>`, "<list/>"}}
-	device, err = startAppiumWith(t, back, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+	device, err = startAppiumWith(t, back, androidTablet, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +461,7 @@ func TestSettleStableCountsALevelBarAsContent(t *testing.T) {
 		"two bars with levels": {"<list/>", `<hierarchy>` + bar("20.0") + bar("80.0") + `</hierarchy>`},
 	} {
 		fake := &fakeAppium{sources: sources}
-		device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
+		device, err := startAppiumWith(t, fake, androidTablet, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -504,7 +511,7 @@ func TestFailedStepIsATransitionOnlyOnceItsCommandReachedTheDevice(t *testing.T)
 	}
 
 	// The tap carried out, its screen never came: a missed transition.
-	unchanged := &fakeAppium{looks: 2, sources: []string{"<same/>"}}
+	unchanged := &fakeAppium{looks: 2, sources: []string{"<same/>"}, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device, err = startAppiumWith(t, unchanged, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
@@ -536,10 +543,12 @@ func TestSettleStableReadsTheBaselineAgainOnce(t *testing.T) {
 	}
 }
 
-// When neither read of the screen before the command works, the old screen
+// When no read of the screen before the command works, the old screen
 // can settle the step, so its evidence says the time is unverified.
 func TestSettleStableMarksAnUnreadBaseline(t *testing.T) {
-	fake := &fakeAppium{sources: []string{"<list/>"}, sourceErrors: 2}
+	// Two lean reads, then the plain read that tells whether the server
+	// takes the lean one.
+	fake := &fakeAppium{sources: []string{"<list/>"}, sourceErrors: 3}
 	device, err := startAppiumWith(t, fake, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)
@@ -689,7 +698,7 @@ func TestRunStopDuringCommandOrSettleIsNoTransition(t *testing.T) {
 	}
 
 	// The tap carried out, the screen never settles, the run stops.
-	unchanged := &fakeAppium{looks: 2, sources: []string{"<same/>"}}
+	unchanged := &fakeAppium{looks: 2, sources: []string{"<same/>"}, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device, err = startAppiumWith(t, unchanged, ipad, map[string]any{"appium_timing_hub_correction": false, "appium_timing_stable_ms": float64(100)})
 	if err != nil {
 		t.Fatal(err)

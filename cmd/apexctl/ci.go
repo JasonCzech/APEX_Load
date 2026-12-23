@@ -517,16 +517,18 @@ func validateControllerURL(raw string) error {
 }
 
 type CIResult struct {
-	MonitoringStatus                  string                                         `json:"monitoring_status,omitempty"`
-	MonitorRuleResults                []analysis.MonitorRuleResult                   `json:"monitor_rule_results,omitempty"`
-	MetricSLAResults                  []analysis.MetricSLAResult                     `json:"metric_sla_results,omitempty"`
-	SchemaVersion                     int                                            `json:"schema_version"`
-	Outcome                           string                                         `json:"outcome"`
-	TestID                            string                                         `json:"test_id,omitempty"`
-	Status                            string                                         `json:"status"`
-	SLAEvaluated                      bool                                           `json:"sla_evaluated"`
-	SLABreached                       bool                                           `json:"sla_breached"`
-	SLADetails                        []string                                       `json:"sla_details,omitempty"`
+	MonitoringStatus   string                       `json:"monitoring_status,omitempty"`
+	MonitorRuleResults []analysis.MonitorRuleResult `json:"monitor_rule_results,omitempty"`
+	MetricSLAResults   []analysis.MetricSLAResult   `json:"metric_sla_results,omitempty"`
+	SchemaVersion      int                          `json:"schema_version"`
+	Outcome            string                       `json:"outcome"`
+	TestID             string                       `json:"test_id,omitempty"`
+	Status             string                       `json:"status"`
+	SLAEvaluated       bool                         `json:"sla_evaluated"`
+	SLABreached        bool                         `json:"sla_breached"`
+	SLADetails         []string                     `json:"sla_details,omitempty"`
+	// SLANotes say why a local run's goal was not judged; they are not breaches.
+	SLANotes                          []string                                       `json:"sla_notes,omitempty"`
 	TransactionResponseTimeSLAResults []runcontract.TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
 	Transactions                      int64                                          `json:"transactions"`
 	Errors                            int64                                          `json:"errors"`
@@ -711,6 +713,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 			result.SLAEvaluated = sla.Evaluated
 			result.SLABreached = sla.Breached
 			result.SLADetails = append([]string(nil), sla.Details...)
+			result.SLANotes = append([]string(nil), sla.Notes...)
 			result.TransactionResponseTimeSLAResults = append([]runcontract.TransactionResponseTimeSLAResult(nil), sla.TransactionResponseTimeSLAResults...)
 		}
 	}
@@ -1769,6 +1772,9 @@ func enforceCIRequirements(args ciArgs, result *CIResult) error {
 	if args.requireSLA && !result.SLAEvaluated {
 		result.Outcome = ciOutcomeConfigurationError
 		result.Status = "MISSING_SLA"
+		if lines := slaNotJudgedLines(result.SLANotes, result.TransactionResponseTimeSLAResults); len(lines) > 0 {
+			return fmt.Errorf("no SLA thresholds were evaluated: %s", strings.Join(lines, "; "))
+		}
 		return fmt.Errorf("no SLA thresholds were evaluated")
 	}
 	if args.requireResults && result.Transactions == 0 {
@@ -1899,6 +1905,7 @@ func writeCICoreEvidence(args ciArgs, result CIResult) ([]byte, error) {
 		Details:                           result.SLADetails,
 		TransactionResponseTimeSLAResults: result.TransactionResponseTimeSLAResults,
 		MetricSLAResults:                  result.MetricSLAResults,
+		Notes:                             result.SLANotes,
 	}
 	if err := writeJUnitReport(args.junitPath, junitInput{
 		suiteName: "apexload:ci", classname: "apexload", duration: time.Duration(result.DurationMS) * time.Millisecond,
@@ -1977,6 +1984,13 @@ func writeCISummary(path string, result CIResult) error {
 		for _, detail := range result.SLADetails {
 			// Details quote authored SLA names and metrics: literal text.
 			text += "\n- " + markdownLiteral(detail)
+		}
+		text += "\n"
+	}
+	if lines := slaNotJudgedLines(result.SLANotes, result.TransactionResponseTimeSLAResults); len(lines) > 0 {
+		text += "\n### SLA targets not judged\n"
+		for _, line := range lines {
+			text += "\n- " + markdownLiteral(line)
 		}
 		text += "\n"
 	}

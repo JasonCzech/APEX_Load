@@ -12,6 +12,8 @@ export interface ScoreboardMarginRow {
   status: SlaStatusKind
   volume: number
   p95_ms: number
+  /** No success was timed: p95_ms is the commands' own time, not judged. */
+  latency_not_timed?: boolean
   has_sla?: boolean
   sla_ms?: number
   response_time_sla_required_met_pct?: number
@@ -40,8 +42,8 @@ export interface ScoreboardMargin {
  * required share over the met share. Undefined without a judged rule.
  */
 export function scoreboardMargin(row: ScoreboardMarginRow): ScoreboardMargin | undefined {
-  if (row.status === 'not_observed' || row.status === 'no_sla' || !(row.volume > 0)) return undefined
-  if (row.margin_basis !== 'share' && row.has_sla && typeof row.sla_ms === 'number' && row.sla_ms > 0 && Number.isFinite(row.p95_ms)) {
+  if (row.status === 'not_timed' || row.status === 'not_observed' || row.status === 'no_sla' || !(row.volume > 0)) return undefined
+  if (row.margin_basis !== 'share' && !row.latency_not_timed && row.has_sla && typeof row.sla_ms === 'number' && row.sla_ms > 0 && Number.isFinite(row.p95_ms)) {
     return { pctOfLimit: (row.p95_ms / row.sla_ms) * 100, lowerBound: false, measured: row.p95_ms, limit: row.sla_ms, kind: row.status }
   }
   const required = row.response_time_sla_required_met_pct

@@ -5,6 +5,7 @@ import type { ReportScoreboardSort, ReportScoreboardSortKey, ReportScoreboardRes
 import { lookupCaseInsensitive } from './runReportScopeModel'
 import { shortAutomaticName, type TransactionCollapse } from './transactionCollapseModel'
 import type { ScoreboardGroup } from './charts/scoreboardGroupsModel'
+import { transactionSlaNotTimedCount } from '../../utils/transactionSlaNotTimed'
 
 /**
  * The SLA scoreboard's rows, their order and their result filter, apart from
@@ -40,7 +41,7 @@ export type ScoreboardItem = RunArchiveSLARow & {
 export const DEFAULT_SCOREBOARD_SORT: ReportScoreboardSort = { key: 'result', dir: 'desc' }
 
 /** Worst first when sorted descending. */
-const STATUS_RANK: Record<SlaStatusKind, number> = { fail: 4, warn: 3, pass: 2, not_observed: 1, no_sla: 0 }
+const STATUS_RANK: Record<SlaStatusKind, number> = { fail: 5, warn: 4, pass: 3, not_timed: 2, not_observed: 1, no_sla: 0 }
 
 /** The row's one SLA label: "Pass — near limit (94%)", "Fail — error rate". */
 export function scoreboardRowStatusLabel(row: ScoreboardItem): string {
@@ -155,7 +156,7 @@ export function buildScoreboardItems(input: ScoreboardRowsInput): ScoreboardItem
   if (rows.length === 0 && population === 'transaction' && (responseTimeSlaResults?.length ?? 0) > 0) {
     combined = (responseTimeSlaResults ?? []).map(rt => {
       const stats = lookupCaseInsensitive(actionsStats, rt.transaction)
-      const status: SlaStatusKind = rt.status === 'fail' ? 'fail' : rt.status === 'not_observed' ? 'not_observed' : rt.status === 'pass' ? 'pass' : 'no_sla'
+      const status: SlaStatusKind = rt.status === 'fail' ? 'fail' : rt.status === 'not_observed' ? 'not_observed' : rt.status === 'pass' ? 'pass' : transactionSlaNotTimedCount(rt) > 0 ? 'not_timed' : 'no_sla'
       return {
         name: rt.transaction || 'No named transaction observed',
         group_name: rt.group,

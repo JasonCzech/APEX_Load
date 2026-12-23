@@ -624,7 +624,7 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 	})
 	parityExpectAllSeen(t, c, card, "device outcomes", seen, parityCSVKeys(rows, "device_experience_device"))
 	seen = compareParityTable(t, c, card, tables["Step timings"], timings, func(cells []string) string { return cells[0] + " / " + cells[1] }, map[string]parityColumn{
-		"Runs": {Metric: "runs"}, "Failed": {Metric: "failed"}, "No UI time": {Metric: "no_ui_time"},
+		"Runs": {Metric: "runs"}, "Failed": {Metric: "failed"}, "No UI time": {Metric: "no_ui_time"}, "Already there": {Metric: "ready_before_tap"},
 		"UI P50 (ms)": value("ui_p50_ms"), "UI P90 (ms)": value("ui_p90_ms"), "UI P95 (ms)": value("ui_p95_ms"),
 		"Within target": value("within_target_pct"), "Target (ms)": value("target_ms"), "Launch": parityExact("launch"),
 	})

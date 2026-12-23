@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { DeviceStepRow } from '../../types'
+import DeviceStepPanel from './DeviceStepPanel'
+import { placeSteps } from './deviceLaneModel'
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const step = (extra: Partial<DeviceStepRow>): DeviceStepRow => ({ event_id: 'e1', name: 'Open list', started_at: '2026-12-23T10:00:00Z', duration_ms: 410, success: true, ...extra })
+
+describe('DeviceStepPanel timing notes', () => {
+  let container: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    container = document.body.appendChild(document.createElement('div'))
+    root = createRoot(container)
+  })
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+  })
+  const text = async (extra: Partial<DeviceStepRow>) => {
+    await act(async () => root.render(<DeviceStepPanel testId="run-1" laneLabel="iPad" step={placeSteps([step(extra)])[0]} canDownload={false} onClose={() => undefined} />))
+    return container.textContent ?? ''
+  }
+
+  it('says a step whose screen was already there was not timed', async () => {
+    const shown = await text({ settle: 'ready', command_ms: 410, ready_before_tap: true, transition: 'not_timed' })
+    expect(shown).toContain('UI timeNot timed: its screen was already there')
+    expect(shown).toContain('judged against no target')
+    expect(shown).not.toContain('screen change')
+  })
+
+  it('explains a first look that found the screen, an included wait and a whole-screen read', async () => {
+    const shown = await text({ ui_ms: 900, ready_at_first_look: true, idle_wait_included: true, screen_read: 'full', transition: 'true' })
+    expect(shown).toContain('UI time900 ms')
+    expect(shown).toContain('The first look after the command already found the screen.')
+    expect(shown).toContain('wait for the app to be still')
+    expect(shown).toContain('the server refused the quicker read')
+    expect(shown).toContain('One screen change')
+  })
+
+  it('adds no note to an ordinary step', async () => {
+    await text({ ui_ms: 900 })
+    expect(container.querySelectorAll('[data-testid="device-step-timing-note"]')).toHaveLength(0)
+  })
+})

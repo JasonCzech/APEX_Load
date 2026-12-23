@@ -92,6 +92,8 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 		P90Ms:                      float64(snap.P90.Microseconds()) / 1000.0,
 		P95Ms:                      float64(snap.P95.Microseconds()) / 1000.0,
 		P99Ms:                      float64(snap.P99.Microseconds()) / 1000.0,
+		NotTimed:                   snap.NotTimed,
+		NotTimedErrors:             snap.NotTimedErrors,
 		AvgDNSMs:                   snap.AvgDNSMs,
 		AvgConnectMs:               snap.AvgConnectMs,
 		AvgTLSMs:                   snap.AvgTLSMs,

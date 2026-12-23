@@ -1604,10 +1604,17 @@ type LiveMetrics struct {
 	P95Ms              float64  `json:"p95_ms"`
 	P99Ms              float64  `json:"p99_ms"`
 	PercentileQuality  string   `json:"percentile_quality,omitempty"`
-	AvgDNSMs           float64  `json:"avg_dns_ms,omitempty"`
-	AvgConnectMs       float64  `json:"avg_connect_ms,omitempty"`
-	AvgTLSMs           float64  `json:"avg_tls_ms,omitempty"`
-	AvgTTFBMs          float64  `json:"avg_ttfb_ms,omitempty"`
+	// NotTimed counts the window's transactions holding a device step whose
+	// screen was already there before its command (NotTimedErrors the failed
+	// ones). P50Ms to P99Ms leave them out and are zero when no transaction
+	// was timed. A run on generators does not report them: its percentiles
+	// include such transactions.
+	NotTimed       int64   `json:"not_timed,omitempty"`
+	NotTimedErrors int64   `json:"not_timed_errors,omitempty"`
+	AvgDNSMs       float64 `json:"avg_dns_ms,omitempty"`
+	AvgConnectMs   float64 `json:"avg_connect_ms,omitempty"`
+	AvgTLSMs       float64 `json:"avg_tls_ms,omitempty"`
+	AvgTTFBMs      float64 `json:"avg_ttfb_ms,omitempty"`
 	// AvgWaitMs is the download tail, duration - TTFB. When PhaseObserved is
 	// known it counts only samples that got a first byte (a timeout's time is
 	// AvgNoResponseMs instead); from an older generator it is avg duration -

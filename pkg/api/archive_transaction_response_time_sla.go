@@ -13,6 +13,8 @@ import (
 
 const transactionResponseTimeSLARequiredMetPct = dsl.DefaultTransactionSLARequiredMetPct
 
+// transactionResponseTimeSLAAccumulator counts one target's samples. total is
+// eligible plus excluded plus the ones that were not timed.
 type transactionResponseTimeSLAAccumulator struct {
 	displayName    string
 	total          int64
@@ -162,7 +164,8 @@ func applyTransactionResponseTimeSLAs(root string, manifest *RunArchiveManifest)
 		decision := judge.JudgeSample(event.BusinessTransaction, event.ActionName, event.Success, event.DurationMs, event.PropertyDimensions)
 		if decision.Judgement != dsl.TransactionSLAExcludedError &&
 			decision.Judgement != dsl.TransactionSLAMet &&
-			decision.Judgement != dsl.TransactionSLAMissed {
+			decision.Judgement != dsl.TransactionSLAMissed &&
+			decision.Judgement != dsl.TransactionSLANotTimed {
 			continue
 		}
 		observedGroups[group] = true

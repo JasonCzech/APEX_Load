@@ -198,7 +198,7 @@ func metricSLAsJudged(results []analysis.MetricSLAResult) bool {
 // that always reads its SLA status (apexctl run) has a summary even when it
 // had none.
 func slaSummaryHasCriteria(sla *SLASummary) bool {
-	if len(sla.Details) > 0 || len(sla.TransactionRuleResults) > 0 || len(sla.TransactionResponseTimeSLAResults) > 0 {
+	if len(sla.Details) > 0 || len(sla.Notes) > 0 || len(sla.TransactionRuleResults) > 0 || len(sla.TransactionResponseTimeSLAResults) > 0 {
 		return true
 	}
 	for _, result := range sla.MetricSLAResults {

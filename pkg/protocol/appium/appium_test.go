@@ -137,6 +137,21 @@ type fakeAppium struct {
 	// logAfterCrash keeps the log routes answering while crashed (the
 	// server serves logcat through adb after the instrumentation died).
 	logAfterCrash bool
+	// xcui is what an XCUITest session answers (xcuitest_test.go).
+	xcui fakeXCUITest
+}
+
+// nextScreen is what the next page-source read answers.
+func (f *fakeAppium) nextScreen() string {
+	screen := fmt.Sprintf("<hierarchy after-taps=%d/>", f.taps)
+	if f.changing {
+		screen = fmt.Sprintf("<hierarchy frame=%d/>", f.sourceReads)
+	} else if len(f.sources) > 0 {
+		screen = f.sources[min(f.sourceReads, len(f.sources)-1)]
+	}
+	f.sourceReads++
+	f.xcui.screen = screen
+	return screen
 }
 
 // fakeEvent is one command the fake answered: a device metric command or
@@ -173,6 +188,9 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(map[string]any{"value": value})
 		}
+		if !f.ended && !f.crashed && f.answerXCUITest(r.Method, path, body, reply) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && path == "/status":
 			if f.statusDelay > 0 {
@@ -193,14 +211,8 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			f.sourceErrors--
 			reply(500, map[string]any{"error": "unknown error", "message": "Could not get the page source: the view hierarchy changed"})
 		case r.Method == http.MethodGet && path == "/session/s1/source" && !f.ended && !f.crashed:
-			screen := fmt.Sprintf("<hierarchy after-taps=%d/>", f.taps)
-			if f.changing {
-				screen = fmt.Sprintf("<hierarchy frame=%d/>", f.sourceReads)
-			} else if len(f.sources) > 0 {
-				screen = f.sources[min(f.sourceReads, len(f.sources)-1)]
-			}
-			f.sourceReads++
-			reply(200, screen)
+			f.xcui.fullReads++
+			reply(200, f.nextScreen())
 		case r.Method == http.MethodPost && path == "/session":
 			caps, _ := body["capabilities"].(map[string]any)
 			f.capabilities, _ = caps["alwaysMatch"].(map[string]any)

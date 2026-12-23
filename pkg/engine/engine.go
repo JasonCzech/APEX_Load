@@ -149,6 +149,10 @@ type RunResult struct {
 	TotalTransactions int64           // Total completed transactions across all VUsers
 	TotalErrors       int64           // Total failed transactions
 	FinalSnapshot     MetricsSnapshot // Aggregated metrics at end of run
+	// NotTimedTransactions counts the TotalTransactions that held a device
+	// step whose screen was there before its command: no response-time goal
+	// judges their time.
+	NotTimedTransactions int64
 	// Warnings are operator-facing notes about how the run was executed that
 	// do not fail it, such as script-sourced run-evidence redaction dropped on a
 	// matcher bound. They never carry credential values.
@@ -687,14 +691,15 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	e.metrics.Stop()
 
 	result := &RunResult{
-		JavaVMPlacements:    e.JavaVMPlacements(),
-		CompletedIterations: e.metrics.CompletedIterations(),
-		TeardownErrors:      teardownErrors.Load(),
-		DroppedResults:      e.metrics.current.droppedResults.Load(),
-		Duration:            elapsed,
-		TotalTransactions:   e.metrics.TotalTransactions(),
-		TotalErrors:         e.metrics.TotalErrors(),
-		Warnings:            e.redactionNotices.warnings(),
+		JavaVMPlacements:     e.JavaVMPlacements(),
+		CompletedIterations:  e.metrics.CompletedIterations(),
+		TeardownErrors:       teardownErrors.Load(),
+		DroppedResults:       e.metrics.current.droppedResults.Load(),
+		Duration:             elapsed,
+		TotalTransactions:    e.metrics.TotalTransactions(),
+		TotalErrors:          e.metrics.TotalErrors(),
+		NotTimedTransactions: e.metrics.NotTimedTransactions(),
+		Warnings:             e.redactionNotices.warnings(),
 	}
 	if snap, ok := e.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
@@ -1013,10 +1018,11 @@ func (e *Engine) runOpenWorkload(
 	}
 	elapsed := time.Since(start)
 	result := &RunResult{
-		Duration:          elapsed,
-		TotalTransactions: e.metrics.TotalTransactions(),
-		TotalErrors:       e.metrics.TotalErrors(),
-		Warnings:          e.redactionNotices.warnings(),
+		Duration:             elapsed,
+		TotalTransactions:    e.metrics.TotalTransactions(),
+		TotalErrors:          e.metrics.TotalErrors(),
+		NotTimedTransactions: e.metrics.NotTimedTransactions(),
+		Warnings:             e.redactionNotices.warnings(),
 	}
 	if snap, ok := e.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap

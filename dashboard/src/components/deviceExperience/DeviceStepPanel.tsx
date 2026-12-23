@@ -38,21 +38,31 @@ function ms(value: number | undefined): string {
 
 function timings(row: DeviceStepRow): Array<[string, string]> {
   const rows: Array<[string, string]> = [
-    ['UI time', ms(row.ui_ms)],
+    ['UI time', row.ready_before_tap ? 'Not timed: its screen was already there' : ms(row.ui_ms)],
     ['Command time', ms(row.command_ms)],
     ['Hub round trip', ms(row.hub_rtt_ms)],
     ['Resolution', ms(row.resolution_ms)],
     ['Recorded time', ms(row.duration_ms)],
   ]
   if (typeof row.sent_offset_ms === 'number') rows.push(['Before the command', ms(row.sent_offset_ms)])
-  if (row.settle) rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
-  if (row.transition) rows.push(['Transition', row.transition === 'single' ? 'One screen change' : 'Several screen changes'])
+  if (row.settle && !row.ready_before_tap) rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
+  if (row.screen_read === 'full') rows.push(['Screen read', 'Whole screen (the server refused the quicker read)'])
+  if (row.transition && row.transition !== 'not_timed') rows.push(['Transition', row.transition === 'multiple' ? 'Several screen changes' : 'One screen change'])
   if (row.network_profile) rows.push(['Network profile', row.network_profile])
   if (row.launch) {
     const mode = row.launch.counted_as || row.launch.mode || 'launch'
     rows.push(['Launch', `${mode}${typeof row.launch.launch_ms === 'number' ? `, ${ms(row.launch.launch_ms)}` : ', not measured'}`])
   }
   return rows
+}
+
+/** What limits the step's times, in plain words. */
+function timingNotes(row: DeviceStepRow): string[] {
+  const notes: string[] = []
+  if (row.ready_before_tap) notes.push('The element the step waits for was on the screen before the command, so there was no change to time. The step is judged against no target. Name an element in params.ready that only the next screen has.')
+  if (row.ready_at_first_look) notes.push('The first look after the command already found the screen. It may have come sooner than the UI time says.')
+  if (row.idle_wait_included) notes.push('These times may include the driver’s wait for the app to be still. It can add many seconds while something on the screen moves.')
+  return notes
 }
 
 function StepScreenshot({ testId, artifact, canDownload, expired, evidenceUnavailable, evidenceLoading }: { testId: string; artifact: string; canDownload: boolean; expired: boolean; evidenceUnavailable: boolean; evidenceLoading: boolean }) {
@@ -108,6 +118,7 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
         ))}
       </dl>
+      {timingNotes(row).map(note => <p key={note} className="device-video-note" data-testid="device-step-timing-note">{note}</p>)}
       <div className="device-step-actions">
         <button type="button" className="btn btn-sm btn-secondary" disabled={!playable} onClick={() => seek && onPlayFromHere?.(seek)}>Play from here</button>
         {seek && playable && <span className="run-report-muted">{seekNote(seek)}</span>}

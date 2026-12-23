@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +27,13 @@ type baselineTransactionAccumulator struct {
 	websocket       *protocolmetrics.WebSocketSummary
 	llm             *engine.LLMSummary
 	count, errors   int64
+	// untimed counts the passed rows holding a device step that was not
+	// timed: they belong to the throughput and the error share, but have no
+	// response time, so count (the samples compared) leaves them out.
+	untimed int64
+	// idleWait counts the successful samples whose device step may include
+	// the driver's idle wait.
+	idleWait        int64
 	total, min, max float64
 	digest          *engine.DurationSketch
 	points          []BaselineMetricPoint
@@ -47,6 +55,9 @@ type baselineComparisonRun struct {
 	// devices are the run's device observer rows by device and step, from
 	// its report's device experience (MP7.2).
 	devices []baselineDeviceEntry
+	// idleWaitSteps counts the run's device step runs that may include the
+	// driver's idle wait.
+	idleWaitSteps int64
 }
 
 func baselineRunInfo(t *ManagedTest) BaselineRunIdentity {
@@ -215,6 +226,10 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 				a = &baselineTransactionAccumulator{digest: engine.NewDurationSketch(), min: math.Inf(1)}
 				r.transactions[key][i] = a
 			}
+			if tx.Success && protocolmetrics.DeviceRowNotTimed(tx.PropertyDimensions) {
+				a.untimed++
+				continue
+			}
 			a.count++
 			if request.Population == "action" && !tx.BusinessTransaction && tx.Population != "transaction" && (tx.DependencyType == "java_http" || tx.ServerTelemetry != nil && tx.ServerTelemetry.JavaHTTP != nil) {
 				a.javaHTTPActions++
@@ -241,6 +256,9 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 			if !tx.Success {
 				a.errors++
 				continue
+			}
+			if protocolmetrics.DeviceStepMark(tx.ProtocolEvidence, protocolmetrics.DeviceStepIdleWaitIncludedKey) {
+				a.idleWait++
 			}
 			a.total += tx.DurationMs
 			a.min = math.Min(a.min, tx.DurationMs)
@@ -284,6 +302,9 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 				return group
 			})
 			r.warnings = append(r.warnings, baselineDeviceWarnings(report.DeviceExperience)...)
+			if report.DeviceExperience != nil {
+				r.idleWaitSteps = report.DeviceExperience.IdleWaitSteps
+			}
 		}
 	}
 	return r, nil
@@ -296,7 +317,11 @@ func baselineTransactionMeasurement(r *baselineComparisonRun, k baselineTransact
 	}
 	w := r.windows[index]
 	seconds := w.EndSeconds - w.StartSeconds
-	m := &BaselineMeasurement{Samples: a.count, Successes: a.count - a.errors, Errors: a.errors, Throughput: float64(a.count) / seconds, SuccessfulThroughput: float64(a.count-a.errors) / seconds, ErrorPct: 100 * float64(a.errors) / float64(a.count), CoveragePct: 100, Instances: 1}
+	ran := a.count + a.untimed
+	m := &BaselineMeasurement{Samples: a.count, Successes: a.count - a.errors, Errors: a.errors, Throughput: float64(ran) / seconds, SuccessfulThroughput: float64(ran-a.errors) / seconds, ErrorPct: 100 * float64(a.errors) / float64(ran), CoveragePct: 100, Instances: 1, IdleWaitSamples: a.idleWait}
+	if a.untimed > 0 {
+		m.Attempts = ran
+	}
 	m.Messaging = a.messaging.Clone()
 	m.JavaHTTP = a.javaHTTP.RetainedForPopulation(m.Samples)
 	if m.JavaHTTP != nil && (r.incomplete || archiveCollectionIncomplete(r.manifest) || r.manifest != nil && r.manifest.SourceCoverage != nil) {
@@ -361,6 +386,9 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 		for _, warning := range b.warnings {
 			out.Warnings = append(out.Warnings, b.identity.Name+": "+warning)
 		}
+		if warning := baselineIdleWaitWarning(current, b); warning != "" {
+			out.Warnings = append(out.Warnings, warning)
+		}
 		workload := rca.QualifyBaseline(currentWorkload, comparisonWorkloadKey(b, p.GroupMappings, request.Population))
 		workload.AchievedThroughput = &rca.AchievedThroughput{CurrentTPS: current.achievedTPS, BaselineTPS: b.achievedTPS}
 		out.Workload.Baselines[b.identity.ID] = workload
@@ -415,7 +443,10 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 						cell.Delta, cell.DeltaPct = baselineDelta(row.Current.P95, cell.Measurement.P95)
 					}
 					if row.Current.Successes < 100 || cell.Measurement.Successes < 100 {
-						cell.Qualification = append(cell.Qualification, "Fewer than 100 successful transaction samples")
+						cell.Qualification = append(cell.Qualification, baselineTooFewSuccesses)
+					}
+					if note := baselineIdleWaitOneSided(row.Current.IdleWaitSamples, cell.Measurement.IdleWaitSamples); note != "" {
+						cell.Qualification = append(cell.Qualification, note)
 					}
 				}
 				row.Baselines[b.identity.ID] = cell
@@ -611,7 +642,7 @@ func buildBaselineFindings(out *BaselineComparisonSnapshot) {
 						return
 					}
 					status := "changed"
-					if !enough || len(cell.Qualification) > 0 {
+					if !enough || baselineCellLimited(a, v, cell.Qualification, slices.Contains(baselineAttemptFindings, metric)) {
 						status = "unverified"
 					}
 					unit := row.Unit
@@ -651,6 +682,7 @@ func buildBaselineFindings(out *BaselineComparisonSnapshot) {
 				} else {
 					out.Findings = append(out.Findings, baselineJavaHTTPFindings(row, b.ID, cell, out.Policy)...)
 					enough := a.Successes >= 100 && v.Successes >= 100
+					enoughAttempts := a.attempts() >= 100 && v.attempts() >= 100
 					compareDistribution := func(metric string, current, baseline protocolmetrics.DiagnosticDistribution) {
 						x, okX := current.Quantile(.95)
 						y, okY := baseline.Quantile(.95)
@@ -700,9 +732,9 @@ func buildBaselineFindings(out *BaselineComparisonSnapshot) {
 							add(metric, x, y, out.Policy.LatencyPct, absolute, true)
 						}
 					}
-					add("successful throughput", a.SuccessfulThroughput, v.SuccessfulThroughput, out.Policy.ThroughputPct, 0, a.Samples >= 100 && v.Samples >= 100)
-					add("throughput", a.Throughput, v.Throughput, out.Policy.ThroughputPct, 0, a.Samples >= 100 && v.Samples >= 100)
-					add("error percentage points", a.ErrorPct, v.ErrorPct, 0, out.Policy.ErrorPoints, a.Samples >= 100 && v.Samples >= 100)
+					add("successful throughput", a.SuccessfulThroughput, v.SuccessfulThroughput, out.Policy.ThroughputPct, 0, enoughAttempts)
+					add("throughput", a.Throughput, v.Throughput, out.Policy.ThroughputPct, 0, enoughAttempts)
+					add("error percentage points", a.ErrorPct, v.ErrorPct, 0, out.Policy.ErrorPoints, enoughAttempts)
 				}
 			}
 		}

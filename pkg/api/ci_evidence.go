@@ -211,7 +211,8 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 	// Live polling records cumulative evidence. Archive finalization can race a
 	// final metrics update, so never let an older manifest erase an evaluation or
 	// breach already observed by the controller.
-	response.SLAEvaluated = response.SLAEvaluated || manifest.SLAEvaluated
+	response.latencyGoalNotTimed = manifest.LatencyGoalNotTimed
+	response.SLAEvaluated = (response.SLAEvaluated || manifest.SLAEvaluated) && !manifest.LatencyGoalNotTimed
 	response.SLABreached = response.SLABreached || manifest.SLABreached
 	response.SLADetails = compactNonEmptyStrings(append(response.SLADetails, manifest.SLADetails...)...)
 	if len(manifest.TransactionResponseTimeSLAResults) > 0 {

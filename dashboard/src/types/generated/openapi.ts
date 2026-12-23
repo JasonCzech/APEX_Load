@@ -3311,6 +3311,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -3642,6 +3644,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -3973,6 +3977,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -4304,6 +4310,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -4635,6 +4643,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -4966,6 +4976,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -5299,6 +5311,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -5630,6 +5644,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -5961,6 +5977,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -6126,6 +6144,7 @@ export interface operations {
                 "vuser_id"?: number;
               }>;
               "devices_omitted"?: number;
+              "idle_wait_steps"?: number;
               "resources"?: Array<{
                 "app_package"?: string;
                 "battery_drop"?: Record<string, unknown>;
@@ -6140,10 +6159,12 @@ export interface operations {
                 "sources"?: Array<Record<string, unknown>>;
               }>;
               "resources_unavailable"?: string;
+              "timing_notes"?: Array<string>;
               "timings"?: Array<{
                 "count"?: number;
                 "device"?: string;
                 "failed"?: number;
+                "idle_wait_included"?: number;
                 "judged"?: number;
                 "launch"?: boolean;
                 "launch_cold"?: number;
@@ -6152,6 +6173,7 @@ export interface operations {
                 "launch_warm_timed"?: number;
                 "no_ui_time"?: number;
                 "percentile_quality"?: string;
+                "ready_before_tap"?: number;
                 "session_key"?: string;
                 "step"?: string;
                 "target_ms"?: (number) | null;
@@ -7034,6 +7056,7 @@ export interface operations {
               "joint_intervals_file"?: string;
               "joint_intervals_parquet_file"?: string;
               "joint_intervals_truncated"?: boolean;
+              "latency_goal_not_timed"?: boolean;
               "message_detail_capture"?: ({
                 "dropped"?: Record<string, number>;
                 "retained_bytes"?: number;
@@ -7770,6 +7793,8 @@ export interface operations {
               "max_response_ms"?: number;
               "messaging"?: (Record<string, unknown>) | null;
               "min_response_ms"?: number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -8158,11 +8183,14 @@ export interface operations {
                 "completeness_pct"?: number;
                 "deltas"?: (Record<string, unknown>) | null;
                 "error_pct"?: number;
+                "idle_wait_steps"?: number;
                 "llm"?: (Record<string, unknown>) | null;
                 "metric_population"?: string;
                 "peak_active_vusers"?: number;
                 "peak_tps"?: number;
                 "regressions"?: Array<string>;
+                "response_not_timed"?: boolean;
+                "response_note"?: string;
                 "run_id"?: string;
                 "run_name"?: string;
                 "sla_breached"?: boolean;
@@ -8176,11 +8204,14 @@ export interface operations {
                 "completeness_pct"?: number;
                 "deltas"?: (Record<string, unknown>) | null;
                 "error_pct"?: number;
+                "idle_wait_steps"?: number;
                 "llm"?: (Record<string, unknown>) | null;
                 "metric_population"?: string;
                 "peak_active_vusers"?: number;
                 "peak_tps"?: number;
                 "regressions"?: Array<string>;
+                "response_not_timed"?: boolean;
+                "response_note"?: string;
                 "run_id"?: string;
                 "run_name"?: string;
                 "sla_breached"?: boolean;
@@ -8437,6 +8468,7 @@ export interface operations {
               "evaluated"?: number;
               "failed"?: number;
               "na"?: number;
+              "not_timed"?: number;
               "passed"?: number;
               "warned"?: number;
               "worst_kind"?: string;
@@ -8444,10 +8476,12 @@ export interface operations {
             "sla_rows"?: Record<string, {
               "error_pct"?: number;
               "has_sla"?: boolean;
+              "latency_not_timed"?: boolean;
               "limit_pct"?: (number) | null;
               "max_ms"?: number;
               "min_ms"?: number;
               "name"?: string;
+              "not_timed"?: number;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms"?: number;
@@ -42717,6 +42751,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }>;
               "current"?: ({
+                "attempts"?: number;
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
                 "device"?: ({
@@ -42725,6 +42760,7 @@ export interface operations {
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
+                  "idle_wait_samples"?: number;
                   "launch"?: boolean;
                   "launch_cold"?: number;
                   "launch_p90_ms"?: (number) | null;
@@ -42791,6 +42827,7 @@ export interface operations {
                   "status_counts": Array<number>;
                   "unavailable_status": number;
                 }) | null;
+                "idle_wait_samples"?: number;
                 "instances": number;
                 "java_http"?: ({
                   "base64_decode_ms": {
@@ -43239,6 +43276,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }>;
               "current"?: ({
+                "attempts"?: number;
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
                 "device"?: ({
@@ -43247,6 +43285,7 @@ export interface operations {
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
+                  "idle_wait_samples"?: number;
                   "launch"?: boolean;
                   "launch_cold"?: number;
                   "launch_p90_ms"?: (number) | null;
@@ -43313,6 +43352,7 @@ export interface operations {
                   "status_counts": Array<number>;
                   "unavailable_status": number;
                 }) | null;
+                "idle_wait_samples"?: number;
                 "instances": number;
                 "java_http"?: ({
                   "base64_decode_ms": {
@@ -43894,6 +43934,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }>;
               "current"?: ({
+                "attempts"?: number;
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
                 "device"?: ({
@@ -43902,6 +43943,7 @@ export interface operations {
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
+                  "idle_wait_samples"?: number;
                   "launch"?: boolean;
                   "launch_cold"?: number;
                   "launch_p90_ms"?: (number) | null;
@@ -43968,6 +44010,7 @@ export interface operations {
                   "status_counts": Array<number>;
                   "unavailable_status": number;
                 }) | null;
+                "idle_wait_samples"?: number;
                 "instances": number;
                 "java_http"?: ({
                   "base64_decode_ms": {
@@ -50888,6 +50931,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -51800,6 +51845,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -62784,6 +62831,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -65319,6 +65368,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -82515,6 +82566,7 @@ export interface operations {
             "findings": Array<{
               "baseline_state": string;
               "confidence": string;
+              "detail"?: string;
               "evidence": Array<{
                 "ref": string;
                 "uri": string;
@@ -82775,6 +82827,7 @@ export interface operations {
             "finding": {
               "baseline_state": string;
               "confidence": string;
+              "detail"?: string;
               "evidence": Array<{
                 "ref": string;
                 "uri": string;
@@ -84352,6 +84405,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }>;
               "current"?: ({
+                "attempts"?: number;
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
                 "device"?: ({
@@ -84360,6 +84414,7 @@ export interface operations {
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
+                  "idle_wait_samples"?: number;
                   "launch"?: boolean;
                   "launch_cold"?: number;
                   "launch_p90_ms"?: (number) | null;
@@ -84426,6 +84481,7 @@ export interface operations {
                   "status_counts": Array<number>;
                   "unavailable_status": number;
                 }) | null;
+                "idle_wait_samples"?: number;
                 "instances": number;
                 "java_http"?: ({
                   "base64_decode_ms": {
@@ -84874,6 +84930,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }>;
               "current"?: ({
+                "attempts"?: number;
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
                 "device"?: ({
@@ -84882,6 +84939,7 @@ export interface operations {
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
+                  "idle_wait_samples"?: number;
                   "launch"?: boolean;
                   "launch_cold"?: number;
                   "launch_p90_ms"?: (number) | null;
@@ -84948,6 +85006,7 @@ export interface operations {
                   "status_counts": Array<number>;
                   "unavailable_status": number;
                 }) | null;
+                "idle_wait_samples"?: number;
                 "instances": number;
                 "java_http"?: ({
                   "base64_decode_ms": {
@@ -85529,6 +85588,7 @@ export interface operations {
                 "window"?: (Record<string, unknown>) | null;
               }>;
               "current"?: ({
+                "attempts"?: number;
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
                 "device"?: ({
@@ -85537,6 +85597,7 @@ export interface operations {
                   "device_label"?: string;
                   "failed"?: number;
                   "group"?: string;
+                  "idle_wait_samples"?: number;
                   "launch"?: boolean;
                   "launch_cold"?: number;
                   "launch_p90_ms"?: (number) | null;
@@ -85603,6 +85664,7 @@ export interface operations {
                   "status_counts": Array<number>;
                   "unavailable_status": number;
                 }) | null;
+                "idle_wait_samples"?: number;
                 "instances": number;
                 "java_http"?: ({
                   "base64_decode_ms": {
@@ -87337,6 +87399,7 @@ export interface operations {
             "findings": Array<{
               "baseline_state": string;
               "confidence": string;
+              "detail"?: string;
               "evidence": Array<{
                 "ref": string;
                 "uri": string;
@@ -90762,6 +90825,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -93277,6 +93342,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -97350,6 +97417,7 @@ export interface operations {
                 "peak_tps_delta": number;
               }) | null;
               "error_pct": number;
+              "idle_wait_steps"?: number;
               "llm"?: ({
                 "cost_per_million_usd"?: number;
                 "goodput_pct"?: number;
@@ -97363,6 +97431,8 @@ export interface operations {
               "peak_active_vusers": number;
               "peak_tps": number;
               "regressions"?: Array<string>;
+              "response_not_timed"?: boolean;
+              "response_note"?: string;
               "run_id": string;
               "run_name": string;
               "sla_breached": boolean;
@@ -98540,6 +98610,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -99452,6 +99524,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -101721,6 +101795,7 @@ export interface operations {
               "event_id": string;
               "has_crash"?: boolean;
               "hub_rtt_ms"?: (number) | null;
+              "idle_wait_included"?: boolean;
               "iteration"?: number;
               "launch"?: ({
                 "counted_as"?: string;
@@ -101730,8 +101805,11 @@ export interface operations {
               }) | null;
               "name": string;
               "network_profile"?: string;
+              "ready_at_first_look"?: boolean;
+              "ready_before_tap"?: boolean;
               "recording"?: string;
               "resolution_ms"?: (number) | null;
+              "screen_read"?: string;
               "screenshot"?: string;
               "sent_offset_ms"?: (number) | null;
               "settle"?: string;
@@ -103620,6 +103698,7 @@ export interface operations {
             "joint_intervals_file"?: string;
             "joint_intervals_parquet_file"?: string;
             "joint_intervals_truncated"?: boolean;
+            "latency_goal_not_timed"?: boolean;
             "message_detail_capture"?: ({
               "dropped"?: Record<string, number>;
               "retained_bytes": number;
@@ -105391,6 +105470,7 @@ export interface operations {
               "devices"?: Array<{
                 "baselines": Record<string, Record<string, unknown>>;
                 "current"?: ({
+                  "attempts"?: number;
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
                   "device"?: (Record<string, unknown>) | null;
@@ -105446,6 +105526,7 @@ export interface operations {
                     "status_counts": Array<number>;
                     "unavailable_status": number;
                   }) | null;
+                  "idle_wait_samples"?: number;
                   "instances": number;
                   "java_http"?: ({
                     "base64_decode_ms": {
@@ -105799,6 +105880,7 @@ export interface operations {
               "resources": Array<{
                 "baselines": Record<string, Record<string, unknown>>;
                 "current"?: ({
+                  "attempts"?: number;
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
                   "device"?: (Record<string, unknown>) | null;
@@ -105854,6 +105936,7 @@ export interface operations {
                     "status_counts": Array<number>;
                     "unavailable_status": number;
                   }) | null;
+                  "idle_wait_samples"?: number;
                   "instances": number;
                   "java_http"?: ({
                     "base64_decode_ms": {
@@ -106358,6 +106441,7 @@ export interface operations {
               "transactions": Array<{
                 "baselines": Record<string, Record<string, unknown>>;
                 "current"?: ({
+                  "attempts"?: number;
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
                   "device"?: (Record<string, unknown>) | null;
@@ -106413,6 +106497,7 @@ export interface operations {
                     "status_counts": Array<number>;
                     "unavailable_status": number;
                   }) | null;
+                  "idle_wait_samples"?: number;
                   "instances": number;
                   "java_http"?: ({
                     "base64_decode_ms": {
@@ -107308,6 +107393,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -107689,6 +107776,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -108070,6 +108159,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -108451,6 +108542,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -108832,6 +108925,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -109213,6 +109308,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -109596,6 +109693,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -109977,6 +110076,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -110358,6 +110459,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -110531,6 +110634,7 @@ export interface operations {
                 "vuser_id": number;
               }>;
               "devices_omitted"?: number;
+              "idle_wait_steps"?: number;
               "resources"?: Array<{
                 "app_package"?: string;
                 "battery_drop": {
@@ -110563,10 +110667,12 @@ export interface operations {
                 "sources"?: Array<Record<string, unknown>>;
               }>;
               "resources_unavailable"?: string;
+              "timing_notes"?: Array<string>;
               "timings"?: Array<{
                 "count": number;
                 "device": string;
                 "failed": number;
+                "idle_wait_included"?: number;
                 "judged"?: number;
                 "launch"?: boolean;
                 "launch_cold"?: number;
@@ -110575,6 +110681,7 @@ export interface operations {
                 "launch_warm_timed"?: number;
                 "no_ui_time"?: number;
                 "percentile_quality"?: string;
+                "ready_before_tap"?: number;
                 "session_key": string;
                 "step": string;
                 "target_ms"?: (number) | null;
@@ -112050,6 +112157,7 @@ export interface operations {
               "joint_intervals_file"?: string;
               "joint_intervals_parquet_file"?: string;
               "joint_intervals_truncated"?: boolean;
+              "latency_goal_not_timed"?: boolean;
               "message_detail_capture"?: ({
                 "dropped"?: Record<string, number>;
                 "retained_bytes": number;
@@ -113275,6 +113383,8 @@ export interface operations {
                 "incomplete"?: boolean;
               }) | null;
               "min_response_ms": number;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "origin"?: string;
               "p50_ms"?: number;
               "p90_ms"?: number;
@@ -113507,6 +113617,8 @@ export interface operations {
                 "max_response_ms": number;
                 "messaging"?: (Record<string, unknown>) | null;
                 "min_response_ms": number;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "origin"?: string;
                 "p50_ms"?: number;
                 "p90_ms"?: number;
@@ -114039,6 +114151,7 @@ export interface operations {
                   "peak_tps_delta": number;
                 }) | null;
                 "error_pct": number;
+                "idle_wait_steps"?: number;
                 "llm"?: ({
                   "cost_per_million_usd"?: number;
                   "goodput_pct"?: number;
@@ -114052,6 +114165,8 @@ export interface operations {
                 "peak_active_vusers": number;
                 "peak_tps": number;
                 "regressions"?: Array<string>;
+                "response_not_timed"?: boolean;
+                "response_note"?: string;
                 "run_id": string;
                 "run_name": string;
                 "sla_breached": boolean;
@@ -114074,6 +114189,7 @@ export interface operations {
                   "peak_tps_delta": number;
                 }) | null;
                 "error_pct": number;
+                "idle_wait_steps"?: number;
                 "llm"?: ({
                   "cost_per_million_usd"?: number;
                   "goodput_pct"?: number;
@@ -114087,6 +114203,8 @@ export interface operations {
                 "peak_active_vusers": number;
                 "peak_tps": number;
                 "regressions"?: Array<string>;
+                "response_not_timed"?: boolean;
+                "response_note"?: string;
                 "run_id": string;
                 "run_name": string;
                 "sla_breached": boolean;
@@ -114424,6 +114542,7 @@ export interface operations {
               "evaluated": number;
               "failed": number;
               "na": number;
+              "not_timed"?: number;
               "passed": number;
               "warned": number;
               "worst_kind": string;
@@ -114431,10 +114550,12 @@ export interface operations {
             "sla_rows"?: Record<string, {
               "error_pct": number;
               "has_sla": boolean;
+              "latency_not_timed"?: boolean;
               "limit_pct"?: (number) | null;
               "max_ms"?: number;
               "min_ms"?: number;
               "name": string;
+              "not_timed"?: number;
               "p50_ms"?: number;
               "p90_ms"?: number;
               "p95_ms": number;
@@ -125128,6 +125249,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -127663,6 +127786,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -138424,6 +138549,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -139336,6 +139463,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -159112,6 +159241,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -161647,6 +161778,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -181538,6 +181671,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -182450,6 +182585,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -184583,6 +184720,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -185495,6 +185634,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -187628,6 +187769,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -188540,6 +188683,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -190673,6 +190818,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -191585,6 +191732,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -193718,6 +193867,8 @@ export interface operations {
                   "window_seconds": number;
                 }) | null;
                 "network_profiles"?: Record<string, (Record<string, unknown>) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -194630,6 +194781,8 @@ export interface operations {
                   "sla_missed"?: (number) | null;
                   "tps": number;
                 }) | null>;
+                "not_timed"?: number;
+                "not_timed_errors"?: number;
                 "observation_state"?: string;
                 "observation_valid_until"?: (string) | null;
                 "p50_ms": number;
@@ -201378,6 +201531,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -203913,6 +204068,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -243700,6 +243857,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;
@@ -246235,6 +246394,8 @@ export interface operations {
                 "sla_missed"?: (number) | null;
                 "tps": number;
               }) | null>;
+              "not_timed"?: number;
+              "not_timed_errors"?: number;
               "observation_state"?: string;
               "observation_valid_until"?: (string) | null;
               "p50_ms": number;

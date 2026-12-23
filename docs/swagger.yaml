@@ -9320,6 +9320,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -10218,6 +10224,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -11116,6 +11128,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -12014,6 +12032,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -12912,6 +12936,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -13810,6 +13840,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -14718,6 +14754,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -15616,6 +15658,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -16514,6 +16562,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -16955,6 +17009,9 @@ paths:
                         devices_omitted:
                           type: integer
                           format: int64
+                        idle_wait_steps:
+                          type: integer
+                          format: int64
                         resources:
                           type: array
                           items:
@@ -17001,6 +17058,10 @@ paths:
                                   additionalProperties: true
                         resources_unavailable:
                           type: string
+                        timing_notes:
+                          type: array
+                          items:
+                            type: string
                         timings:
                           type: array
                           items:
@@ -17012,6 +17073,9 @@ paths:
                               device:
                                 type: string
                               failed:
+                                type: integer
+                                format: int64
+                              idle_wait_included:
                                 type: integer
                                 format: int64
                               judged:
@@ -17036,6 +17100,9 @@ paths:
                                 format: int64
                               percentile_quality:
                                 type: string
+                              ready_before_tap:
+                                type: integer
+                                format: int64
                               session_key:
                                 type: string
                               step:
@@ -19374,6 +19441,8 @@ paths:
                           type: string
                         joint_intervals_truncated:
                           type: boolean
+                        latency_goal_not_timed:
+                          type: boolean
                         message_detail_capture:
                           type: object
                           properties:
@@ -21339,6 +21408,12 @@ paths:
                           min_response_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           origin:
                             type: string
                           p50_ms:
@@ -22415,6 +22490,9 @@ paths:
                             error_pct:
                               type: number
                               format: double
+                            idle_wait_steps:
+                              type: integer
+                              format: int64
                             llm:
                               type: object
                               additionalProperties: true
@@ -22431,6 +22509,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            response_not_timed:
+                              type: boolean
+                            response_note:
+                              type: string
                             run_id:
                               type: string
                             run_name:
@@ -22464,6 +22546,9 @@ paths:
                             error_pct:
                               type: number
                               format: double
+                            idle_wait_steps:
+                              type: integer
+                              format: int64
                             llm:
                               type: object
                               additionalProperties: true
@@ -22480,6 +22565,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            response_not_timed:
+                              type: boolean
+                            response_note:
+                              type: string
                             run_id:
                               type: string
                             run_name:
@@ -23169,6 +23258,9 @@ paths:
                         na:
                           type: integer
                           format: int64
+                        not_timed:
+                          type: integer
+                          format: int64
                         passed:
                           type: integer
                           format: int64
@@ -23188,6 +23280,8 @@ paths:
                             format: double
                           has_sla:
                             type: boolean
+                          latency_not_timed:
+                            type: boolean
                           limit_pct:
                             type: number
                             format: double
@@ -23200,6 +23294,9 @@ paths:
                             format: double
                           name:
                             type: string
+                          not_timed:
+                            type: integer
+                            format: int64
                           p50_ms:
                             type: number
                             format: double
@@ -68667,6 +68764,8 @@ paths:
                           type: string
                         confidence:
                           type: string
+                        detail:
+                          type: string
                         evidence:
                           type: array
                           items:
@@ -113270,6 +113369,9 @@ paths:
                         error_pct:
                           type: number
                           format: double
+                        idle_wait_steps:
+                          type: integer
+                          format: int64
                         llm:
                           type: object
                           properties:
@@ -113306,6 +113408,10 @@ paths:
                           type: array
                           items:
                             type: string
+                        response_not_timed:
+                          type: boolean
+                        response_note:
+                          type: string
                         run_id:
                           type: string
                         run_name:
@@ -120623,6 +120729,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -123651,6 +123763,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -130201,6 +130319,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -133229,6 +133353,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -139774,6 +139904,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -142802,6 +142938,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -149359,6 +149501,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -152387,6 +152535,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -158944,6 +159098,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -161972,6 +162132,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -168529,6 +168695,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -171557,6 +171729,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -178114,6 +178292,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -181142,6 +181326,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:
@@ -499817,6 +500007,12 @@ paths:
                               - p99_ms
                               - tps
                             nullable: true
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         observation_state:
                           type: string
                         observation_valid_until:
@@ -508359,6 +508555,12 @@ paths:
                             - p99_ms
                             - tps
                           nullable: true
+                      not_timed:
+                        type: integer
+                        format: int64
+                      not_timed_errors:
+                        type: integer
+                        format: int64
                       observation_state:
                         type: string
                       observation_valid_until:
@@ -524306,6 +524508,12 @@ paths:
                               - p99_ms
                               - tps
                             nullable: true
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         observation_state:
                           type: string
                         observation_valid_until:
@@ -532848,6 +533056,12 @@ paths:
                             - p99_ms
                             - tps
                           nullable: true
+                      not_timed:
+                        type: integer
+                        format: int64
+                      not_timed_errors:
+                        type: integer
+                        format: int64
                       observation_state:
                         type: string
                       observation_valid_until:
@@ -540972,6 +541186,8 @@ paths:
                           type: string
                         confidence:
                           type: string
+                        detail:
+                          type: string
                         evidence:
                           type: array
                           items:
@@ -541674,6 +541890,8 @@ paths:
                       baseline_state:
                         type: string
                       confidence:
+                        type: string
+                      detail:
                         type: string
                       evidence:
                         type: array
@@ -545528,6 +545746,8 @@ paths:
                           type: number
                           format: double
                           nullable: true
+                        idle_wait_included:
+                          type: boolean
                         iteration:
                           type: integer
                           format: int64
@@ -545549,12 +545769,18 @@ paths:
                           type: string
                         network_profile:
                           type: string
+                        ready_at_first_look:
+                          type: boolean
+                        ready_before_tap:
+                          type: boolean
                         recording:
                           type: string
                         resolution_ms:
                           type: number
                           format: double
                           nullable: true
+                        screen_read:
+                          type: string
                         screenshot:
                           type: string
                         sent_offset_ms:
@@ -551208,6 +551434,8 @@ paths:
                   joint_intervals_parquet_file:
                     type: string
                   joint_intervals_truncated:
+                    type: boolean
+                  latency_goal_not_timed:
                     type: boolean
                   message_detail_capture:
                     type: object
@@ -557358,6 +557586,9 @@ paths:
                             current:
                               type: object
                               properties:
+                                attempts:
+                                  type: integer
+                                  format: int64
                                 available_statistics:
                                   type: array
                                   items:
@@ -557562,6 +557793,9 @@ paths:
                                     - status_counts
                                     - unavailable_status
                                   nullable: true
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 instances:
                                   type: integer
                                   format: int64
@@ -558801,6 +559035,9 @@ paths:
                             current:
                               type: object
                               properties:
+                                attempts:
+                                  type: integer
+                                  format: int64
                                 available_statistics:
                                   type: array
                                   items:
@@ -559005,6 +559242,9 @@ paths:
                                     - status_counts
                                     - unavailable_status
                                   nullable: true
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 instances:
                                   type: integer
                                   format: int64
@@ -560677,6 +560917,9 @@ paths:
                             current:
                               type: object
                               properties:
+                                attempts:
+                                  type: integer
+                                  format: int64
                                 available_statistics:
                                   type: array
                                   items:
@@ -560881,6 +561124,9 @@ paths:
                                     - status_counts
                                     - unavailable_status
                                   nullable: true
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 instances:
                                   type: integer
                                   format: int64
@@ -563873,6 +564119,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -565180,6 +565432,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -566487,6 +566745,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -567794,6 +568058,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -569101,6 +569371,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -570408,6 +570684,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -571725,6 +572007,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -573032,6 +573320,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -574339,6 +574633,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -574922,6 +575222,9 @@ paths:
                       devices_omitted:
                         type: integer
                         format: int64
+                      idle_wait_steps:
+                        type: integer
+                        format: int64
                       resources:
                         type: array
                         items:
@@ -575007,6 +575310,10 @@ paths:
                             - samples
                       resources_unavailable:
                         type: string
+                      timing_notes:
+                        type: array
+                        items:
+                          type: string
                       timings:
                         type: array
                         items:
@@ -575018,6 +575325,9 @@ paths:
                             device:
                               type: string
                             failed:
+                              type: integer
+                              format: int64
+                            idle_wait_included:
                               type: integer
                               format: int64
                             judged:
@@ -575042,6 +575352,9 @@ paths:
                               format: int64
                             percentile_quality:
                               type: string
+                            ready_before_tap:
+                              type: integer
+                              format: int64
                             session_key:
                               type: string
                             step:
@@ -579646,6 +579959,8 @@ paths:
                         type: string
                       joint_intervals_truncated:
                         type: boolean
+                      latency_goal_not_timed:
+                        type: boolean
                       message_detail_capture:
                         type: object
                         properties:
@@ -583616,6 +583931,12 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         origin:
                           type: string
                         p50_ms:
@@ -584419,6 +584740,12 @@ paths:
                             min_response_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             origin:
                               type: string
                             p50_ms:
@@ -586193,6 +586520,9 @@ paths:
                           error_pct:
                             type: number
                             format: double
+                          idle_wait_steps:
+                            type: integer
+                            format: int64
                           llm:
                             type: object
                             properties:
@@ -586229,6 +586559,10 @@ paths:
                             type: array
                             items:
                               type: string
+                          response_not_timed:
+                            type: boolean
+                          response_note:
+                            type: string
                           run_id:
                             type: string
                           run_name:
@@ -586304,6 +586638,9 @@ paths:
                           error_pct:
                             type: number
                             format: double
+                          idle_wait_steps:
+                            type: integer
+                            format: int64
                           llm:
                             type: object
                             properties:
@@ -586340,6 +586677,10 @@ paths:
                             type: array
                             items:
                               type: string
+                          response_not_timed:
+                            type: boolean
+                          response_note:
+                            type: string
                           run_id:
                             type: string
                           run_name:
@@ -587374,6 +587715,9 @@ paths:
                       na:
                         type: integer
                         format: int64
+                      not_timed:
+                        type: integer
+                        format: int64
                       passed:
                         type: integer
                         format: int64
@@ -587400,6 +587744,8 @@ paths:
                           format: double
                         has_sla:
                           type: boolean
+                        latency_not_timed:
+                          type: boolean
                         limit_pct:
                           type: number
                           format: double
@@ -587412,6 +587758,9 @@ paths:
                           format: double
                         name:
                           type: string
+                        not_timed:
+                          type: integer
+                          format: int64
                         p50_ms:
                           type: number
                           format: double
@@ -596896,6 +597245,9 @@ paths:
                         current:
                           type: object
                           properties:
+                            attempts:
+                              type: integer
+                              format: int64
                             available_statistics:
                               type: array
                               items:
@@ -596919,6 +597271,9 @@ paths:
                                   format: int64
                                 group:
                                   type: string
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 launch:
                                   type: boolean
                                 launch_cold:
@@ -597153,6 +597508,9 @@ paths:
                                 - status_counts
                                 - unavailable_status
                               nullable: true
+                            idle_wait_samples:
+                              type: integer
+                              format: int64
                             instances:
                               type: integer
                               format: int64
@@ -598699,6 +599057,9 @@ paths:
                         current:
                           type: object
                           properties:
+                            attempts:
+                              type: integer
+                              format: int64
                             available_statistics:
                               type: array
                               items:
@@ -598722,6 +599083,9 @@ paths:
                                   format: int64
                                 group:
                                   type: string
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 launch:
                                   type: boolean
                                 launch_cold:
@@ -598956,6 +599320,9 @@ paths:
                                 - status_counts
                                 - unavailable_status
                               nullable: true
+                            idle_wait_samples:
+                              type: integer
+                              format: int64
                             instances:
                               type: integer
                               format: int64
@@ -600883,6 +601250,9 @@ paths:
                         current:
                           type: object
                           properties:
+                            attempts:
+                              type: integer
+                              format: int64
                             available_statistics:
                               type: array
                               items:
@@ -600906,6 +601276,9 @@ paths:
                                   format: int64
                                 group:
                                   type: string
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 launch:
                                   type: boolean
                                 launch_cold:
@@ -601140,6 +601513,9 @@ paths:
                                 - status_counts
                                 - unavailable_status
                               nullable: true
+                            idle_wait_samples:
+                              type: integer
+                              format: int64
                             instances:
                               type: integer
                               format: int64
@@ -602772,6 +603148,9 @@ paths:
                         current:
                           type: object
                           properties:
+                            attempts:
+                              type: integer
+                              format: int64
                             available_statistics:
                               type: array
                               items:
@@ -602795,6 +603174,9 @@ paths:
                                   format: int64
                                 group:
                                   type: string
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 launch:
                                   type: boolean
                                 launch_cold:
@@ -603029,6 +603411,9 @@ paths:
                                 - status_counts
                                 - unavailable_status
                               nullable: true
+                            idle_wait_samples:
+                              type: integer
+                              format: int64
                             instances:
                               type: integer
                               format: int64
@@ -604575,6 +604960,9 @@ paths:
                         current:
                           type: object
                           properties:
+                            attempts:
+                              type: integer
+                              format: int64
                             available_statistics:
                               type: array
                               items:
@@ -604598,6 +604986,9 @@ paths:
                                   format: int64
                                 group:
                                   type: string
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 launch:
                                   type: boolean
                                 launch_cold:
@@ -604832,6 +605223,9 @@ paths:
                                 - status_counts
                                 - unavailable_status
                               nullable: true
+                            idle_wait_samples:
+                              type: integer
+                              format: int64
                             instances:
                               type: integer
                               format: int64
@@ -606759,6 +607153,9 @@ paths:
                         current:
                           type: object
                           properties:
+                            attempts:
+                              type: integer
+                              format: int64
                             available_statistics:
                               type: array
                               items:
@@ -606782,6 +607179,9 @@ paths:
                                   format: int64
                                 group:
                                   type: string
+                                idle_wait_samples:
+                                  type: integer
+                                  format: int64
                                 launch:
                                   type: boolean
                                 launch_cold:
@@ -607016,6 +607416,9 @@ paths:
                                 - status_counts
                                 - unavailable_status
                               nullable: true
+                            idle_wait_samples:
+                              type: integer
+                              format: int64
                             instances:
                               type: integer
                               format: int64
@@ -616490,6 +616893,12 @@ paths:
                               - p99_ms
                               - tps
                             nullable: true
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         observation_state:
                           type: string
                         observation_valid_until:
@@ -625032,6 +625441,12 @@ paths:
                             - p99_ms
                             - tps
                           nullable: true
+                      not_timed:
+                        type: integer
+                        format: int64
+                      not_timed_errors:
+                        type: integer
+                        format: int64
                       observation_state:
                         type: string
                       observation_valid_until:
@@ -640818,6 +641233,12 @@ paths:
                               - p99_ms
                               - tps
                             nullable: true
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         observation_state:
                           type: string
                         observation_valid_until:
@@ -649360,6 +649781,12 @@ paths:
                             - p99_ms
                             - tps
                           nullable: true
+                      not_timed:
+                        type: integer
+                        format: int64
+                      not_timed_errors:
+                        type: integer
+                        format: int64
                       observation_state:
                         type: string
                       observation_valid_until:
@@ -674985,6 +675412,12 @@ paths:
                               - p99_ms
                               - tps
                             nullable: true
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         observation_state:
                           type: string
                         observation_valid_until:
@@ -683527,6 +683960,12 @@ paths:
                             - p99_ms
                             - tps
                           nullable: true
+                      not_timed:
+                        type: integer
+                        format: int64
+                      not_timed_errors:
+                        type: integer
+                        format: int64
                       observation_state:
                         type: string
                       observation_valid_until:
@@ -702160,6 +702599,12 @@ paths:
                               - p99_ms
                               - tps
                             nullable: true
+                        not_timed:
+                          type: integer
+                          format: int64
+                        not_timed_errors:
+                          type: integer
+                          format: int64
                         observation_state:
                           type: string
                         observation_valid_until:
@@ -710650,6 +711095,12 @@ paths:
                             - p99_ms
                             - tps
                           nullable: true
+                      not_timed:
+                        type: integer
+                        format: int64
+                      not_timed_errors:
+                        type: integer
+                        format: int64
                       observation_state:
                         type: string
                       observation_valid_until:
@@ -734619,6 +735070,12 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             observation_state:
                               type: string
                             observation_valid_until:
@@ -737647,6 +738104,12 @@ paths:
                                 - p99_ms
                                 - tps
                               nullable: true
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           observation_state:
                             type: string
                           observation_valid_until:

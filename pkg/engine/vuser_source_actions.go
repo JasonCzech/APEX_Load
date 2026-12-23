@@ -446,6 +446,10 @@ type sourceTransactionRuntimeState struct {
 	// deviceTransitions counts the device steps timed until their screen was
 	// ready (protocol.Result.DeviceTransition) while the transaction was open.
 	deviceTransitions int
+	// deviceNotTimed counts the device steps whose screen was already there
+	// before their command (protocol.Result.DeviceNotTimed) while the
+	// transaction was open.
+	deviceNotTimed int
 	// coldLaunches and warmLaunches count the device app launch steps
 	// (protocol.Result.DeviceLaunch) by mode while the transaction was open.
 	coldLaunches     int
@@ -1328,7 +1332,7 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 				Success:    success,
 			}
 		})
-		if launches, _ := state.launchTag(); state.deviceTransitions > 0 || launches > 0 {
+		if launches, _ := state.launchTag(); state.deviceTransitions > 0 || state.deviceNotTimed > 0 || launches > 0 {
 			if txSource == nil {
 				// As applySourceTransactionRollups synthesizes one.
 				txSource = &protocol.Result{ActionName: nameWithoutSpaces(endName), StartTime: state.startedAt, Success: success}

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // reportCSVWriteFunc writes a single section/key/metric/value CSV row.
@@ -429,6 +431,9 @@ func csvTransactionResponseTimeSLARows(write reportCSVWriteFunc, section string,
 			{"transaction_response_time_required_met_pct", formatCSVFloat(row.RequiredMetPct)},
 			{"transaction_response_time_status", row.Status},
 		}
+		if responseTimeSLAOnlyNotTimed(row) {
+			entries = append(entries, [2]string{"transaction_response_time_reason", dsl.TransactionSLANotTimedReason})
+		}
 		for _, entry := range entries {
 			if err := write(section, key, entry[0], entry[1]); err != nil {
 				return err
@@ -508,7 +513,7 @@ func pdfTransactionResponseTimeSLALines(lines *[]string, rows []TransactionRespo
 	for _, row := range rows {
 		transaction := firstNonEmptyReportText(row.Transaction, "No named transaction observed")
 		*lines = append(*lines, fmt.Sprintf("- %s / %s: %d total, %d eligible, %d excluded errors, %d missed (%.2f%%); %.2f%% met, %.2f%% required; threshold %.0f ms - %s",
-			row.Group, transaction, row.TotalCount, row.EligibleSuccessCount, row.ExcludedErrorCount, row.MissedCount, row.MissedPct, row.MetPct, row.RequiredMetPct, row.ThresholdMs, row.Status))
+			row.Group, transaction, row.TotalCount, row.EligibleSuccessCount, row.ExcludedErrorCount, row.MissedCount, row.MissedPct, row.MetPct, row.RequiredMetPct, row.ThresholdMs, responseTimeSLAStatusText(row)))
 	}
 }
 
@@ -524,7 +529,7 @@ func pdfTransactionSLARuleLines(lines *[]string, results []TransactionSLARuleRes
 		}
 		*lines = append(*lines, fmt.Sprintf("- %s / %s: observed %s, expected %s %.6g [%s] - %s",
 			result.Rule.Transaction+transactionSLAScope(result.Rule), transactionSLAMetricLabel(result.Rule), observed, result.Rule.Comparator, result.Rule.Threshold,
-			firstNonEmptyReportText(result.Rule.Severity, "fail"), result.Status))
+			firstNonEmptyReportText(result.Rule.Severity, "fail"), transactionRuleStatusText(result)))
 	}
 }
 

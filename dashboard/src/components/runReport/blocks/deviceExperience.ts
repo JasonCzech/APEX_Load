@@ -185,6 +185,8 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     typeof device.not_responding === 'number' ? count(device.not_responding) : notAvailable(device.crashes_unavailable),
     evidenceText(device.evidence),
   ])
+  // The runs whose screen was already there before the command have a column of their own when the run has any.
+  const alreadyThere = (experience.timings ?? []).some(timing => (timing.ready_before_tap ?? 0) > 0)
   const timingRows = (experience.timings ?? []).map(timing => {
     const percentile = (value: number | undefined) => typeof value === 'number' ? `${timing.percentile_quality ? '≈' : ''}${msValue(value)}` : notAvailable(timing.ui_unavailable)
     const judged = typeof timing.within_target_pct === 'number'
@@ -194,6 +196,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
       count(timing.count),
       count(timing.failed),
       count(timing.no_ui_time ?? 0),
+      ...(alreadyThere ? [count(timing.ready_before_tap ?? 0)] : []),
       percentile(timing.ui_p50_ms),
       percentile(timing.ui_p90_ms),
       percentile(timing.ui_p95_ms),
@@ -220,7 +223,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
   return {
     devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', 'App', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
     outcomes: { caption: 'Device outcomes', columns: columns(['Device', 'Steps', 'Failed', 'Crashes', 'Not responding', 'Evidence'], [false, true, true, true, true, false]), rows: outcomeRows },
-    timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Runs', 'Failed', 'No UI time', 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, true, true, true, true, true, false]), rows: timingRows },
+    timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Runs', 'Failed', 'No UI time', ...(alreadyThere ? ['Already there'] : []), 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, ...(alreadyThere ? [true] : []), true, true, true, true, true, false]), rows: timingRows },
     resources: { caption: 'Device resources', columns: columns(['Device', 'Samples', 'CPU avg (%)', 'CPU max (%)', 'Memory max (MB)', 'Memory growth (MB)', 'Battery drop (points)', 'Janky frames (%)', 'Sources'], [false, true, true, true, true, true, true, true, false]), rows: resourceRows },
     // The kept videos and logs by name (the CSV's evidence_files); the card links none.
     files: { caption: 'Evidence files', columns: columns(['Device', 'Files'], []), rows: fileRows },
@@ -236,7 +239,7 @@ const isAre = (n: number) => n === 1 ? 'is' : 'are'
  * devices, so a block's note bound cuts those.
  */
 export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): string[] {
-  const notes: string[] = [...(experience.app_warnings ?? []), ...(experience.availability_notes ?? [])]
+  const notes: string[] = [...(experience.app_warnings ?? []), ...(experience.availability_notes ?? []), ...(experience.timing_notes ?? [])]
   if ((experience.devices_omitted ?? 0) > 0) notes.push(`${countNoun(experience.devices_omitted!, 'more device VUser is', 'more device VUsers are')} not listed (past the report's device bound).`)
   const omittedRuns = experience.timings_omitted_runs ?? 0
   if (omittedRuns > 0) notes.push(`${countNoun(omittedRuns, 'run', 'runs')} of device and step rows past the report's ${MAX_TIMINGS} ${isAre(omittedRuns)} not timed.`)

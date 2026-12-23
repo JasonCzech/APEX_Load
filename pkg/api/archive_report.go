@@ -93,7 +93,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	errorPatterns := make(map[string]*RunArchiveErrorPattern)
 	errorPatternActions := make(map[string]map[string]struct{})
 	gateQuantileBudget := newArchiveQuantileBudget()
-	overallQuantiles := newArchiveGateQuantileAccumulator(gateQuantileBudget)
+	overall := newArchiveGatePopulationAccumulator(gateQuantileBudget)
 	actionQuantiles := make(map[string]*archiveQuantileAccumulator)
 	groupQuantiles := make(map[string]*archiveQuantileAccumulator)
 	soapOperationQuantiles := make(map[string]*archiveQuantileAccumulator)
@@ -147,7 +147,6 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		"unknown":     {},
 	}
 	groupBreakdown := newArchiveGroupBreakdownAccumulator(maxArchiveGroupBreakdownCells)
-	var totalDuration float64
 	transactionIndex := 0
 	validityResults := newValidityResultCounter(archiveValidityIntervals(manifest, summaries))
 	err = forEachArchiveTransaction(record, func(txPtr *TransactionEvent) error {
@@ -189,8 +188,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		groupBreakdown.add(population, tx, named)
 		named.add(tx)
 		report.Overview.Transactions++
-		totalDuration += tx.DurationMs
-		overallQuantiles.Add(tx.DurationMs)
+		overall.add(tx)
 		if !tx.Success {
 			report.Overview.Errors++
 			signature := archiveErrorPatternSignature(tx)
@@ -199,13 +197,6 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 			}
 			mergeArchiveErrorPattern(errorPatterns, errorPatternActions, tx)
 		}
-		if transactionIndex == 0 || tx.DurationMs < report.Overview.MinResponseMs {
-			report.Overview.MinResponseMs = tx.DurationMs
-		}
-		if tx.DurationMs > report.Overview.MaxResponseMs {
-			report.Overview.MaxResponseMs = tx.DurationMs
-		}
-
 		actionDigest, err := quantilesFor(actionQuantiles, tx.ActionName, "action")
 		if err != nil {
 			return err
@@ -375,13 +366,15 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		return nil, err
 	}
 	if report.Overview.Transactions > 0 {
-		report.Overview.AvgResponseMs = totalDuration / float64(report.Overview.Transactions)
+		times := overall.finish(0)
+		report.Overview.AvgResponseMs = times.AvgResponseMs
+		report.Overview.MinResponseMs, report.Overview.MaxResponseMs = times.MinResponseMs, times.MaxResponseMs
 		report.Overview.ErrorPct = float64(report.Overview.Errors) / float64(report.Overview.Transactions) * 100
-		report.Overview.P50Ms = overallQuantiles.Quantile(0.50)
-		report.Overview.P90Ms = overallQuantiles.Quantile(0.90)
-		report.Overview.P95Ms = overallQuantiles.Quantile(0.95)
-		report.Overview.P99Ms = overallQuantiles.Quantile(0.99)
-		report.Overview.PercentileQuality = overallQuantiles.PercentileQuality()
+		report.Overview.P50Ms = times.P50Ms
+		report.Overview.P90Ms = times.P90Ms
+		report.Overview.P95Ms = times.P95Ms
+		report.Overview.P99Ms = times.P99Ms
+		report.Overview.PercentileQuality = times.PercentileQuality
 	}
 	if len(errorPatterns) > 0 {
 		report.ErrorPatterns = make([]RunArchiveErrorPattern, 0, len(errorPatterns))
@@ -660,6 +653,12 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.DeviceSessionsStale = deviceSessions.staleCount()
 	report.DeviceSessionsUnopened, report.DeviceSessionsUnopenedOmitted = deviceSessions.unopened()
 	report.DeviceExperience = buildReportDeviceExperience(record, manifest, report, deviceExperience, deviceSessions)
+	if report.DeviceExperience != nil {
+		// A warning about the evidence, not missing evidence: no penalty.
+		for _, warning := range deviceExperience.idleWaitWarnings() {
+			report.Completeness.Findings = append(report.Completeness.Findings, RunArchiveCompletenessFinding{Dimension: completenessDimensionDeviceTiming, Severity: "warning", Message: warning})
+		}
+	}
 	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()

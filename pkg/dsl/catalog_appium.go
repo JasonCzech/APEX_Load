@@ -58,7 +58,7 @@ func appiumActionSpecs() []ActionSpec {
 	stepWait := FieldSpec{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this."}
 	settle := []FieldSpec{
 		{Name: "params.settle", Kind: FieldKindEnum, Enum: appiumprotocol.SettleModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps."},
-		{Name: "params.ready", Kind: FieldKindString, Doc: "An element that shows the next screen is ready; the step is timed until it is found."},
+		{Name: "params.ready", Kind: FieldKindString, Doc: "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it."},
 		{Name: "params.ready_using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy for params.ready; defaults to accessibility id."},
 	}
 	app := []FieldSpec{

@@ -188,8 +188,12 @@ type RunArchiveManifest struct {
 	SLADetails                        []string                           `json:"sla_details,omitempty"`
 	TransactionRuleResults            []TransactionSLARuleResult         `json:"transaction_rule_results,omitempty"`
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
-	MessageDetailCapture              *RunArchiveMessageDetailCapture    `json:"message_detail_capture,omitempty"`
-	HostNetwork                       []hostnet.RunEvidence              `json:"host_network,omitempty"` // per process: limits and UDP drops at start and end
+	// LatencyGoalNotTimed is true when the run has a P95 latency goal and no
+	// successful transaction was timed (each held a device step whose screen
+	// was already there): the goal judged nothing and SLAEvaluated is false.
+	LatencyGoalNotTimed  bool                            `json:"latency_goal_not_timed,omitempty"`
+	MessageDetailCapture *RunArchiveMessageDetailCapture `json:"message_detail_capture,omitempty"`
+	HostNetwork          []hostnet.RunEvidence           `json:"host_network,omitempty"` // per process: limits and UDP drops at start and end
 	// IntervalDistributionsFile holds per-interval duration distributions
 	// (apexload.interval_distribution.v1), written once after finalize.
 	IntervalDistributionsFile      string `json:"interval_distributions_file,omitempty"`
@@ -1406,6 +1410,13 @@ type RunArchiveActionStats struct {
 	P95Ms              float64                      `json:"p95_ms,omitempty"`
 	P99Ms              float64                      `json:"p99_ms,omitempty"`
 	PercentileQuality  string                       `json:"percentile_quality,omitempty"`
+	// NotTimed counts the rows holding a device step whose screen was
+	// already there before its command, and NotTimedErrors the failed ones.
+	// They are in Transactions and Errors. The response times leave them out,
+	// unless no row was timed: they are then the time the commands took, and
+	// no latency goal judges them.
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
 	// Origin is set on by_transaction rows only: "script" for a transaction
 	// the script names, "auto_request" for an automatic per-request
 	// transaction (its name is an action of the run's request population).

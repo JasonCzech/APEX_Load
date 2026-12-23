@@ -839,6 +839,7 @@ func (run *vuserRun) recordIterationTransaction(success bool) {
 		// whatever step failed it.
 		copied.DeviceTransition = false
 		copied.DeviceTransitions = 0
+		copied.DeviceNotTimed = false
 		copied.DeviceLaunch = ""
 		copied.DeviceLaunches = 0
 		source = &copied

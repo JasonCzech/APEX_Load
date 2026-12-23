@@ -39,6 +39,10 @@ export interface Measurement {
   mean_statistic?: 'evaluation_grid_mean'
   available_statistics?: string[]
   messaging?: MessagingSummary
+  /** Every attempt, timed or not: set when some were not timed, which samples and successes leave out. Throughput and error rate cover them all. */
+  attempts?: number
+  /** Samples whose time may include the mobile driver's wait for a still app. */
+  idle_wait_samples?: number
   samples: number; successes: number; errors: number; mean: number; min: number; max: number
   p50: number; p90: number; p95: number; p99: number; throughput: number; successful_throughput: number
   error_pct: number; coverage_pct: number; instances: number
@@ -51,7 +55,7 @@ export interface Measurement {
 export interface DeviceMeasurement {
   device: string; device_label?: string; group?: string; vuser_id?: number; step?: string; runs?: number; failed?: number
   /** UI times (launch times on a launch step) behind the P90; a regression verdict needs 100 on each side. */
-  ui_samples?: number; launch?: boolean; ui_p90_ms?: number; launch_p90_ms?: number
+  ui_samples?: number; idle_wait_samples?: number; launch?: boolean; ui_p90_ms?: number; launch_p90_ms?: number
   /** The launches behind the P90, by the mode that happened. */
   launch_cold?: number; launch_warm?: number
   /** memory_label_shared: several device observer VUsers used the label, so the maximum is over all of them. */
@@ -255,7 +259,7 @@ function heldDevicePairs(snapshot: ComparisonSnapshot): Set<string> {
 export function verdictAdvice(snapshot: ComparisonSnapshot): string {
   const requested = requestedMetricKinds(snapshot)
   const out = ['Choose a baseline whose run completed with the same setup, or confirm the setup differences, then apply the comparison again.']
-  if (requested.transaction) out.push('Latency checks also need 100 successful samples (1,000 for P99) in both runs.')
+  if (requested.transaction) out.push('Latency checks also need 100 successful samples with a response time (1,000 for P99) in both runs; throughput and error-rate checks need 100 attempts.')
   if (requested.device) out.push('Device UI and launch P90 need the same device and step in both runs, with 100 UI times (launch times) of the step in each: a short device observer run has too few, so run it for longer or for more iterations.')
   // The evidence names one reason per row (too few samples first), so the mix is read from the held rows themselves.
   const held = heldDevicePairs(snapshot)
@@ -369,5 +373,5 @@ export function deviceMeasurementText(measurement: Measurement | undefined, run?
   const cold = device.launch_cold ?? 0
   const warm = device.launch_warm ?? 0
   const modes = device.launch && cold + warm > 0 ? ` (${cold} cold, ${warm} warm)` : ''
-  return `${device.launch ? 'launch' : 'UI'} P90 ${Math.round(p90)} ms · ${device.ui_samples ?? 0} samples${modes}`
+  return `${device.launch ? 'launch' : 'UI'} P90 ${Math.round(p90)} ms · ${device.ui_samples ?? 0} samples${modes}${device.idle_wait_samples ? ` · ${device.idle_wait_samples} may include the driver's idle wait` : ''}`
 }

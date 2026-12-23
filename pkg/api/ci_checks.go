@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -650,6 +651,9 @@ func (s *Server) syncCIGitHubCheck(ctx context.Context, test *ManagedTest, metad
 		response.SLABreached = response.SLABreached || breached
 		response.SLADetails = compactNonEmptyStrings(append(response.SLADetails, details...)...)
 	}
+	if response.latencyGoalNotTimed {
+		response.SLAEvaluated = false
+	}
 	if ciRunTerminal(response.Status) {
 		if !response.terminalEvidenceChecked {
 			evidence, evidenceErr := s.validatedCIRunArchiveEvidence(ctx, test)
@@ -976,7 +980,14 @@ func ciGitHubCheckSLARows(test *ManagedTest, response ciRunResponse) []ciGitHubC
 		}
 
 		if live != nil {
-			appendFloat("P95 latency", config.P95LatencyMs, " ms", live.P95Ms, true)
+			if config.P95LatencyMs != nil && (response.latencyGoalNotTimed || livePercentilesNotTimed(live)) {
+				rows = append(rows, ciGitHubCheckSLARow{
+					metric: "P95 latency", threshold: fmt.Sprintf("≤ %.2f ms", *config.P95LatencyMs),
+					actual: "Not timed: " + dsl.TransactionSLANotTimedReason, result: ciGitHubCheckSLANoActualResult(terminal),
+				})
+			} else {
+				appendFloat("P95 latency", config.P95LatencyMs, " ms", live.P95Ms, true)
+			}
 			appendFloat("Error rate", config.MaxErrorPct, "%", live.ErrorPct, true)
 		} else {
 			appendFloat("P95 latency", config.P95LatencyMs, " ms", 0, false)
@@ -1017,6 +1028,12 @@ func ciGitHubCheckSLARows(test *ManagedTest, response ciRunResponse) []ciGitHubC
 			actualText = "Not observed"
 		case r.ExcludedErrorCount > 0:
 			actualText = fmt.Sprintf("Excluded errors: %d", r.ExcludedErrorCount)
+		}
+		if responseTimeSLAOnlyNotTimed(r) {
+			actualText = "Not timed: " + dsl.TransactionSLANotTimedReason
+			if r.ExcludedErrorCount > 0 {
+				actualText += fmt.Sprintf(" (excluded errors: %d)", r.ExcludedErrorCount)
+			}
 		}
 		sourceSuffix := ""
 		if r.ThresholdSource != "" {

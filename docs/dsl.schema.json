@@ -950,7 +950,7 @@
                     "type": "string"
                   },
                   "ready": {
-                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it.",
                     "type": "string"
                   },
                   "ready_using": {
@@ -1002,7 +1002,7 @@
                     "type": "object"
                   },
                   "ready": {
-                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it.",
                     "type": "string"
                   },
                   "ready_using": {
@@ -1128,7 +1128,7 @@
               "params": {
                 "properties": {
                   "ready": {
-                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it.",
                     "type": "string"
                   },
                   "ready_using": {
@@ -1224,7 +1224,7 @@
                     "type": "boolean"
                   },
                   "ready": {
-                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found. Name one that only the next screen has: on an iPad, a step whose element is already on the screen before its command is not timed, and no response-time target judges it.",
                     "type": "string"
                   },
                   "ready_using": {

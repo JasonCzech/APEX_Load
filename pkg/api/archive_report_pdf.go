@@ -181,6 +181,9 @@ func appendReleaseTrendPDFLines(lines *[]string, trend *RunArchiveReleaseTrendSu
 		} else {
 			*lines = append(*lines, "No regressions versus the prior run.")
 		}
+		if trend.Note != "" {
+			*lines = append(*lines, trend.Note)
+		}
 	} else {
 		note := trend.Note
 		if note == "" {

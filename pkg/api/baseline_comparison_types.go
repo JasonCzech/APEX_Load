@@ -153,14 +153,21 @@ type BaselineMetricSLASide struct {
 }
 
 type BaselineMeasurement struct {
-	MeanStatistic        string                             `json:"mean_statistic,omitempty"`
-	AvailableStatistics  []string                           `json:"available_statistics,omitempty"`
-	Messaging            *protocol.MessagingSummary         `json:"messaging,omitempty"`
-	JavaHTTP             *protocol.JavaHTTPSummary          `json:"java_http,omitempty"`
-	GRPC                 *protocol.GRPCSummary              `json:"grpc,omitempty"`
-	WebSocket            *protocol.WebSocketSummary         `json:"websocket,omitempty"`
-	LLM                  *engine.LLMSummary                 `json:"llm,omitempty"`
-	Samples              int64                              `json:"samples"`
+	MeanStatistic       string                     `json:"mean_statistic,omitempty"`
+	AvailableStatistics []string                   `json:"available_statistics,omitempty"`
+	Messaging           *protocol.MessagingSummary `json:"messaging,omitempty"`
+	JavaHTTP            *protocol.JavaHTTPSummary  `json:"java_http,omitempty"`
+	GRPC                *protocol.GRPCSummary      `json:"grpc,omitempty"`
+	WebSocket           *protocol.WebSocketSummary `json:"websocket,omitempty"`
+	LLM                 *engine.LLMSummary         `json:"llm,omitempty"`
+	Samples             int64                      `json:"samples"`
+	// Attempts is every attempt behind Throughput and ErrorPct, set when it
+	// is more than Samples: the rest passed without being timed (a device
+	// step whose screen was already there before its command).
+	Attempts int64 `json:"attempts,omitempty"`
+	// IdleWaitSamples is how many successful samples may include the mobile
+	// driver's wait for the app to be still.
+	IdleWaitSamples      int64                              `json:"idle_wait_samples,omitempty"`
 	Successes            int64                              `json:"successes"`
 	Errors               int64                              `json:"errors"`
 	Mean                 float64                            `json:"mean"`
@@ -200,6 +207,9 @@ type BaselineDeviceMeasurement struct {
 	// UISamples is how many successful runs had a UI time (a launch time on
 	// a launch step).
 	UISamples int64 `json:"ui_samples,omitempty"`
+	// IdleWaitSamples is how many of UISamples may include the driver's wait
+	// for the app to be still.
+	IdleWaitSamples int64 `json:"idle_wait_samples,omitempty"`
 	// Launch marks a launch step: its P90 is LaunchP90Ms, not UIP90Ms (none
 	// when every launch failed). A pair is a launch step when either run's
 	// row is.

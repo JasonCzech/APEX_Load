@@ -108,6 +108,8 @@ func reportTokenLabel(value string) string {
 var profileHTMLFuncMap = template.FuncMap{
 	"liveTableObservations":    boundedLiveTableObservations,
 	"tokenLabel":               reportTokenLabel,
+	"responseTimeSLAStatus":    responseTimeSLAStatusText,
+	"transactionRuleStatus":    transactionRuleStatusText,
 	"legacyBrowserSummaryNote": func() string { return legacyBrowserSummaryNote },
 	"reportRunName":            reportRunName,
 	"identityName":             identityName,

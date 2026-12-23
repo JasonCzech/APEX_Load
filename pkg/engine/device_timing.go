@@ -8,6 +8,7 @@ import (
 // transactions so far: its transition, or its launch's mode.
 type stepDeviceCount struct {
 	transition bool
+	notTimed   bool
 	launch     string
 }
 
@@ -29,6 +30,11 @@ type stepDeviceCount struct {
 // and an attempt that is no transition (an app crash found after its
 // command succeeded) takes back an earlier attempt's transition, so the
 // transaction and the row agree. counted may be nil (a single attempt).
+//
+// A step whose screen was already there before its command
+// (DeviceStepReadyBeforeTapKey) is no transition: it is counted as not
+// timed, and a transaction holding one is judged against no target, since
+// its time leaves that screen out.
 func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDeviceCount) {
 	if vu == nil || result == nil {
 		return
@@ -39,8 +45,11 @@ func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDevice
 	if counted == nil {
 		counted = &stepDeviceCount{}
 	}
+	if protocol.DeviceStepMark(result.ProtocolEvidence, protocol.DeviceStepReadyBeforeTapKey) {
+		result.DeviceNotTimed, result.DeviceTransition = true, false
+	}
 	// A launch is counted as a launch, never also as a transition.
-	next := stepDeviceCount{launch: result.DeviceLaunch, transition: result.DeviceLaunch == "" && result.DeviceTransition}
+	next := stepDeviceCount{launch: result.DeviceLaunch, transition: result.DeviceLaunch == "" && result.DeviceTransition, notTimed: result.DeviceNotTimed}
 	if next == *counted {
 		return
 	}
@@ -55,6 +64,12 @@ func (vu *VUser) noteProtocolTiming(result *protocol.Result, counted *stepDevice
 		}
 		if next.transition {
 			state.deviceTransitions++
+		}
+		if counted.notTimed {
+			state.deviceNotTimed = max(0, state.deviceNotTimed-1)
+		}
+		if next.notTimed {
+			state.deviceNotTimed++
 		}
 	}
 	*counted = next
@@ -93,6 +108,7 @@ func applyTransactionDeviceSteps(source *protocol.Result, state *sourceTransacti
 	source.DeviceTransition = state.deviceTransitions > 0
 	source.DeviceTransitions = state.deviceTransitions
 	source.DeviceLaunches, source.DeviceLaunch = state.launchTag()
+	source.DeviceNotTimed = state.deviceNotTimed > 0
 }
 
 // withDeviceTransition adds the engine's device dimensions to a row's
@@ -100,26 +116,31 @@ func applyTransactionDeviceSteps(source *protocol.Result, state *sourceTransacti
 // or a transaction holding one settled step, multiple for a transaction
 // holding several (a launch counts as one of them). The launch dimension is
 // the launch's mode for a launch step's row or a transaction holding one
-// launch and no other settled step, multiple otherwise. They are set even
+// launch and no other settled step, multiple otherwise. A row that holds a
+// step that was not timed says so instead (DeviceTransitionNotTimed), and a
+// launch beside one is multiple. They are set even
 // when property publication is unavailable (a secret-bearing run, where
 // dimensions are otherwise nil): the values are fixed engine-owned flags,
 // never data from the target.
 func withDeviceTransition(dimensions map[string]string, result *protocol.Result) map[string]string {
-	if result == nil || (!result.DeviceTransition && result.DeviceLaunch == "") {
+	if result == nil || (!result.DeviceTransition && !result.DeviceNotTimed && result.DeviceLaunch == "") {
 		return dimensions
 	}
 	if dimensions == nil {
 		dimensions = make(map[string]string, 1)
 	}
-	if result.DeviceTransition {
+	if result.DeviceTransition || result.DeviceNotTimed {
 		value := protocol.DeviceTransitionSingle
 		if result.DeviceTransitions > 1 || result.DeviceLaunches > 0 {
 			value = protocol.DeviceTransitionMultiple
 		}
+		if result.DeviceNotTimed {
+			value = protocol.DeviceTransitionNotTimed
+		}
 		dimensions[protocol.DeviceTransitionDimension] = value
 	}
 	if launch := result.DeviceLaunch; launch != "" {
-		if result.DeviceLaunches > 1 || result.DeviceTransition {
+		if result.DeviceLaunches > 1 || result.DeviceTransition || result.DeviceNotTimed {
 			launch = protocol.DeviceLaunchMultiple
 		}
 		dimensions[protocol.DeviceLaunchDimension] = launch

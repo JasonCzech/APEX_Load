@@ -37,8 +37,8 @@ const MAX_CHART_MARKS = 200
 const OUTCOME_TEXT = { passed: 'passed', failed: 'failed', crashed: 'crashed' } as const
 
 function stepLabel(step: PlacedStep): string {
-  const ms = Math.round(step.lengthMs).toLocaleString()
-  return `${step.row.name || 'Step'}, ${ms} ms, ${OUTCOME_TEXT[step.outcome]}`
+  const time = step.row.ready_before_tap ? 'not timed (its screen was already there)' : `${Math.round(step.lengthMs).toLocaleString()} ms`
+  return `${step.row.name || 'Step'}, ${time}, ${OUTCOME_TEXT[step.outcome]}`
 }
 
 interface Props {

@@ -130,6 +130,7 @@ type liveCounters struct {
 	completedIterations atomic.Int64
 	totalTransactions   atomic.Int64
 	totalErrors         atomic.Int64
+	notTimed            atomic.Int64 // successful transactions holding a device step that was not timed
 	activeVUsers        atomic.Int64
 	droppedResults      atomic.Int64
 	sheddedArrivals     atomic.Int64
@@ -165,6 +166,12 @@ type MetricsSnapshot struct {
 	P90                    time.Duration
 	P95                    time.Duration
 	P99                    time.Duration
+	// NotTimed counts the business transactions holding a device step whose
+	// screen was there before its command (NotTimedErrors the failed ones).
+	// They are in Transactions, Errors and AvgDuration and not in P50 to P99,
+	// which are zero when no transaction was timed.
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
 	// Network-phase averages (ms) over business transactions, from real VU
 	// traffic. Wait is the post-TTFB tail (Duration-TTFB), clamped at 0.
 	AvgDNSMs     float64 `json:"avg_dns_ms,omitempty"`
@@ -217,7 +224,9 @@ type MetricsSnapshot struct {
 }
 
 // TransactionResponseTimeSLACompliance is a cumulative, successful-sample-only
-// live counter for one named business transaction in one group.
+// live counter for one named business transaction in one group. TotalCount
+// also holds the samples that were not timed (dsl.TransactionSLANotTimed),
+// which are neither eligible nor excluded.
 type TransactionResponseTimeSLACompliance struct {
 	Group                string
 	Transaction          string
@@ -737,6 +746,12 @@ func (mc *MetricsCollector) TotalTransactions() int64 {
 	return mc.current.totalTransactions.Load()
 }
 
+// NotTimedTransactions is how many of TotalTransactions held a device step
+// that was not timed.
+func (mc *MetricsCollector) NotTimedTransactions() int64 {
+	return mc.current.notTimed.Load()
+}
+
 func (mc *MetricsCollector) TotalErrors() int64 {
 	return mc.current.totalErrors.Load()
 }
@@ -772,6 +787,9 @@ func (mc *MetricsCollector) RecordTransactionResult(r *protocol.Result) {
 	}
 	if r.Success {
 		mc.current.totalTransactions.Add(1)
+		if protocol.DeviceRowNotTimed(r.PropertyDimensions) {
+			mc.current.notTimed.Add(1)
+		}
 	} else {
 		mc.current.totalErrors.Add(1)
 	}
@@ -1063,7 +1081,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				}
 				if decision.Judgement == dsl.TransactionSLAExcludedError ||
 					decision.Judgement == dsl.TransactionSLAMet ||
-					decision.Judgement == dsl.TransactionSLAMissed {
+					decision.Judgement == dsl.TransactionSLAMissed ||
+					decision.Judgement == dsl.TransactionSLANotTimed {
+					// A sample that was not timed counts in TotalCount only.
 					mc.transactionResponseTimeSLAJudged = true
 					key := group + "\x00" + strings.ToLower(decision.Transaction)
 					compliance := mc.transactionResponseTimeSLACumulative[key]
@@ -1101,7 +1121,16 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				}
 			}
 			totalDuration += r.Duration
-			windowSketch.Add(float64(r.Duration))
+			if protocol.DeviceRowNotTimed(r.PropertyDimensions) {
+				// The run-wide percentiles are what the P95 goal and the P99
+				// auto-stop judge: a time that is not the screen's stays out.
+				snap.NotTimed++
+				if !r.Success {
+					snap.NotTimedErrors++
+				}
+			} else {
+				windowSketch.Add(float64(r.Duration))
+			}
 			totalDNSMs += durationToMilliseconds(r.DNSTime)
 			totalConnectMs += durationToMilliseconds(r.ConnectTime)
 			totalTLSMs += durationToMilliseconds(r.TLSTime)

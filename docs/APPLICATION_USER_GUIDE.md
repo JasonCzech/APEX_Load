@@ -1479,8 +1479,8 @@ So for any tap that waits on a backend, name the element of the screen after it 
 `params.ready`. Set `params.settle: none` on a tap that leaves the screen as it is (a tap on
 the selected tab), or it fails after its whole wait. A loading spinner is not the next screen
 when APEX can recognize it: an Android `ProgressBar` reporting 0 (or an empty level), or
-an iOS activity indicator that has not stopped (checked on the English "Progress halted"
-value). Other loading animations (a pull-to-refresh circle, a Lottie animation, a
+an iOS activity indicator that is turning (one left on screen after it stopped, with the
+value 0 or the label "Progress halted", is not loading). Other loading animations (a pull-to-refresh circle, a Lottie animation, a
 skeleton shimmer, a Flutter indicator) look like a still screen in the page source and
 settle the step; use `params.ready` on those screens. With a recognized spinner, the step
 runs until the screen after it. That may be the same screen again, and is timed as a successful step whether it was a
@@ -1495,7 +1495,8 @@ it repeat a tap that was sent but got no answer, which the device may have carri
 out. A step
 with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
 second for its screen. With `params.ready`, name an element only the next screen has:
-one already on the old screen is found at once. The Appium server's round trip, measured at the start of each
+on Android one already on the old screen is found at once, and on an iPad the step is not
+timed (see **Timing on an iPad** below). The Appium server's round trip, measured at the start of each
 iteration, is subtracted, so a distant device cloud does not make the app look slower.
 Finding the element and confirming the screen is overhead and is left out of the step
 and of any transaction around it, in load runs and debug runs alike. Typing and mobile
@@ -1520,8 +1521,8 @@ containing two or more carries `device_transition: multiple`. A step that failed
 its tap was sent (its element never found) or whose tap the server refused is not
 marked. On Android, the driver's
 wait for the app to go idle is switched off while the screen is watched (it would add
-its quiet time to every step) and put back afterwards. iOS has not been checked yet;
-its driver also waits for the app to be idle and may add the same delay. With the
+its quiet time to every step) and put back afterwards. On an iPad the driver's waits for
+a still app are switched off the same way. With the
 **Screenshots** probe, anything that moves on its own (a blinking cursor in a focused
 field, the status-bar clock) counts as a change and can keep the screen from ever
 settling: prefer the page source, or name the ready element. Device steps inside a
@@ -1531,6 +1532,58 @@ script with a tap, or any timing setting, needs generators that advertise
 `device_timing_v1`, so one run never mixes the two timings. A script judged by the
 built-in 2-second target below also needs generators that advertise
 `device_transition_sla_v1`, so every generator judges its transitions the same way.
+
+**Timing on an iPad.** What differs from Android on an iOS session (XCUITest):
+
+- **Name `params.ready` on every step that waits on the backend.** Use the accessibility
+  id of an element that shows the backend's data, such as the first result row, not the
+  screen's title: a title often shows before the data does. The locator must match one
+  element only. A short name such as "General" can match a heading as well as the row
+  you mean.
+- **The old screen is never the next screen.** Without `params.ready`, a step whose
+  screen is the same as before the tap fails when its wait runs out ("the screen is the
+  same as before the tap"), also when something else showed for a moment in between,
+  such as a highlighted row. A refresh that brings back the same list passes when a
+  loading indicator was seen, with the **Screenshots** probe too: APEX then asks the
+  driver whether an indicator is turning. When the list comes back so fast that no
+  indicator is seen, the step fails too: name something that changes in `params.ready`,
+  such as a time stamp, or set `params.settle: none`.
+- **A screen that was already there is not timed.** APEX looks for the `params.ready`
+  element before the command, outside the step's time. If it is there, APEX looks again
+  half a second later, since a screen that is just sliding away still has its elements.
+  If both looks find it, the step passes but has no UI time: its detail says "Not timed:
+  its screen was already there", and the run report counts it in the **Already there**
+  column of **Step timings**. No response-time target judges it, not the built-in one and not one of your
+  own, nor does a transaction rule on the duration, and a baseline comparison leaves its
+  time out. The same goes for a transaction block that contains such a step, since its
+  time leaves that screen out. Both carry `device_transition: not_timed`. The tables of
+  all transactions still count such a run, but leave its time out; only a step none of
+  whose runs was timed shows the time its command took. A
+  launch measured with **appium_launch_app** is always timed. **appium_activate_app**
+  with `params.ready` follows the rule above: when the app is already in front and shows
+  that element, the step is not timed. Use **appium_launch_app** to measure launches.
+- **The first look can come late.** When the first look after the command already finds
+  the element, the step's detail says so: the screen may have come sooner than the UI
+  time says. The timing's resolution tells by how much at most.
+- **Waits for a still app.** The driver waits for the app to stop moving, up to 10
+  seconds before a command and again after it. On a screen with an endless animation a
+  tap took 10 to 20 seconds in our simulator tests. APEX switches these waits off around
+  each timed command and puts them back afterwards. A step's times can still include them
+  when the server does not let APEX change the setting, and when the step is timed by its
+  command only (typing, mobile commands, `params.settle: none`). Such a step's detail
+  says so, and the run report's **Device experience** section names the warning
+  `appium_idle_wait_included`. Do not compare those times with runs without it. When
+  the setting could not be changed and the command used up the step's wait, the step
+  still has a few seconds after the command to show its next screen. Ask the
+  provider of the Appium server or device cloud to allow the `waitForIdleTimeout` and
+  `animationCoolOffTimeout` settings, and give a step that changes the screen a
+  `params.ready`.
+- **A tap itself takes time.** In our simulator tests a tap took about 0.4 to 0.5 seconds
+  even with the waits off, and that is part of the UI time. APEX does not subtract it,
+  because it can only guess the amount on your device. Compare runs with each other, not
+  with a stopwatch.
+
+These figures come from the iPad simulator. A real iPad has not been measured yet.
 
 **The built-in 2-second target.** With no response-time SLA of your own, every screen
 change of an Appium script is judged against 2 seconds: each transaction marked
@@ -1557,15 +1610,31 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group
   runtime-settings override, or the scenario's transaction SLA): an authored default
   replaces the built-in everywhere and judges every named transaction, as for any other
-  protocol. To leave one step out, disable it:
+  protocol, except, on an iPad, a sample whose screen was already there before the
+  command (see **Timing on an iPad**). To leave one step out, disable it:
   `config.transaction_sla.transactions["Open cart"].disabled: true`. Clearing the
   default target in a scenario or group override (the field listed with no value)
   does not turn the built-in off: it removes an authored default, so the built-in
   applies again. Authoring a default or disabling a transaction are the ways to stop it.
 - **A slow launch.** Launching an app commonly takes longer than 2 seconds. Give launch
   transactions an explicit target (`config.transaction_sla.transactions["Launch"].threshold_ms: 8000`);
-  a transaction with its own target is judged on every sample, settled or not, while
-  every other transition keeps the built-in 2 seconds.
+  a transaction with its own target is judged on every sample, settled or not (except,
+  on an iPad, a sample whose screen was already there before the command, see **Timing on
+  an iPad**), while every other transition keeps the built-in 2 seconds.
+- **Nothing to judge on an iPad.** Every response-time goal (the run's P95 goal, a
+  target of your own, a transaction rule on the duration) leaves out the samples whose
+  screen was already there. They still count as attempts, and a failed one still counts
+  as an error. When no successful sample of a transaction was timed, the P95 goal shows
+  **Not timed** for it, and a target or rule of your own shows `not_evaluated` with the
+  reason "its screen was already there before the command". Neither is a pass or a fail,
+  and either leaves the run's verdict **Inconclusive**. One target or rule that was not
+  evaluated is enough for a CI run with **require SLA** to end `MISSING_SLA`; disable the
+  target of a step whose screen is always there already.
+  In the counts of a target, the samples that were not timed are the total less the
+  eligible and the excluded ones. While a run on load generators is under way, its live
+  P95, the P95 goal check and the P99 auto-stop still include the command times of such
+  samples, because the generators send one combined distribution; the finished run's
+  report leaves them out.
 - **Short observer runs.** A one-device observer run gives each step few samples, so a
   single slow screen can drop a step below 95%. Set a lower required share for such runs
   (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
@@ -2289,7 +2358,15 @@ has no UI time and is not judged. A launch step is judged only by **device launc
 when all its launches failed in one run it has no launch time there and is **Not
 evaluated**. Each baseline counts on its own: a requested device metric that no step
 could judge against one of them leaves the verdict **Not evaluated**, never passed, and
-the acceptance evidence names that baseline. The comparison's CSV and the report's
+the acceptance evidence names that baseline. When step times may include the driver's
+wait for a still app (`appium_idle_wait_included`, see **Timing on an iPad**), the
+comparison says in which run. If only one of the two runs has such times, the row is
+marked and its time gets no verdict, because the difference can be the wait and not the
+app. If both have them, the time is judged. The same applies to a transaction row that is
+such a step, and to the average response time in the release trend. On an iPad, a
+transaction row's samples leave out the runs whose screen was already there. Its
+throughput and error rate count every attempt and need 100 attempts on each side; its
+response times need 100 timed ones. The comparison's CSV and the report's
 baseline section list the device rows too. A device observer that runs one iteration a
 minute with five steps needs well over an hour and a half to time 100 runs of each step;
 size the observer's iterations or the run so each judged step runs 100 times.

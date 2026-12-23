@@ -2321,14 +2321,14 @@ func (a *archiveTimeAnatomyAccumulator) finalize(named map[string]*archivePopula
 }
 
 // timeAnatomyDurationStat copies the report's per-transaction duration: the
-// same numbers as the transaction's SLA row.
+// same numbers as the transaction's SLA row, over the samples it was timed on.
 func timeAnatomyDurationStat(acc *archivePopulationAccumulator) RunArchivePhaseStat {
 	if acc == nil || acc.stats.Transactions == 0 {
 		return RunArchivePhaseStat{}
 	}
 	return RunArchivePhaseStat{
-		Samples:           acc.stats.Transactions,
-		AvgMs:             acc.total / float64(acc.stats.Transactions),
+		Samples:           acc.stats.responseTimes(),
+		AvgMs:             acc.total / float64(acc.stats.responseTimes()),
 		P50Ms:             acc.digest.Quantile(.50),
 		P90Ms:             acc.digest.Quantile(.90),
 		P95Ms:             acc.digest.Quantile(.95),

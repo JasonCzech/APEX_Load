@@ -545,6 +545,11 @@ func buildScopedRunArchiveReport(ctx context.Context, record *storage.RunArchive
 	}
 	manifest := base.Manifest
 	hasDistributions := manifest != nil && strings.TrimSpace(manifest.IntervalDistributionsFile) != "" && len(matcher.allSummaries) > 0
+	if base.MetricPopulations["transaction"].NotTimed > 0 || base.MetricPopulations["action"].NotTimed > 0 {
+		// The interval distributions hold every row's time; only the rows
+		// tell which were not timed.
+		hasDistributions = false
+	}
 	var scoped *RunArchiveReport
 	if !hasDistributions {
 		scoped, err = buildScopedRunArchiveReportFromRows(ctx, record, base, matcher)
@@ -1196,7 +1201,7 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 	requests := make(map[string]*archivePopulationAccumulator)
 	unknownRecords := make(map[string]*archivePopulationAccumulator)
 	gateQuantileBudget := newArchiveQuantileBudget()
-	overallQuantiles := newArchiveGateQuantileAccumulator(gateQuantileBudget)
+	overall := newArchiveGatePopulationAccumulator(gateQuantileBudget)
 	actionQuantiles := make(map[string]*archiveQuantileAccumulator)
 	groupQuantiles := make(map[string]*archiveQuantileAccumulator)
 	populations := map[string]*archivePopulationAccumulator{
@@ -1209,7 +1214,6 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 	errorPatternActions := make(map[string]map[string]struct{})
 	actionSummaryBuckets := make(map[string][]archiveActionSummaryBucket)
 	var actionSummaryCells int
-	var totalDuration float64
 	var txIndex int
 	networkPhases := newRunArchiveNetworkPhaseAccumulator()
 	timeAnatomy := newArchiveTimeAnatomyAccumulator()
@@ -1220,6 +1224,8 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 	rtThresholds := make(map[string]float64, len(rtSource))
 	rtElig := make(map[string]int64, len(rtSource))
 	rtMissed := make(map[string]int64, len(rtSource))
+	rtTotal := make(map[string]int64, len(rtSource))
+	rtFailed := make(map[string]int64, len(rtSource))
 	for _, res := range rtSource {
 		key := strings.ToLower(strings.TrimSpace(res.Transaction))
 		if key != "" && res.ThresholdMs > 0 {
@@ -1234,12 +1240,18 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 		tx := *txPtr
 		normalizeArchiveTransactionSnapshot(&tx)
 		population := archiveEventPopulation(tx)
-		if population == "transaction" && tx.Success {
+		if population == "transaction" {
 			if key := strings.ToLower(strings.TrimSpace(tx.ActionName)); key != "" {
 				if thresh, ok := rtThresholds[key]; ok {
-					rtElig[key]++
-					if tx.DurationMs > thresh {
-						rtMissed[key]++
+					rtTotal[key]++
+					switch {
+					case !tx.Success:
+						rtFailed[key]++
+					case !protocol.DeviceRowNotTimed(tx.PropertyDimensions):
+						rtElig[key]++
+						if tx.DurationMs > thresh {
+							rtMissed[key]++
+						}
 					}
 				}
 			}
@@ -1266,20 +1278,13 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 		groupBreakdown.add(population, tx, named)
 		named.add(tx)
 		out.Overview.Transactions++
-		totalDuration += tx.DurationMs
-		overallQuantiles.Add(tx.DurationMs)
+		overall.add(tx)
 		if !tx.Success {
 			out.Overview.Errors++
 			signature := archiveErrorPatternSignature(tx)
 			if _, exists := errorPatterns[signature]; exists || len(errorPatterns) < maxArchiveAnalysisDimensions {
 				mergeArchiveErrorPattern(errorPatterns, errorPatternActions, tx)
 			}
-		}
-		if txIndex == 0 || tx.DurationMs < out.Overview.MinResponseMs {
-			out.Overview.MinResponseMs = tx.DurationMs
-		}
-		if tx.DurationMs > out.Overview.MaxResponseMs {
-			out.Overview.MaxResponseMs = tx.DurationMs
 		}
 		if actionQuantiles[tx.ActionName] == nil {
 			actionQuantiles[tx.ActionName] = &archiveQuantileAccumulator{}
@@ -1319,13 +1324,15 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 		return nil, err
 	}
 	if out.Overview.Transactions > 0 {
-		out.Overview.AvgResponseMs = totalDuration / float64(out.Overview.Transactions)
+		times := overall.finish(0)
+		out.Overview.AvgResponseMs = times.AvgResponseMs
+		out.Overview.MinResponseMs, out.Overview.MaxResponseMs = times.MinResponseMs, times.MaxResponseMs
 		out.Overview.ErrorPct = float64(out.Overview.Errors) / float64(out.Overview.Transactions) * 100
-		out.Overview.P50Ms = overallQuantiles.Quantile(0.50)
-		out.Overview.P90Ms = overallQuantiles.Quantile(0.90)
-		out.Overview.P95Ms = overallQuantiles.Quantile(0.95)
-		out.Overview.P99Ms = overallQuantiles.Quantile(0.99)
-		out.Overview.PercentileQuality = overallQuantiles.PercentileQuality()
+		out.Overview.P50Ms = times.P50Ms
+		out.Overview.P90Ms = times.P90Ms
+		out.Overview.P95Ms = times.P95Ms
+		out.Overview.P99Ms = times.P99Ms
+		out.Overview.PercentileQuality = times.PercentileQuality
 	}
 	for action, stats := range out.ByAction {
 		stats.PeakTPS = archiveActionPeakTPSFromBuckets(summaries, actionSummaryBuckets[action])
@@ -1428,6 +1435,7 @@ func buildScopedRunArchiveReportFromRows(ctx context.Context, record *storage.Ru
 				item.MetPct = 0
 				item.Status = "not_observed"
 			}
+			scopeNotTimedSLARow(&item, res, rtTotal[key], rtFailed[key])
 			scopedRT = append(scopedRT, item)
 		}
 		out.TransactionResponseTimeSLAResults = scopedRT

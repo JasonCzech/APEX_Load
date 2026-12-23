@@ -496,6 +496,7 @@ func clearLivePerformanceMetrics(live *LiveMetrics) {
 	live.P90Ms = 0
 	live.P95Ms = 0
 	live.P99Ms = 0
+	live.NotTimed, live.NotTimedErrors = 0, 0 // the groups' percentiles below include them
 	live.PercentileQuality = ""
 	// Network phases have no group dimension: fleet-wide averages beside a
 	// group's own average response time would not add up to it.

@@ -2,6 +2,7 @@ import { useId, useMemo } from 'react'
 
 import type { TransactionEvent, TransactionResponseTimeSLAResult } from '../types'
 import { formatFixed } from '../utils/numberFormat'
+import { transactionSlaNotTimedCount, transactionSlaNotTimedReason } from '../utils/transactionSlaNotTimed'
 import { formatTransactionSlaSourceLabel } from './testExecutionChartModel'
 
 interface Props {
@@ -72,6 +73,8 @@ export default function TransactionResponseTimeSLATable({
               const transactionLabel = row.transaction || 'No named transaction observed'
               const requiredPct = row.required_met_pct > 0 ? row.required_met_pct : 95
               const sourceLabel = formatTransactionSlaSourceLabel(row.threshold_source) ?? '—'
+              const judged = row.status === 'pass' || row.status === 'fail'
+              const notTimed = transactionSlaNotTimedCount(row)
               return (
                 <tr
                   key={`${row.group}\u0000${row.transaction}`}
@@ -96,9 +99,9 @@ export default function TransactionResponseTimeSLATable({
                   <td>{sourceLabel}</td>
                   <td>{row.eligible_success_count.toLocaleString()}</td>
                   <td>{row.excluded_error_count.toLocaleString()}</td>
-                  <td>{row.status === 'not_observed' ? '—' : row.missed_count.toLocaleString()}</td>
-                  <td>{row.status === 'not_observed' ? '—' : `${formatFixed(row.missed_pct, 2)}%`}</td>
-                  <td><span className={`transaction-sla-status transaction-sla-status-${row.status}`}><span className="sr-only">SLA status: </span>{statusLabel(row.status)}</span></td>
+                  <td>{!judged ? '—' : row.missed_count.toLocaleString()}</td>
+                  <td>{!judged ? '—' : `${formatFixed(row.missed_pct, 2)}%`}</td>
+                  <td><span className={`transaction-sla-status transaction-sla-status-${row.status}`}><span className="sr-only">SLA status: </span>{statusLabel(row.status)}</span>{notTimed > 0 && <small className="analysis-id">{transactionSlaNotTimedReason(notTimed)}</small>}</td>
                 </tr>
               )
             })}

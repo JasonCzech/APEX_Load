@@ -95,6 +95,20 @@ describe('device experience block', () => {
     expect(notes[2]).toContain('not listed (past the report\'s device bound)')
   })
 
+  it('counts the runs whose screen was already there in a column of their own, only when the run has any', async () => {
+    const timing = { ...experience.timings![0], no_ui_time: 3, ready_before_tap: 2 }
+    const ctx = context({ device_experience: { ...experience, timings: [timing], timing_notes: ['2 step runs were not timed.'] } })
+    const snapshot = await snapshotDeviceExperience(ctx, await mount(<DeviceExperienceStage ctx={ctx} view={{}} />), { capture: fakeCapture })
+    const table = snapshot.tables!.find(item => item.caption === 'Step timings')!
+    expect(table.columns[5]).toEqual({ label: 'Already there', numeric: true })
+    expect(table.rows[0][5]).toBe('2')
+    expect(table.rows[0]).toHaveLength(table.columns.length)
+    const plain = context({ device_experience: experience })
+    const without = await snapshotDeviceExperience(plain, await mount(<DeviceExperienceStage ctx={plain} view={{}} />), { capture: fakeCapture })
+    expect(JSON.stringify(without.tables!.find(item => item.caption === 'Step timings')!.columns)).not.toContain('Already there')
+    expect(deviceExperienceNotes({ ...experience, availability_notes: ['Not checked.'], timing_notes: ['2 step runs were not timed.'] }).slice(0, 2)).toEqual(['Not checked.', '2 step runs were not timed.'])
+  })
+
   it('states the section\'s notes word for word, its bounds first, and lists the evidence files in a table', () => {
     const notes = deviceExperienceNotes({
       ...experience,

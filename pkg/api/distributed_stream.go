@@ -1898,7 +1898,8 @@ func rebuildRemoteTransactionResponseTimeSLA(test *ManagedTest) {
 			}
 			if row.TotalCount < 0 || row.EligibleSuccessCount < 0 || row.ExcludedErrorCount < 0 || row.MissedCount < 0 ||
 				row.MissedCount > row.EligibleSuccessCount || row.EligibleSuccessCount > row.TotalCount ||
-				row.ExcludedErrorCount != row.TotalCount-row.EligibleSuccessCount {
+				row.ExcludedErrorCount > row.TotalCount-row.EligibleSuccessCount {
+				// What the two counts leave of the total was not timed.
 				continue
 			}
 			if transaction == "" {

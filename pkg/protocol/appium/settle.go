@@ -143,6 +143,7 @@ func (a *Appium) settleMode(action *protocol.Action) string {
 // command retried (an element not ready) keeps the last attempt.
 type stepTiming struct {
 	ctx            context.Context
+	action         *protocol.Action
 	mode           string
 	sent, answered time.Time
 	// reached: the last attempt's command reached the device (see
@@ -153,8 +154,15 @@ type stepTiming struct {
 	// screen counts, and the step's evidence says its time is unverified).
 	baseline    [sha256.Size]byte
 	hasBaseline bool
+	// hadIndicator: a lean baseline already held an indicator that may be
+	// turning (maybeTurning).
+	hadIndicator bool
 	// restore puts back what prepare switched off (the idle wait).
 	restore func(attempts int)
+	// waitsOff: an XCUITest session's idle waits are off for the command.
+	// readyBefore: the element the step waits for was there before it
+	// (xcuitest.go).
+	waitsOff, readyBefore bool
 	// launch is what a launch step did (launch.go); nil for other steps.
 	launch *launchOutcome
 }
@@ -185,9 +193,17 @@ func (a *Appium) prepare(t *stepTiming) {
 			// settle the step.
 			screen, err = a.observeScreen(ctx)
 		}
+		if err != nil {
+			screen, err = a.fallBackToFullRead(ctx, err)
+		}
 		if err == nil {
 			t.baseline, t.hasBaseline = sha256.Sum256([]byte(screen)), true
+			t.hadIndicator = a.readsLean() && maybeTurning(screen)
 		}
+	}
+	if a.xcuitest() {
+		a.prepareXCUITest(ctx, t)
+		return
 	}
 	if t.restore == nil {
 		t.restore = a.suspendIdleWait(ctx)
@@ -246,8 +262,12 @@ func (t *stepTiming) finish(err error) {
 type settled struct {
 	// at is when the first observation showing the settled state came back;
 	// lastPending when the last observation that did not came back (the
-	// command's own answer when the first observation settled).
+	// command's own answer when the first observation settled; on XCUITest
+	// its sending, as the screen may have come while the command ran).
 	at, lastPending time.Time
+	// firstLook: the first look for the ready element found it, or the first
+	// that was answered (see settleReady).
+	firstLook bool
 }
 
 // transientObservation reports a failed screen read worth reading again
@@ -267,6 +287,18 @@ func (a *Appium) settle(ctx context.Context, action *protocol.Action, mode strin
 		timeout = max(timeout, a.timing.stable+minStableSettleMargin)
 	}
 	deadline := timing.sent.Add(timeout)
+	if a.idleWaitIncluded(&timing) {
+		// The command itself may have waited for a still screen for longer
+		// than the step's wait.
+		margin := idleWaitReadyMargin
+		if mode == SettleStable {
+			margin = a.timing.stable + idleWaitStableMargin
+		}
+		if needed := timing.answered.Add(margin); needed.After(deadline) {
+			deadline = needed
+			timeout = deadline.Sub(timing.sent).Round(time.Millisecond)
+		}
+	}
 	waitCtx, cancel := context.WithDeadline(ctx, deadline.Add(defaultCommandTimeout))
 	defer cancel()
 	switch mode {
@@ -294,6 +326,17 @@ func readyElement(action *protocol.Action) (using, target string) {
 	return using, target
 }
 
+// settleStart is the last moment the next screen was surely not there when
+// the first observation after the command shows it: on XCUITest the
+// command's sending (its tap answers some time after it touched the screen),
+// elsewhere its answer.
+func (a *Appium) settleStart(timing stepTiming) time.Time {
+	if a.xcuitest() {
+		return timing.sent
+	}
+	return timing.answered
+}
+
 func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadline time.Time, timeout time.Duration, timing stepTiming) (settled, error) {
 	using, target := readyElement(action)
 	if strings.TrimSpace(target) == "" {
@@ -302,13 +345,17 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 		}
 		return settled{}, fmt.Errorf("%s with params.settle ready needs params.ready", action.Type)
 	}
-	pending := timing.answered
+	pending := a.settleStart(timing)
 	var lastErr error
+	// absent: a look was answered that the element is not there. On XCUITest
+	// only such a look moves pending: one that failed says nothing about the
+	// element.
+	absent := false
 	for {
 		_, err := a.driver.findElement(ctx, a.session, using, target)
 		observed := time.Now()
 		if err == nil {
-			return settled{at: observed, lastPending: pending}, nil
+			return settled{at: observed, lastPending: pending, firstLook: !absent}, nil
 		}
 		lastErr = nil
 		if !errors.Is(err, errNoSuchElement) {
@@ -316,8 +363,12 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 				return settled{}, err
 			}
 			lastErr = err
+		} else {
+			absent = true
 		}
-		pending = observed
+		if lastErr == nil || !a.xcuitest() {
+			pending = observed
+		}
 		if observed.Add(settlePollPause).After(deadline) {
 			if lastErr != nil {
 				return settled{}, fmt.Errorf("%s the next screen was not ready within %s of the %s; the last look for %s %q failed: %w", timeoutPrefix, timeout, action.Type, using, target, lastErr)
@@ -335,8 +386,8 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 		current   [sha256.Size]byte
 		seen      bool
 		firstSeen time.Time
-		pending   = timing.answered
-		previous  = timing.answered
+		pending   = a.settleStart(timing)
+		previous  = pending
 		lastErr   error
 		// loading: the last read showed a loading indicator.
 		loading bool
@@ -344,30 +395,56 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 		// command. Until then the old screen is not the next one, however
 		// long it stays: a tap waiting on its backend changes nothing yet.
 		left = !timing.hasBaseline
+		// strict (XCUITest): the old screen is not the next one either when
+		// it comes back after another (a row highlighted for a moment, then
+		// the same list), unless a loading indicator showed in between
+		// (refreshed): a refresh may bring the same list back. unchanged:
+		// the last read showed the old screen.
+		strict               = a.xcuitest()
+		unchanged, refreshed bool
 	)
 	for {
 		screen, err := a.observeScreen(ctx)
 		observed := time.Now()
+		sum := sha256.Sum256([]byte(screen))
+		if err == nil && strict && timing.hasBaseline && sum != timing.baseline && !refreshed {
+			var lookErr error
+			if refreshed, lookErr = a.refreshShows(ctx, screen, timing.hadIndicator); lookErr != nil {
+				return settled{}, lookErr
+			}
+		}
 		if err != nil {
 			if !transientObservation(ctx, err) {
 				return settled{}, err
 			}
 			lastErr = err
-		} else if sum := sha256.Sum256([]byte(screen)); !left && sum == timing.baseline {
-			pending, lastErr, loading = observed, nil, false
-		} else if left, lastErr = true, nil; showsLoadingIndicator(screen) {
+		} else if timing.hasBaseline && sum == timing.baseline && (!left || strict && !refreshed) {
+			seen, pending, lastErr, loading, unchanged = false, observed, nil, false, true
+		} else if turning, lookErr := a.screenLoading(ctx, screen); lookErr != nil {
+			return settled{}, lookErr
+		} else if left, lastErr, unchanged = true, nil, false; turning {
 			// A spinner's page source stays the same while it turns: a
 			// loading screen is not the next one, however long it holds. It
 			// does leave the old screen: a refresh that brings back the same
 			// list is timed to the list's return.
-			seen, pending, loading = false, observed, true
+			seen, pending, loading, refreshed = false, observed, true, true
 		} else if loading = false; !seen || sum != current {
 			// The screen changed: the last read before this one did not yet
 			// show the state now on screen.
 			current, seen, firstSeen = sum, true, observed
 			pending = previous
 		} else if observed.Sub(firstSeen) >= a.timing.stable {
-			return settled{at: firstSeen, lastPending: pending}, nil
+			turning, confirmErr := a.confirmNotLoading(ctx, screen)
+			switch {
+			case confirmErr != nil && !transientObservation(ctx, confirmErr):
+				return settled{}, confirmErr
+			case confirmErr != nil:
+				lastErr = confirmErr
+			case turning:
+				seen, pending, loading, refreshed = false, observed, true, true
+			default:
+				return settled{at: firstSeen, lastPending: pending}, nil
+			}
 		}
 		if err == nil {
 			// Only a read that came back marks the last state seen before a
@@ -380,6 +457,8 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 				return settled{}, fmt.Errorf("%s the screen could not be read for %s after the %s: %w", timeoutPrefix, timeout, action.Type, lastErr)
 			case loading:
 				return settled{}, fmt.Errorf("%s the screen was still loading (a spinner or a progress bar at 0 showed) %s after the %s; name the element that shows the next screen in params.ready, or set params.settle none on a step whose screen keeps such a bar", timeoutPrefix, timeout, action.Type)
+			case unchanged && strict:
+				return settled{}, fmt.Errorf("%s the screen is the same as before the tap %s after the %s (it did not change, or the old screen came back); name the element that shows the next screen in params.ready, or set params.settle none on a step that leaves the screen as it is", timeoutPrefix, timeout, action.Type)
 			case !left:
 				// The old screen stayed up: a backend slower than the wait, or a
 				// step that changes nothing on screen. Either way no next screen
@@ -406,6 +485,10 @@ const idleWaitSetting = "waitForIdleTimeout"
 // settle can switch it off while it watches the screen and put it back.
 func (a *Appium) readIdleWait(ctx context.Context) {
 	a.idleWait = 0
+	if a.xcuitest() {
+		a.readXCUIWaits(ctx)
+		return
+	}
 	automation, _ := a.sessionCapabilities["automationName"].(string)
 	if automation == "" {
 		// Some hubs answer the capability with its vendor prefix.
@@ -460,12 +543,11 @@ func (a *Appium) setIdleWait(ctx context.Context, wait time.Duration) error {
 var loadingIndicator = regexp.MustCompile(`<(?:android\.widget\.ProgressBar|XCUIElementTypeActivityIndicator)\b[^>]*\b(?:displayed|visible)="true"[^>]*>`)
 
 // progressAttribute reads one attribute of a matched indicator tag.
-var progressAttribute = regexp.MustCompile(`\b(text|value)="([^"]*)"`)
+var progressAttribute = regexp.MustCompile(`\b(text|value|label)="([^"]*)"`)
 
 // showsLoadingIndicator reports a page source showing a spinner, whose
 // source stays the same while it turns: an iOS activity indicator that has
-// not stopped (XCUITest gives one left visible the value "Progress
-// halted"), or an Android ProgressBar whose value is not above 0.
+// not stopped (indicatorStopped), or an Android ProgressBar whose value is not above 0.
 // UiAutomator2 reports a bar's value in its text: "0.0" for a spinner (seen
 // on a real emulator: the Wi-Fi scan's bar) and the level for a bar with
 // one (storage "46.0", battery "100.0"; Compose bars 0..1). A bar with a
@@ -473,7 +555,8 @@ var progressAttribute = regexp.MustCompile(`\b(text|value)="([^"]*)"`)
 // changing, and one that pauses for the stable window settles the step, as
 // any screen that holds still does. A bar whose driver writes no value (no
 // text attribute) says nothing either way. A screenshot shows none of this:
-// with the screenshot probe a turning spinner keeps changing instead.
+// with the screenshot probe a turning spinner keeps changing instead (and on
+// XCUITest the driver is asked for one, see refreshShows).
 func showsLoadingIndicator(screen string) bool {
 	if !strings.Contains(screen, "ProgressBar") && !strings.Contains(screen, "ActivityIndicator") {
 		return false
@@ -486,7 +569,7 @@ func showsLoadingIndicator(screen string) bool {
 			}
 		}
 		if !strings.HasPrefix(tag, "<android.widget.ProgressBar") {
-			if !strings.Contains(strings.ToLower(attrs["value"]), "halted") {
+			if !indicatorStopped(tag) {
 				return true
 			}
 			continue
@@ -506,6 +589,9 @@ func showsLoadingIndicator(screen string) bool {
 func (a *Appium) observeScreen(ctx context.Context) (string, error) {
 	if a.timing.probe == ProbeScreenshot {
 		return a.driver.screenshot(ctx, a.session)
+	}
+	if a.xcuitest() {
+		return a.readXCUIScreen(ctx)
 	}
 	return a.driver.pageSource(ctx, a.session)
 }
@@ -580,6 +666,11 @@ func (a *Appium) applySettledTiming(result *protocol.Result, mode string, timing
 		}
 	}
 	resolution := max(0, outcome.at.Sub(outcome.lastPending))
+	if a.xcuitest() {
+		// Counted from the command, it spans the round trip the UI time
+		// leaves out.
+		resolution = min(resolution, ui)
+	}
 	result.Duration = ui
 	result.ExcludedTime = max(0, wall-ui)
 	evidence := map[string]any{
@@ -591,8 +682,14 @@ func (a *Appium) applySettledTiming(result *protocol.Result, mode string, timing
 	if a.timing.hubCorrection {
 		evidence["hub_rtt_ms"] = milliseconds(correction)
 	}
+	if outcome.firstLook && a.xcuitest() {
+		evidence[protocol.DeviceStepReadyAtFirstLookKey] = true
+	}
 	if mode == SettleStable {
 		evidence["probe"] = a.timing.probe
+		if a.timing.probe == ProbeSource && a.xcui.fullRead {
+			evidence[protocol.DeviceStepScreenReadKey] = protocol.DeviceScreenReadFull
+		}
 		if !timing.hasBaseline {
 			// The screen before the command could not be read, so the check
 			// that the screen changed was skipped: the step may have settled

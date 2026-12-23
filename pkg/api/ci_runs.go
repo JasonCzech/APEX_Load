@@ -217,15 +217,18 @@ type ciRunResponse struct {
 	SLABreached                       bool                               `json:"sla_breached"`
 	SLADetails                        []string                           `json:"sla_details,omitempty"`
 	TransactionResponseTimeSLAResults []TransactionResponseTimeSLAResult `json:"transaction_response_time_sla_results,omitempty"`
-	Transactions                      int64                              `json:"transactions"`
-	Errors                            int64                              `json:"errors"`
-	TPS                               float64                            `json:"tps"`
-	DurationMs                        int64                              `json:"duration_ms"`
-	ResultsPresent                    bool                               `json:"results_present"`
-	StatusURL                         string                             `json:"status_url"`
-	ReportURL                         string                             `json:"report_url"`
-	CheckURL                          string                             `json:"check_url,omitempty"`
-	Error                             string                             `json:"error,omitempty"`
+	// latencyGoalNotTimed: the archive found no timed success for the run's
+	// P95 goal (RunArchiveManifest.LatencyGoalNotTimed).
+	latencyGoalNotTimed bool
+	Transactions        int64   `json:"transactions"`
+	Errors              int64   `json:"errors"`
+	TPS                 float64 `json:"tps"`
+	DurationMs          int64   `json:"duration_ms"`
+	ResultsPresent      bool    `json:"results_present"`
+	StatusURL           string  `json:"status_url"`
+	ReportURL           string  `json:"report_url"`
+	CheckURL            string  `json:"check_url,omitempty"`
+	Error               string  `json:"error,omitempty"`
 	// DeviceEvidenceNotChecked counts the archive's device evidence files
 	// (screen recordings and screenshots) whose content the terminal
 	// evidence check did not hash: device evidence is not checked until
@@ -2573,7 +2576,7 @@ func ciSLAEvidenceComplete(config *GoalConfig, live *LiveMetrics) bool {
 	configured := false
 	if config.P95LatencyMs != nil {
 		configured = true
-		if live.TotalTx <= 0 {
+		if live.TotalTx <= 0 || livePercentilesNotTimed(live) {
 			return false
 		}
 	}

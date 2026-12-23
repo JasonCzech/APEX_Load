@@ -116,7 +116,7 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 		samples := max(timing.Count-timing.Failed-timing.NoUITime, 0)
 		launch := timing.Launch || timing.LaunchCold+timing.LaunchWarm > 0
 		group := mapGroup(d.Group)
-		device := &BaselineDeviceMeasurement{Device: timing.Device, DeviceLabel: strings.TrimSpace(d.DeviceLabel), Group: group, VUserID: d.VUserID, Step: timing.Step, Runs: timing.Count, Failed: timing.Failed, UISamples: samples, Launch: launch, LaunchCold: timing.LaunchColdTimed, LaunchWarm: timing.LaunchWarmTimed, Unavailable: timing.UIUnavailable}
+		device := &BaselineDeviceMeasurement{Device: timing.Device, DeviceLabel: strings.TrimSpace(d.DeviceLabel), Group: group, VUserID: d.VUserID, Step: timing.Step, Runs: timing.Count, Failed: timing.Failed, UISamples: samples, Launch: launch, LaunchCold: timing.LaunchColdTimed, LaunchWarm: timing.LaunchWarmTimed, IdleWaitSamples: timing.IdleWaitIncluded, Unavailable: timing.UIUnavailable}
 		// Only the figures a device step has: no mean, minimum, maximum or
 		// P99 (LAB-2), and no percentile without a UI time.
 		m := &BaselineMeasurement{Samples: samples, Successes: timing.Count - timing.Failed, Errors: timing.Failed, CoveragePct: 100, Instances: 1, Device: device,
@@ -435,6 +435,9 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 				if note := baselineDeviceLaunchMix(row.Current, cell.Measurement); note != "" {
 					cell.Qualification = append(cell.Qualification, note)
 				}
+				if note := baselineIdleWaitOneSided(row.Current.Device.IdleWaitSamples, cell.Measurement.Device.IdleWaitSamples); note != "" {
+					cell.Qualification = append(cell.Qualification, note)
+				}
 				if note := baselineDeviceMixed(key.step, byRun[0][key].mixed, byRun[i+1][key].mixed); note != "" {
 					cell.Qualification = append(cell.Qualification, note)
 				}
@@ -468,7 +471,8 @@ func baselineDeviceCommandOnly(a, b *BaselineMeasurement) bool {
 // is a command-only step (no UI time to compare). A side with fewer than
 // 100 UI times is "too few samples", which keeps the verdict from passing,
 // as missing transaction evidence does; so does a launch step with no launch
-// time on one side, a row that mixes devices or launch modes, and, for each
+// time on one side, a row that mixes devices or launch modes, one of which
+// only one side's times may include the driver's idle wait, and, for each
 // baseline, a requested device metric that no row compared with it.
 func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
 	type pair struct{ baseline, metric string }
@@ -508,7 +512,7 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 				for _, q := range cell.Qualification {
 					switch {
 					case q == baselineDeviceTooFewSamples:
-					case strings.HasPrefix(q, baselineDeviceMixedSteps), strings.HasPrefix(q, baselineDeviceMixedLaunches):
+					case strings.HasPrefix(q, baselineDeviceMixedSteps), strings.HasPrefix(q, baselineDeviceMixedLaunches), strings.HasPrefix(q, baselineIdleWaitOneSide):
 						mixed = q
 					default:
 						qualified = true

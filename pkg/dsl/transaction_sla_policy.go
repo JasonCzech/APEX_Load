@@ -590,12 +590,31 @@ func (p ResolvedTransactionSLAPolicy) Lookup(rawName string) (thresholdMs float6
 type TransactionSLAJudgement uint8
 
 const (
-	TransactionSLAIgnored       TransactionSLAJudgement = iota // Not a business transaction, empty, cold browser iteration, or not a device transition under the Appium built-in
+	TransactionSLAIgnored       TransactionSLAJudgement = iota // Not a business transaction, empty, cold browser iteration, or not a single device transition under the Appium built-in
 	TransactionSLANotJudged                                    // Disabled or no resolved threshold
 	TransactionSLAExcludedError                                // Failed transaction excluded from pass/miss denominator
 	TransactionSLAMet                                          // Success and durationMs <= thresholdMs
 	TransactionSLAMissed                                       // Success and durationMs > thresholdMs
+	TransactionSLANotTimed                                     // Success with a target, holding a device step that was not timed: neither met nor missed
 )
+
+// TransactionSLANotTimedReason says why a target judged no sample although
+// its transaction ran: every success held a device step that was not timed
+// (protocol.DeviceRowNotTimed).
+const TransactionSLANotTimedReason = "its screen was already there before the command"
+
+// TransactionSLANotTimedCount is how many of a response-time SLA row's
+// samples were not timed. A sample is an eligible success, an excluded error
+// or not timed, so the count is what the first two leave of the total.
+func TransactionSLANotTimedCount(total, eligible, excluded int64) int64 {
+	return max(total-eligible-excluded, 0)
+}
+
+// TransactionSLAOnlyNotTimed reports a response-time SLA row whose target
+// judged nothing because no success was timed.
+func TransactionSLAOnlyNotTimed(total, eligible, excluded int64) bool {
+	return eligible == 0 && TransactionSLANotTimedCount(total, eligible, excluded) > 0
+}
 
 // TransactionSLADecision carries both the sample judgement and the canonical
 // rule parameters (display name, target ms, required met pct) for that transaction.
@@ -756,9 +775,10 @@ func (j *TransactionSLAJudge) DefaultTransitionsOnly() bool {
 
 // HasTargetForSample reports HasTargetFor(rawName) for one observation: a
 // target that judges only device transitions has none for a row without the
-// device_transition dimension.
+// device_transition dimension, and no target judges the time of a row holding
+// a device step that was not timed.
 func (j *TransactionSLAJudge) HasTargetForSample(rawName string, propertyDimensions map[string]string) bool {
-	if !j.HasTargetFor(rawName) {
+	if !j.HasTargetFor(rawName) || protocol.DeviceRowNotTimed(propertyDimensions) {
 		return false
 	}
 	if propertyDimensions[protocol.DeviceTransitionDimension] == protocol.DeviceTransitionSingle {
@@ -934,6 +954,17 @@ func (j *TransactionSLAJudge) JudgeSample(
 	if !success {
 		return TransactionSLADecision{
 			Judgement:      TransactionSLAExcludedError,
+			Transaction:    normalized,
+			ThresholdMs:    thresholdMs,
+			RequiredMetPct: requiredMetPct,
+		}
+	}
+	if protocol.DeviceRowNotTimed(propertyDimensions) {
+		// The step's screen was there before its command, so the row's time
+		// is not the screen's: an authored target counts it and judges
+		// nothing by it. A failed one is the error it is, above.
+		return TransactionSLADecision{
+			Judgement:      TransactionSLANotTimed,
 			Transaction:    normalized,
 			ThresholdMs:    thresholdMs,
 			RequiredMetPct: requiredMetPct,

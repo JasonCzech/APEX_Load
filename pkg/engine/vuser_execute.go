@@ -386,6 +386,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 		}
 		tx.DeviceTransition = source.DeviceTransition
 		tx.DeviceTransitions = source.DeviceTransitions
+		tx.DeviceNotTimed = source.DeviceNotTimed
 		tx.DeviceLaunch = source.DeviceLaunch
 		tx.DeviceLaunches = source.DeviceLaunches
 		tx.SourceStepID = source.SourceStepID

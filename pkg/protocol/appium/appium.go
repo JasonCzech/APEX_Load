@@ -119,6 +119,9 @@ type Appium struct {
 	hubMeasuredAt time.Time
 	step          *stepTiming
 	idleWait      time.Duration
+	// xcui is what settle timing knows of an XCUITest session
+	// (xcuitest.go).
+	xcui xcuiSession
 	// busy serializes the session: a WebDriver session takes one command
 	// at a time, so a step, an iteration start and a renewal hold it for
 	// their whole length, and a sample round (metrics.go) takes it only
@@ -499,7 +502,7 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		Extractions:      make(map[string]string),
 	}
 	mode := a.settleMode(action)
-	timing := stepTiming{ctx: ctx, mode: mode}
+	timing := stepTiming{ctx: ctx, action: action, mode: mode}
 	a.step = &timing
 	err := a.execute(ctx, action, result)
 	// The command's own outcome, before any settle: whether an app it
@@ -510,7 +513,10 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// the settle giving up; a failed launch is timed to it.
 	ended := time.Now()
 	result.Duration = ended.Sub(start)
-	if err == nil && mode != SettleNone && !timing.sent.IsZero() {
+	if err == nil && timing.readyBefore {
+		timing.finish(nil)
+		a.applyNotTimed(result, timing, time.Since(start))
+	} else if err == nil && mode != SettleNone && !timing.sent.IsZero() {
 		var outcome settled
 		outcome, err = a.settle(ctx, action, mode, timing)
 		ended = time.Now()
@@ -541,7 +547,13 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		// have carried it out, and a retry would tap or type again.
 		result.NotRetryable = true
 	}
+	restoring, waitsOff := time.Now(), timing.waitsOff && timing.restore != nil
 	timing.finish(err)
+	if waitsOff {
+		// The command failed on XCUITest: putting its idle waits back is
+		// overhead.
+		result.ExcludedTime += time.Since(restoring)
+	}
 	if timing.launch != nil {
 		err = a.finishLaunch(result, timing.launch, err)
 		if err != nil && !timing.sent.IsZero() {
@@ -574,10 +586,11 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// Where the step's measured time starts: its command went out after the
 	// element lookup and any launch preparation.
 	noteSentOffset(result, timing.sent)
+	a.noteIdleWait(result, &timing)
 	// Whether the step's own commands were answered is taken before the
 	// server is asked anything else (here, and by the log read below).
 	answered := a.driver != nil && a.driver.answered.Load() > answeredBefore
-	if err != nil && a.gotNoAnswer(ctx, result, exchangesBefore, start) {
+	if err != nil && a.gotNoAnswer(ctx, result, exchangesBefore, start, a.hungAfter(&timing)) {
 		mergeStepEvidence(result, protocol.DeviceStepNoAnswerKey, true)
 	}
 	// A step meant to move to a new screen is a transition once its command
@@ -588,7 +601,8 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// nothing, and is not one; nor is one the run stopped (its command or
 	// its settle cut short), which says nothing about the screen. An app
 	// launch is not one: it is counted as a launch (result.DeviceLaunch).
-	result.DeviceTransition = mode != SettleNone && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && timing.reached && (err == nil || ctx.Err() == nil)
+	// Nor is a step whose screen was there before its command.
+	result.DeviceTransition = mode != SettleNone && !(timing.readyBefore && err == nil) && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && timing.reached && (err == nil || ctx.Err() == nil)
 	// Crash detection reads the device log in the gap after the step: its
 	// time is not the step's (Duration is already set) and is left out of
 	// the transactions around it, like the sample wait.
@@ -833,11 +847,11 @@ func (a *Appium) onElement(ctx context.Context, action *protocol.Action, act fun
 // answer. When the command was only cut off by a short wait, the server is
 // asked for its status, outside the step's time: one that answers was slow,
 // not lost.
-func (a *Appium) gotNoAnswer(ctx context.Context, result *protocol.Result, before exchangeState, start time.Time) bool {
+func (a *Appium) gotNoAnswer(ctx context.Context, result *protocol.Result, before exchangeState, start time.Time, hungAfter time.Duration) bool {
 	if a.driver == nil {
 		return false
 	}
-	noAnswer, unsure := a.driver.exchanges.noAnswerSince(before, start, hungCommandWait)
+	noAnswer, unsure := a.driver.exchanges.noAnswerSince(before, start, hungAfter)
 	if !unsure || errors.Is(ctx.Err(), context.Canceled) {
 		return noAnswer
 	}

@@ -1049,6 +1049,10 @@ export function scopeReportToSelectedItems(
           rollup.evaluated += 1
           rollup.failed += 1
           break
+        case 'not_timed':
+          rollup.na += 1
+          rollup.not_timed = (rollup.not_timed ?? 0) + 1
+          break
         default:
           rollup.na += 1
       }

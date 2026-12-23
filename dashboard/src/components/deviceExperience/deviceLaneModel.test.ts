@@ -157,6 +157,8 @@ describe('step placement', () => {
     const steps = placeSteps([
       row('tap', 0, { ui_ms: 500, sent_offset_ms: 3000 }),
       row('launch', 10_000, { duration_ms: 900, sent_offset_ms: 2000, launch: { mode: 'cold' } }),
+      // Not timed: its recorded time is its command's.
+      row('already there', 15_000, { duration_ms: 400, sent_offset_ms: 900, settle: 'ready', ready_before_tap: true }),
       // Its recorded time is the whole step: it stays at the step's start.
       row('unsettled', 20_000, { duration_ms: 700, sent_offset_ms: 400, settle: 'none' }),
       // An older archive names no offset.
@@ -170,6 +172,7 @@ describe('step placement', () => {
     expect(steps.map(step => [step.row.event_id, step.start - T0, step.end - T0, step.outcome])).toEqual([
       ['tap', 3000, 3500, 'passed'],
       ['launch', 12_000, 12_900, 'passed'],
+      ['already there', 15_900, 16_300, 'passed'],
       ['unsettled', 20_000, 20_700, 'passed'],
       ['old', 30_000, 30_200, 'passed'],
       ['failed-launch', 41_500, 42_100, 'failed'],

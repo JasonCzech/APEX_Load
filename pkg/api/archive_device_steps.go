@@ -127,6 +127,19 @@ type DeviceStepRow struct {
 	HubRTTMs     *float64 `json:"hub_rtt_ms,omitempty"`
 	ResolutionMs *float64 `json:"resolution_ms,omitempty"`
 	Settle       string   `json:"settle,omitempty"`
+	// ReadyBeforeTap: the step's screen was already there before its
+	// command, so it was not timed (no ui_ms, no resolution_ms) and is
+	// judged against no target; duration_ms is then its command's time.
+	ReadyBeforeTap bool `json:"ready_before_tap,omitempty"`
+	// ReadyAtFirstLook: the first look after the command already found the
+	// screen, so it came within resolution_ms before ui_ms.
+	ReadyAtFirstLook bool `json:"ready_at_first_look,omitempty"`
+	// IdleWaitIncluded: the times may include the driver's wait for the
+	// app to be still.
+	IdleWaitIncluded bool `json:"idle_wait_included,omitempty"`
+	// ScreenRead is "full" when the server refused the quick screen read
+	// and the session read whole screens.
+	ScreenRead string `json:"screen_read,omitempty"`
 	// SentOffsetMs is the time from the step's start to its command being
 	// sent (the element lookup, a launch's preparation): ui_ms, and a
 	// launch's time, count from there. Absent in archives written before it
@@ -138,8 +151,9 @@ type DeviceStepRow struct {
 	Step      int    `json:"step,omitempty"`
 	Success   bool   `json:"success"`
 	Error     string `json:"error,omitempty"`
-	// Transition is the step's device transition dimension (single or
-	// multiple) when it was timed until the next screen.
+	// Transition is the step's device transition dimension: "true" when it
+	// was timed until the next screen, "not_timed" when that screen was
+	// already there.
 	Transition     string `json:"transition,omitempty"`
 	NetworkProfile string `json:"network_profile,omitempty"`
 	// Screenshot names the device screenshot artifact the step kept
@@ -546,6 +560,16 @@ func deviceStepRowOf(tx *TransactionEvent) DeviceStepRow {
 		row.HubRTTMs = deviceEvidenceNumber(timing, "hub_rtt_ms")
 		row.ResolutionMs = deviceEvidenceNumber(timing, "ui_resolution_ms")
 		row.Settle, _ = timing["settle"].(string)
+		row.ReadyBeforeTap, _ = timing[protocol.DeviceStepReadyBeforeTapKey].(bool)
+		row.ReadyAtFirstLook, _ = timing[protocol.DeviceStepReadyAtFirstLookKey].(bool)
+		row.IdleWaitIncluded, _ = timing[protocol.DeviceStepIdleWaitIncludedKey].(bool)
+		if read, _ := timing[protocol.DeviceStepScreenReadKey].(string); read == protocol.DeviceScreenReadFull {
+			row.ScreenRead = read
+		}
+		if row.ReadyBeforeTap {
+			// Nothing was timed, whatever the evidence also carries.
+			row.UIMs, row.ResolutionMs, row.ReadyAtFirstLook = nil, nil, false
+		}
 		if offset := deviceEvidenceNumber(timing, "sent_offset_ms"); offset != nil && *offset >= 0 {
 			row.SentOffsetMs = offset
 		}

@@ -114,6 +114,13 @@ describe('DeviceExperienceArea', () => {
     expect(container.textContent).toContain('A crash excerpt\'s time is the device\'s own')
   })
 
+  it('names a step whose screen was already there as not timed', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    api.steps.mockResolvedValue({ ...steps, steps: [{ event_id: 'e3', name: 'open list', started_at: iso(1000), duration_ms: 410, settle: 'ready', ready_before_tap: true, recording, step: 1, success: true }] })
+    await renderArea()
+    expect(button('open list, not timed (its screen was already there), passed')).toBeTruthy()
+  })
+
   it('opens a step’s timings and crash excerpt, and plays the video from the step', async () => {
     api.sessions.mockResolvedValue(evidence(true))
     await renderArea()

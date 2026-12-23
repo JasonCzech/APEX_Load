@@ -53,7 +53,14 @@ func validateBaselineRegressionRequest(r BaselineComparisonRequest) error {
 	return nil
 }
 func baselineRegressionValue(m *BaselineMeasurement, metric string) (float64, bool) {
-	if m == nil || m.Samples < 100 {
+	if m == nil {
+		return 0, false
+	}
+	samples := m.Samples
+	if baselineAttemptMetric(metric) {
+		samples = m.attempts()
+	}
+	if samples < 100 {
 		return 0, false
 	}
 	switch metric {
@@ -186,8 +193,15 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 				a, okA := baselineRegressionValue(row.Current, metric)
 				base, okB := baselineRegressionValue(cell.Measurement, metric)
 				qualified := s.Current.Status != "COMPLETE" || b.Status != "COMPLETE"
+				idleWait := ""
 				for _, q := range cell.Qualification {
-					if q != "Fewer than 100 successful transaction samples" {
+					switch {
+					case q == baselineTooFewSuccesses:
+					case strings.HasPrefix(q, baselineIdleWaitOneSide):
+						if strings.HasPrefix(metric, "successful_") && !baselineAttemptMetric(metric) {
+							idleWait = q
+						}
+					default:
 						qualified = true
 					}
 				}
@@ -198,6 +212,12 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 				}
 				if !okA || !okB || qualified || row.Window == nil || cell.Window == nil {
 					e.Reason = "Unavailable measurements or incompatible workload/version/window"
+					v.Unavailable++
+					v.Evidence = append(v.Evidence, e)
+					continue
+				}
+				if idleWait != "" {
+					e.Reason = idleWait
 					v.Unavailable++
 					v.Evidence = append(v.Evidence, e)
 					continue

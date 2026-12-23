@@ -18,6 +18,7 @@ var agentKindCodes = map[string]string{
 	agentKindAnomaly:       "anom",
 	agentKindRCAHypothesis: "rca",
 	agentKindAutoStop:      "stop",
+	agentKindDeviceTiming:  "devt",
 }
 
 // agentFindingID fingerprints a finding by what it is about, never by its

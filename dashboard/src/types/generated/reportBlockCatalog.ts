@@ -149,6 +149,7 @@ export const REPORT_SLA_STATUS_VOCABULARY = [
   {"status":"warn","kind":"warn","label":"Pass — near limit","detail":"Pass — near limit ({pct}%)"},
   {"status":"warn_warning_only","kind":"warn","label":"Missed — warning only"},
   {"status":"pass","kind":"pass","label":"Pass"},
+  {"status":"not_timed","kind":"not_timed","label":"Not timed"},
   {"status":"not_observed","kind":"not_observed","label":"Not observed"},
   {"status":"no_sla","kind":"no_sla","label":"No SLA"},
 ] as const

@@ -159,7 +159,7 @@ func agentSLARowFindings(runID string, report *RunArchiveReport) []AgentFinding 
 		}
 		evidence := []AgentEvidenceRef{{Ref: "transactions", URI: agentTestPath(runID, "/archive/transactions")}}
 		// A row fails on its p95 or its error rate; each is its own finding.
-		if row.HasSLA && row.SLAMs > 0 && (row.P95Ms > row.SLAMs || row.ResultKind == "warn") {
+		if row.HasSLA && !row.LatencyNotTimed && row.SLAMs > 0 && (row.P95Ms > row.SLAMs || row.ResultKind == "warn") {
 			severity := agentSeverityBlocker
 			title := fmt.Sprintf("p95 of %s is %s vs SLA %s", agentSafeName(name), agentFormatNumber(row.P95Ms, "ms"), agentFormatNumber(row.SLAMs, "ms"))
 			if row.P95Ms <= row.SLAMs {
@@ -360,6 +360,18 @@ func agentCompletenessFindings(runID string, report *RunArchiveReport) []AgentFi
 		case "major", "minor", "info":
 		default:
 			severity = agentSeverityMinor
+		}
+		// Step times that may be too long are not missing evidence, and the
+		// message is the controller's own.
+		if gap.Dimension == completenessDimensionDeviceTiming {
+			findings = append(findings, AgentFinding{
+				ID: agentFindingID(agentKindDeviceTiming, "idle_wait"), Kind: agentKindDeviceTiming, Severity: severity, Confidence: agentConfidenceHigh,
+				Title:    deviceTimingFindingTitle,
+				Detail:   gap.Message,
+				Sources:  []string{"device_timing"},
+				Evidence: []AgentEvidenceRef{{Ref: "report", URI: agentTestPath(runID, "/archive/report")}},
+			})
+			continue
 		}
 		// A completeness message can quote the run's error, which may come
 		// from the system under test, so it is kept as untrusted text.

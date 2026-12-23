@@ -171,6 +171,9 @@ func buildJUnitReport(in junitInput) junitTestsuites {
 		message := "no SLA thresholds configured"
 		if in.sla != nil && slaSummaryHasCriteria(in.sla) {
 			message = "SLA thresholds could not be fully evaluated"
+			if lines := slaNotJudgedLines(in.sla.Notes, in.sla.TransactionResponseTimeSLAResults); len(lines) > 0 {
+				message += ": " + truncateMessage(strings.Join(lines, "; "))
+			}
 		}
 		suite.Cases = append(suite.Cases, junitTestcase{
 			Name:      "sla",

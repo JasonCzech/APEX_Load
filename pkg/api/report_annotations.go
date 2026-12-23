@@ -548,7 +548,7 @@ func defaultReportAnnotations(report *RunArchiveReport, testID, profile string) 
 		ann.SectionComments["audit_scope"] = ""
 		ann.SectionComments["exceptions"] = ""
 		ann.SectionComments["evidence_notes"] = deriveReportVerdict(report).Explanation
-		ann.SectionComments["integrity_notes"] = fmt.Sprintf("Evidence coverage scored %.0f%% with %s.", report.Completeness.ScorePct, reportCountNoun(int64(len(report.Completeness.Findings)), "coverage finding", "coverage findings"))
+		ann.SectionComments["integrity_notes"] = fmt.Sprintf("Evidence coverage scored %.0f%% with %s.", report.Completeness.ScorePct, reportCountNoun(completenessCoverageFindings(report.Completeness), "coverage finding", "coverage findings"))
 		ann.SectionComments["approvals"] = ""
 	default:
 		ann.NarrativePopulation = headline.PopulationKey()

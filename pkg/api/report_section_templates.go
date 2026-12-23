@@ -136,7 +136,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     .pill.pass, .pill.good { background: var(--good-bg); color: var(--good); }
     .pill.warn { background: var(--warn-bg); color: var(--warn); }
     .pill.fail, .pill.bad { background: var(--bad-bg); color: var(--bad); }
-    .pill.info, .pill.na, .pill.not_observed, .pill.no_sla { background: var(--info-bg); color: var(--info); }
+    .pill.info, .pill.na, .pill.not_timed, .pill.not_observed, .pill.no_sla { background: var(--info-bg); color: var(--info); }
     .analyst { margin: 6px 0 14px; }
     .analyst p { margin: 0 0 8px; white-space: pre-wrap; }
     .muted, .section-copy { color: var(--slate); }
@@ -353,7 +353,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <table>
   <caption>Transaction response-time SLA (per-group and per-transaction thresholds)</caption>
   <thead><tr><th>Group</th><th>Transaction</th><th class="num">Threshold</th><th class="num">Eligible</th><th class="num">Excluded errors</th><th class="num">Missed</th><th class="num">Missed %</th><th class="num">Required met %</th><th>Result</th></tr></thead>
-  <tbody>{{range .TransactionResponseTimeSLAResults}}<tr><td>{{.Group}}</td><td>{{if .Transaction}}{{.Transaction}}{{else}}No named transaction observed{{end}}</td><td class="num">{{f0 .ThresholdMs}} ms</td><td class="num">{{hint .EligibleSuccessCount}}</td><td class="num">{{hint .ExcludedErrorCount}}</td><td class="num">{{hint .MissedCount}}</td><td class="num">{{formatPercent .MissedPct}}</td><td class="num">{{formatPercent .RequiredMetPct}}</td><td><span class="pill {{.Status}}">{{.Status}}</span></td></tr>{{end}}</tbody>
+  <tbody>{{range .TransactionResponseTimeSLAResults}}<tr><td>{{.Group}}</td><td>{{if .Transaction}}{{.Transaction}}{{else}}No named transaction observed{{end}}</td><td class="num">{{f0 .ThresholdMs}} ms</td><td class="num">{{hint .EligibleSuccessCount}}</td><td class="num">{{hint .ExcludedErrorCount}}</td><td class="num">{{hint .MissedCount}}</td><td class="num">{{formatPercent .MissedPct}}</td><td class="num">{{formatPercent .RequiredMetPct}}</td><td><span class="pill {{.Status}}">{{responseTimeSLAStatus .}}</span></td></tr>{{end}}</tbody>
 </table>
 {{end}}
 <table>
@@ -368,7 +368,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <table>
   <caption>Exact transaction terminal rules</caption>
   <thead><tr><th>Transaction</th><th>Metric</th><th>Expectation</th><th class="num">Observed</th><th>Severity</th><th>Result</th></tr></thead>
-  <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
+  <tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{transactionRuleStatus .}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{with .MetricSLAs}}{{if .Rows}}
@@ -387,7 +387,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <table>
 <caption>Transaction response-time SLA by group and named business transaction</caption>
 <thead><tr><th>Group</th><th>Transaction</th><th class="num">Threshold (ms)</th><th class="num">Total</th><th class="num">Eligible successes</th><th class="num">Excluded errors</th><th class="num">Missed</th><th class="num">Missed %</th><th class="num">Met %</th><th class="num">Required met %</th><th>Result</th></tr></thead>
-<tbody>{{range .TransactionResponseTimeSLAResults}}<tr><td>{{.Group}}</td><td>{{if .Transaction}}{{.Transaction}}{{else}}No named transaction observed{{end}}</td><td class="num">{{f0 .ThresholdMs}}</td><td class="num">{{hint .TotalCount}}</td><td class="num">{{hint .EligibleSuccessCount}}</td><td class="num">{{hint .ExcludedErrorCount}}</td><td class="num">{{hint .MissedCount}}</td><td class="num">{{formatPercent .MissedPct}}</td><td class="num">{{formatPercent .MetPct}}</td><td class="num">{{formatPercent .RequiredMetPct}}</td><td><span class="pill {{.Status}}">{{.Status}}</span></td></tr>{{end}}</tbody>
+<tbody>{{range .TransactionResponseTimeSLAResults}}<tr><td>{{.Group}}</td><td>{{if .Transaction}}{{.Transaction}}{{else}}No named transaction observed{{end}}</td><td class="num">{{f0 .ThresholdMs}}</td><td class="num">{{hint .TotalCount}}</td><td class="num">{{hint .EligibleSuccessCount}}</td><td class="num">{{hint .ExcludedErrorCount}}</td><td class="num">{{hint .MissedCount}}</td><td class="num">{{formatPercent .MissedPct}}</td><td class="num">{{formatPercent .MetPct}}</td><td class="num">{{formatPercent .RequiredMetPct}}</td><td><span class="pill {{.Status}}">{{responseTimeSLAStatus .}}</span></td></tr>{{end}}</tbody>
 </table>
 {{end}}
 <table>
@@ -404,7 +404,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <table>
 <caption>Exact transaction terminal rules</caption>
 <thead><tr><th>Transaction</th><th>Metric</th><th>Expectation</th><th class="num">Observed</th><th>Severity</th><th>Result</th></tr></thead>
-<tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{.Status}}</td></tr>{{end}}</tbody>
+<tbody>{{range .TransactionRuleResults}}<tr><td>{{.Rule.Transaction}}{{with .Rule.Population}} · {{.}}{{end}}{{with .Rule.Protocol}} · {{.}}{{end}}{{with .Rule.Group}} · {{.}}{{end}}</td><td>{{with .Rule.Phase}}{{.}} {{end}}{{.Rule.Metric}}</td><td>{{.Rule.Comparator}} {{formatFloat .Rule.Threshold}}</td><td class="num">{{optFloat .Observed}}</td><td>{{.Rule.Severity}}</td><td>{{transactionRuleStatus .}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
 {{with .MetricSLAs}}{{if .Rows}}
@@ -531,6 +531,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
     </tbody>
   </table>
   {{if .Regressed}}<div class="finding"><div class="finding-body"><strong>Regressions vs prior run</strong><p>{{join .Regressions}}</p></div></div>{{else}}<p class="muted">No regressions detected versus the prior run.</p>{{end}}
+  {{with .Note}}<p class="muted">{{.}}</p>{{end}}
   {{else}}
   <p class="muted">{{if .Note}}{{.Note}}{{else}}First archived run for this release; no prior run to compare against.{{end}}</p>
   {{end}}

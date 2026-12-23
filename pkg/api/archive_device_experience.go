@@ -92,6 +92,12 @@ type RunArchiveDeviceExperience struct {
 	// AvailabilityNotes say what the check of the groups' devices before
 	// the run could not tell.
 	AvailabilityNotes []string `json:"availability_notes,omitempty"`
+	// TimingNotes say which step runs were not timed and which times may
+	// include the driver's wait for a still app.
+	TimingNotes []string `json:"timing_notes,omitempty"`
+	// IdleWaitSteps counts the step runs whose time to their next screen may
+	// include the driver's wait for a still app.
+	IdleWaitSteps int64 `json:"idle_wait_steps,omitempty"`
 	// DevicesOmitted counts the device VUsers the report could not list
 	// (past the device session and unopened VUser bounds).
 	DevicesOmitted int                      `json:"devices_omitted,omitempty"`
@@ -230,6 +236,14 @@ type DeviceExperienceFile struct {
 // none of whose successful runs settled on a screen.
 const deviceExperienceCommandOnly = "no run settled on a screen (a command-only step)"
 
+// deviceExperienceReadyBefore is why a step none of whose successful runs
+// was timed has no UI time, and deviceExperienceReadyBeforeTarget why no
+// target judged it.
+const (
+	deviceExperienceReadyBefore       = "its screen was already there before the command"
+	deviceExperienceReadyBeforeTarget = "no run was judged (" + deviceExperienceReadyBefore + ")"
+)
+
 // DeviceExperienceTiming is one device and step: its UI times and the share
 // within the transition target.
 type DeviceExperienceTiming struct {
@@ -238,10 +252,13 @@ type DeviceExperienceTiming struct {
 	Step       string `json:"step"`
 	// Count is the step's runs, Failed the failed ones among them; NoUITime
 	// the successful runs with no UI time (a command-only step, one that did
-	// not settle on a screen, a launch whose time was not measured).
-	Count    int64 `json:"count"`
-	Failed   int64 `json:"failed"`
-	NoUITime int64 `json:"no_ui_time,omitempty"`
+	// not settle on a screen, a launch whose time was not measured, a
+	// screen already there before the command). ReadyBeforeTap is how many
+	// of the NoUITime runs are of that last kind.
+	Count          int64 `json:"count"`
+	Failed         int64 `json:"failed"`
+	NoUITime       int64 `json:"no_ui_time,omitempty"`
+	ReadyBeforeTap int64 `json:"ready_before_tap,omitempty"`
 	// UI time percentiles over the successful runs that have one (a launch
 	// step's is its launch time); UIUnavailable says why there are none.
 	UIP50Ms           *float64 `json:"ui_p50_ms,omitempty"`
@@ -249,6 +266,9 @@ type DeviceExperienceTiming struct {
 	UIP95Ms           *float64 `json:"ui_p95_ms,omitempty"`
 	PercentileQuality string   `json:"percentile_quality,omitempty"`
 	UIUnavailable     string   `json:"ui_unavailable,omitempty"`
+	// IdleWaitIncluded is how many runs behind the percentiles may include
+	// the driver's wait for the app to be still.
+	IdleWaitIncluded int64 `json:"idle_wait_included,omitempty"`
 	// WithinTargetPct is the share of the step's judged runs within the
 	// response-time target (the Appium built-in judges single screen
 	// transitions), TargetMs the target when one threshold applies;
@@ -343,6 +363,12 @@ type deviceExperienceTimingAcc struct {
 	// unmeasured counts the successful launches whose time was am's own
 	// wait (os_status set), which give no launch time.
 	unmeasured int64
+	// readyBefore counts the successful runs whose screen was already
+	// there before the command.
+	readyBefore int64
+	// idleWait counts the runs in ui whose time may include the driver's
+	// idle wait.
+	idleWait int64
 	// launch is set once a run, failed or not, carried launch evidence.
 	launch               bool
 	ui                   *archiveQuantileAccumulator
@@ -434,6 +460,10 @@ type archiveDeviceExperienceAccumulator struct {
 	// first holds each device label's first sample of the metrics whose
 	// change the table states (memory, battery).
 	first map[string]map[string]deviceExperienceFirstSample
+	// idleSettled and idleCommands count the step runs whose time may
+	// include the driver's idle wait: those timed until their screen, and
+	// those that only time their command.
+	idleSettled, idleCommands int64
 }
 
 func newArchiveDeviceExperienceAccumulator(groups []TestGroup, judges map[string]*dsl.TransactionSLAJudge) *archiveDeviceExperienceAccumulator {
@@ -572,6 +602,16 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 			value = row.Launch.LaunchMs
 		}
 	}
+	if row.IdleWaitIncluded && !row.ReadyBeforeTap {
+		switch {
+		case row.Settle == "none":
+			a.idleCommands++
+		case row.Settle != "" || row.Transition != "":
+			// A step that failed waiting for its screen names no settle
+			// mode, but it is tagged a transition.
+			a.idleSettled++
+		}
+	}
 	timing := a.timing(deviceExperienceTimingKey{session: key, step: tx.ActionName}, true, 1)
 	if timing == nil {
 		return
@@ -602,9 +642,15 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		if unmeasured {
 			timing.unmeasured++
 		}
+		if row.ReadyBeforeTap {
+			timing.readyBefore++
+		}
 		return
 	}
 	timing.ui.Add(*value)
+	if row.IdleWaitIncluded {
+		timing.idleWait++
+	}
 	a.chart(session, tx.Timestamp, *value)
 }
 
@@ -983,6 +1029,8 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 
 	out.UnattributedCrashes = reconcileDeviceExperienceCrashes(out.Devices, in.metrics, a.usedByUnlisted)
 	out.Timings, out.TimingsOmittedRuns = a.timingRows(names, in.unopened), a.timingsOmitted
+	out.TimingNotes = a.timingNotes()
+	out.IdleWaitSteps = a.idleSettled
 	out.Resources, out.ResourcesUnavailable = a.resourceRows(in.metrics, in.sessions)
 	out.Charts, out.ChartsOmitted = a.chartRows(entries2Keys(out.Devices), names, in.timeline)
 	return out
@@ -1238,7 +1286,7 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 	rows := make([]DeviceExperienceTiming, 0, len(keys))
 	for _, key := range keys {
 		acc := a.timings[key]
-		row := DeviceExperienceTiming{Device: names[key.session], SessionKey: DeviceSessionKey(key.session.group, key.session.vuser), Step: key.step, Count: acc.count, Failed: acc.failed, NoUITime: acc.noUI, LaunchCold: acc.cold, LaunchWarm: acc.warm, LaunchColdTimed: acc.coldTimed, LaunchWarmTimed: acc.warmTimed, Launch: acc.launch}
+		row := DeviceExperienceTiming{Device: names[key.session], SessionKey: DeviceSessionKey(key.session.group, key.session.vuser), Step: key.step, Count: acc.count, Failed: acc.failed, NoUITime: acc.noUI, ReadyBeforeTap: acc.readyBefore, IdleWaitIncluded: acc.idleWait, LaunchCold: acc.cold, LaunchWarm: acc.warm, LaunchColdTimed: acc.coldTimed, LaunchWarmTimed: acc.warmTimed, Launch: acc.launch}
 		if acc.ui.Count() > 0 {
 			p50, p90, p95 := acc.ui.Quantile(0.50), acc.ui.Quantile(0.90), acc.ui.Quantile(0.95)
 			row.UIP50Ms, row.UIP90Ms, row.UIP95Ms = &p50, &p90, &p95
@@ -1247,6 +1295,8 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 			switch {
 			case acc.count == acc.failed:
 				row.UIUnavailable = "no run of the step succeeded"
+			case acc.readyBefore == acc.noUI:
+				row.UIUnavailable = deviceExperienceReadyBefore
 			case acc.unmeasured == acc.noUI:
 				row.UIUnavailable = "no launch time was measured (am waited out its own limit)"
 			default:
@@ -1267,6 +1317,8 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 			}
 		case judge == nil || !judge.HasTargetFor(key.step):
 			row.TargetUnavailable = "no response-time target applies"
+		case acc.readyBefore > 0 && acc.readyBefore == acc.count-acc.failed:
+			row.TargetUnavailable = deviceExperienceReadyBeforeTarget
 		case judge.TargetForIsTransitionsOnly(key.step):
 			row.TargetUnavailable = "no run was judged (the target judges successful single screen transitions)"
 		default:
@@ -1275,6 +1327,33 @@ func (a *archiveDeviceExperienceAccumulator) timingRows(names map[deviceSessionK
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// timingNotes explain the step runs that were not timed and the times that
+// may include the driver's idle wait.
+func (a *archiveDeviceExperienceAccumulator) timingNotes() []string {
+	var notes []string
+	var readyBefore int64
+	for _, timing := range a.timings {
+		readyBefore += timing.readyBefore
+	}
+	if readyBefore > 0 {
+		notes = append(notes, fmt.Sprintf("%s not timed: the screen was already there before the command. Such a run has no UI time and is judged against no target. If a step often shows this, name an element in params.ready that only the next screen has.", reportCountNoun(readyBefore, "step run was", "step runs were")))
+	}
+	notes = append(notes, a.idleWaitWarnings()...)
+	if a.idleCommands > 0 {
+		notes = append(notes, fmt.Sprintf("The command times of %s that did not settle on a screen may include the driver's wait for the app to be still (warning %s). To time such a step to its next screen, name an element of that screen in params.ready.", reportCountNoun(a.idleCommands, "step run", "step runs"), protocol.WarningIdleWaitIncluded))
+	}
+	return notes
+}
+
+// idleWaitWarnings is the run's appium_idle_wait_included warning: step runs
+// meant to be timed to their next screen ran with the driver's idle wait on.
+func (a *archiveDeviceExperienceAccumulator) idleWaitWarnings() []string {
+	if a == nil || a.idleSettled == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("%s ran with the driver's wait for the app to be still, because APEX could not switch it off (warning %s). Their times may be too long by many seconds when something on the screen moves. Do not compare them with runs that lack this warning. Check that the Appium server accepts the settings waitForIdleTimeout and animationCoolOffTimeout, then run again.", reportCountNoun(a.idleSettled, "device step run", "device step runs"), protocol.WarningIdleWaitIncluded)}
 }
 
 func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.DeviceSummary, sessions []DeviceSession) ([]DeviceExperienceResource, string) {

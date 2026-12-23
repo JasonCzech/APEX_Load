@@ -244,7 +244,7 @@ func reportTransactionVerdictReasons(report *RunArchiveReport, rows map[string]S
 	evaluate := func(reason ReportVerdictReason, names []string, value func(SLAComplianceRow) float64) ReportVerdictReason {
 		for _, name := range names {
 			row := rows[name]
-			if !reportSLARowJudged(row) {
+			if !reportSLARowJudged(row) || reason.Kind == reportVerdictReasonLatency && row.LatencyNotTimed {
 				continue
 			}
 			// Counted as the rollup counts it: a NaN never compares past the

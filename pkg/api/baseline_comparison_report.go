@@ -82,10 +82,14 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 		if m == nil {
 			return "Unavailable"
 		}
-		if m.Successes == 0 {
-			return fmt.Sprintf("n=%d; no successful latency samples; errors %.2f%%; %v/s", m.Samples, m.ErrorPct, comparisonNumber(m.Throughput))
+		attempts := ""
+		if m.Attempts > 0 {
+			attempts = fmt.Sprintf(" of %d attempts, %d not timed", m.Attempts, m.Attempts-m.Samples)
 		}
-		return fmt.Sprintf("mean %v · P50 %v · P90 %v · P95 %v · P99 %v · min/max %v/%v · n=%d (%d successful) · %v/s (%v successful/s) · errors %.2f%%", comparisonNumber(m.Mean), comparisonNumber(m.P50), comparisonNumber(m.P90), comparisonNumber(m.P95), comparisonNumber(m.P99), comparisonNumber(m.Min), comparisonNumber(m.Max), m.Samples, m.Successes, comparisonNumber(m.Throughput), comparisonNumber(m.SuccessfulThroughput), m.ErrorPct)
+		if m.Successes == 0 {
+			return fmt.Sprintf("n=%d%s; no successful latency samples; errors %.2f%%; %v/s", m.Samples, attempts, m.ErrorPct, comparisonNumber(m.Throughput))
+		}
+		return fmt.Sprintf("mean %v · P50 %v · P90 %v · P95 %v · P99 %v · min/max %v/%v · n=%d (%d successful)%s · %v/s (%v successful/s) · errors %.2f%%", comparisonNumber(m.Mean), comparisonNumber(m.P50), comparisonNumber(m.P90), comparisonNumber(m.P95), comparisonNumber(m.P99), comparisonNumber(m.Min), comparisonNumber(m.Max), m.Samples, m.Successes, attempts, comparisonNumber(m.Throughput), comparisonNumber(m.SuccessfulThroughput), m.ErrorPct)
 	},
 	"device":    baselineDeviceSideText,
 	"join":      strings.Join,
@@ -111,7 +115,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 <h3>Effective comparison policy</h3>
 <p>Policy revision {{$c.Policy.Revision}} · load tolerance ±{{$c.Policy.LoadTolerancePct}}%.</p>
 <p>Latency: {{$c.Policy.LatencyPct}}% and {{$c.Policy.LatencyMs}} ms. Throughput: {{$c.Policy.ThroughputPct}}%. Error rate: {{$c.Policy.ErrorPoints}} percentage points. Resources: {{$c.Policy.ResourcePct}}% in either direction.</p>
-<p>Minimum evidence: 100 successful samples for mean/P95; 1,000 for P99. Resources: 10 samples and 80% window coverage. Baseline zero: percentage unavailable. Stable windows exclude pauses and the first 30 seconds, with at least 60 seconds remaining.</p>
+<p>Minimum evidence: 100 successful samples for mean/P95; 1,000 for P99; 100 attempts, timed or not, for throughput and error rate. Resources: 10 samples and 80% window coverage. Baseline zero: percentage unavailable. Stable windows exclude pauses and the first 30 seconds, with at least 60 seconds remaining.</p>
 {{range $key, $value := $c.Policy.GroupMappings}}<p>Group mapping: {{$key}} → {{$value}}</p>{{end}}
 {{range $c.Policy.ResourceMappings}}<p>Resource mapping: {{.Identity}} · run {{.RunID}} · {{.Kind}} / {{.Unit}} · {{.Aggregation}} over {{len .Keys}} sources · absolute threshold {{.AbsoluteThreshold}}.</p>{{end}}
 {{range $c.Baselines}}{{$id := .ID}}{{$ref := .}}<div style="break-before:page"><h3 class="baseline-reference">Reference: {{.Name}} · {{.ReleaseName}}{{with appBuild .}} · app {{.}}{{end}}</h3><p>{{.ID}} · {{.Status}}</p>
