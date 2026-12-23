@@ -1,0 +1,221 @@
+package rca
+
+import (
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// generatorRun is an hour of one-second windows in which the checkout slows
+// at 20 minutes, on generators whose series are given as values per second.
+type generatorRun struct {
+	rng        *rand.Rand
+	series     []Series
+	validity   ValidityInput
+	generators []string
+	slowedAt   int
+}
+
+const generatorSeconds = 3600
+
+func newGeneratorRun(seed int64, slowedAt int, generators ...string) *generatorRun {
+	r := &generatorRun{rng: rand.New(rand.NewSource(seed)), generators: generators, slowedAt: slowedAt}
+	r.validity = validityRun(0, generators...)
+	r.validity.SteadyLevels = []TimeRange{{Start: detectStart, End: detectStart.Add(generatorSeconds * time.Second)}}
+	r.validity.Intervals, r.validity.Samples = nil, nil
+	zero := int64(0)
+	for i := range generatorSeconds {
+		r.validity.Intervals = append(r.validity.Intervals, ValidityInterval{Start: r.at(i), End: r.at(i + 1), Attempts: 100, DroppedResults: &zero, ShedArrivals: &zero, TPS: 100, AvgLatencyMs: 50})
+		for _, g := range generators {
+			r.validity.Samples = append(r.validity.Samples, GeneratorSample{Generator: g, At: r.at(i + 1), CPUPct: 30, Periods: 10})
+		}
+	}
+	r.add("transaction/Checkout/p95_ms", SeriesLatency, "ms", func(i int) float64 {
+		if i >= slowedAt {
+			return 700
+		}
+		return 300
+	}, 6)
+	return r
+}
+
+func (r *generatorRun) at(i int) time.Time { return detectStart.Add(time.Duration(i) * time.Second) }
+
+func (r *generatorRun) add(id, kind, unit string, value func(int) float64, noise float64) *Series {
+	s := Series{ID: id, Kind: kind, Unit: unit, Observation: ObservationInterval, Bucket: time.Second}
+	for i := range generatorSeconds {
+		s.Points = append(s.Points, SeriesPoint{At: r.at(i), Value: max(value(i)+r.rng.NormFloat64()*noise, 0), Valid: true})
+	}
+	r.series = append(r.series, s)
+	return &r.series[len(r.series)-1]
+}
+
+// use adds one generator's use of a resource, to validity's samples too.
+func (r *generatorRun) use(generator, metric string, value func(int) float64, set func(*GeneratorSample, float64)) {
+	s := r.add("generator/"+generator+"/"+metric, SeriesGenerator, "%", value, 2)
+	s.Measures, s.Role, s.Nodes = signatures.KindGeneratorPressure, RoleCause, []string{GeneratorNodeID(generator)}
+	at := 0
+	for i := range r.validity.Samples {
+		if sample := &r.validity.Samples[i]; sample.Generator == generator {
+			set(sample, s.Points[at].Value)
+			at++
+		}
+	}
+}
+
+func (r *generatorRun) cpu(at func(int) float64) {
+	s := r.add(cpuSeries, SeriesProvider, "%", at, 2)
+	s.Measures, s.Nodes = signatures.KindCPU, []string{EntityNodeID("dynatrace", "SERVICE-1")}
+}
+
+func (r *generatorRun) analyze() Assessment {
+	return Analyze(AnalysisInput{Validity: r.validity, Detection: DetectionInput{Series: r.series, Levels: []LoadLevel{{Start: detectStart, End: r.at(generatorSeconds), VUsers: 5}}},
+		Graph: GraphInput{Calls: []GraphCall{{Transaction: "Checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}}, Generators: r.generators,
+			Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1", Name: "api.shop.local", Type: "SERVICE"}},
+			Mappings: []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}}, nil)
+}
+
+func step(from, to float64, at int) func(int) float64 {
+	return func(i int) float64 {
+		if i >= at {
+			return to
+		}
+		return from
+	}
+}
+
+func setPorts(s *GeneratorSample, v float64) { s.PortPct = v }
+func setCPU(s *GeneratorSample, v float64)   { s.CPUPct = v }
+
+// Ports run out a minute before the checkout slows: the generator leads, also
+// ahead of a system cause that would otherwise be as certain.
+func TestPortExhaustionRanksTheLoadGeneratorFirst(t *testing.T) {
+	r := newGeneratorRun(1, 1200, "gen-1")
+	r.use("gen-1", "ephemeral_port_pct", step(40, 95, 1140), setPorts)
+	r.cpu(step(30, 90, 1130))
+	a := r.analyze()
+	h := hypothesisFor(a.Hypotheses, "load_generator")
+	if a.Validity.Verdict != ValiditySuspect || !slices.Contains(a.Validity.Reasons, RuleGeneratorPorts) || h == nil || h.Rank != 1 || h.Confidence != ConfidenceHigh || h.ConfidenceCap != nil ||
+		!slices.Equal(h.Path, []string{TransactionNodeID("Checkout"), GeneratorsNodeID, GeneratorNodeID("gen-1")}) {
+		t.Fatalf("%s %+v\n%+v", a.Validity.Verdict, a.Validity.Reasons, a.Hypotheses)
+	}
+	pressure := hypothesisFor(a.Hypotheses, "resource_pressure")
+	if pressure == nil || pressure.Confidence != ConfidenceMedium || pressure.ConfidenceCap == nil || pressure.ConfidenceCap.Window == nil || !strings.Contains(pressure.ConfidenceCap.Reason, RuleGeneratorPorts) || !hasLimitation(a.Limitations, LimitationValidityCapsConfidence) {
+		t.Fatalf("%+v", pressure)
+	}
+
+	// Of several generators, which one the symptom came through is not known.
+	r = newGeneratorRun(2, 1200, "gen-1", "gen-2")
+	r.use("gen-1", "ephemeral_port_pct", step(40, 95, 1140), setPorts)
+	r.use("gen-2", "ephemeral_port_pct", step(40, 40, 0), setPorts)
+	r.cpu(step(30, 90, 1130))
+	a = r.analyze()
+	if h := hypothesisFor(a.Hypotheses, "load_generator"); h == nil || h.Rank != 1 || h.Confidence != ConfidenceMedium {
+		t.Fatalf("%+v", a.Hypotheses)
+	}
+}
+
+// A CPU spike in minute 2 says nothing of a symptom in minute 20, though the
+// published windows may be cut before it; missing evidence holds throughout.
+func TestValidityCapsOnlyWhereItOverlaps(t *testing.T) {
+	early := func(i int) float64 {
+		if i >= 120 && i < 180 {
+			return 95
+		}
+		return 30
+	}
+	r := newGeneratorRun(3, 1200, "gen-1")
+	r.use("gen-1", "cpu_pct", early, setCPU)
+	r.cpu(step(30, 90, 1130))
+	a := r.analyze()
+	h := hypothesisFor(a.Hypotheses, "resource_pressure")
+	if a.Validity.Verdict != ValiditySuspect || h == nil || h.Rank != 1 || h.Confidence != ConfidenceHigh || h.ConfidenceCap != nil || hypothesisFor(a.Hypotheses, "load_generator") != nil || hasLimitation(a.Limitations, LimitationValidityCapsConfidence) {
+		t.Fatalf("%s %+v", a.Validity.Verdict, a.Hypotheses)
+	}
+	r.validity.EvidenceGaps = []string{"generator_archive_missing"}
+	h = hypothesisFor(r.analyze().Hypotheses, "resource_pressure")
+	if h == nil || h.Confidence != ConfidenceMedium || h.ConfidenceCap == nil || h.ConfidenceCap.Window != nil {
+		t.Fatalf("%+v", h)
+	}
+
+	// Suspect from minute 5 to 15 and again at the symptom: more windows than
+	// are published lie before it.
+	r = newGeneratorRun(4, 1200, "gen-1")
+	r.use("gen-1", "cpu_pct", func(i int) float64 {
+		if i >= 300 && i < 900 || i >= 1190 {
+			return 97
+		}
+		return 30
+	}, setCPU)
+	r.cpu(step(30, 90, 1130))
+	a = r.analyze()
+	h = hypothesisFor(a.Hypotheses, "resource_pressure")
+	if len(a.Validity.Windows) != MaxValidityWindows || h == nil || h.ConfidenceCap == nil || h.ConfidenceCap.Window == nil || h.ConfidenceCap.Window.Start.Before(r.at(1100)) {
+		t.Fatalf("%d windows %+v", len(a.Validity.Windows), h)
+	}
+}
+
+// Generators that work harder without coming near a limit, later than the
+// symptom or not at all explain nothing.
+func TestHealthyLoadGeneratorsAreNoCause(t *testing.T) {
+	for name, use := range map[string]func(int) float64{"well below a limit": step(20, 45, 1140), "after the symptom": step(20, 95, 1300), "steady": step(35, 35, 0), "over before the symptom": func(i int) float64 {
+		if i >= 1000 && i < 1060 {
+			return 95
+		}
+		return 30
+	}} {
+		r := newGeneratorRun(5, 1200, "gen-1")
+		r.use("gen-1", "cpu_pct", use, setCPU)
+		a := r.analyze()
+		if len(a.Hypotheses) != 0 || a.Outcome != OutcomeInsufficientEvidence {
+			t.Errorf("%s: %s %+v", name, a.Outcome, a.Hypotheses)
+		}
+	}
+	// A run that stayed well has nothing to explain, whatever its generators did.
+	r := newGeneratorRun(6, generatorSeconds, "gen-1")
+	r.use("gen-1", "cpu_pct", step(30, 95, 1140), setCPU)
+	if a := r.analyze(); len(a.Hypotheses) != 0 || a.Outcome != OutcomeNoSupportedHypothesis {
+		t.Errorf("%s %+v %+v", a.Outcome, a.Hypotheses, a.Anomalies)
+	}
+}
+
+// A slowdown validity saw while the generators were healthy speaks for the
+// system.
+func TestHealthyGeneratorsDuringASlowdownWeakenTheirHypothesis(t *testing.T) {
+	r := newGeneratorRun(7, 1200, "gen-1")
+	r.use("gen-1", "cpu_pct", step(30, 76, 1140), setCPU)
+	for i := range r.validity.Intervals {
+		if i >= 1200 {
+			r.validity.Intervals[i].TPS, r.validity.Intervals[i].AvgLatencyMs = 50, 100
+		}
+	}
+	a := r.analyze()
+	h := hypothesisFor(a.Hypotheses, "load_generator")
+	if a.Validity.Verdict != ValidityValid || len(a.Validity.Anomalies) == 0 || h == nil || h.Confidence != ConfidenceMedium || !strings.Contains(strings.Join(h.ConfidenceReasons, " "), AnomalyClosedModelSlowdown) {
+		t.Fatalf("%s %+v %+v", a.Validity.Verdict, a.Validity.Anomalies, a.Hypotheses)
+	}
+}
+
+func TestGeneratorValidityRules(t *testing.T) {
+	for rule, set := range map[string]func(*GeneratorSample){
+		RuleGeneratorMemory: func(s *GeneratorSample) { s.MemoryPct = 90 },
+		RuleGeneratorPorts:  func(s *GeneratorSample) { s.PortPct = 80 },
+		RuleGeneratorGC:     func(s *GeneratorSample) { s.GCPausePct = 10 },
+	} {
+		input := validityRun(20)
+		for i := 5; i < 7; i++ {
+			set(sampleAt(&input, i, "g1"))
+		}
+		if v := AssessValidity(input, DefaultValidityRules); v.Verdict != ValidityValid {
+			t.Errorf("%s for two samples: %+v", rule, v.Reasons)
+		}
+		set(sampleAt(&input, 7, "g1"))
+		if v := AssessValidity(input, DefaultValidityRules); v.Verdict != ValiditySuspect || !slices.Equal(v.Reasons, []string{rule}) {
+			t.Errorf("%s: %s %+v", rule, v.Verdict, v.Reasons)
+		}
+	}
+}

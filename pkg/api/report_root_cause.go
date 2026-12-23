@@ -673,11 +673,11 @@ func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
 	return fmt.Sprintf("%s is the leading hypothesis%s (%s confidence).", rcaSignatureTitle(top.Signature), subject, top.Confidence)
 }
 
-// rcaEvidenceText names a piece of evidence: a provider's event by its title,
+// rcaEvidenceText names a piece of evidence: a provider's or the run's own event by its title,
 // anything else by where it is archived. The dashboard's rcaEvidenceLabel does
 // the same.
 func rcaEvidenceText(ref rca.EvidenceRef) string {
-	if ref.Kind == rca.EvidenceProviderEvent && ref.Title != "" {
+	if ref.Title != "" {
 		return ref.Title + " (event of " + firstNonEmpty(ref.Source, "a monitor source") + ")"
 	}
 	return ref.Locator
@@ -696,6 +696,7 @@ var rcaSignatureTitles = map[string]string{
 	"network_phase":       "Network phase delay",
 	"pool_exhaustion":     "Pool exhaustion",
 	"provider_event":      "Provider event",
+	"load_generator":      "Load generator",
 	"rebalance":           "Consumer rebalance",
 	"resource_pressure":   "Resource pressure",
 	"retries":             "Retries",
@@ -711,27 +712,38 @@ func rcaSignatureTitle(name string) string {
 }
 
 var rcaMetricTitles = map[string]string{
-	"p95_ms":              "p95 latency",
-	"error_rate":          "error rate",
-	"throughput":          "throughput",
-	"dns_ms":              "DNS time",
-	"connect_ms":          "connect time",
-	"tls_ms":              "TLS time",
-	"server_ms":           "server time",
-	"total_ms":            "total time",
-	"success_p95_ms":      "p95 latency of successes",
-	"retry_rate":          "retries",
-	"throttled_rate":      "throttled attempts",
-	"response_bytes":      "response size",
-	"fallback_rate":       "HTTP version fallbacks",
-	"new_connection_rate": "new connections",
-	"problem":             "problems",
-	"alert":               "firing alerts",
-	"alert_pending":       "pending alerts",
-	"target_down":         "targets down",
-	"change_event":        "changes",
-	"event":               "events",
-	"error_log":           "error logs",
+	"p95_ms":                    "p95 latency",
+	"error_rate":                "error rate",
+	"throughput":                "throughput",
+	"dns_ms":                    "DNS time",
+	"connect_ms":                "connect time",
+	"tls_ms":                    "TLS time",
+	"server_ms":                 "server time",
+	"total_ms":                  "total time",
+	"success_p95_ms":            "p95 latency of successes",
+	"retry_rate":                "retries",
+	"throttled_rate":            "throttled attempts",
+	"response_bytes":            "response size",
+	"fallback_rate":             "HTTP version fallbacks",
+	"new_connection_rate":       "new connections",
+	"cpu_pct":                   "CPU",
+	"memory_pct":                "memory",
+	"gc_pause_pct":              "garbage collection pauses",
+	"ephemeral_port_pct":        "ephemeral ports in use",
+	"steal_pct":                 "CPU steal",
+	"throttled_pct":             "CPU throttling",
+	"net_drops":                 "packets dropped",
+	"retransmits":               "TCP retransmits",
+	"failover":                  "controller failovers",
+	"vuser_restart":             "VUsers started again",
+	rca.SeriesGeneratorRefusals: "requests refused by the generator",
+	"problem":                   "problems",
+	"alert":                     "firing alerts",
+	"alert_pending":             "pending alerts",
+	"target_down":               "targets down",
+	"change_event":              "changes",
+	"event":                     "events",
+	"error_log":                 "error logs",
 }
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,

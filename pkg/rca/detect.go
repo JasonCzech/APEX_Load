@@ -695,7 +695,7 @@ func seriesRank(s Series) int {
 		return 4
 	case strings.HasPrefix(s.ID, SeriesJointPrefix):
 		return 3
-	case s.External(), s.Kind == SeriesEvent:
+	case s.External(), s.Kind == SeriesEvent, strings.HasPrefix(s.ID, SeriesGenerator+"/"):
 		return 2
 	case strings.HasPrefix(s.ID, NodeDependency+"/"), s.Kind == SeriesDevice:
 		return 1

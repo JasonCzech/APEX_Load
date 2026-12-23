@@ -29,6 +29,7 @@ func applySharedDataValidity(out *Validity, evidence []SharedDataEvidence) {
 	out.SharedData = append([]SharedDataEvidence(nil), evidence[:min(len(evidence), 16)]...)
 	if len(evidence) > 16 {
 		out.Limitations = append(out.Limitations, "shared_data_evidence_truncated")
+		out.doubtAll(ValidityUnknown, RuleEvidenceIncomplete)
 		out.Verdict = worseVerdict(out.Verdict, ValidityUnknown)
 	}
 	throttled, unknown, gap := false, false, false
@@ -38,11 +39,18 @@ func applySharedDataValidity(out *Validity, evidence []SharedDataEvidence) {
 		gap = gap || item.Incomplete || item.RecoveryGaps > 0
 	}
 	if gap {
+		out.doubtAll(ValidityUnknown, RuleEvidenceIncomplete)
 		out.Verdict = worseVerdict(out.Verdict, ValidityUnknown)
 		out.Limitations = append(out.Limitations, LimitationSharedDataGap)
 		if out.Verdict == ValidityUnknown {
 			out.Reasons = append(out.Reasons, RuleEvidenceIncomplete)
 		}
+	}
+	if throttled {
+		out.doubtAll(ValiditySuspect, RuleSharedDataThrottled)
+	}
+	if unknown {
+		out.doubtAll(ValiditySuspect, RuleSharedDataUnknown)
 	}
 	if throttled || unknown {
 		if ValidityRank(out.Verdict) < ValidityRank(ValiditySuspect) {

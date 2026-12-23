@@ -58,7 +58,8 @@ func EngineVersion() string {
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
 		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
-			eventHabitStretches, eventHabitMin, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket},
+			eventHabitStretches, eventHabitMin, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
+			GeneratorMetrics, GeneratorPressureShare, MaxGenerators, maxSlightGenerators},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
@@ -202,6 +203,14 @@ type Hypothesis struct {
 	// connected evidence, as node IDs: a transaction, the action it
 	// contains, the dependency that action calls and what lies behind it.
 	Path []string `json:"path,omitempty"`
+	// ConfidenceCap is set when the run's validity, not the evidence, limits
+	// Confidence.
+	ConfidenceCap *ConfidenceCap `json:"confidence_cap,omitempty"`
+
+	// earned is Confidence before that, and doubted says the load generators
+	// were in trouble during every symptom.
+	earned  string
+	doubted bool
 }
 
 // ChainStep is one link in a hypothesis's causal chain.
@@ -213,14 +222,15 @@ type ChainStep struct {
 
 // EvidenceRef points at the evidence a claim rests on. Kind is archive_row,
 // interval, monitor_series, imported_series, browser_document,
-// provider_diagnostic, provider_event, exemplar or phase_event.
+// provider_diagnostic, provider_event, run_event, exemplar or phase_event.
 type EvidenceRef struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
 	Locator string `json:"locator"`
 	Digest  string `json:"digest,omitempty"`
-	// Source, Title and Link describe a provider_event: the monitor source
-	// that recorded it, its scrubbed title and the provider's page about it.
+	// Source, Title and Link describe a provider_event or run_event: the
+	// monitor source that recorded it, its scrubbed title and the provider's
+	// page about it.
 	Source string `json:"source,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Link   string `json:"link,omitempty"`
@@ -333,11 +343,8 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"})
 	default:
 		var limitations []Limitation
-		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes)
+		out.Hypotheses, out.Verdicts, out.Outcome, limitations = hypothesize(out.Anomalies, input.Detection.Series, out.Detection.Judged, out.Graph, out.Detection.Levels, DefaultDetectParams, input.Phases, changes, &out.Validity)
 		out.Limitations = append(out.Limitations, limitations...)
-		if limitation, capped := capConfidenceByValidity(out.Hypotheses, out.Validity); capped {
-			out.Limitations = append(out.Limitations, limitation)
-		}
 	}
 	out.Capacity, out.LittlesLaw = []Capacity{}, []LittlesLaw{}
 	if budgeter.Exhausted() {

@@ -142,7 +142,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     chainGroups.set(key, group)
   }
   const path = rcaHypothesisPath(assessment, hypothesis)
-  const events = hypothesis.supporting.filter(ref => ref.kind === 'provider_event')
+  const events = hypothesis.supporting.filter(ref => ref.title)
   const chain = [...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}` }))
   return (
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
@@ -156,12 +156,13 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
       <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
       {path && <p><strong>Path:</strong> {path}</p>}
       {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
+      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaReasonText(hypothesis.confidence_cap.reason)}</p>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
         <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaReasonText(reason)}</li>)}</ul>
       </details>
       <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{rcaEvidenceLabel(ref)}</code>) : 'None found.'}</p>
-      {events.length > 0 && <div><strong>Recorded by providers:</strong><ul aria-label="Provider events">{events.map((ref, i) => {
+      {events.length > 0 && <div><strong>Recorded events:</strong><ul aria-label="Recorded events">{events.map((ref, i) => {
         const link = rcaEvidenceLink(ref)
         return <li key={i}>{link ? <a href={link} target="_blank" rel="noopener noreferrer">{rcaEvidenceLabel(ref)}</a> : rcaEvidenceLabel(ref)}</li>
       })}</ul></div>}

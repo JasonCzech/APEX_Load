@@ -227,6 +227,8 @@ type GraphInput struct {
 	Relations       []GraphRelation
 	Observations    []GraphObservation
 	Mappings        []GraphMapping
+	// Generators are the load generators that drove the run.
+	Generators []string
 	// Limitations the caller found while collecting the evidence.
 	Limitations []Limitation
 }
@@ -339,12 +341,14 @@ func nodeKindRank(kind string) int {
 		return 1
 	case NodeDependency:
 		return 2
-	case NodeMonitorSource:
+	case NodeGenerator:
 		return 3
-	case NodeProviderEntity:
+	case NodeMonitorSource:
 		return 4
+	case NodeProviderEntity:
+		return 5
 	}
-	return 5
+	return 6
 }
 
 // entityID resolves a provider entity ID, or one of its aliases, to its node
@@ -434,6 +438,8 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		inner := b.node(GraphNode{ID: TransactionNodeID(n.Inner), Kind: NodeTransaction, Label: n.Inner}).ID
 		b.edge(GraphEdge{Kind: EdgeContains, From: outer, To: inner, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 	}
+
+	b.driveBy(input.Generators)
 
 	// What providers reported.
 	for _, source := range input.Sources {
@@ -551,6 +557,33 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		}
 	}
 	return graph, limitations
+}
+
+// driveBy links every transaction, or every action when none was recorded, to
+// the load generators behind it.
+func (b *graphBuilder) driveBy(generators []string) {
+	if len(generators) == 0 {
+		return
+	}
+	var driven []string
+	for _, kind := range []string{NodeTransaction, NodeAction} {
+		for id, n := range b.nodes {
+			if n.Kind == kind {
+				driven = append(driven, id)
+			}
+		}
+		if len(driven) > 0 {
+			break
+		}
+	}
+	all := b.node(GraphNode{ID: GeneratorsNodeID, Kind: NodeGenerator, Label: "load generators"}).ID
+	for _, id := range driven {
+		b.edge(GraphEdge{Kind: EdgeDrivenBy, From: id, To: all, Confidence: ConfidenceExplicit, Provenance: ProvenanceGenerator, Used: true})
+	}
+	for _, target := range generators {
+		one := b.node(GraphNode{ID: GeneratorNodeID(target), Kind: NodeGenerator, Label: target}).ID
+		b.edge(GraphEdge{Kind: EdgeContains, From: all, To: one, Confidence: ConfidenceExplicit, Provenance: ProvenanceGenerator, Used: true})
+	}
 }
 
 // walk is every used edge, whatever the stored graph keeps.

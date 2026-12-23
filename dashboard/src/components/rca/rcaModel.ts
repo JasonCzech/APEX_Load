@@ -77,6 +77,7 @@ const SIGNATURE_LABELS: Record<string, string> = {
   network_phase: 'Network phase delay',
   pool_exhaustion: 'Pool exhaustion',
   provider_event: 'Provider event',
+  load_generator: 'Load generator',
   rebalance: 'Consumer rebalance',
   resource_pressure: 'Resource pressure',
   payload_growth: 'Larger responses',
@@ -193,6 +194,17 @@ const METRIC_LABELS: Record<string, string> = {
   response_bytes: 'response size',
   fallback_rate: 'HTTP version fallbacks',
   new_connection_rate: 'new connections',
+  cpu_pct: 'CPU',
+  memory_pct: 'memory',
+  gc_pause_pct: 'garbage collection pauses',
+  ephemeral_port_pct: 'ephemeral ports in use',
+  steal_pct: 'CPU steal',
+  throttled_pct: 'CPU throttling',
+  net_drops: 'packets dropped',
+  retransmits: 'TCP retransmits',
+  failover: 'controller failovers',
+  vuser_restart: 'VUsers started again',
+  refused_requests_pct: 'requests refused by the generator',
   problem: 'problems',
   alert: 'firing alerts',
   alert_pending: 'pending alerts',
@@ -448,10 +460,10 @@ export function rcaPopulationStats(report: RunArchiveReport | null, population: 
     : (report?.metric_populations ? report?.by_request?.[name] : report?.by_action?.[name])
 }
 
-// rcaEvidenceLabel names a piece of evidence: a provider's event by its title,
+// rcaEvidenceLabel names a piece of evidence: a provider's or the run's own event by its title,
 // anything else by where it is archived (Go rcaEvidenceText).
 export function rcaEvidenceLabel(ref: RcaEvidenceRef): string {
-  return ref.kind === 'provider_event' && ref.title ? `${ref.title} (event of ${ref.source || 'a monitor source'})` : ref.locator
+  return ref.title ? `${ref.title} (event of ${ref.source || 'a monitor source'})` : ref.locator
 }
 
 // rcaEvidenceLink is the provider's page about an event, when it is a web

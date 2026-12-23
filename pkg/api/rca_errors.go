@@ -11,6 +11,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -44,6 +45,9 @@ type errorCollector struct {
 	// generatorFailures are requests the generator refused or closed to
 	// protect itself: no evidence about the system.
 	generatorFailures int
+	// refused counts, of all requests and of all transactions, those that
+	// failed that way.
+	refused [2]*errorStats
 	// peer is the collector of the run this one is compared with
 	// (dependencyCollector.peer).
 	peer *errorCollector
@@ -69,8 +73,15 @@ type errorCell struct {
 
 func newErrorCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *errorCollector {
 	return &errorCollector{rows: newRCARowWindows(manifest, summaries), file: manifest.TransactionsFile, automatic: automaticIterationTransactions(manifest),
-		entries: map[string]*errorStats{}, dropped: map[string]bool{}}
+		entries: map[string]*errorStats{}, dropped: map[string]bool{},
+		refused: [2]*errorStats{{key: refusedRequests, node: rca.NodeAction}, {key: refusedTransactions, node: rca.NodeTransaction}}}
 }
+
+// Keys of errorCollector.refused, as the entries' are.
+const (
+	refusedRequests     = rca.NodeAction + "/" + rca.AllGenerators
+	refusedTransactions = rca.NodeTransaction + "/" + rca.AllGenerators
+)
 
 func (c *errorCollector) add(tx *TransactionEvent) {
 	if tx.ActionName == "" {
@@ -86,7 +97,7 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 	}
 	// A request the generator itself refused or closed is marked interrupted,
 	// but it fails its transaction, and both error rates count it: it is a
-	// kind of failure of its own, which no signature explains.
+	// kind of failure of its own, which only load_generator explains.
 	limited := class == engine.ErrorClassResourceLimit
 	if limited && population == "action" {
 		c.generatorFailures++
@@ -97,6 +108,14 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 	window := c.rows.index(tx)
 	if window < 0 {
 		return
+	}
+	switch population {
+	case "transaction", "action":
+		at := 0
+		if population == "transaction" {
+			at = 1
+		}
+		c.countRefused(c.refused[at], window, limited)
 	}
 	switch population {
 	case "transaction":
@@ -173,9 +192,67 @@ func joinErrorCells(cells []*errorCell, to []int32) []*errorCell {
 	return out
 }
 
+// countRefused counts one result, refused or not.
+func (c *errorCollector) countRefused(s *errorStats, window int, refused bool) {
+	if s.cells == nil {
+		s.cells = make([]*errorCell, len(c.rows.windows))
+		c.grow(s, len(s.cells)*int(unsafe.Sizeof(s.cells[0])))
+	}
+	cell := c.cell(s, window)
+	s.count++
+	cell.count++
+	if !refused {
+		return
+	}
+	s.failures++
+	if len(cell.errors) == 0 {
+		cell.errors = []rca.ErrorCount{{Class: engine.ErrorClassResourceLimit}}
+		c.grow(s, int(unsafe.Sizeof(rca.ErrorCount{})))
+	}
+	cell.errors[0].Count++
+}
+
+// refusals is the share of the requests the load generators' own limits
+// refused or closed, over all of them, or none when hardly any were. A run
+// whose rows record that only of transactions is counted by those.
+func (c *errorCollector) refusals() []rca.Series {
+	for _, s := range c.refused {
+		if s.failures < rca.ErrorClassMinFailures {
+			continue
+		}
+		c.maxPoints = rowSeriesPoints(1)
+		if c.peer != nil {
+			c.peer.maxPoints = c.maxPoints
+		}
+		series, seen := c.measure(s, errorClassMeasure(engine.ErrorClassResourceLimit))
+		if !seen {
+			return nil
+		}
+		series.ID = rca.SeriesGenerator + "/" + rca.AllGenerators + "/" + rca.SeriesGeneratorRefusals
+		series.Role, series.Measures, series.Nodes = rca.RoleCause, signatures.KindGeneratorPressure, []string{rca.GeneratorsNodeID}
+		series.Evidence.Locator = c.file + "#error_class=" + engine.ErrorClassResourceLimit
+		return []rca.Series{series}
+	}
+	return nil
+}
+
+// counted is an entry by its key, or nil.
+func (c *errorCollector) counted(key string) *errorStats {
+	for _, s := range c.refused {
+		if s.key == key {
+			return s
+		}
+	}
+	return c.entries[key]
+}
+
 func (c *errorCollector) join(to []int32) {
 	c.bytes = 0
-	for _, s := range c.entries {
+	all := slices.AppendSeq(slices.Clone(c.refused[:]), maps.Values(c.entries))
+	for _, s := range all {
+		if s.cells == nil {
+			continue
+		}
 		s.cells = joinErrorCells(s.cells, to)
 		s.bytes = len(s.cells) * int(unsafe.Sizeof(s.cells[0]))
 		for _, cell := range s.cells {
@@ -441,7 +518,7 @@ func (c *errorCollector) series() ([]rca.Series, []rca.Limitation) {
 		limitations = append(limitations, rca.Limitation{Code: limitationRowWindowsWidened, Detail: fmt.Sprintf("kinds of failure were counted on windows of %s instead of %s, to stay within the collector's memory bound", c.rows.width, c.rows.base)})
 	}
 	if c.generatorFailures > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationGeneratorFailures, Detail: fmt.Sprintf("the load generator refused or closed %d requests to protect itself; the failures they caused say nothing about the system and are a kind of their own", c.generatorFailures)})
+		limitations = append(limitations, rca.Limitation{Code: limitationGeneratorFailures, Detail: fmt.Sprintf("the load generator refused or closed %d requests to protect itself; the failures they caused say nothing about the system, and are evidence for load_generator", c.generatorFailures)})
 	}
 	return out, limitations
 }
@@ -479,7 +556,7 @@ func (c *errorCollector) measure(s *errorStats, m errorMeasure) (rca.Series, boo
 	}
 	var theirs *rowNeeds
 	if c.peer != nil {
-		if other := c.peer.entries[s.key]; other != nil && other.count > 0 {
+		if other := c.peer.counted(s.key); other != nil && other.count > 0 {
 			needs := c.peer.needsOf(other, m)
 			theirs = &needs
 		}

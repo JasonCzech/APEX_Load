@@ -33,14 +33,14 @@ association as proof of cause. Missing and bounded-scan coverage are visible.
 
 ## Run validity
 
-Every archived run report carries `validity` (rules `validity.v3`): whether the
+Every archived run report carries `validity` (rules `validity.v4`): whether the
 load generators and telemetry could carry the load the run reports. It is one
 of `valid`, `suspect`, `invalid` or `unknown`, with the rules behind it, the
 intervals that were not valid and any limitations.
 
 | Verdict | Rule (first values, recalibrated by the evaluation corpus) |
 | --- | --- |
-| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, or was throttled in 10% or more of its CFS periods, for three consecutive intervals |
+| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals |
 | `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, an open model shed arrivals, or test data ran out |
 | `unknown` | Generator statistics are missing for more than 10% of judged intervals, a generator's archive was not collected, or no intervals were archived |
 
@@ -279,7 +279,7 @@ evidence.
   Interrupted rows are not counted, except requests the load generator refused
   or closed to protect itself: these are in the error rates, so they are a
   kind of failure of their own (`resource_limit`, shown as "load generator
-  limits") that supports no signature, and `generator_limit_failures` counts
+  limits") that favours only `load_generator`, and `generator_limit_failures` counts
   them.
   A rising error rate's anomaly carries `errors`, each class's share of the
   window's failures and the change of its rate against the anomaly's
@@ -425,6 +425,24 @@ evidence.
   diagnostics were used. An anomaly cites up to three of its events, each with
   its `source`, a scrubbed `title` of at most 160 characters and the provider's
   `link` when it is a plain web address.
+- **Load generator series.** The generators' archived resource samples become
+  `generator/<target>/<metric>` series (`pkg/api/rca_generator.go`, evidence
+  kind `generator_pressure`): `cpu_pct` (process or container, the larger),
+  `memory_pct` of the container's limit, `gc_pause_pct` of the time since the
+  previous sample, `ephemeral_port_pct`, `steal_pct`, `throttled_pct`,
+  `net_drops` and `retransmits`, each the mean per bucket of the run's interval
+  or the samples' cadence, whichever is wider. A run that names no generator
+  has one, `local`; samples of a distributed run that do not name theirs are
+  pooled. The 50 generators closest to a limit are kept
+  (`generator_series_cut`), and `generator_metrics_missing` names what none of
+  them recorded. Memory needs a container limit, and ports a Linux host.
+  Network and port counts include other processes of the host. Requests the
+  generators' own limits refused become
+  `generator/all generators/refused_requests_pct`, a rate judged like other
+  low rates, and controller failovers and the VUsers started again for them the
+  event series `event/continuity/failover` and `event/continuity/vuser_restart`.
+  A baseline's only generator is compared with the run's only one, whatever
+  its address.
 - **Levels.** Only buckets inside a steady load level are judged: the same
   settled spans validity and baseline comparison use, which skip each level's
   first 30 s. Ramps and pauses are never judged; a run with no steady level
@@ -618,6 +636,7 @@ points and the mapping decisions frozen into the evidence revision.
 | --- | --- |
 | `transaction`, `action` | Archived rows; IDs match the detection series (`transaction:<name>`, `action:<name>`) |
 | `dependency` | The dependency type and target an action reached, with the target's host |
+| `generator` | The load generators as a whole, and each of them |
 | `monitor_source` | Each monitor job bound to the run |
 | `provider_entity` | Dynatrace entities (classic and Smartscape) and retained historical AppDynamics tiers, nodes and business transactions in older archives |
 | `infrastructure` | Hosts, processes, containers, pods, nodes and queues, from provider entities or monitor point dimensions |
@@ -627,6 +646,7 @@ points and the mapping decisions frozen into the evidence revision.
 | `calls` | An action reached a dependency; a provider entity calls another (Smartscape, classic `calls`) | explicit (rows) or provider |
 | `contains` | A transaction encloses an action or another transaction; a tier its nodes; an entity its instances | explicit or provider |
 | `shares_infrastructure` | An entity runs on an infrastructure node; entities on the same node share it | provider |
+| `driven_by` | The load generators that ran a transaction (an action, when none was recorded): one `generators` node, which contains each | explicit |
 | `monitors` | A monitor source measured an entity or infrastructure node | provider |
 | `maps_to` | A dependency is a provider entity | explicit (approved) or inferred |
 
@@ -696,7 +716,7 @@ errors, or falling throughput, on a transaction or action series.
   began within five minutes before its onset and before its end are
   candidates. The graph is walked from the symptom's transaction or action
   through used `calls`, `contains`, `maps_to` and `shares_infrastructure`
-  edges (eight hops at most); evidence on a reached node, or on one of its
+  edges (eight hops at most), and from every symptom to the load generators; evidence on a reached node, or on one of its
   aliases, is connected. The walk uses the whole graph, before its size
   limits. Once the run recorded which dependencies the
   symptom calls (itself or through the transactions inside it), the server
@@ -737,7 +757,8 @@ errors, or falling throughput, on a transaction or action series.
   download time, or when those calls account for little of the symptom's
   change, that counts against it by 0.5; when the download time cannot be
   divided between dependencies, or did not grow, it is at most `medium`),
-  `provider_event` (see Provider events below) and
+  `provider_event` (see Provider events below), `load_generator` (see Load
+  generators below) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per
@@ -811,6 +832,24 @@ errors, or falling throughput, on a transaction or action series.
   connection errors to `network_phase`, HTTP 429 (when the 429 responses
   themselves are that half) to `rate_limited`, HTTP 5xx
   to `downstream_errors`. The confidence reasons say so.
+- **Load generators.** `load_generator` explains every service symptom by the
+  run's own generators running short, and competes with every cause in the
+  system. A rise counts from 80% of its validity limit (68% CPU, 72% memory,
+  64% of ports, 8% garbage collection, 8% steal, 8% throttling), or at 10
+  packets per second dropped or sent again; one below that, or back to normal
+  before the symptom began, is a reason against it. Confidence is `high` only
+  when the run had one generator; with several, the results do not say which of
+  them a symptom came through, so it is at most `medium`, as it is for packet
+  counts, which are of the whole host and which the network can cause. A
+  controller failover alone is `low`. It is falsified when generators without
+  pressure show the same symptom. A `closed_model_slowdown` or
+  `open_model_shortfall` seen during the symptom, which validity finds only
+  while the generators are healthy, subtracts 0.5 and keeps it from `high`. An
+  error symptom made mostly of `resource_limit` failures favours it by 0.5.
+  When it is all that was judged and it does not hold, the outcome stays
+  `insufficient_evidence`: healthy generators do not show what the system did.
+  An auto-stop is a consequence of a symptom and the controller's route latency
+  probe is not the generators', so neither is a cause.
 - **Provider events.** `provider_event` explains every service symptom by a
   problem, alert, change, target down or burst of error logs on something the
   symptom depends on. It says that something happened, not what, so it is
@@ -841,15 +880,20 @@ errors, or falling throughput, on a transaction or action series.
   path, no recorded call, or calls the archive cannot place.
   Confidence is `high` when one supporting series is both connected and
   preceding, and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
-  it: an invalid run's hypotheses are all `low`, and a suspect or unknown
-  run's at most `medium`, because its symptoms may come from the load
-  generators (`validity_caps_confidence`). They are ranked by confidence,
-  then score, then the number of symptoms explained. A supported cause that
+  it where the symptom, with its onset's uncertainty, overlaps a stretch that
+  was invalid (`low`) or suspect (`medium`), read from every such stretch and
+  not only the 200 windows published: a generator busy in minute 2 says nothing
+  of a symptom in minute 20. What holds for the whole run (missing generator
+  statistics or evidence, exhausted test data, shared data that throttled) caps
+  every hypothesis. A generator's own trouble never caps `load_generator`.
+  `confidence_cap` gives the reason and the window, and
+  `validity_caps_confidence` says that some were capped. They are ranked by
+  confidence, then those not in doubt for a generator's trouble first, then the
+  confidence their evidence alone earned, then score, then the number of
+  symptoms explained. A supported cause that
   lies behind a slow or failing dependency and explains one of the same
   symptoms then ranks just above that dependency's own hypothesis, because it
-  says why the dependency slowed. The best 100 are kept;
-  the validity cap is applied after ranking, so a capped run keeps the order
-  its evidence earned.
+  says why the dependency slowed. The best 100 are kept.
 - **Outcome.** `supported` with any hypothesis; `insufficient_evidence` when
   detection could not run (no steady level, or no budget left) or no
   signature's evidence was measured (`signatures_unmeasured`);

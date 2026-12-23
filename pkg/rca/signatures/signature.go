@@ -21,7 +21,8 @@ import (
 // signatures.v6 adds downstream_slowdown, downstream_errors and payload_growth,
 // judged on the run's own per-dependency series, and lets the kind of failure that rose
 // favour a signature. It also adds
-// provider_event, and signatures that never pass a ceiling of confidence.
+// provider_event, signatures that never pass a ceiling of confidence, and
+// load_generator.
 const Version = "signatures.v6"
 
 // Evidence kinds: what a series measures.
@@ -62,6 +63,14 @@ const (
 	// KindProviderEvent is what a monitoring provider recorded as happening:
 	// problems, changes, firing alerts, targets down, bursts of error logs.
 	KindProviderEvent = "provider_event"
+	// KindGeneratorPressure is a load generator running short: its CPU,
+	// memory, ports or garbage collection, packets it lost, and requests its
+	// own limits refused.
+	KindGeneratorPressure = "generator_pressure"
+	// KindValidityAnomaly is a slowdown or missed arrivals the run's validity
+	// found while its generators were healthy. It is judged, not measured by
+	// a series.
+	KindValidityAnomaly = "validity_anomaly"
 )
 
 // Directions an anomaly moves in.
@@ -76,9 +85,11 @@ const (
 	ErrorsConnection  = "connection"
 	ErrorsHTTP5xx     = "http_5xx"
 	ErrorsRateLimited = "http_429"
+	// ErrorsResourceLimit are requests a load generator's own limits refused.
+	ErrorsResourceLimit = "resource_limit"
 )
 
-var errorLabels = map[string]string{ErrorsConnection: "connection errors", ErrorsHTTP5xx: "HTTP 5xx responses", ErrorsRateLimited: "HTTP 429 responses"}
+var errorLabels = map[string]string{ErrorsConnection: "connection errors", ErrorsHTTP5xx: "HTTP 5xx responses", ErrorsRateLimited: "HTTP 429 responses", ErrorsResourceLimit: "requests the load generator's own limits refused"}
 
 // Order of an observation's onset against the symptom's: earlier by more
 // than both onsets' uncertainties, later by more than that, or neither.
@@ -143,6 +154,8 @@ type Availability struct {
 	// Slight are the kind's changes too small to explain the symptom, each
 	// as a reason.
 	Slight []string
+	// Names are what validity found, for KindValidityAnomaly.
+	Names []string
 	// Up and Down say a series of the kind moved that way around the
 	// symptom; EarlierUp and EarlierDown how long before its onset one had
 	// already moved, ahead of the window a cause may begin in.
@@ -405,7 +418,7 @@ func (s Signature) Judge(ctx Context) Result {
 // separateCauses reports whether each entity a kind is measured on is a
 // candidate cause by itself, as a dependency is.
 func separateCauses(kind string) bool {
-	return kind == KindDownstreamLatency || kind == KindDownstreamErrors || kind == KindPayloadSize || kind == KindProviderEvent
+	return kind == KindDownstreamLatency || kind == KindDownstreamErrors || kind == KindPayloadSize || kind == KindProviderEvent || kind == KindGeneratorPressure
 }
 
 func (s Signature) indicates(o Observation) bool {
@@ -488,7 +501,7 @@ func All() []Signature {
 		ResourcePressure, GarbageCollection, PoolExhaustion, ConsumerLag, Rebalance,
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
-		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent,
+		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator,
 	}
 }
 

@@ -105,6 +105,10 @@ export interface RcaHypothesis {
   score: number
   confidence: RcaConfidence
   confidence_reasons: string[]
+  // Set when the run's validity, not the evidence, limits the confidence;
+  // window is the part of the symptom's time it comes from, absent when it
+  // holds for the whole run.
+  confidence_cap?: { reason: string; window?: { start: string; end: string } }
   chain: RcaChainStep[]
   supporting: RcaEvidenceRef[]
   contradicting: RcaEvidenceRef[]

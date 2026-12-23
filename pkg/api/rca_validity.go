@@ -127,6 +127,7 @@ func archiveValidityInput(manifest *RunArchiveManifest, intervals []rca.Validity
 	}
 	distributed := len(targets) > 0
 	input.GeneratorIdentityRecorded = true
+	previous := map[string]time.Time{}
 	for _, sample := range resources {
 		if externalOnlyResourceSample(sample) {
 			continue
@@ -142,6 +143,8 @@ func archiveValidityInput(manifest *RunArchiveManifest, intervals []rca.Validity
 			ThrottledPeriods: sample.ContainerCPUThrottledPeriodsDelta, Periods: sample.ContainerCPUPeriodsDelta,
 			OOMKills:        sample.ContainerOOMKillCountDelta,
 			CoScheduledRuns: sample.CoScheduledRuns,
+			MemoryPct:       sample.ContainerMemoryUsagePct, PortPct: sample.EphemeralPortUtilizationPct,
+			GCPausePct: generatorGCPausePct(sample, previous, distributed && sample.Generator == ""),
 		})
 	}
 	if distributed && input.GeneratorIdentityRecorded {

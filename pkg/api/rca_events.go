@@ -502,7 +502,6 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		keep = min(keep, limit)
 	}
 	var out []rca.Series
-	points := int(math.Ceil(float64(e.to.Sub(e.from)) / float64(e.bucket)))
 	for _, id := range ids[:keep] {
 		x := byID[id]
 		s := rca.Series{ID: id, Kind: rca.SeriesEvent, Events: rca.EventsRare, Unit: rca.SeriesUnitEvents, Measures: signatures.KindProviderEvent, Role: rca.RoleCause,
@@ -521,14 +520,20 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		slices.SortFunc(s.Records, func(a, b rca.SeriesEventRecord) int {
 			return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Ref.ID, b.Ref.ID))
 		})
-		s.Points = make([]rca.SeriesPoint, points)
-		for i := range s.Points {
-			s.Points[i] = rca.SeriesPoint{At: e.from.Add(time.Duration(i) * e.bucket), Value: float64(x.counts[i]), Valid: true}
-		}
+		s.Points = e.points(x.counts)
 		e.used += x.total
 		out = append(out, s)
 	}
 	return out, e.limitations(len(ids) - keep)
+}
+
+// points is every bucket with its count.
+func (e *providerEvents) points(counts map[int]int32) []rca.SeriesPoint {
+	out := make([]rca.SeriesPoint, int(math.Ceil(float64(e.to.Sub(e.from))/float64(e.bucket))))
+	for i := range out {
+		out[i] = rca.SeriesPoint{At: e.from.Add(time.Duration(i) * e.bucket), Value: float64(counts[i]), Valid: true}
+	}
+	return out
 }
 
 func (e *providerEvents) limitations(seriesCut int) []rca.Limitation {

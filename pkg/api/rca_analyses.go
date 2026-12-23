@@ -82,7 +82,9 @@ const (
 // Dependencies also give the retries, throttling, response sizes, protocol
 // fallbacks and new connections the run's requests saw. The providers'
 // archived problems, changes, alerts, targets down and error logs become event
-// series, and their archive is part of the input digest.
+// series, and their archive is part of the input digest. The load generators'
+// samples, the requests their own limits refused and the run's controller
+// failovers become series too.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1246,13 +1248,17 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows); err != nil {
 		return nil, nil, err
 	}
+	// So do the load generators' own series, and what the run went through.
+	generators := generatorSeries(manifest, summaries, resources)
+	generators.join(slices.Concat(rows.errors.refusals(), continuitySeries(manifest, summaries, input.Detection.Levels)), rcaSeriesRoom(input.Detection.Series, budget))
+	input.Detection.Series = append(input.Detection.Series, generators.series...)
+	input.Detection.Limitations = append(input.Detection.Limitations, generators.limitations...)
+	if baselineArchive != nil {
+		baselineArchive.runGenerators = generators
+	}
 	// What the providers recorded as happening joins as event series.
 	if events != nil {
-		limit := -1
-		if budget.MaxSeries > 0 {
-			limit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
-		}
-		series, limitations := events.series(limit)
+		series, limitations := events.series(rcaSeriesRoom(input.Detection.Series, budget))
 		eventLimitations = append(eventLimitations, limitations...)
 		input.Detection.Series = append(input.Detection.Series, series...)
 		input.Detection.Limitations = append(input.Detection.Limitations, eventLimitations...)
@@ -1305,6 +1311,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationImportedDatasetsCut, Detail: fmt.Sprintf("more than %d analysis datasets are associated with the run; the first %d by ID were judged", rcaMaxImportedDatasets, rcaMaxImportedDatasets)})
 	}
 	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings)
+	input.Graph.Generators = generators.names
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
@@ -1321,6 +1328,15 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	assessment.BrowserSelection = payload.BrowserSelection
 	assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
 	return &assessment, rcaEvidenceExcerpts(&assessment, input.Detection.Series), nil
+}
+
+// rcaSeriesRoom is how many more series that rank above detail fit the budget,
+// or -1 for no limit.
+func rcaSeriesRoom(series []rca.Series, budget rca.Budget) int {
+	if budget.MaxSeries <= 0 {
+		return -1
+	}
+	return max(0, budget.MaxSeries-rcaPrimarySeries(series))
 }
 
 // archiveAcceptance is the run's SLA verdict, apart from its validity.
@@ -1372,13 +1388,15 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, dependencies, providers, imported, joint, documents, devices, events, details := 0, 0, 0, 0, 0, 0, 0, 0, 0
+	transactions, dependencies, providers, imported, joint, documents, devices, events, generators, details := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
 		case series.Role == rca.RoleDetail:
 			details++
 		case series.Kind == rca.SeriesDevice:
 			devices++
+		case strings.HasPrefix(series.ID, rca.SeriesGenerator+"/"):
+			generators++
 		case series.Kind == rca.SeriesEvent:
 			events++
 		case series.Kind == rca.SeriesProvider:
@@ -1411,6 +1429,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if devices > 0 {
 		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
+	}
+	if generators > 0 {
+		seriesDetail += fmt.Sprintf(", %d load generator series", generators)
 	}
 	if events > 0 {
 		seriesDetail += fmt.Sprintf(", %d event series", events)
@@ -1501,6 +1522,10 @@ type rcaBaselineArchive struct {
 	summariesErr    error
 	rows            *rcaRowCollectors
 	rowsErr         error
+	// resources are its generators' samples, and runGenerators the run's own.
+	resources     []ResourceSample
+	resourcesErr  error
+	runGenerators generatorEvidence
 }
 
 // comparable reports whether the baseline's series can be compared with the
@@ -1562,6 +1587,7 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 	if b.summaries, b.summariesErr = readAllArchiveSummariesContext(ctx, record); b.summariesErr != nil {
 		return b
 	}
+	b.resources, b.resourcesErr = readAllArchiveRecordsContext[ResourceSample](ctx, record, func(m *RunArchiveManifest) string { return m.ResourceSamplesFile })
 	// The baseline's own dependencies and steps, so theirs can be compared at
 	// the same level too.
 	b.rows = newRCARowCollectors(baselineManifest, b.summaries, archiveArrivalModel(&b.key))
@@ -1596,6 +1622,21 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 			if b.rowsErr != nil {
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's rows could not be read: " + b.rowsErr.Error()})
 			}
+			// What its load generators used, too.
+			generators := generatorEvidence{}
+			if b.resourcesErr == nil {
+				generators = generatorSeries(b.manifest, b.summaries, b.resources)
+				generators.sameGenerator(b.runGenerators)
+			} else {
+				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's load generator samples could not be read: " + b.resourcesErr.Error()})
+			}
+			var refused []rca.Series
+			if rows != nil {
+				refused = rows.errors.refusals()
+			}
+			generators.join(refused, rcaSeriesRoom(evidence.Series, budget))
+			evidence.Series = append(evidence.Series, generators.series...)
+			evidence.Limitations = append(evidence.Limitations, generators.limitations...)
 			// The baseline's browser document tuples, so a document series
 			// is judged against the same tuple of the baseline run.
 			// As for the run itself, joint slices give way to them.
@@ -1647,12 +1688,12 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
 	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
 	// The provider_events row says these.
-	limitationProviderEventsCut: true, limitationProviderEventSample: true,
+	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
-var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
+var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says

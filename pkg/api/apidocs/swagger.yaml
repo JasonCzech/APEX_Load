@@ -23802,7 +23802,16 @@ paths:
                             dropped_fraction:
                               type: number
                               format: double
+                            gc_pause_pct:
+                              type: number
+                              format: double
+                            memory_pct:
+                              type: number
+                              format: double
                             missing_fraction:
+                              type: number
+                              format: double
+                            port_pct:
                               type: number
                               format: double
                             slowdown_latency_ratio:
@@ -583395,7 +583404,16 @@ paths:
                           dropped_fraction:
                             type: number
                             format: double
+                          gc_pause_pct:
+                            type: number
+                            format: double
+                          memory_pct:
+                            type: number
+                            format: double
                           missing_fraction:
+                            type: number
+                            format: double
+                          port_pct:
                             type: number
                             format: double
                           slowdown_latency_ratio:
@@ -583419,7 +583437,10 @@ paths:
                         required:
                           - cpu_pct
                           - dropped_fraction
+                          - gc_pause_pct
+                          - memory_pct
                           - missing_fraction
+                          - port_pct
                           - slowdown_latency_ratio
                           - slowdown_min_intervals
                           - slowdown_throughput_ratio
@@ -584758,6 +584779,19 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_cap:
+                              type: object
+                              properties:
+                                reason:
+                                  type: string
+                                window:
+                                  type: object
+                                  description: 'Go type: TimeRange'
+                                  additionalProperties: true
+                                  nullable: true
+                              required:
+                                - reason
+                              nullable: true
                             confidence_reasons:
                               type: array
                               items:
@@ -584939,7 +584973,16 @@ paths:
                               dropped_fraction:
                                 type: number
                                 format: double
+                              gc_pause_pct:
+                                type: number
+                                format: double
+                              memory_pct:
+                                type: number
+                                format: double
                               missing_fraction:
+                                type: number
+                                format: double
+                              port_pct:
                                 type: number
                                 format: double
                               slowdown_latency_ratio:
@@ -584963,7 +585006,10 @@ paths:
                             required:
                               - cpu_pct
                               - dropped_fraction
+                              - gc_pause_pct
+                              - memory_pct
                               - missing_fraction
+                              - port_pct
                               - slowdown_latency_ratio
                               - slowdown_min_intervals
                               - slowdown_throughput_ratio
@@ -586372,6 +586418,19 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_cap:
+                              type: object
+                              properties:
+                                reason:
+                                  type: string
+                                window:
+                                  type: object
+                                  description: 'Go type: TimeRange'
+                                  additionalProperties: true
+                                  nullable: true
+                              required:
+                                - reason
+                              nullable: true
                             confidence_reasons:
                               type: array
                               items:
@@ -586553,7 +586612,16 @@ paths:
                               dropped_fraction:
                                 type: number
                                 format: double
+                              gc_pause_pct:
+                                type: number
+                                format: double
+                              memory_pct:
+                                type: number
+                                format: double
                               missing_fraction:
+                                type: number
+                                format: double
+                              port_pct:
                                 type: number
                                 format: double
                               slowdown_latency_ratio:
@@ -586577,7 +586645,10 @@ paths:
                             required:
                               - cpu_pct
                               - dropped_fraction
+                              - gc_pause_pct
+                              - memory_pct
                               - missing_fraction
+                              - port_pct
                               - slowdown_latency_ratio
                               - slowdown_min_intervals
                               - slowdown_throughput_ratio
@@ -587536,6 +587607,19 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_cap:
+                              type: object
+                              properties:
+                                reason:
+                                  type: string
+                                window:
+                                  type: object
+                                  description: 'Go type: TimeRange'
+                                  additionalProperties: true
+                                  nullable: true
+                              required:
+                                - reason
+                              nullable: true
                             confidence_reasons:
                               type: array
                               items:
@@ -587717,7 +587801,16 @@ paths:
                               dropped_fraction:
                                 type: number
                                 format: double
+                              gc_pause_pct:
+                                type: number
+                                format: double
+                              memory_pct:
+                                type: number
+                                format: double
                               missing_fraction:
+                                type: number
+                                format: double
+                              port_pct:
                                 type: number
                                 format: double
                               slowdown_latency_ratio:
@@ -587741,7 +587834,10 @@ paths:
                             required:
                               - cpu_pct
                               - dropped_fraction
+                              - gc_pause_pct
+                              - memory_pct
                               - missing_fraction
+                              - port_pct
                               - slowdown_latency_ratio
                               - slowdown_min_intervals
                               - slowdown_throughput_ratio
@@ -589560,6 +589656,19 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_cap:
+                              type: object
+                              properties:
+                                reason:
+                                  type: string
+                                window:
+                                  type: object
+                                  description: 'Go type: TimeRange'
+                                  additionalProperties: true
+                                  nullable: true
+                              required:
+                                - reason
+                              nullable: true
                             confidence_reasons:
                               type: array
                               items:
@@ -589741,7 +589850,16 @@ paths:
                               dropped_fraction:
                                 type: number
                                 format: double
+                              gc_pause_pct:
+                                type: number
+                                format: double
+                              memory_pct:
+                                type: number
+                                format: double
                               missing_fraction:
+                                type: number
+                                format: double
+                              port_pct:
                                 type: number
                                 format: double
                               slowdown_latency_ratio:
@@ -589765,7 +589883,10 @@ paths:
                             required:
                               - cpu_pct
                               - dropped_fraction
+                              - gc_pause_pct
+                              - memory_pct
                               - missing_fraction
+                              - port_pct
                               - slowdown_latency_ratio
                               - slowdown_min_intervals
                               - slowdown_throughput_ratio

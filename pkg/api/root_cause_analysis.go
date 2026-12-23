@@ -531,6 +531,9 @@ var validityRuleText = map[string]string{
 	rca.RuleGeneratorCPU:          "a load generator held CPU at or above %.0f%%",
 	rca.RuleGeneratorSteal:        "a load generator lost at least %.0f%% of CPU to steal",
 	rca.RuleGeneratorThrottled:    "a load generator was throttled in at least %.0f%% of CPU periods",
+	rca.RuleGeneratorMemory:       "a load generator used at least %.0f%% of its container's memory limit",
+	rca.RuleGeneratorPorts:        "a load generator used at least %.0f%% of its ephemeral ports",
+	rca.RuleGeneratorGC:           "a load generator spent at least %.0f%% of its time in garbage collection pauses",
 	rca.RuleGeneratorOOMKill:      "a load generator container was OOM-killed",
 	rca.RuleDroppedResults:        "more than %.1f%% of an interval's results were dropped",
 	rca.RuleShedArrivals:          "the open model shed arrivals",
@@ -556,6 +559,12 @@ func validityRootCauseDetail(validity *rca.Validity) string {
 			text = fmt.Sprintf(text, validity.Rules.StealPct)
 		case rca.RuleGeneratorThrottled:
 			text = fmt.Sprintf(text, validity.Rules.ThrottledFraction*100)
+		case rca.RuleGeneratorMemory:
+			text = fmt.Sprintf(text, validity.Rules.MemoryPct)
+		case rca.RuleGeneratorPorts:
+			text = fmt.Sprintf(text, validity.Rules.PortPct)
+		case rca.RuleGeneratorGC:
+			text = fmt.Sprintf(text, validity.Rules.GCPausePct)
 		case rca.RuleDroppedResults:
 			text = fmt.Sprintf(text, validity.Rules.DroppedFraction*100)
 		case rca.RuleGeneratorStatsMissing:

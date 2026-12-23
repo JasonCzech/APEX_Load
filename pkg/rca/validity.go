@@ -9,8 +9,9 @@ import (
 // ValidityRulesVersion names the rule set and thresholds a verdict used. The
 // thresholds are the plan's starting values; the evaluation corpus (WP3.9)
 // recalibrates them under a new version. Version 2 adds bounded shared-data
-// evidence without changing the generator thresholds.
-const ValidityRulesVersion = "validity.v3"
+// evidence without changing the generator thresholds. Version 4 judges a
+// generator's memory, ephemeral ports and garbage collection too.
+const ValidityRulesVersion = "validity.v4"
 
 // Validity verdicts. A run is valid when its load generators and telemetry
 // could carry the load it reports; missing evidence never yields valid.
@@ -26,6 +27,9 @@ const (
 	RuleGeneratorCPU                 = "generator_cpu"
 	RuleGeneratorSteal               = "generator_steal"
 	RuleGeneratorThrottled           = "generator_throttled"
+	RuleGeneratorMemory              = "generator_memory"
+	RuleGeneratorPorts               = "generator_ports"
+	RuleGeneratorGC                  = "generator_gc"
 	RuleGeneratorSharedWithOtherRuns = "generator_shared_with_other_runs"
 	RuleGeneratorOOMKill             = "generator_oom_kill"
 	RuleDroppedResults               = "dropped_results"
@@ -67,11 +71,16 @@ const MaxValidityWindows = 200
 
 // ValidityRules are the thresholds a verdict applies.
 type ValidityRules struct {
-	// CPUPct, StealPct and ThrottledFraction make a generator suspect when held
-	// for SustainIntervals consecutive intervals.
+	// CPUPct, StealPct, ThrottledFraction, MemoryPct (of the container's
+	// limit), PortPct (of the ephemeral ports) and GCPausePct (of the time)
+	// make a generator suspect when held for SustainIntervals consecutive
+	// intervals.
 	CPUPct            float64 `json:"cpu_pct"`
 	StealPct          float64 `json:"steal_pct"`
 	ThrottledFraction float64 `json:"throttled_fraction"`
+	MemoryPct         float64 `json:"memory_pct"`
+	PortPct           float64 `json:"port_pct"`
+	GCPausePct        float64 `json:"gc_pause_pct"`
 	SustainIntervals  int     `json:"sustain_intervals"`
 	// DroppedFraction of an interval's results makes it invalid when exceeded.
 	DroppedFraction float64 `json:"dropped_fraction"`
@@ -87,7 +96,7 @@ type ValidityRules struct {
 }
 
 // DefaultValidityRules are the plan's initial thresholds.
-var DefaultValidityRules = ValidityRules{CPUPct: 85, StealPct: 10, ThrottledFraction: 0.10, SustainIntervals: 3, DroppedFraction: 0.001, MissingFraction: 0.10, SlowdownMinIntervals: 6, SlowdownThroughput: 0.9, SlowdownLatency: 1.1}
+var DefaultValidityRules = ValidityRules{CPUPct: 85, StealPct: 10, ThrottledFraction: 0.10, MemoryPct: 90, PortPct: 80, GCPausePct: 10, SustainIntervals: 3, DroppedFraction: 0.001, MissingFraction: 0.10, SlowdownMinIntervals: 6, SlowdownThroughput: 0.9, SlowdownLatency: 1.1}
 
 // ValidityInterval is one archived interval of the whole run.
 type ValidityInterval struct {
@@ -113,6 +122,10 @@ type GeneratorSample struct {
 	At        time.Time
 	CPUPct    float64
 	StealPct  float64
+	// MemoryPct is of the container's limit, PortPct of the ephemeral ports
+	// and GCPausePct of the time since the previous sample; each is zero when
+	// it was not recorded.
+	MemoryPct, PortPct, GCPausePct float64
 	// ThrottledPeriods of Periods CFS periods were throttled since the
 	// previous sample; Periods is zero when the platform did not record it.
 	ThrottledPeriods uint64
@@ -193,6 +206,13 @@ type Validity struct {
 	MissingFraction float64           `json:"missing_fraction"`
 	Anomalies       []ValidityAnomaly `json:"anomalies"`
 	Limitations     []string          `json:"limitations"`
+
+	// doubts are every judged stretch that was suspect or invalid, also past
+	// MaxValidityWindows, and runWide what holds for the whole run. assessed
+	// says they were filled in.
+	doubts   []validityDoubt
+	runWide  validityDoubt
+	assessed bool
 }
 
 // ValidityRank orders verdicts from best to worst. Evidence of a problem
@@ -222,6 +242,7 @@ func worseVerdict(a, b string) string {
 type windowStats struct {
 	present                   bool
 	cpu, steal                float64
+	memory, ports, gc         float64
 	throttled, periods, kills uint64
 	maxCoScheduled            int
 }
@@ -240,13 +261,14 @@ func counterDelta(value int64, peak *int64) int64 {
 // AssessValidity judges a run's evidence with rules. It is deterministic:
 // identical input gives an identical verdict.
 func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
-	out = Validity{RulesVersion: ValidityRulesVersion, Rules: rules, Verdict: ValidityValid, Reasons: []string{}, Windows: []ValidityWindow{}, Anomalies: []ValidityAnomaly{}, Limitations: []string{}}
+	out = Validity{RulesVersion: ValidityRulesVersion, Rules: rules, Verdict: ValidityValid, Reasons: []string{}, Windows: []ValidityWindow{}, Anomalies: []ValidityAnomaly{}, Limitations: []string{}, assessed: true}
 	defer func() { applySharedDataValidity(&out, input.SharedData) }()
 	limitations := map[string]bool{}
 	intervals := append([]ValidityInterval(nil), input.Intervals...)
 	sort.SliceStable(intervals, func(i, j int) bool { return intervals[i].End.Before(intervals[j].End) })
 	if len(intervals) == 0 {
 		out.Verdict, out.Reasons = ValidityUnknown, []string{RuleNoIntervals}
+		out.doubtAll(ValidityUnknown, RuleNoIntervals)
 		return out
 	}
 
@@ -317,6 +339,9 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		s.present = true
 		s.cpu = math.Max(s.cpu, finiteOrZero(sample.CPUPct))
 		s.steal = math.Max(s.steal, finiteOrZero(sample.StealPct))
+		s.memory = math.Max(s.memory, finiteOrZero(sample.MemoryPct))
+		s.ports = math.Max(s.ports, finiteOrZero(sample.PortPct))
+		s.gc = math.Max(s.gc, finiteOrZero(sample.GCPausePct))
 		s.throttled += sample.ThrottledPeriods
 		s.periods += sample.Periods
 		s.kills += sample.OOMKills
@@ -378,6 +403,9 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 				}
 				return float64(s.throttled) / float64(s.periods), true
 			}},
+			{RuleGeneratorMemory, rules.MemoryPct, func(s *windowStats) (float64, bool) { return s.memory, s.memory > 0 }},
+			{RuleGeneratorPorts, rules.PortPct, func(s *windowStats) (float64, bool) { return s.ports, s.ports > 0 }},
+			{RuleGeneratorGC, rules.GCPausePct, func(s *windowStats) (float64, bool) { return s.gc, s.gc > 0 }},
 		} {
 			run := []int{}
 			flush := func() {
@@ -409,7 +437,7 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 			}
 			hasResourceSaturation := false
 			for _, f := range findings[i] {
-				if f.Generator == name && (f.Rule == RuleGeneratorCPU || f.Rule == RuleGeneratorSteal || f.Rule == RuleGeneratorThrottled) {
+				if f.Generator == name && generatorSaturated(f.Rule) {
 					hasResourceSaturation = true
 					break
 				}
@@ -477,12 +505,7 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	for i := range intervals {
 		verdict := ValidityValid
 		for _, f := range findings[i] {
-			switch f.Rule {
-			case RuleGeneratorOOMKill, RuleDroppedResults, RuleShedArrivals:
-				verdict = worseVerdict(verdict, ValidityInvalid)
-			default:
-				verdict = worseVerdict(verdict, ValiditySuspect)
-			}
+			verdict = worseVerdict(verdict, ruleVerdict(f.Rule))
 		}
 		if missing[i] {
 			for g, name := range names {
@@ -505,6 +528,7 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		}
 		if verdict == ValiditySuspect || verdict == ValidityInvalid {
 			out.Verdict = worseVerdict(out.Verdict, verdict)
+			out.doubt(intervals[i].Start, intervals[i].End, verdict, findings[i])
 			for _, f := range findings[i] {
 				if f.Rule != RuleGeneratorStatsMissing {
 					reasons[f.Rule] = true
@@ -525,14 +549,17 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	if out.MissingFraction > rules.MissingFraction {
 		out.Verdict = worseVerdict(out.Verdict, ValidityUnknown)
 		reasons[RuleGeneratorStatsMissing] = true
+		out.doubtAll(ValidityUnknown, RuleGeneratorStatsMissing)
 	}
 	if input.DataExhausted != nil && *input.DataExhausted {
 		out.Verdict = ValidityInvalid
 		reasons[RuleDataExhausted] = true
+		out.doubtAll(ValidityInvalid, RuleDataExhausted)
 	}
 	if len(input.EvidenceGaps) > 0 {
 		out.Verdict = worseVerdict(out.Verdict, ValidityUnknown)
 		reasons[RuleEvidenceIncomplete] = true
+		out.doubtAll(ValidityUnknown, RuleEvidenceIncomplete)
 		for _, gap := range input.EvidenceGaps {
 			limitations[gap] = true
 		}
@@ -543,7 +570,7 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		if out.Verdict == ValidityInvalid && rule != RuleGeneratorOOMKill && rule != RuleDroppedResults && rule != RuleShedArrivals && rule != RuleDataExhausted {
 			continue
 		}
-		if out.Verdict == ValiditySuspect && rule != RuleGeneratorCPU && rule != RuleGeneratorSteal && rule != RuleGeneratorThrottled {
+		if out.Verdict == ValiditySuspect && !generatorSaturated(rule) {
 			continue
 		}
 		out.Reasons = append(out.Reasons, rule)
@@ -556,6 +583,25 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	}
 	sort.Strings(out.Limitations)
 	return out
+}
+
+// ruleVerdict is what one finding makes of its interval.
+func ruleVerdict(rule string) string {
+	switch rule {
+	case RuleGeneratorOOMKill, RuleDroppedResults, RuleShedArrivals:
+		return ValidityInvalid
+	}
+	return ValiditySuspect
+}
+
+// generatorSaturated reports whether a rule says a generator was short of a
+// resource.
+func generatorSaturated(rule string) bool {
+	switch rule {
+	case RuleGeneratorCPU, RuleGeneratorSteal, RuleGeneratorThrottled, RuleGeneratorMemory, RuleGeneratorPorts, RuleGeneratorGC:
+		return true
+	}
+	return false
 }
 
 // validityAnomalies applies the throughput rules to intervals whose

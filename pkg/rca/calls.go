@@ -184,10 +184,15 @@ func (w graphWalker) from(start []string) symptomWalk {
 }
 
 func (w symptomWalk) following(id string) []string {
-	if to, ok := w.own[id]; ok {
-		return to
+	to, ok := w.own[id]
+	if !ok {
+		to = w.next[id]
 	}
-	return w.next[id]
+	if w.generators > 0 && slices.Contains(w.start, id) {
+		// Whatever the symptom is, the load generators drove it.
+		to = append(slices.Clone(to), GeneratorsNodeID)
+	}
+	return to
 }
 
 // reach returns the nodes within MaxGraphHops of the symptom.

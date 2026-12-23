@@ -166,6 +166,7 @@ func TestRCAErrorCollectorBounds(t *testing.T) {
 	for _, s := range c.entries {
 		held += s.bytes
 	}
+	held += c.refused[0].bytes + c.refused[1].bytes
 	if c.bytes > maxErrorCollectorBytes || held != c.bytes || len(c.dropped) == 0 {
 		t.Fatalf("%d bytes, %d held, %d dropped", c.bytes, held, len(c.dropped))
 	}
@@ -173,7 +174,7 @@ func TestRCAErrorCollectorBounds(t *testing.T) {
 
 // The signatures name kinds of failure as the engine's taxonomy does.
 func TestRCASignatureErrorClassesAreTheEngines(t *testing.T) {
-	if signatures.ErrorsConnection != engine.ErrorClassConnection || signatures.ErrorsHTTP5xx != engine.ErrorClassHTTP5xx {
+	if signatures.ErrorsConnection != engine.ErrorClassConnection || signatures.ErrorsHTTP5xx != engine.ErrorClassHTTP5xx || signatures.ErrorsResourceLimit != engine.ErrorClassResourceLimit {
 		t.Fatal("the signatures' kinds of failure drifted from the engine's")
 	}
 }

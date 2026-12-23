@@ -8667,7 +8667,10 @@ export interface operations {
               "rules"?: {
                 "cpu_pct"?: number;
                 "dropped_fraction"?: number;
+                "gc_pause_pct"?: number;
+                "memory_pct"?: number;
                 "missing_fraction"?: number;
+                "port_pct"?: number;
                 "slowdown_latency_ratio"?: number;
                 "slowdown_min_intervals"?: number;
                 "slowdown_throughput_ratio"?: number;
@@ -36185,6 +36188,10 @@ export interface operations {
                 "chain": Array<Record<string, unknown>>;
                 "competing": Array<string>;
                 "confidence": string;
+                "confidence_cap"?: ({
+                  "reason": string;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
                 "falsification": string;
@@ -36241,7 +36248,10 @@ export interface operations {
                 "rules": {
                   "cpu_pct": number;
                   "dropped_fraction": number;
+                  "gc_pause_pct": number;
+                  "memory_pct": number;
                   "missing_fraction": number;
+                  "port_pct": number;
                   "slowdown_latency_ratio": number;
                   "slowdown_min_intervals": number;
                   "slowdown_throughput_ratio": number;
@@ -94509,6 +94519,10 @@ export interface operations {
                 "chain": Array<Record<string, unknown>>;
                 "competing": Array<string>;
                 "confidence": string;
+                "confidence_cap"?: ({
+                  "reason": string;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
                 "falsification": string;
@@ -94565,7 +94579,10 @@ export interface operations {
                 "rules": {
                   "cpu_pct": number;
                   "dropped_fraction": number;
+                  "gc_pause_pct": number;
+                  "memory_pct": number;
                   "missing_fraction": number;
+                  "port_pct": number;
                   "slowdown_latency_ratio": number;
                   "slowdown_min_intervals": number;
                   "slowdown_throughput_ratio": number;
@@ -95011,6 +95028,10 @@ export interface operations {
                 "chain": Array<Record<string, unknown>>;
                 "competing": Array<string>;
                 "confidence": string;
+                "confidence_cap"?: ({
+                  "reason": string;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
                 "falsification": string;
@@ -95067,7 +95088,10 @@ export interface operations {
                 "rules": {
                   "cpu_pct": number;
                   "dropped_fraction": number;
+                  "gc_pause_pct": number;
+                  "memory_pct": number;
                   "missing_fraction": number;
+                  "port_pct": number;
                   "slowdown_latency_ratio": number;
                   "slowdown_min_intervals": number;
                   "slowdown_throughput_ratio": number;
@@ -95525,6 +95549,10 @@ export interface operations {
                 "chain": Array<Record<string, unknown>>;
                 "competing": Array<string>;
                 "confidence": string;
+                "confidence_cap"?: ({
+                  "reason": string;
+                  "window"?: (Record<string, unknown>) | null;
+                }) | null;
                 "confidence_reasons": Array<string>;
                 "contradicting": Array<Record<string, unknown>>;
                 "falsification": string;
@@ -95581,7 +95609,10 @@ export interface operations {
                 "rules": {
                   "cpu_pct": number;
                   "dropped_fraction": number;
+                  "gc_pause_pct": number;
+                  "memory_pct": number;
                   "missing_fraction": number;
+                  "port_pct": number;
                   "slowdown_latency_ratio": number;
                   "slowdown_min_intervals": number;
                   "slowdown_throughput_ratio": number;
@@ -112700,7 +112731,10 @@ export interface operations {
               "rules": {
                 "cpu_pct": number;
                 "dropped_fraction": number;
+                "gc_pause_pct": number;
+                "memory_pct": number;
                 "missing_fraction": number;
+                "port_pct": number;
                 "slowdown_latency_ratio": number;
                 "slowdown_min_intervals": number;
                 "slowdown_throughput_ratio": number;

@@ -162,6 +162,8 @@ func symptomKind(a Anomaly, s Series) string {
 type graphWalker struct {
 	graph Graph
 	next  map[string][]string
+	// generators is how many load generators drove the run.
+	generators int
 }
 
 func newGraphWalker(g Graph) graphWalker {
@@ -171,6 +173,12 @@ func newGraphWalker(g Graph) graphWalker {
 		return kinds[id] == NodeProviderEntity || kinds[id] == NodeInfrastructure
 	}
 	next := map[string][]string{}
+	generators := 0
+	for id, kind := range kinds {
+		if kind == NodeGenerator && id != GeneratorsNodeID {
+			generators++
+		}
+	}
 	for _, e := range walk.edges {
 		if !e.Used {
 			continue
@@ -188,7 +196,7 @@ func newGraphWalker(g Graph) graphWalker {
 			next[e.To] = append(next[e.To], e.From)
 		}
 	}
-	return graphWalker{graph: g, next: next}
+	return graphWalker{graph: g, next: next, generators: generators}
 }
 
 // reach returns the nodes within MaxGraphHops of the start nodes.
@@ -447,13 +455,15 @@ func Hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 // where each symptom transaction's extra time went corroborates or weakens
 // the signatures its other evidence judges, and is cited with them.
 func HypothesizeWithPhases(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution) ([]Hypothesis, string, []Limitation) {
-	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions, nil)
+	hypotheses, _, outcome, limitations := hypothesize(anomalies, series, judged, graph, levels, params, attributions, nil, nil)
 	return hypotheses, outcome, limitations
 }
 
 // hypothesize is HypothesizeWithPhases with every signature's verdict for
-// each symptom. changes are what the steps say of the symptoms' own calls.
-func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
+// each symptom. changes are what the steps say of the symptoms' own calls,
+// and validity whether the load generators could carry the run, nil when it
+// was not judged.
+func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, graph Graph, levels []LoadLevel, params DetectParams, attributions []PhaseAttribution, changes map[string]*stepChange, validity *Validity) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
 	shifts, shiftRefs := phaseShifts(attributions)
 	streamed := streamedTransactions(series)
 	var transfer []string
@@ -601,6 +611,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				ctx.Available[kind] = available
 			}
 		}
+		if names := validity.overlapping(symptom); len(names) > 0 {
+			ctx.Available[signatures.KindValidityAnomaly] = signatures.Availability{Any: true, Names: names}
+		}
 		causes := map[string]Anomaly{}
 		fits := map[string]dependencyFit{}
 		causeNodes := map[string][]string{}
@@ -638,6 +651,17 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				fits[a.ID] = fit
 			}
+			if evidence == signatures.KindGeneratorPressure && a.Direction == DirectionIncrease {
+				fit := generatorFit(a, symptom, s, walker.generators)
+				if fit.slight {
+					if available := ctx.Available[evidence]; len(available.Slight) < maxSlightGenerators {
+						available.Slight = append(available.Slight, fit.reason)
+						ctx.Available[evidence] = available
+					}
+					continue
+				}
+				fits[a.ID] = fit
+			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {
 				causeNodes[a.ID] = append(causeNodes[a.ID], graph.Resolve(n))
@@ -656,8 +680,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		for _, sig := range all {
 			r := sig.Judge(ctx)
 			results[sig.Name] = r
-			// Providers recording no event says little of what was measured.
-			if r.Verdict != signatures.MissingEvidence && r.Verdict != signatures.NotApplicable && sig.Name != signatures.ProviderEvent.Name {
+			// What providers recorded as events, and how the generators fared,
+			// say little of what was measured of the system.
+			if r.Verdict != signatures.MissingEvidence && r.Verdict != signatures.NotApplicable && aboutSystem(sig.Name) {
 				measured++
 			}
 			if r.Verdict == signatures.Supported {
@@ -689,6 +714,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if sig.Name == signatures.NetworkPhase.Name {
 					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
 				}
+				h.capByValidity(validity, symptom)
 				became[sig.Name] = mergeHypothesis(merged, h, r)
 				if slices.Contains(corroborated.absorbed, sig.Name) && became[signatures.ProviderEvent.Name] == "" {
 					became[signatures.ProviderEvent.Name] = became[sig.Name]
@@ -708,6 +734,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		switch {
 		case confidenceOrder(a.Confidence) != confidenceOrder(b.Confidence):
 			return confidenceOrder(a.Confidence) < confidenceOrder(b.Confidence)
+		case a.doubted != b.doubted:
+			// The load generators were in trouble when these symptoms began.
+			return b.doubted
+		case confidenceOrder(a.earned) != confidenceOrder(b.earned):
+			return confidenceOrder(a.earned) < confidenceOrder(b.earned)
 		case a.Score != b.Score:
 			return a.Score > b.Score
 		case len(a.Symptoms) != len(b.Symptoms):
@@ -722,6 +753,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	}
 	for i := range hypotheses {
 		hypotheses[i].Rank = i + 1
+	}
+	if limitation, capped := validityCapLimitation(hypotheses); capped {
+		limitations = append(limitations, limitation)
 	}
 	verdicts, cut := boundVerdicts(verdicts, peak, hypotheses)
 	limitations = append(limitations, cut...)
@@ -919,7 +953,7 @@ func rankDeeperFirst(hypotheses []Hypothesis, walker graphWalker) []Hypothesis {
 			delete(behind, id)
 		}
 		deeper := func(h Hypothesis) bool {
-			return !signatures.Downstream(h.Signature) && h.Signature != signatures.ProviderEvent.Name && slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] }) &&
+			return !signatures.Downstream(h.Signature) && aboutSystem(h.Signature) && slices.ContainsFunc(h.Nodes, func(id string) bool { return behind[id] }) &&
 				slices.ContainsFunc(h.Symptoms, func(id string) bool { return slices.Contains(hypotheses[i].Symptoms, id) })
 		}
 		var above, below []Hypothesis
@@ -1023,9 +1057,13 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 	if h.Score > existing.Score {
 		existing.Score = h.Score
 	}
-	if confidenceOrder(h.Confidence) < confidenceOrder(existing.Confidence) {
-		existing.Confidence, existing.ConfidenceReasons = h.Confidence, h.ConfidenceReasons
+	if better := confidenceOrder(h.Confidence) - confidenceOrder(existing.Confidence); better < 0 || better == 0 && existing.ConfidenceCap != nil && h.ConfidenceCap == nil {
+		existing.Confidence, existing.ConfidenceReasons, existing.ConfidenceCap = h.Confidence, h.ConfidenceReasons, h.ConfidenceCap
 	}
+	if confidenceOrder(h.earned) < confidenceOrder(existing.earned) {
+		existing.earned = h.earned
+	}
+	existing.doubted = existing.doubted && h.doubted
 	return existing.ID
 }
 
@@ -1050,29 +1088,6 @@ func finishHypothesis(h *Hypothesis) {
 	if len(h.Competing) > 0 {
 		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("%d other hypotheses are also supported for these symptoms", len(h.Competing)))
 	}
-}
-
-// capConfidenceByValidity lowers what a run's validity verdict allows: an
-// invalid run's load did not reach the system as reported, so every
-// hypothesis is low; a suspect or unknown run allows at most medium. It
-// reports the limitation when it capped anything.
-func capConfidenceByValidity(hypotheses []Hypothesis, v Validity) (Limitation, bool) {
-	ceiling, reason := ConfidenceHigh, ""
-	switch v.Verdict {
-	case ValidityInvalid:
-		ceiling, reason = ConfidenceLow, "the run is invalid ("+strings.Join(v.Reasons, ", ")+"), so its symptoms may come from the load generators rather than the system"
-	case ValiditySuspect, ValidityUnknown:
-		ceiling, reason = ConfidenceMedium, "the run's validity is "+v.Verdict+", so its symptoms may partly come from the load generators"
-	}
-	capped := false
-	for i := range hypotheses {
-		if confidenceOrder(hypotheses[i].Confidence) < confidenceOrder(ceiling) {
-			hypotheses[i].Confidence = ceiling
-			hypotheses[i].ConfidenceReasons = append(hypotheses[i].ConfidenceReasons, reason)
-			capped = true
-		}
-	}
-	return Limitation{Code: LimitationValidityCapsConfidence, Detail: reason}, capped
 }
 
 // uniqueBy keeps the first of each key, in order.

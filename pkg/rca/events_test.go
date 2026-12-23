@@ -101,7 +101,7 @@ func eventHypotheses(t *testing.T, withCPU bool, events ...Series) ([]Hypothesis
 	}
 	found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: events})
 	series = append(series, events...)
-	return hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil)
+	return hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil)
 }
 
 func TestProviderEventHypothesis(t *testing.T) {
