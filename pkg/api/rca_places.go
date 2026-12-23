@@ -46,9 +46,39 @@ type pointPlaces struct {
 	measuresTheNode bool
 }
 
+// scopeDimensions are the labels that say which cluster or environment a name
+// is of. Two values of one kind are two things of one name.
+var scopeDimensions = map[string]string{
+	"cluster": "cluster", "cluster_name": "cluster", "k8s_cluster": "cluster", "k8s.cluster.name": "cluster", "k8s_cluster_name": "cluster", "kubernetes_cluster": "cluster", "orchestrator.cluster.name": "cluster",
+	"environment": "environment", "env": "environment", "deployment.environment": "environment", "deployment_environment": "environment",
+	"deployment.environment.name": "environment", "deployment_environment_name": "environment", "service.environment": "environment",
+}
+
+// partDimensions tell apart parts of one measured thing, not things: a source
+// is no broader for them.
+var partDimensions = map[string]bool{
+	"statistic": true, "le": true, "quantile": true, "state": true, "mode": true, "status": true, "condition": true, "phase": true, "reason": true, "code": true, "method": true,
+	"cpu": true, "core": true, "cpu.mode": true, "system.cpu.state": true, "system.memory.state": true, "device": true, "interface": true, "mountpoint": true, "fstype": true, "area": true, "gc": true, "gpu": true,
+}
+
+// labelledThing is a point's labels without those that only name a part of
+// what it measures, "" when nothing is left. It counts what a source covers
+// where the labels name no workload or host.
+func labelledThing(dimensions map[string]string) string {
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(dimensions)) {
+		if value := strings.TrimSpace(dimensions[key]); value != "" && !partDimensions[strings.ToLower(key)] {
+			out = append(out, key+"\x00"+value)
+		}
+	}
+	return strings.Join(out, "\x00")
+}
+
 // placesOf reads a point's dimensions. A pod or a workload is what the point
 // measures; the host and the node beside it are then the exporter's, or shared
-// with every other pod there, and do not say what the point is of.
+// with every other pod there, and do not say what the point is of. A pod whose
+// name is not of the workload beside it is the exporter's too (kube-state-metrics
+// reports on every workload): placed there, it would join them all.
 func placesOf(dimensions map[string]string) pointPlaces {
 	named := map[string][]string{}
 	for _, key := range slices.Sorted(maps.Keys(dimensions)) {
@@ -83,12 +113,19 @@ func placesOf(dimensions map[string]string) pointPlaces {
 		// model's deployment.
 		if workload := first(rca.InfraWorkload); workload != "" {
 			p.workload = namespace + "/" + workload
+			if p.pod != "" && !podOfWorkload(strings.TrimPrefix(p.pod, namespace+"/"), workload) {
+				p.pod = ""
+			}
 		}
 	}
 	if p.pod == "" && p.workload == "" {
 		p.hosts, p.measuresTheNode = named[rca.InfraHost], p.node != ""
 	}
 	return p
+}
+
+func podOfWorkload(pod, workload string) bool {
+	return strings.HasPrefix(pod, workload+"-") || slices.Contains(rca.PodWorkloads(pod), workload)
 }
 
 // each calls f with each thing the point measures, by infrastructure type.

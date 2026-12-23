@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,9 @@ func TestRCAPlacesOfLabels(t *testing.T) {
 	}{
 		"a pod is not its exporter or node":    {map[string]string{"namespace": "shop", "pod": "pay-0", "instance": "10.0.0.1:8080", "node": "node-a"}, []string{"pod:shop/pay-0"}},
 		"what was scraped, not the exporter":   {map[string]string{"exported_namespace": "shop", "exported_pod": "pay-0", "namespace": "monitoring", "pod": "exporter-0"}, []string{"pod:shop/pay-0"}},
+		"a workload, not what reports on it":   {map[string]string{"namespace": "shop", "deployment": "pay", "pod": "kube-state-metrics-6d4b75cb6d-x2x4z", "node": "node-a"}, []string{"workload:shop/pay"}},
+		"its own labels' workload":             {map[string]string{"exported_namespace": "shop", "namespace": "monitoring", "deployment": "pay", "pod": "kube-state-metrics-0"}, []string{"workload:shop/pay"}},
+		"a workload and its pod":               {map[string]string{"namespace": "shop", "deployment": "pay", "pod": "pay-6d4b75cb6d-x2x4z"}, []string{"pod:shop/pay-6d4b75cb6d-x2x4z", "workload:shop/pay"}},
 		"a workload":                           {map[string]string{"namespace": "shop", "deployment": "pay", "instance": "10.0.0.1:8080"}, []string{"workload:shop/pay"}},
 		"a model's deployment is no workload":  {map[string]string{"deployment": "chat-model"}, nil},
 		"an Elastic service on its host":       {map[string]string{"service.name": "pay", "host.name": "Web-1"}, []string{"infrastructure:host:web-1", "service:pay"}},
@@ -212,5 +216,95 @@ func TestRCAEventsOfABoundSourceCarryIt(t *testing.T) {
 	series, _ := e.series(-1)
 	if len(series) != 1 || series[0].Nodes[len(series[0].Nodes)-1] != rca.SourceNodeID("prom") || !slices.Contains(series[0].Nodes, "pod:shop/pay-0") {
 		t.Fatalf("%+v", series)
+	}
+}
+
+// Points whose labels name no workload or host still say how much a source
+// covers.
+func TestRCASourceCoverageCountsWhatItCannotName(t *testing.T) {
+	collector := newGraphObservationCollector()
+	observe := func(source, metric string, labels map[string]string) {
+		collector.observe(analysis.MetricPoint{Source: source, MetricName: metric, Dimensions: labels, Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus}})
+	}
+	for i := range 20 {
+		observe("apps", "cpu_by_app", map[string]string{"app": fmt.Sprintf("app-%d", i)})
+		observe("scalers", "hpa_desired_replicas", map[string]string{"namespace": "shop", "horizontalpodautoscaler": fmt.Sprintf("app-%d", i)})
+		observe("one", fmt.Sprintf("metric-%d", i), map[string]string{"app": "payments"})
+		observe("parts", "latency", map[string]string{"app": "payments", "le": fmt.Sprint(i)})
+		observe("bare", "queue", nil)
+	}
+	covers := map[string]int{}
+	for _, o := range collector.list() {
+		covers[o.SourceID] = o.Covers
+	}
+	if covers["apps"] != 20 || covers["scalers"] != 20 || covers["one"] != 1 || covers["parts"] != 1 || covers["bare"] != 0 {
+		t.Fatalf("%v", covers)
+	}
+}
+
+func TestRCABindingToAnUnknownBreadthIsBroad(t *testing.T) {
+	points := prometheusPodCPU(150, "payments", "ledger", "a", "b", "c", "d", "e", "f", "g", "h")
+	for i := range points {
+		points[i].Dimensions = map[string]string{"app": points[i].Dimensions["pod"]}
+	}
+	a := prometheusCheckout(t, "http:payments.shop.local", points)
+	if h := rcaHypothesis(a, "resource_pressure"); h == nil || h.Confidence != rca.ConfidenceMedium || !rcaLimitation(a, rca.LimitationSourceBindingBroad) {
+		t.Fatalf("%+v %+v", h, a.Limitations)
+	}
+}
+
+func TestRCASameNamesInTwoClusters(t *testing.T) {
+	mapping := map[string]any{"dependency": "http:payments.shop.local", "node_id": "workload:shop/payments", "decision": rca.MappingApproved}
+	for _, clusters := range [][]string{{"east"}, {"east", "west"}} {
+		var points []analysis.MetricPoint
+		for _, cluster := range clusters {
+			// Only the last cluster's run hot.
+			risesAt := 1000
+			if cluster == clusters[len(clusters)-1] {
+				risesAt = 150
+			}
+			for _, p := range prometheusPodCPU(risesAt, "payments") {
+				p.Dimensions["cluster"], p.Dimensions["deployment"] = cluster, "payments"
+				p.Dimensions["pod"] = strings.Replace(p.Dimensions["pod"], "7d9f8b6c5d", map[string]string{"east": "7d9f8b6c5d", "west": "5c6b7d8f9d"}[cluster], 1)
+				provider := *p.Provider
+				provider.EntityIDs = map[string]string{"series": cluster + p.Dimensions["pod"]}
+				p.Provider = &provider
+				points = append(points, p)
+			}
+		}
+		want := rca.ConfidenceHigh
+		if len(clusters) > 1 {
+			want = rca.ConfidenceMedium
+		}
+		a := prometheusCheckout(t, "", points, mapping)
+		if h := rcaHypothesis(a, "resource_pressure"); h == nil || h.Confidence != want || rcaLimitation(a, rca.LimitationSharedNames) != (len(clusters) > 1) {
+			t.Fatalf("%v: %+v %+v", clusters, h, a.Limitations)
+		}
+	}
+}
+
+func TestRCALoopbackHostsOfTwoSourcesAreTwo(t *testing.T) {
+	collector := newGraphObservationCollector()
+	for _, source := range []string{"a", "b"} {
+		for _, host := range []string{"localhost:9100", "127.0.0.1:9100", "10.0.0.1:9100"} {
+			collector.observe(analysis.MetricPoint{Source: source, MetricName: "cpu", Dimensions: map[string]string{"instance": host}})
+		}
+	}
+	if len(collector.shared) != 2 || !collector.shared["infrastructure:host:localhost"] || !collector.shared["infrastructure:host:127.0.0.1"] {
+		t.Fatalf("%v", collector.shared)
+	}
+}
+
+// What kube-state-metrics says of two workloads does not join them.
+func TestRCAAnExportersPodJoinsNoWorkloads(t *testing.T) {
+	collector := newGraphObservationCollector()
+	for _, workload := range []string{"payments", "ledger"} {
+		collector.observe(analysis.MetricPoint{Source: "prom", MetricName: "available", Dimensions: map[string]string{"namespace": "shop", "deployment": workload, "pod": "kube-state-metrics-6d4b75cb6d-x2x4z"}})
+	}
+	graph, _ := rca.BuildGraph(rca.GraphInput{Observations: collector.list()}, nil)
+	for _, e := range graph.Edges {
+		if e.Kind == rca.EdgeContains {
+			t.Fatalf("%+v", e)
+		}
 	}
 }

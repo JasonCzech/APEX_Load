@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"unicode"
@@ -26,6 +27,7 @@ const limitationGraphEvidenceCut = "graph_evidence_cut"
 const (
 	maxGraphCalls               = 20000
 	maxGraphObservedPerSource   = 1000
+	maxGraphScopedNodes         = 10000
 	maxRCADefinitionsPerProject = 1000
 	rcaDefinitionsPage          = 100
 	maxRCAMappingFieldBytes     = 512
@@ -312,11 +314,19 @@ type graphObservationCollector struct {
 	seen    map[string]bool
 	// workloads and hosts count what each source covers.
 	workloads, hosts map[string]map[string]bool
-	truncated        bool
+	// things count, by source and metric, what points that name neither tell
+	// apart by labels nothing here knows.
+	things map[string]map[string]map[string]bool
+	// scopes are the cluster and the environment each node was first named
+	// under, and shared the nodes named under two.
+	scopes    map[string]map[string]string
+	shared    map[string]bool
+	truncated bool
 }
 
 func newGraphObservationCollector() *graphObservationCollector {
-	return &graphObservationCollector{sources: map[string]*rca.GraphObservation{}, seen: map[string]bool{}, workloads: map[string]map[string]bool{}, hosts: map[string]map[string]bool{}}
+	return &graphObservationCollector{sources: map[string]*rca.GraphObservation{}, seen: map[string]bool{}, workloads: map[string]map[string]bool{}, hosts: map[string]map[string]bool{},
+		things: map[string]map[string]map[string]bool{}, scopes: map[string]map[string]string{}, shared: map[string]bool{}}
 }
 
 func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
@@ -371,7 +381,72 @@ func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
 	workload, host := places.covered(provider)
 	c.workloads[point.Source] = countPlace(c.workloads[point.Source], workload)
 	c.hosts[point.Source] = countPlace(c.hosts[point.Source], host)
-	o.Covers = max(len(c.workloads[point.Source]), len(c.hosts[point.Source]))
+	things := 0
+	if workload == "" && host == "" && point.MetricName != "" {
+		if c.things[point.Source] == nil {
+			c.things[point.Source] = map[string]map[string]bool{}
+		}
+		if metrics := c.things[point.Source]; metrics[point.MetricName] != nil || len(metrics) < maxGraphObservedPerSource {
+			metrics[point.MetricName] = countPlace(metrics[point.MetricName], labelledThing(point.Dimensions))
+			things = len(metrics[point.MetricName])
+		}
+	}
+	o.Covers = max(o.Covers, len(c.workloads[point.Source]), len(c.hosts[point.Source]), things)
+	c.scope(point, places)
+}
+
+// scope notes which cluster and environment a point's labels put its places
+// in. A loopback host is another one for each source.
+func (c *graphObservationCollector) scope(point analysis.MetricPoint, places pointPlaces) {
+	scopes := map[string]string{}
+	for key, value := range point.Dimensions {
+		if kind := scopeDimensions[strings.TrimPrefix(strings.ToLower(key), exportedLabel)]; kind != "" && strings.TrimSpace(value) != "" {
+			// Two labels of one kind: the lesser name, so the order they are
+			// read in does not matter.
+			if value = strings.TrimSpace(value); scopes[kind] == "" || value < scopes[kind] {
+				scopes[kind] = value
+			}
+		}
+	}
+	note := func(kind, value string, scopes map[string]string) {
+		id := rca.InfrastructureNodeID(kind, value)
+		if c.shared[id] || len(scopes) == 0 {
+			return
+		}
+		known := c.scopes[id]
+		if known == nil {
+			if len(c.scopes) >= maxGraphScopedNodes {
+				c.truncated = true
+				return
+			}
+			known = map[string]string{}
+			c.scopes[id] = known
+		}
+		for kind, value := range scopes {
+			if known[kind] == "" {
+				known[kind] = value
+			} else if known[kind] != value {
+				c.shared[id] = true
+				delete(c.scopes, id)
+				return
+			}
+		}
+	}
+	places.each(func(kind, value string) {
+		if kind == rca.InfraHost && loopbackHost(value) {
+			note(kind, value, map[string]string{"source": point.Source})
+			return
+		}
+		note(kind, value, scopes)
+	})
+	if places.pod != "" && places.node != "" {
+		note(rca.InfraNode, places.node, scopes)
+	}
+}
+
+func loopbackHost(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && ip.IsLoopback()
 }
 
 // countPlace adds a name to a set that stays within the bound of what a source
@@ -560,7 +635,7 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 // archiveGraphInput gathers a run's frozen graph evidence. bindings are the
 // dependencies its monitor sources were bound to.
 func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping, bindings map[string]string) rca.GraphInput {
-	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list()}
+	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list(), SharedNames: slices.Sorted(maps.Keys(observations.shared))}
 	input.Mappings = aliasDatabaseMappings(mappings, input.Calls)
 	input.Sources, input.Entities, input.Relations = archiveGraphTopology(manifest)
 	for i := range input.Sources {

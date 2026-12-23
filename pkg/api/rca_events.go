@@ -303,7 +303,7 @@ func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagn
 	}
 	dimensions := map[string]string{}
 	attribute := func(key, value string) {
-		if infrastructureDimensions[strings.ToLower(key)] != "" && value != "" {
+		if name := strings.ToLower(key); value != "" && (infrastructureDimensions[name] != "" || scopeDimensions[name] != "") {
 			dimensions[key] = value
 		}
 	}

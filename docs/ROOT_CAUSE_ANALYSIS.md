@@ -822,7 +822,11 @@ decisions frozen into the evidence revision.
   having one source in common. A source whose points are of more than 8
   workloads or hosts allows at most medium through its binding
   (`source_binding_broad`); replicas count once, by the workload their pod's
-  name is of. A binding that names no dependency of the run connects nothing
+  name is of. Where a metric's points name neither, each combination of their
+  other labels counts as one thing (40 values of `app`, 30 autoscalers), leaving
+  out labels of a part (`mode`, `le`, `device`). An event that only its source's
+  binding connects allows at most medium too, however few objects had events:
+  its source watches more than those. A binding that names no dependency of the run connects nothing
   (`source_binding_unmatched`). The binding is the one the source had when the
   run started; bind it before the run, or use a mapping afterwards.
 - **Labels.** A point that names a pod or a workload is of that alone: its
@@ -830,7 +834,14 @@ decisions frozen into the evidence revision.
   pods. A workload counts only with a namespace. `exported_*` labels stand
   before the plain ones, which are the exporter's. A pod is part of the workload
   its points name, else of one its name fits that was measured, or mapped,
-  itself. Prometheus' `service` label names what was scraped and is not read;
+  itself. A pod whose name is not of the workload beside it (kube-state-metrics'
+  own, on what it reports) is the exporter's and is left out. Names carry no
+  cluster: a node that points name under more than one `cluster` or
+  `environment` label, or a loopback host more than one source names, is one
+  node for several things. What only such a node connects has at most medium
+  confidence, and `infrastructure_name_ambiguous` lists them; restrict the
+  queries to the run's own cluster. Without such a label, two clusters' names
+  cannot be told apart. Prometheus' `service` label names what was scraped and is not read;
   `service.name` (Elastic, OpenTelemetry) is. The hash that tells Prometheus'
   series apart is not a node. Pods lead to their cluster node, but the node does
   not lead back to other pods.
