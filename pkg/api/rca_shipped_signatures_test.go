@@ -40,6 +40,7 @@ func (r presetReading) points() []analysis.MetricPoint {
 var (
 	readingHost       = map[string]string{"job": "payments", "instance": "10.0.0.7:9100"}
 	readingPod        = map[string]string{"namespace": "shop", "pod": "payments-7d9f8b6c5d-x2x4z"}
+	readingDatabase   = map[string]string{"job": "payments", "instance": "10.0.0.7:9187", "datname": "orders"}
 	readingDeployment = map[string]string{"namespace": "shop", "deployment": "payments"}
 )
 
@@ -49,6 +50,22 @@ var shippedReadings = map[string][]presetReading{
 	"disk_io_saturation": {{"host_disk_busy_percent", readingHost, 12, 99}, {"host_disk_queue", readingHost, 0.4, 30}},
 	"network_loss":       {{"host_tcp_retransmits", readingHost, 1, 80}, {"host_network_receive_drops", readingHost, 0, 50}, {"pod_network_receive_drops", readingPod, 0, 50}},
 	"thread_exhaustion":  {{"tomcat_threads_busy_percent", readingHost, 20, 100}, {"executor_queued_tasks", map[string]string{"job": "payments", "instance": "10.0.0.7:9100", "name": "orders"}, 0, 40}},
+	"cache_miss_storm":   {{"redis_cache_hit_percent", readingHost, 96, 11}},
+	"slow_query":         {{"postgres_statement_time_ms", readingDatabase, 4, 300}, {"mysql_statement_time_ms", readingHost, 4, 300}},
+	"replication_lag":    {{"postgres_replication_lag_seconds", readingHost, 0.1, 40}, {"mysql_replication_lag_seconds", readingHost, 0, 40}},
+	"circuit_breaker":    {{"circuit_breaker_open_percent", map[string]string{"job": "payments", "instance": "10.0.0.7:9100", "name": "bank"}, 0, 100}},
+}
+
+// failingSteps are the checkout's with its payment slower and failing
+// from 200 s.
+func failingSteps() []checkoutStep {
+	steps := checkoutSteps(460)
+	steps[1].mutate = func(i int, tx *TransactionEvent) {
+		if i >= 200 {
+			tx.Success, tx.StatusCode, tx.ErrorMessage = false, 503, "HTTP 503"
+		}
+	}
+	return steps
 }
 
 // shippedCheckout is the checkout run a source of those presets watched.
@@ -89,7 +106,7 @@ func signatureVerdict(a *rca.Assessment, signature string) string {
 // each of its presets supports it when it went bad before the slowdown,
 // contradicts it when it got better, and without them it lacks its evidence.
 func TestRCAShippedPresetsFeedTheirSignatures(t *testing.T) {
-	steps := checkoutSteps(460)
+	steps := failingSteps()
 	var all []presetReading
 	for _, signature := range slices.Sorted(maps.Keys(shippedReadings)) {
 		for _, reading := range shippedReadings[signature] {
@@ -97,7 +114,12 @@ func TestRCAShippedPresetsFeedTheirSignatures(t *testing.T) {
 			all = append(all, presetReading{reading.preset, reading.labels, reading.bad, reading.good})
 			t.Run(fmt.Sprintf("%s from %s", signature, reading.preset), func(t *testing.T) {
 				a := shippedCheckout(t, steps, reading)
-				if h := rcaHypothesis(a, signature); h == nil || h.Confidence != rca.ConfidenceHigh {
+				want := rca.ConfidenceHigh
+				if signature == "slow_query" {
+					// Without the database's waits it may be one of them.
+					want = rca.ConfidenceMedium
+				}
+				if h := rcaHypothesis(a, signature); h == nil || h.Confidence != want {
 					t.Fatalf("%+v\n%+v\n%+v", h, a.Anomalies, a.Verdicts)
 				}
 			})

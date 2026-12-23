@@ -858,6 +858,8 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 }
 
 var rcaSignatureTitles = map[string]string{
+	"cache_miss_storm":    "Cache misses",
+	"circuit_breaker":     "Circuit breaker open",
 	"cold_start":          "Cold start",
 	"consumer_lag":        "Consumer lag",
 	"cpu_throttling":      "CPU throttling",
@@ -876,8 +878,10 @@ var rcaSignatureTitles = map[string]string{
 	"load_generator":      "Load generator",
 	"broker_backlog":      "Broker backlog",
 	"rebalance":           "Consumer rebalance",
+	"replication_lag":     "Replication lag",
 	"resource_pressure":   "Resource pressure",
 	"retries":             "Retries",
+	"slow_query":          "Slow query",
 	"thread_exhaustion":   "Thread exhaustion",
 }
 

@@ -25,6 +25,10 @@ var typedCauses = map[string]struct {
 	"disk_io_saturation": {DiskIOSaturation, []string{KindDiskBusy, KindDiskQueue}},
 	"network_loss":       {NetworkLoss, []string{KindNetLoss}},
 	"thread_exhaustion":  {ThreadExhaustion, []string{KindThreads, KindThreadQueue}},
+	"cache_miss_storm":   {CacheMissStorm, []string{KindCacheHit}},
+	"slow_query":         {SlowQuery, []string{KindDBQueryTime}},
+	"replication_lag":    {ReplicationLag, []string{KindDBReplicationLag}},
+	"circuit_breaker":    {CircuitBreaker, []string{KindBreakerOpen}},
 }
 
 func TestTypedCauses(t *testing.T) {
@@ -83,5 +87,32 @@ func TestThrottlingBesideCPU(t *testing.T) {
 	// Throttling is no longer CPU pressure.
 	if r := ResourcePressure.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindCPUThrottle: {Any: true}}}); r.Verdict != MissingEvidence {
 		t.Errorf("%+v", r)
+	}
+}
+
+// Statement time includes waiting: only a lock wait measured flat tells a slow
+// query from it.
+func TestSlowQueryBesideWaits(t *testing.T) {
+	judge := func(wait Availability) Result {
+		return SlowQuery.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindDBQueryTime: {Any: true, Connected: true}, KindDBWait: wait},
+			Observations: []Observation{{Kind: KindDBQueryTime, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}}})
+	}
+	flat := judge(Availability{Any: true, Connected: true})
+	if flat.Verdict != Supported || len(flat.Reasons) != 0 {
+		t.Errorf("waits flat: %+v", flat)
+	}
+	for name, wait := range map[string]Availability{"not measured": {}, "not judged": {Any: true, Unjudged: true}} {
+		if r := judge(wait); r.Verdict != Supported || r.Score != flat.Score || len(r.Reasons) != 1 || !strings.Contains(r.Reasons[0], "told apart from database_wait") {
+			t.Errorf("waits %s: %+v", name, r)
+		}
+	}
+	if r := judge(Availability{Any: true, Up: true}); r.Score >= flat.Score || len(r.Reasons) != 1 {
+		t.Errorf("waits up: %+v", r)
+	}
+}
+
+func TestCircuitBreakerExplainsOnlyErrors(t *testing.T) {
+	if r := CircuitBreaker.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindBreakerOpen: {Any: true}}}); r.Verdict != NotApplicable {
+		t.Fatalf("%+v", r)
 	}
 }

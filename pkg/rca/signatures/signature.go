@@ -26,7 +26,8 @@ import (
 // signatures.v7 reads what a metric measures from its declaration
 // (metricsemantics) or an operator's decision before its name. It adds
 // cpu_throttling, whose evidence was CPU's before, disk_io_saturation,
-// network_loss and thread_exhaustion.
+// network_loss, thread_exhaustion, cache_miss_storm, slow_query,
+// replication_lag and circuit_breaker.
 const Version = "signatures.v7"
 
 // Evidence kinds: what a series measures.
@@ -67,6 +68,15 @@ const (
 	// waiting for one.
 	KindThreads     = "threads"
 	KindThreadQueue = "thread_queue"
+	// KindCacheHit is the share of lookups a cache answered; it worsens as it
+	// falls.
+	KindCacheHit = "cache_hit"
+	// KindDBQueryTime is how long a database's statements took, and
+	// KindDBReplicationLag how far its replicas were behind.
+	KindDBQueryTime      = "db_query_time"
+	KindDBReplicationLag = "db_replication_lag"
+	// KindBreakerOpen is a circuit breaker letting no calls through.
+	KindBreakerOpen = "breaker_open"
 	// KindInferencePhaseTime is the prefill or decode part of an inference
 	// request, and KindGPUThermal a GPU's temperature or power: they describe
 	// what other kinds are evidence of.
@@ -541,6 +551,7 @@ func All() []Signature {
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
 		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator, BrokerBacklog,
 		CPUThrottling, DiskIOSaturation, NetworkLoss, ThreadExhaustion,
+		CacheMissStorm, SlowQuery, ReplicationLag, CircuitBreaker,
 	}
 }
 

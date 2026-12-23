@@ -61,3 +61,13 @@ it('measures what containers and hosts run out of, checking both operands of a r
   expect(built('host_tcp_retransmits').semantics).toBe('rate')
   expect(built('executor_queued_tasks').allowed_labels).toEqual(['job', 'instance', 'name'])
 })
+
+it('measures databases, caches and circuit breakers by what changes when they go wrong', () => {
+  const built = (id: string) => buildPrometheusPreset(prometheusPresets.find(preset => preset.id === id)!, { job: 'orders' })!
+  expect(built('redis_cache_hit_percent').expression).toBe('100 * sum by (job, instance) (rate(redis_keyspace_hits_total{job="orders"}[2m])) / (sum by (job, instance) (rate(redis_keyspace_hits_total{job="orders"}[2m])) + sum by (job, instance) (rate(redis_keyspace_misses_total{job="orders"}[2m])))')
+  const statements = built('postgres_statement_time_ms')
+  expect(statements.expression).toBe('1000 * sum by (job, instance, datname) (rate(pg_stat_statements_seconds_total{job="orders"}[2m])) / sum by (job, instance, datname) (rate(pg_stat_statements_calls_total{job="orders"}[2m]))')
+  expect(statements.unit).toBe('ms')
+  expect(statements.freshness_expression).toContain('timestamp(pg_stat_statements_calls_total{job="orders"})')
+  expect(built('circuit_breaker_open_percent').expression).toBe('100 * max by (job, instance, name) (resilience4j_circuitbreaker_state{job="orders",state="open"})')
+})

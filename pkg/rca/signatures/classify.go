@@ -50,6 +50,8 @@ var classifiers = []struct {
 	{KindQueueDepth, []string{"depth", "backlog", "queued"}, []string{"queue_size", "messages_ready", "queue_length"}},
 	{KindPool, []string{"pool"}, []string{"active_connections", "connections_active", "pending_acquire"}},
 	{KindDBWait, []string{"deadlock", "deadlocks"}, []string{"lock_wait", "db_wait", "row_lock", "buffer_wait", "query_wait"}},
+	{KindDBQueryTime, nil, []string{"statement_time", "statement_duration", "query_time", "query_duration"}},
+	{KindBreakerOpen, nil, []string{"breaker_open", "breakers_open", "circuit_open"}},
 	{KindCPU, []string{"cpu", "processor"}, nil},
 	{KindMemory, []string{"memory", "mem", "heap", "rss"}, nil},
 }
@@ -176,6 +178,7 @@ var (
 	cacheTokens       = []string{"cache"}
 	messagingTokens   = []string{"consumer", "consumergroup", "kafka", "record", "records", "offset", "topic", "queue", "subscription", "message", "messages"}
 	replicationTokens = []string{"replication", "replica", "replicas"}
+	shareTokens       = []string{"ratio", "rate", "percent", "percentage", "pct"}
 	durationTokens    = []string{"time", "seconds", "duration"}
 	// inverseTokens mark a measure of what is left, which worsens as it
 	// falls; they apply to the capacity kinds in invertible.
@@ -207,8 +210,17 @@ func preclassify(n tokenized) (string, bool) {
 	case n.any([]string{"memory", "heap", "buffer"}) && n.set["pool"]:
 		return KindMemory, true
 	case n.set["lag"] && n.any(replicationTokens):
-		// Replication lag has no signature yet.
-		return "", true
+		// A broker's replicas behind their leader are not a database's.
+		if n.any(messagingTokens) || n.set["partition"] {
+			return "", true
+		}
+		return KindDBReplicationLag, true
+	case n.has("_seconds_behind_master_") || n.has("_seconds_behind_source_") || n.has("_replication_delay_"):
+		return KindDBReplicationLag, true
+	case n.set["cache"] && n.set["hit"] && n.any(shareTokens) && !n.set["prefix"]:
+		// A count of hits follows the load, and a model server's prefix cache
+		// is no store's.
+		return KindCacheHit, true
 	case n.set["lag"] && n.any(messagingTokens):
 		return KindConsumerLag, true
 	}
@@ -265,7 +277,7 @@ func Describe(name string) Semantics {
 		return Semantics{}
 	}
 	s := Semantics{Kind: kind, Polarity: HigherIsWorse, Source: SourceKeyword}
-	if slices.Contains(invertible, kind) && n.any(inverseTokens) && !n.any(waitTokens) {
+	if kind == KindCacheHit || slices.Contains(invertible, kind) && n.any(inverseTokens) && !n.any(waitTokens) {
 		s.Polarity = LowerIsWorse
 	}
 	return s
@@ -343,7 +355,7 @@ func Fingerprint() string {
 		Classifiers []keywords
 		Rules       [][]string
 		Weights     []float64
-	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights})
+	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, shareTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:6])
 }

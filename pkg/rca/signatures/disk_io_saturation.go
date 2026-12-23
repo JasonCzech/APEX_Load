@@ -7,7 +7,7 @@ var DiskIOSaturation = Signature{
 	Required:      []string{KindDiskBusy, KindDiskQueue},
 	Indicators:    []Indicator{{KindDiskBusy, Increase}, {KindDiskQueue, Increase}},
 	Symptoms:      symptomsOfService,
-	Competing:     []string{"database_wait"},
+	Competing:     []string{"slow_query", "database_wait"},
 	Falsification: "This is wrong if disk wait stays flat in the window.",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 }

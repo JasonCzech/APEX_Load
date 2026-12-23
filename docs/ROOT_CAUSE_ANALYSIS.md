@@ -960,7 +960,11 @@ errors, or falling throughput, on a transaction or action series.
   memory is never the host's, and replication lag is not consumer lag. The
   kinds are CPU, CPU throttling, memory, GC, pool, threads and work waiting for
   one (`threads`, `thread_queue`), a disk's busy time and queue (`disk_busy`,
-  `disk_queue`), packets dropped or sent again (`net_loss`), consumer lag,
+  `disk_queue`), packets dropped or sent again (`net_loss`), a cache's hit
+  ratio (`cache_hit`, worse as it falls; a count of hits is none), a
+  database's statement time and replication lag (`db_query_time`,
+  `db_replication_lag`; a broker's replicas are neither), an open circuit
+  breaker (`breaker_open`), consumer lag,
   rebalances, dead letters, retries, scaling (replicas, restarts, OOM kills,
   cold starts), database wait, LLM inference signals (KV cache usage, GPU compute/tensor/HBM utilization, inference queue depth/time, KV-cache preemption, rate-limit throttling), app crashes (`app_crash`: crash,
   crashes, crashed, ANR, not responding; after scaling, so a pod's restarts
@@ -1052,7 +1056,7 @@ errors, or falling throughput, on a transaction or action series.
     with `resource_pressure`, for which throttling is no evidence; wrong if
     raising the CPU limit leaves latency unchanged.
   - `disk_io_saturation`: a disk's busy time or queue rose. Competes with
-    `database_wait`; wrong if disk wait stays flat in the window.
+    `slow_query` and `database_wait`; wrong if disk wait stays flat in the window.
   - `network_loss`: the target's hosts or pods dropped packets or sent TCP
     segments again. Competes with `network_phase` and `retries`; wrong if
     connect and download times stay flat.
@@ -1067,6 +1071,27 @@ errors, or falling throughput, on a transaction or action series.
   `host_disk_busy_percent`, `host_disk_queue`, `host_tcp_retransmits`,
   `host_network_receive_drops`, `pod_network_receive_drops`,
   `tomcat_threads_busy_percent` and `executor_queued_tasks`.
+- **Databases and caches.** All but `circuit_breaker` explain latency, errors
+  and throughput.
+  - `cache_miss_storm`: a cache's hit ratio fell. Competes with `slow_query`
+    and `cold_start`; wrong if the backend call rate did not rise, which
+    nothing measures for it: check it.
+  - `slow_query`: a database's mean statement time rose. That time includes
+    waiting, so when database waits rose too it costs 0.5, and when they were
+    not measured through the symptom's window the reasons say it cannot be told
+    apart from `database_wait` and it is `medium` at most. Competes with
+    `database_wait` and `disk_io_saturation`; wrong if statement time matches
+    the baseline.
+  - `replication_lag`: a database's replicas fell behind. Competes with
+    `slow_query` and `disk_io_saturation`; wrong if affected reads used the
+    primary.
+  - `circuit_breaker`: a breaker opened. It explains errors only. Competes with
+    `retries` and `rate_limited`; wrong if calls still reached the dependency.
+
+  Their presets are `redis_cache_hit_percent`, `postgres_statement_time_ms`,
+  `mysql_statement_time_ms`, `mysql_row_lock_waits` (the waits that tell a
+  MySQL `slow_query` apart), `postgres_replication_lag_seconds`,
+  `mysql_replication_lag_seconds` and `circuit_breaker_open_percent`.
 - **Phase attribution.** A latency symptom (TTFT and TPOT included) on a
   business transaction also reads that
   transaction's time anatomy from the archive report: where its P95 tail's
@@ -1087,8 +1112,9 @@ errors, or falling throughput, on a transaction or action series.
   SNAT or port exhaustion), DNS and TLS for `network_phase`, connect, TLS and
   download for `network_loss`, server for
   `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`,
-  `pool_exhaustion`, `cpu_throttling`, `disk_io_saturation` and
-  `thread_exhaustion`, and TLS for `resource_pressure` (handshake CPU) only
+  `pool_exhaustion`, `cpu_throttling`, `disk_io_saturation`,
+  `thread_exhaustion`, `cache_miss_storm`, `slow_query` and `replication_lag`,
+  and TLS for `resource_pressure` (handshake CPU) only
   when the baseline comparison shows more full handshakes (reuse down or TLS
   observed on more requests by 10 points or more). A change dominated by a
   phase a signature cannot explain (TLS counts for `resource_pressure` only
