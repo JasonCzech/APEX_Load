@@ -1,0 +1,1 @@
+import{t as e}from"./confirmAction-DOZdiT49.js";function t(t,n,r=`Discard the runtime settings changes you have not applied?`){return()=>{t()?e(r,{title:`Discard edits`,confirmLabel:`Discard edits`,destructive:!0}).then(e=>{e&&n()}):n()}}export{t};
