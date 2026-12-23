@@ -130,7 +130,7 @@ func citedAnomalies(a *rca.Assessment) map[string]bool {
 func citedNodes(a *rca.Assessment) map[string]bool {
 	cited := map[string]bool{}
 	for _, h := range a.Hypotheses {
-		for _, n := range h.Nodes {
+		for _, n := range slices.Concat(h.Nodes, h.Path) {
 			cited[n] = true
 		}
 	}

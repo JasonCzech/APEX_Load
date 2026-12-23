@@ -65,6 +65,9 @@ export interface RcaHypothesis {
   falsification: string
   limitations: string[]
   nodes: string[]
+  // path is how the graph leads from a symptom to its evidence, as node IDs;
+  // absent when nothing connects them, and in older analyses.
+  path?: string[]
 }
 
 export type RcaVerdict = 'supported' | 'contradicted' | 'missing_evidence'
@@ -389,6 +392,8 @@ export interface ReportRootCauseHypothesis {
   detail?: string
   explains?: string[]
   reasons?: string[]
+  // path names the nodes between the symptom and its evidence, in order.
+  path?: string[]
   chain?: string[]
   contradicting?: string[]
   competing?: string[]

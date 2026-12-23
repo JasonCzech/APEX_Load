@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,10 +32,12 @@ func reportRootCauseTestAssessment() *rca.Assessment {
 				ConfidenceReasons: []string{"the evidence is connected to the symptom through the run's graph"},
 				Chain:             []rca.ChainStep{{From: "anomaly-cpu", To: "anomaly-sym", Relation: rca.RelationPrecedes}},
 				Supporting:        []rca.EvidenceRef{{Locator: "monitor_points.jsonl#cpu"}},
+				Path:              []string{"transaction:Checkout", "dependency:http:cart"},
 				Competing:         []string{"garbage_collection"}, Falsification: "CPU stays below saturation while latency rises"},
 			{ID: "hypothesis-gc", Signature: "garbage_collection", Symptoms: []string{"anomaly-sym"}, Rank: 2, Confidence: rca.ConfidenceLow,
 				Contradicting: []rca.EvidenceRef{{Locator: "monitor_points.jsonl#gc"}}, Falsification: "GC pauses stay flat while latency rises"},
 		},
+		Graph:       rca.Graph{Nodes: []rca.GraphNode{{ID: "transaction:Checkout", Label: "Checkout"}, {ID: "dependency:http:cart", Label: "http:cart"}}},
 		Outcome:     rca.OutcomeSupported,
 		Coverage:    []rca.Coverage{{Evidence: "monitor_sources", Status: rca.CoveragePartial, Detail: "1 of 2 sources"}},
 		Limitations: []rca.Limitation{{Code: "validity_caps_confidence", Detail: "run validity is unknown"}},
@@ -57,7 +60,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 	}
 	if top.Title != "Resource pressure" || top.Explains[0] != "Checkout · p95 latency" ||
 		top.Chain[0] != "builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency" ||
-		top.Competing[0] != "Garbage collection" || len(top.Contradicting) != 0 || top.Evidence[0] != "monitor_points.jsonl#cpu" {
+		!slices.Equal(top.Path, []string{"Checkout", "http:cart"}) || top.Competing[0] != "Garbage collection" || len(top.Contradicting) != 0 || top.Evidence[0] != "monitor_points.jsonl#cpu" {
 		t.Fatalf("%+v", top)
 	}
 	if view.Hypotheses[1].Contradicting[0] != "monitor_points.jsonl#gc" || view.Limitations[0] != "Validity caps confidence: run validity is unknown" {
@@ -66,6 +69,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 	for id, want := range map[string]string{
 		"action/Cart/Add item/error_rate":   "Cart/Add item · error rate",
 		"dependency/http:api.shop/dns_ms":   "http:api.shop · DNS time",
+		"dependency/http:api/server_ms":     "http:api · server time",
 		"monitor/prometheus/prom/jvm_gc/ab": "jvm_gc · Prometheus",
 		"odd":                               "odd",
 	} {
@@ -106,7 +110,7 @@ func TestRootCauseSectionRendersOneModelInEveryFormat(t *testing.T) {
 		title string
 		extra []string
 	}{
-		{"v2", func(*RunArchiveReport) *ReportRootCause { return &v2 }, "Resource pressure", []string{"CPU stays below saturation while latency rises", "Contradicting evidence",
+		{"v2", func(*RunArchiveReport) *ReportRootCause { return &v2 }, "Resource pressure", []string{"CPU stays below saturation while latency rises", "Contradicting evidence", "http:cart",
 			"2 cohorts compared with baseline run base-run at the same load, 1 anomaly, 1 unscored", "p75 3100 ms, higher than the baseline",
 			"Baseline run base-run partial: pacing changed", "Browser policy policy-1@3", "Excluded outside steady load: 4 buckets", "Unscored " + strings.ReplaceAll(rca.BrowserBaselineNoBaselineCohort, "_", " ") + ": 1 cohort"}},
 		{"v1", func(r *RunArchiveReport) *ReportRootCause {

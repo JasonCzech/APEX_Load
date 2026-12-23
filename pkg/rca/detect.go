@@ -516,8 +516,9 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	}
 	isDevice := func(a Anomaly) bool { return kindOf[a.Series].Kind == SeriesDevice }
 	isSymptom := func(a Anomaly) bool { return symptomKind(a, kindOf[a.Series]) != "" }
+	isDetail := func(a Anomaly) bool { return kindOf[a.Series].role() == RoleDetail }
 	out.boundDeviceBursts(isDevice, isSymptom)
-	anomalies, cut, _ := keepAnomalies(out.anomalies, params.MaxAnomalies, isSymptom)
+	anomalies, cut, _ := keepAnomalies(out.anomalies, params.MaxAnomalies, isSymptom, isDetail)
 	// A series says nothing over an anomaly that was cut: it did not stay
 	// flat there.
 	for _, a := range dropped(out.anomalies, anomalies) {
@@ -527,7 +528,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("a device series with more than %d crash bursts kept every burst a symptom needs, its first and last, and up to %d of the rest spread evenly by onset; %d bursts cut, and those series say nothing over the cut bursts' time", maxDeviceBursts+2, maxDeviceBursts, out.burstsCut)})
 	}
 	if cut > 0 {
-		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the device event bursts each kept primary anomaly's window needs, then the strongest other device bursts, then joint action-dimension slices", len(anomalies), len(anomalies)+cut)})
+		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the device event bursts each kept primary anomaly's window needs, then the strongest other device bursts, then joint action-dimension slices, then detail series", len(anomalies), len(anomalies)+cut)})
 	}
 	sort.SliceStable(anomalies, func(i, j int) bool {
 		if !anomalies[i].Onset.Equal(anomalies[j].Onset) {
@@ -586,9 +587,12 @@ func comparableSeries(series []Series) ([]Series, int) {
 
 // seriesRank orders series for the budget: transactions and actions, then
 // the run's own dependency timing, then providers and imported datasets,
-// then joint action-dimension slices.
+// then joint action-dimension slices, then detail series, which no
+// conclusion rests on.
 func seriesRank(s Series) int {
 	switch {
+	case s.role() == RoleDetail:
+		return 4
 	case strings.HasPrefix(s.ID, SeriesJointPrefix):
 		return 3
 	case s.External():
@@ -661,20 +665,23 @@ func sortedPoints(points []SeriesPoint) []SeriesPoint {
 // keepAnomalies keeps at most n anomalies, the largest first. Anomalies of
 // series that can be a symptom or a cause come first: joint action-dimension
 // slices (which no hypothesis uses) fill only the room left, so they never
-// push out a cause. Device event bursts fill the room relevance-first: for
+// push out a cause, and detail series' anomalies fill what those leave.
+// Device event bursts fill the room relevance-first: for
 // each kept primary anomaly and device series, the burst its hypothesis
 // would use (relevantBursts), then the strongest others. It returns the
 // device bursts it cut, whose series say nothing over their time.
-func keepAnomalies(anomalies []Anomaly, n int, isSymptom func(Anomaly) bool) ([]Anomaly, int, []Anomaly) {
+func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly) bool) ([]Anomaly, int, []Anomaly) {
 	if n <= 0 || len(anomalies) <= n {
 		return anomalies, 0, nil
 	}
 	// Primary series first, so however many crash bursts a run has they
 	// never push a symptom out; device event bursts next, joint
 	// action-dimension slices last.
-	var primary, joint, device []Anomaly
+	var primary, joint, detail, device []Anomaly
 	for _, anomaly := range anomalies {
 		switch {
+		case isDetail != nil && isDetail(anomaly):
+			detail = append(detail, anomaly)
 		case strings.HasPrefix(anomaly.Series, SeriesJointPrefix):
 			joint = append(joint, anomaly)
 		case strings.HasPrefix(anomaly.Series, SeriesDevice+"/"):
@@ -735,9 +742,11 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom func(Anomaly) bool) ([]
 			}
 		}
 	}
-	if room := n - len(kept); room > 0 {
-		fill, _ := strongest(joint, room, score, key)
-		kept = append(kept, fill...)
+	for _, last := range [][]Anomaly{joint, detail} {
+		if room := n - len(kept); room > 0 {
+			fill, _ := strongest(last, room, score, key)
+			kept = append(kept, fill...)
+		}
 	}
 	return kept, len(anomalies) - len(kept), cutDevice
 }

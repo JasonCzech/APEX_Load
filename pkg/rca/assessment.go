@@ -33,7 +33,7 @@ const LimitationStageSkipped = "stage_skipped"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v10"
+const EngineVersionBase = "apexload.rca.engine.v11"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: the rules' and parameters' versions, a fingerprint of every value
@@ -51,6 +51,7 @@ func EngineVersion() string {
 		Phases     []any
 		Capacity   []any
 		Graph      []any
+		Dependency []any
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
@@ -58,6 +59,7 @@ func EngineVersion() string {
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
+		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests},
 		DefaultBrowserBaselineParams,
 	})
 	sum := sha256.Sum256(body)
@@ -172,6 +174,10 @@ type Hypothesis struct {
 	Limitations       []string      `json:"limitations"`
 	// Nodes are the graph nodes the supporting evidence measured.
 	Nodes []string `json:"nodes"`
+	// Path is how the run's graph leads from a symptom to its strongest
+	// connected evidence, as node IDs: a transaction, the action it
+	// contains, the dependency that action calls and what lies behind it.
+	Path []string `json:"path,omitempty"`
 }
 
 // ChainStep is one link in a hypothesis's causal chain.

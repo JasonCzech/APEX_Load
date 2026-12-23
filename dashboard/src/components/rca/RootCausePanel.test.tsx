@@ -68,6 +68,24 @@ describe('RootCausePanel', () => {
   }
   const button = (name: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === name)
 
+  it('names the path to a slow dependency', async () => {
+    const response = rcaTestResponse()
+    const assessment = response.assessment!
+    const h = assessment.hypotheses[0]
+    h.signature = 'downstream_slowdown'
+    h.path = ['transaction:Checkout', 'action:POST /pay', 'dependency:http:payments']
+    assessment.graph!.nodes = [
+      { id: 'transaction:Checkout', kind: 'transaction', label: 'Checkout' },
+      { id: 'action:POST /pay', kind: 'action', label: 'POST /pay' },
+      { id: 'dependency:http:payments', kind: 'dependency', label: 'http:payments' },
+    ]
+    await render(model(response))
+    const cards = container.querySelectorAll('.rca-hypothesis')
+    expect(cards[0].textContent).toContain('Slow dependency')
+    expect(cards[0].textContent).toContain('Path: Checkout → POST /pay → http:payments')
+    expect(cards[1].textContent).not.toContain('Path:')
+  })
+
   it('presents the ranked hypotheses with what would disprove each', async () => {
     await render(model(rcaTestResponse()))
     const text = container.textContent || ''

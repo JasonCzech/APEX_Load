@@ -92,10 +92,10 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		if rc := data.RootCause; rc != nil {
 			for _, h := range rc.Hypotheses {
 				hypothesisRows = append(hypothesisRows, []string{runID, rc.Source, rc.AnalysisID, toInt(rc.Revision), toInt(int64(h.Rank)), h.Title, h.Confidence, h.Severity,
-					strings.Join(h.Explains, "; "), strings.Join(h.Chain, "; "), strings.Join(h.Contradicting, "; "), h.Falsification})
+					strings.Join(h.Explains, "; "), strings.Join(h.Chain, "; "), strings.Join(h.Contradicting, "; "), h.Falsification, strings.Join(h.Path, " > ")})
 			}
 		}
-		if err := writeCSV("root_cause_hypotheses.csv", []string{"run_id", "source", "analysis_id", "revision", "rank", "title", "confidence", "severity", "explains", "chain", "contradicting", "falsification"}, hypothesisRows); err != nil {
+		if err := writeCSV("root_cause_hypotheses.csv", []string{"run_id", "source", "analysis_id", "revision", "rank", "title", "confidence", "severity", "explains", "chain", "contradicting", "falsification", "path"}, hypothesisRows); err != nil {
 			_ = archive.Close()
 			return err
 		}

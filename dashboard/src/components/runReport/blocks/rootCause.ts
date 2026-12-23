@@ -4,6 +4,7 @@ import {
   formatRcaEffect,
   rcaCollapseLabels,
   rcaConfidenceLabel,
+  rcaHypothesisPath,
   rcaOriginLabel,
   rcaOutcomeLabel,
   rcaSeriesLabel,
@@ -62,6 +63,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): 
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
     rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded',
+    rcaHypothesisPath(assessment, hypothesis) || 'Not connected',
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
   ]
@@ -101,7 +103,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (unfiltered) notes.unshift(unfiltered)
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
   const hypotheses = snapshotTable(
-    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],
+    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],
     assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis)),
     { caption: 'Hypotheses' },
   )

@@ -162,7 +162,7 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	budget := rca.DefaultBudget
 	budget.MaxSeries = 4
 	budgeter := rca.NewBudgeter(budget, nil, nil)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, budget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, budget, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,14 +182,14 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(record.ArchivePath, "monitor_points.jsonl"), []byte("{not json\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	input, err = archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil)
+	input, err = archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil)
 	if err != nil || len(input.Series) != 3 || !strings.Contains(limitationCodes(input.Limitations), limitationDetectionEvidenceUnreadable) {
 		t.Fatalf("%v: %d series, %+v", err, len(input.Series), input.Limitations)
 	}
 	// Cancellation still fails the read.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := archiveDetectionInput(cancelled, record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil); err == nil {
+	if _, err := archiveDetectionInput(cancelled, record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil); err == nil {
 		t.Fatal("cancelled read succeeded")
 	}
 }
@@ -250,7 +250,7 @@ func TestRCADetectionInputFromSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	budgeter := rca.NewBudgeter(rca.DefaultBudget, nil, nil)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, rca.DefaultBudget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, rca.DefaultBudget, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestRCALateTransactionsStartWhenTheyAppear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,8 +542,9 @@ func TestRCABaselineComparesNetworkPhases(t *testing.T) {
 		t.Fatalf("no load-scope TLS anomaly: %+v", assessment.Anomalies)
 	}
 	for _, c := range assessment.Coverage {
-		// Only TLS time was spent, so it is the one timing series.
-		if c.Evidence == "detection_series" && !strings.Contains(c.Detail, "1 dependency timing series") {
+		// Only TLS time was spent and no first byte was timed, so the causes
+		// are TLS time and the error rate.
+		if c.Evidence == "detection_series" && !strings.Contains(c.Detail, "2 dependency series") {
 			t.Fatalf("coverage %+v", c)
 		}
 	}

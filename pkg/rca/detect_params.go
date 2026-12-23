@@ -10,7 +10,9 @@ import "time"
 // bucket), judged by count rather than CUSUM, and EventFloor.
 // detect.v5 judges series longer than their point budget on wider buckets
 // instead of only their start, and marks what it did not judge.
-const DetectParamsVersion = "detect.v5"
+// detect.v6 judges detail series, which rank last for the series budget and
+// the anomaly cap.
+const DetectParamsVersion = "detect.v6"
 
 // DetectParams are onset detection's starting values.
 type DetectParams struct {

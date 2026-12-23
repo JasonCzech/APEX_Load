@@ -184,10 +184,11 @@ func (r *rcaSeriesReader) list() []rca.Series {
 // archiveDetectionInput reads a run archive's series for onset detection:
 // per transaction, the interval p95, error rate and throughput from the
 // interval distributions, and every provider series from the monitor points.
-// Transaction series take the series budget first. Evidence that cannot be
+// Transaction series take the series budget first, then the dependencies the
+// run's rows reached (nil when they were not read). Evidence that cannot be
 // read becomes a limitation; only cancellation fails the read.
 // observe, when set, sees every provider point read.
-func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint)) (rca.DetectionInput, error) {
+func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint), dependencies *dependencyCollector) (rca.DetectionInput, error) {
 	input := rca.DetectionInput{Levels: archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)}
 	unreadable := func(what string, err error) {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: what + " could not be read: " + err.Error()})
@@ -209,6 +210,20 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	input.Limitations = append(input.Limitations, limitations...)
 	if limit >= 0 {
 		limit = max(0, limit-len(transactions.series))
+	}
+	var own, detail []rca.Series
+	ownDropped := 0
+	if dependencies != nil {
+		var cut []rca.Limitation
+		own, detail, cut = dependencies.series()
+		input.Limitations = append(input.Limitations, cut...)
+		if limit >= 0 {
+			if ownDropped = max(0, len(own)-limit); ownDropped > 0 {
+				own = own[:limit]
+				input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("the series budget left out %d dependency series", ownDropped)})
+			}
+			limit -= len(own)
+		}
 	}
 	monitors := newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	cut, unknown, rated, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, observe)
@@ -250,8 +265,13 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d joint action-dimension series", jointDropped)})
 	}
 	// One record of what the budget cut, across every kind of series.
-	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
-	input.Series = append(append(append(transactions.list(), monitors.list()...), jointSeries...), devices.list()...)
+	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
+	input.Series = slices.Concat(transactions.list(), own, monitors.list(), jointSeries, devices.list(), detail)
+	if budget.MaxSeries > 0 {
+		var dropped []rca.Series
+		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)
+		input.Limitations = append(input.Limitations, rcaYieldedLimitations(dropped)...)
+	}
 	return input, nil
 }
 

@@ -69,6 +69,8 @@ const SIGNATURE_LABELS: Record<string, string> = {
   database_wait: 'Database wait',
   dead_letters: 'Dead letters',
   device_app_crash: 'App crash on device',
+  downstream_errors: 'Failing dependency',
+  downstream_slowdown: 'Slow dependency',
   garbage_collection: 'Garbage collection',
   network_phase: 'Network phase delay',
   pool_exhaustion: 'Pool exhaustion',
@@ -157,6 +159,8 @@ const METRIC_LABELS: Record<string, string> = {
   dns_ms: 'DNS time',
   connect_ms: 'connect time',
   tls_ms: 'TLS time',
+  server_ms: 'server time',
+  total_ms: 'total time',
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -412,6 +416,13 @@ export function rcaLimitationLabel(code: string): string {
 
 export function rcaGraphNodeLabel(assessment: RcaAssessment, id: string): string {
   return assessment.graph?.nodes.find(node => node.id === id)?.label || id
+}
+
+// rcaHypothesisPath names the nodes from a symptom to a hypothesis's
+// evidence, or is empty when nothing connects them (Go reportHypothesisPath).
+export function rcaHypothesisPath(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'path'>): string {
+  const path = hypothesis.path || []
+  return path.length > 1 ? path.map(id => rcaGraphNodeLabel(assessment, id)).join(' → ') : ''
 }
 
 // rootCauseSourceLabel says where a report's generated root cause came from

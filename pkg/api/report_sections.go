@@ -236,6 +236,9 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		if h.Detail != "" {
 			*lines = append(*lines, "  "+h.Detail)
 		}
+		if len(h.Path) > 0 {
+			*lines = append(*lines, "  Path: "+strings.Join(h.Path, " > "))
+		}
 		for _, step := range h.Chain {
 			*lines = append(*lines, "  Evidence: "+step)
 		}
@@ -310,7 +313,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		rows = append(rows,
 			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "severity", h.Severity},
 			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")},
-			[3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
+			[3]string{key, "path", strings.Join(h.Path, " > ")}, [3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
 			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")})
 		if view.Source == reportRootCauseV2 {

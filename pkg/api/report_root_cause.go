@@ -256,11 +256,14 @@ type ReportRootCauseHypothesis struct {
 	Rank  int    `json:"rank"`
 	Title string `json:"title"`
 	// Confidence is set for v2 hypotheses, Severity for v1 findings.
-	Confidence    string   `json:"confidence,omitempty"`
-	Severity      string   `json:"severity,omitempty"`
-	Detail        string   `json:"detail,omitempty"`
-	Explains      []string `json:"explains,omitempty"`
-	Reasons       []string `json:"reasons,omitempty"`
+	Confidence string   `json:"confidence,omitempty"`
+	Severity   string   `json:"severity,omitempty"`
+	Detail     string   `json:"detail,omitempty"`
+	Explains   []string `json:"explains,omitempty"`
+	Reasons    []string `json:"reasons,omitempty"`
+	// Path names the graph nodes from a symptom to its evidence, in order:
+	// the transaction, its action, the dependency and what lies behind it.
+	Path          []string `json:"path,omitempty"`
 	Chain         []string `json:"chain,omitempty"`
 	Contradicting []string `json:"contradicting,omitempty"`
 	Competing     []string `json:"competing,omitempty"`
@@ -373,6 +376,10 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		return id
 	}
+	nodes := make(map[string]string, len(a.Graph.Nodes))
+	for _, node := range a.Graph.Nodes {
+		nodes[node.ID] = node.Label
+	}
 	view := ReportRootCause{
 		Source: reportRootCauseV2, SchemaVersion: a.SchemaVersion, AnalysisID: a.AnalysisID, Revision: a.Revision, CompletedAt: completedAt,
 		Engine: a.Inputs.Engine, Outcome: a.Outcome, Summary: rcaAssessmentSummary(a, label),
@@ -397,6 +404,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		// A series that changed more than once is one symptom with a count,
 		// not the same label repeated.
 		out.Explains = rcaCollapseLabels(symptoms)
+		if len(h.Path) > 1 {
+			for _, id := range h.Path {
+				out.Path = append(out.Path, firstNonEmpty(nodes[id], id))
+			}
+		}
 		out.Chain = rcaChainLines(h.Chain, anomalies, label)
 		for _, ref := range h.Contradicting {
 			out.Contradicting = append(out.Contradicting, ref.Locator)
@@ -477,17 +489,19 @@ func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
 }
 
 var rcaSignatureTitles = map[string]string{
-	"cold_start":         "Cold start",
-	"consumer_lag":       "Consumer lag",
-	"database_wait":      "Database wait",
-	"dead_letters":       "Dead letters",
-	"device_app_crash":   "App crash on device",
-	"garbage_collection": "Garbage collection",
-	"network_phase":      "Network phase delay",
-	"pool_exhaustion":    "Pool exhaustion",
-	"rebalance":          "Consumer rebalance",
-	"resource_pressure":  "Resource pressure",
-	"retries":            "Retries",
+	"cold_start":          "Cold start",
+	"consumer_lag":        "Consumer lag",
+	"database_wait":       "Database wait",
+	"dead_letters":        "Dead letters",
+	"device_app_crash":    "App crash on device",
+	"downstream_errors":   "Failing dependency",
+	"downstream_slowdown": "Slow dependency",
+	"garbage_collection":  "Garbage collection",
+	"network_phase":       "Network phase delay",
+	"pool_exhaustion":     "Pool exhaustion",
+	"rebalance":           "Consumer rebalance",
+	"resource_pressure":   "Resource pressure",
+	"retries":             "Retries",
 }
 
 // rcaSignatureTitle names a signature for people. The dashboard's
@@ -506,10 +520,12 @@ var rcaMetricTitles = map[string]string{
 	"dns_ms":     "DNS time",
 	"connect_ms": "connect time",
 	"tls_ms":     "TLS time",
+	"server_ms":  "server time",
+	"total_ms":   "total time",
 }
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,
-// action/<name>/<metric>, dependency/<label>/<phase> or
+// action/<name>/<metric>, dependency/<label>/<metric> or
 // monitor/<provider>/<source>/<metric>/<digest>) for people, as the
 // dashboard's rcaSeriesLabel does.
 func rcaSeriesTitle(id string) string {

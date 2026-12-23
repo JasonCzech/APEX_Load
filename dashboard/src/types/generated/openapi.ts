@@ -8109,6 +8109,7 @@ export interface operations {
                 "falsification"?: string;
                 "id"?: string;
                 "limitations"?: Array<string>;
+                "path"?: Array<string>;
                 "rank"?: number;
                 "reasons"?: Array<string>;
                 "severity"?: string;
@@ -8167,6 +8168,7 @@ export interface operations {
                 "falsification"?: string;
                 "id"?: string;
                 "limitations"?: Array<string>;
+                "path"?: Array<string>;
                 "rank"?: number;
                 "reasons"?: Array<string>;
                 "severity"?: string;
@@ -36159,6 +36161,7 @@ export interface operations {
                 "id": string;
                 "limitations": Array<string>;
                 "nodes": Array<string>;
+                "path"?: Array<string>;
                 "rank": number;
                 "score": number;
                 "signature": string;
@@ -94462,6 +94465,7 @@ export interface operations {
                 "id": string;
                 "limitations": Array<string>;
                 "nodes": Array<string>;
+                "path"?: Array<string>;
                 "rank": number;
                 "score": number;
                 "signature": string;
@@ -94943,6 +94947,7 @@ export interface operations {
                 "id": string;
                 "limitations": Array<string>;
                 "nodes": Array<string>;
+                "path"?: Array<string>;
                 "rank": number;
                 "score": number;
                 "signature": string;
@@ -95436,6 +95441,7 @@ export interface operations {
                 "id": string;
                 "limitations": Array<string>;
                 "nodes": Array<string>;
+                "path"?: Array<string>;
                 "rank": number;
                 "score": number;
                 "signature": string;
@@ -111917,6 +111923,7 @@ export interface operations {
                 "falsification"?: string;
                 "id"?: string;
                 "limitations"?: Array<string>;
+                "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "severity"?: string;
@@ -111979,6 +111986,7 @@ export interface operations {
                 "falsification"?: string;
                 "id"?: string;
                 "limitations"?: Array<string>;
+                "path"?: Array<string>;
                 "rank": number;
                 "reasons"?: Array<string>;
                 "severity"?: string;

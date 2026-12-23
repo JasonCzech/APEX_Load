@@ -246,7 +246,7 @@ func TestRCAJointIntervalEvidenceBecomesTupleSeries(t *testing.T) {
 		m.IntervalDistributionsFile = intervalDistributionsArchiveFileName
 	})
 	manifest, _ := loadRunArchiveManifestFromRecord(record)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestRCAJointIntervalEvidenceBecomesTupleSeries(t *testing.T) {
 	// A series budget that the transactions fill leaves joint slices out.
 	tight := rca.DefaultBudget
 	tight.MaxSeries = 3
-	input, _ = archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(tight, nil, nil), tight, nil)
+	input, _ = archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(tight, nil, nil), tight, nil, nil)
 	for _, s := range input.Series {
 		if strings.HasPrefix(s.ID, rca.SeriesJointPrefix) {
 			t.Fatalf("joint series %s kept beyond the budget", s.ID)
@@ -366,14 +366,14 @@ func (s *repeatingDatasetStore) ListAnalysisImports(_ string, limit, offset int)
 // within the series budget, and their anomalies never push out a cause's.
 func TestRCAJointSlicesRankLast(t *testing.T) {
 	series := []rca.Series{{ID: "transaction/a"}, {ID: rca.SeriesJointPrefix + "1"}, {ID: rca.SeriesJointPrefix + "2"}, {ID: "imported/x"}}
-	if rcaNonJointSeries(series) != 2 {
+	if rcaPrimarySeries(series) != 2 {
 		t.Fatal("non-joint count")
 	}
-	kept, dropped := trimRCAJointSeries(series, 3)
-	if dropped != 1 || len(kept) != 3 || kept[0].ID != "transaction/a" || kept[1].ID != rca.SeriesJointPrefix+"1" || kept[2].ID != "imported/x" {
-		t.Fatalf("trim %+v dropped %d", kept, dropped)
+	kept, dropped := trimRCAYieldingSeries(series, 3)
+	if len(dropped) != 1 || len(kept) != 3 || kept[0].ID != "transaction/a" || kept[1].ID != rca.SeriesJointPrefix+"1" || kept[2].ID != "imported/x" {
+		t.Fatalf("trim %+v dropped %+v", kept, dropped)
 	}
-	if kept, dropped := trimRCAJointSeries(series, 10); dropped != 0 || len(kept) != 4 {
+	if kept, dropped := trimRCAYieldingSeries(series, 10); len(dropped) != 0 || len(kept) != 4 {
 		t.Fatal("trimmed within the budget")
 	}
 }

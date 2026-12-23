@@ -52,12 +52,12 @@ describe('root cause block', () => {
     expect(snapshot.facts?.[0].value).toContain('2 supported hypotheses')
     const table = snapshot.tables![0]
     expect(table.caption).toBe('Hypotheses')
-    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Would disprove it', 'Contradicting evidence'])
+    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Path', 'Would disprove it', 'Contradicting evidence'])
     expect(table.rows.map(row => row[0])).toEqual(['#1', '#2'])
     expect(table.rows[0][1]).toBe(rcaSignatureLabel('connection_pool_exhaustion'))
     expect(table.rows[0][2]).toBe(rcaConfidenceLabel('high'))
-    expect(table.rows[0][4]).toBe('Pool waits stay flat.')
-    expect(table.rows[1][4]).toBe('No falsification check is defined for this signature.')
+    expect(table.rows[0][5]).toBe('Pool waits stay flat.')
+    expect(table.rows[1][5]).toBe('No falsification check is defined for this signature.')
     // No anomalies: no empty second table.
     expect(snapshot.tables).toHaveLength(1)
     expect(snapshot.notes?.some(note => note.startsWith('Evidence coverage gaps'))).toBe(true)

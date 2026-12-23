@@ -73,7 +73,11 @@ const (
 // archive.13: long series are coarsened, not cut; counters read at an instant
 // are rated; dependency timing counts action rows only; provider metrics carry
 // their polarity; and coverage says what was skipped or not read.
-const rcaArchiveAdapterVersion = "archive.13"
+// archive.14: every dependency the run's requests reached gives server time,
+// error rate, total time and throughput beside its connection timing, for the
+// busiest dependencies rather than the first; rows are placed in intervals on
+// the clock the transaction series use.
+const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.
@@ -1182,11 +1186,11 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	// calls the graph is built from.
 	counter := newValidityResultCounter(archiveValidityIntervals(manifest, summaries))
 	calls := newGraphCallCollector()
-	phases := newNetworkPhaseCollector(summaries, manifest.TransactionsFile)
+	dependencies := newDependencyCollector(manifest, summaries)
 	if err := forEachArchiveTransactionContext(readCtx, record, func(tx *TransactionEvent) error {
 		counter.add(tx.Timestamp)
 		calls.add(tx)
-		phases.add(tx)
+		dependencies.add(tx)
 		return readCtx.Err()
 	}); err != nil {
 		return nil, nil, readErr(err)
@@ -1222,24 +1226,19 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		Phases:     phaseAttributions,
 	}
 	observations := newGraphObservationCollector()
-	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe); err != nil {
+	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, dependencies); err != nil {
 		return nil, nil, err
-	}
-	// The run's own connection timing per dependency joins the detected
-	// series, for the network-phase signature.
-	input.Detection.Series = append(input.Detection.Series, phases.series()...)
-	if phases.truncated {
-		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationPhaseEvidence, Detail: fmt.Sprintf("network timing was kept for the first %d dependencies", maxPhaseDependencies)})
 	}
 	// Associated analysis datasets join as imported series, at the revisions
 	// the evidence froze, within what the series budget leaves.
-	// Joint action-dimension slices rank last (no hypothesis uses them): the
+	// Joint action-dimension slices and detail series rank last (no hypothesis
+	// uses them): the
 	// series kinds read below may take the room they hold, and they give way
 	// at the end.
 	if frozen && len(evidence.Datasets) > 0 {
 		limit := -1
 		if budget.MaxSeries > 0 {
-			limit = max(0, budget.MaxSeries-rcaNonJointSeries(input.Detection.Series))
+			limit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
 		}
 		imported, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare)
 		if err != nil {
@@ -1252,7 +1251,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	// document p75 series, within what the series budget leaves.
 	documentLimit := -1
 	if budget.MaxSeries > 0 {
-		documentLimit = max(0, budget.MaxSeries-rcaNonJointSeries(input.Detection.Series))
+		documentLimit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
 	}
 	documents, limitations, err := rcaBrowserDocumentSeries(ctx, record, manifest, summaries, documentLimit, budget.MaxSeriesPoints)
 	if err != nil {
@@ -1270,10 +1269,9 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		}
 	}
 	if budget.MaxSeries > 0 {
-		var gaveWay int
-		if input.Detection.Series, gaveWay = trimRCAJointSeries(input.Detection.Series, budget.MaxSeries); gaveWay > 0 {
-			input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d joint action-dimension series gave way to imported and document series within the series budget", gaveWay)})
-		}
+		var gaveWay []rca.Series
+		input.Detection.Series, gaveWay = trimRCAYieldingSeries(input.Detection.Series, budget.MaxSeries)
+		input.Detection.Limitations = append(input.Detection.Limitations, rcaYieldedLimitations(gaveWay)...)
 	}
 	if frozen && evidence.DatasetsTruncated {
 		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationImportedDatasetsCut, Detail: fmt.Sprintf("more than %d analysis datasets are associated with the run; the first %d by ID were judged", rcaMaxImportedDatasets, rcaMaxImportedDatasets)})
@@ -1339,9 +1337,11 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, timing, providers, imported, joint, documents, devices := 0, 0, 0, 0, 0, 0, 0
+	transactions, dependencies, providers, imported, joint, documents, devices, details := 0, 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
+		case series.Role == rca.RoleDetail:
+			details++
 		case series.Kind == rca.SeriesDevice:
 			devices++
 		case series.Kind == rca.SeriesProvider:
@@ -1353,7 +1353,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		case strings.HasPrefix(series.ID, rca.SeriesJointPrefix):
 			joint++
 		case strings.HasPrefix(series.ID, rca.NodeDependency+"/"):
-			timing++
+			dependencies++
 		default:
 			transactions++
 		}
@@ -1365,7 +1365,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	case rcaDetectionEvidenceLimited(detection.Limitations):
 		seriesStatus = rca.CoveragePartial
 	}
-	seriesDetail := fmt.Sprintf("%d transaction series, %d dependency timing series, %d provider series, %d load levels", transactions, timing, providers, len(detection.Levels))
+	seriesDetail := fmt.Sprintf("%d transaction series, %d dependency series, %d provider series, %d load levels", transactions, dependencies, providers, len(detection.Levels))
 	if imported > 0 || joint > 0 {
 		seriesDetail += fmt.Sprintf(", %d imported series, %d joint action-dimension series", imported, joint)
 	}
@@ -1374,6 +1374,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if devices > 0 {
 		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
+	}
+	if details > 0 {
+		seriesDetail += fmt.Sprintf(", %d detail series", details)
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "detection_series", Status: seriesStatus, Detail: seriesDetail})
 	topology := rca.CoverageComplete
@@ -1439,7 +1442,7 @@ func rcaSidecarCoverage(name, state string) rca.Coverage {
 // rcaBaselineArchive is the baseline run's archive as the assessment reads it
 // before the engine's budget starts: the record under its materialization
 // lease, its manifest, the workload qualification against the run, its
-// interval summaries and the network phases of its rows. What could not be
+// interval summaries and the dependencies its rows reached. What could not be
 // read is recorded, so the comparison reports it as the baseline's coverage
 // rather than failing the analysis. The lease is held until release.
 type rcaBaselineArchive struct {
@@ -1456,8 +1459,8 @@ type rcaBaselineArchive struct {
 	qualification   rca.WorkloadQualification
 	summaries       []IntervalSummaryRecord
 	summariesErr    error
-	phases          *networkPhaseCollector
-	phasesErr       error
+	dependencies    *dependencyCollector
+	rowsErr         error
 }
 
 // comparable reports whether the baseline's series can be compared with the
@@ -1477,7 +1480,7 @@ func (b *rcaBaselineArchive) release() {
 // readRCABaselineArchive reads the baseline run's archive: materializing it,
 // its manifest and digest check, the workload qualification against the run
 // and, unless the workload is unqualified, its interval summaries and one
-// pass over its rows for network phases. It is the archive's size that
+// pass over its rows for the dependencies they reached. It is the archive's size that
 // bounds this, as for the run's own archive, so it runs before the engine's
 // budget starts.
 func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiveManifest, baselineID, digest string) *rcaBaselineArchive {
@@ -1519,11 +1522,11 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 	if b.summaries, b.summariesErr = readAllArchiveSummariesContext(ctx, record); b.summariesErr != nil {
 		return b
 	}
-	// The baseline's own connection timing, so network phases can be
-	// compared at the same level too.
-	b.phases = newNetworkPhaseCollector(b.summaries, baselineManifest.TransactionsFile)
-	b.phasesErr = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
-		b.phases.add(tx)
+	// The baseline's own dependencies, so theirs can be compared at the same
+	// level too.
+	b.dependencies = newDependencyCollector(baselineManifest, b.summaries)
+	b.rowsErr = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
+		b.dependencies.add(tx)
 		return ctx.Err()
 	})
 	return b
@@ -1544,18 +1547,21 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 	if b.summariesErr == nil {
 		var evidence rca.DetectionInput
 		var err error
-		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil); err == nil {
-			if b.phasesErr == nil {
-				evidence.Series = append(evidence.Series, b.phases.series()...)
-			} else {
-				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationPhaseEvidence, Detail: "the baseline's rows could not be read: " + b.phasesErr.Error()})
+		dependencies := b.dependencies
+		if b.rowsErr != nil {
+			// Part of its rows would read as a change of its own.
+			dependencies = nil
+		}
+		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, dependencies); err == nil {
+			if b.rowsErr != nil {
+				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's rows could not be read: " + b.rowsErr.Error()})
 			}
 			// The baseline's browser document tuples, so a document series
 			// is judged against the same tuple of the baseline run.
 			// As for the run itself, joint slices give way to them.
 			documentLimit := -1
 			if budget.MaxSeries > 0 {
-				documentLimit = max(0, budget.MaxSeries-rcaNonJointSeries(evidence.Series))
+				documentLimit = max(0, budget.MaxSeries-rcaPrimarySeries(evidence.Series))
 			}
 			documentsIncomplete := false
 			if documents, limitations, docErr := rcaBrowserDocumentSeries(ctx, b.record, b.manifest, b.summaries, documentLimit, budget.MaxSeriesPoints); docErr == nil {
@@ -1569,10 +1575,9 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: "the baseline's browser document evidence could not be read: " + docErr.Error()})
 			}
 			if budget.MaxSeries > 0 {
-				var gaveWay int
-				if evidence.Series, gaveWay = trimRCAJointSeries(evidence.Series, budget.MaxSeries); gaveWay > 0 {
-					evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d of the baseline's joint action-dimension series gave way to its document series within the series budget", gaveWay)})
-				}
+				var gaveWay []rca.Series
+				evidence.Series, gaveWay = trimRCAYieldingSeries(evidence.Series, budget.MaxSeries)
+				evidence.Limitations = append(evidence.Limitations, rcaYieldedLimitations(gaveWay)...)
 			}
 			// What limited the baseline's own evidence limits every
 			// comparison with it.
@@ -1610,36 +1615,4 @@ func rcaDetectionEvidenceLimited(limitations []rca.Limitation) bool {
 		}
 	}
 	return false
-}
-
-// rcaNonJointSeries counts the series that are not joint action-dimension
-// slices.
-func rcaNonJointSeries(series []rca.Series) int {
-	count := 0
-	for _, s := range series {
-		if !strings.HasPrefix(s.ID, rca.SeriesJointPrefix) {
-			count++
-		}
-	}
-	return count
-}
-
-// trimRCAJointSeries drops joint action-dimension slices, the last first,
-// until at most limit series remain. It returns how many it dropped.
-func trimRCAJointSeries(series []rca.Series, limit int) ([]rca.Series, int) {
-	excess := len(series) - limit
-	if excess <= 0 {
-		return series, 0
-	}
-	out := make([]rca.Series, 0, len(series))
-	dropped := 0
-	for i := len(series) - 1; i >= 0; i-- {
-		if dropped < excess && strings.HasPrefix(series[i].ID, rca.SeriesJointPrefix) {
-			dropped++
-			continue
-		}
-		out = append(out, series[i])
-	}
-	slices.Reverse(out)
-	return out, dropped
 }

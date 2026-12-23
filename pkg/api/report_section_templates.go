@@ -452,6 +452,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <div class="finding-body"><dl>
     {{if .Explains}}<dt>Explains</dt><dd>{{join .Explains}}</dd>{{end}}
     {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
+    {{if .Path}}<dt>Path</dt><dd>{{range $i, $n := .Path}}{{if $i}} &rarr; {{end}}{{$n}}{{end}}</dd>{{end}}
     {{range .Chain}}<dt>Evidence</dt><dd>{{.}}</dd>{{end}}
     {{if .Reasons}}<dt>Confidence</dt><dd><ul>{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
     {{if $.RootCause}}{{if eq $.RootCause.Source "v2"}}<dt>Contradicting evidence</dt><dd>{{if .Contradicting}}{{join .Contradicting}}{{else}}None found{{end}}</dd>

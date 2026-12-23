@@ -18,7 +18,9 @@ import (
 // signatures.v5 groups support by the entity measured, reads metric names
 // more exactly, with their polarity, and says "stayed flat" only of evidence
 // judged through the symptom's window.
-const Version = "signatures.v5"
+// signatures.v6 adds downstream_slowdown and downstream_errors, judged on the
+// run's own per-dependency series.
+const Version = "signatures.v6"
 
 // Evidence kinds: what a series measures.
 const (
@@ -48,6 +50,11 @@ const (
 	// KindAppCrash is a device's app crashes and not-responding events
 	// (a mobile observer's crash count per interval window).
 	KindAppCrash = "app_crash"
+	// KindDownstreamLatency and KindDownstreamErrors are a dependency's
+	// server time and error rate as the run's requests to it measured them:
+	// causes, apart from the latency and errors a symptom is made of.
+	KindDownstreamLatency = "downstream_latency"
+	KindDownstreamErrors  = "downstream_errors"
 )
 
 // Directions an anomaly moves in.
@@ -407,7 +414,7 @@ func All() []Signature {
 		ResourcePressure, GarbageCollection, PoolExhaustion, ConsumerLag, Rebalance,
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
-		DeviceAppCrash,
+		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors,
 	}
 }
 

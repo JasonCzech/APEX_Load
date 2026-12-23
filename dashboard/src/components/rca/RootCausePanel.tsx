@@ -18,6 +18,7 @@ import {
   rcaAnomalyWindow,
   rcaCollapseLabels,
   rcaConfidenceLabel,
+  rcaHypothesisPath,
   rcaHypothesisWindow,
   rcaLargestChanges,
   rcaLimitationLabel,
@@ -133,6 +134,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     group.effects.push(label(step.to))
     chainGroups.set(key, group)
   }
+  const path = rcaHypothesisPath(assessment, hypothesis)
   const chain = [...chainGroups].map(([key, g]) => ({ key, text: `${g.cause} ${g.relation} ${rcaCollapseLabels(g.effects).join(', ')}` }))
   return (
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
@@ -144,6 +146,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
       </div>
       <p><strong>Explains:</strong> {rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded'}</p>
+      {path && <p><strong>Path:</strong> {path}</p>}
       {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>

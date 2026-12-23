@@ -22271,6 +22271,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            path:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
@@ -22428,6 +22432,10 @@ paths:
                               id:
                                 type: string
                               limitations:
+                                type: array
+                                items:
+                                  type: string
+                              path:
                                 type: array
                                 items:
                                   type: string
@@ -581117,6 +581125,10 @@ paths:
                             type: array
                             items:
                               type: string
+                          path:
+                            type: array
+                            items:
+                              type: string
                           rank:
                             type: integer
                             format: int64
@@ -581310,6 +581322,10 @@ paths:
                             id:
                               type: string
                             limitations:
+                              type: array
+                              items:
+                                type: string
+                            path:
                               type: array
                               items:
                                 type: string
@@ -584628,6 +584644,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            path:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
@@ -586173,6 +586193,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            path:
+                              type: array
+                              items:
+                                type: string
                             rank:
                               type: integer
                               format: int64
@@ -587265,6 +587289,10 @@ paths:
                               items:
                                 type: string
                             nodes:
+                              type: array
+                              items:
+                                type: string
+                            path:
                               type: array
                               items:
                                 type: string
@@ -589220,6 +589248,10 @@ paths:
                               items:
                                 type: string
                             nodes:
+                              type: array
+                              items:
+                                type: string
+                            path:
                               type: array
                               items:
                                 type: string

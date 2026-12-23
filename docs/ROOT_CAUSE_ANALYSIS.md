@@ -140,7 +140,7 @@ Rerun with `go test ./pkg/rca -run '^$' -bench BenchmarkRCA -benchtime 5x`.
 
 ## Root-cause onset detection
 
-Onset detection (`pkg/rca/detect.go`, parameters `detect.v5` in
+Onset detection (`pkg/rca/detect.go`, parameters `detect.v6` in
 `detect_params.go`, recorded in each assessment's `detection` block) finds
 where a series changed and whether it recovered. It reads only frozen
 evidence.
@@ -175,6 +175,22 @@ evidence.
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
   still needs a qualified baseline run.
+- **Dependency series.** Each dependency the run's requests reached gives, per
+  interval, `dependency/<label>/server_ms` (the p95 of time to first byte less
+  DNS, connect and TLS time) and `error_rate`, which can be causes, and
+  `total_ms` (p95) and `throughput`, which are detail: detected, never a
+  symptom or a cause. A percentile or rate needs five requests in the interval,
+  otherwise it is a gap; a request without a first-byte time gives no server
+  time rather than zero. Only action rows count, so a transaction wrapping a
+  request does not count it twice. The requests that spent any DNS, connect or
+  TLS time also give `dns_ms`, `connect_ms` and `tls_ms`, averaged per
+  interval. Percentiles are read from buckets 1% wide. A row belongs to the
+  interval its transaction series counts it in: the one it completed in beside
+  live interval distributions, the one it started in beside rebuilt ones. The
+  64 busiest dependencies are judged (`dependency_series_cut`) of up to 256
+  measured (`dependency_candidates_cut`, which also says when the collector's
+  64 MiB bound dropped the least busy). A baseline run's are built the same
+  way, so they are compared at the same level too.
 - **Joint and imported series.** Joint interval evidence (version 3) becomes
   series on its exact `[action, network profile, hierarchy, phase]` tuple
   (`action_dimensions/<tuple>/p95_ms`, `error_rate`, `throughput`), measuring
@@ -205,9 +221,11 @@ evidence.
   resource limits, an invalid resource configuration) stop the imported
   reads with one `imported_dataset_unavailable` limitation. A dataset is checked again after its reads and dropped
   (`imported_dataset_changed`) if it changed or lost its association
-  meanwhile. Joint slices rank last within the series budget: imported and
-  document series take the room they hold, and under the anomaly cap their
-  anomalies never displace those of a series that can be a symptom or cause.
+  meanwhile. The series budget goes to transactions, then
+  dependencies, monitor, device, imported and document series; joint slices
+  give way to all of these, and detail series to joint slices too. Under the
+  anomaly cap neither's anomalies displace those of a series that can be a
+  symptom or cause.
 - **Provider series IDs** pair a run's series with a baseline run's. They
   leave out the scenario the run was launched from (the series' identity keeps
   it), so a copied scenario or an ad-hoc run still pairs. They keep the host
@@ -262,7 +280,7 @@ evidence.
   not "not measured". The device summary and the report hold only these
   per-interval counts; running totals (for MP7.2's crash SLA) are derived
   from them.
-  Device series rank with dependency timing in the series budget, ahead of
+  Device series rank with dependencies under the anomaly cap, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
 - **Levels.** Only buckets inside a steady load level are judged: the same
   settled spans validity and baseline comparison use, which skip each level's
@@ -486,7 +504,7 @@ points and the mapping decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v5` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v6` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series.
 
@@ -503,19 +521,19 @@ errors, or falling throughput, on a transaction or action series.
   crashes, crashed, ANR, not responding; after scaling, so a pod's restarts
   stay scaling), and the queue depth, arrival rate and
   residence time Little's law reads. Only the run's own device crash series
-  are `app_crash` evidence (they count as measured, like dependency timing);
+  are `app_crash` evidence (they count as measured, like dependency series);
   a monitor series the classifier calls a crash count is never evidence for
-  `device_app_crash`. The run's own DNS, connect and TLS time
-  per dependency, averaged per interval over the requests that spent any,
-  become `dependency/<label>/dns_ms`, `connect_ms` and `tls_ms` series and are
-  detected like any other; the baseline run's are built the same way, so
-  they are compared at the same level too.
+  `device_app_crash`. The run's own dependency
+  series are `downstream_latency` (server time), `downstream_errors` (error
+  rate), and DNS, connect and TLS evidence.
 - **Window and path.** For each symptom, the anomalies of the same scope that
   began within five minutes before its onset and before its end are
   candidates. The graph is walked from the symptom's transaction or action
   through used `calls`, `contains`, `maps_to` and `shares_infrastructure`
   edges (eight hops at most); evidence on a reached node, or on one of its
-  aliases, is connected. Only series detection judged in the symptom's scope
+  aliases, is connected. Once the run recorded which dependencies the
+  symptom calls, the server time and errors of any other dependency are not
+  evidence for it. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
   nothing by staying quiet. An indicator "stayed within its baseline" only if
   it was judged through at least 90% of the symptom's window and did not move
@@ -530,7 +548,10 @@ errors, or falling throughput, on a transaction or action series.
 - **Signatures.** `resource_pressure`, `garbage_collection`,
   `pool_exhaustion`, `consumer_lag`, `rebalance`, `dead_letters`, `retries`,
   `cold_start`, `database_wait`, `network_phase`, `kv_cache_saturation`,
-  `gpu_compute_saturation`, `inference_queueing`, `rate_limited` and
+  `gpu_compute_saturation`, `inference_queueing`, `rate_limited`,
+  `downstream_slowdown` (a dependency's server time rose; explains latency and
+  throughput), `downstream_errors` (its error rate rose; explains errors,
+  latency and throughput) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per
@@ -602,13 +623,18 @@ errors, or falling throughput, on a transaction or action series.
   chain of onsets, the supporting
   and contradicting evidence, the other supported signatures for the same
   symptoms, the falsification check, limitations naming competitors that
-  could not be judged, and the graph nodes the supporting evidence measured.
+  could not be judged, the graph nodes the supporting evidence measured, and
+  the `path` through the graph from a symptom to the strongest connected
+  evidence (transaction, action, dependency and whatever lies behind it).
   Confidence is `high` when one supporting series is both connected and
   preceding, and nothing contradicts; `medium` when connected; `low` otherwise, with the reasons. Validity caps
   it: an invalid run's hypotheses are all `low`, and a suspect or unknown
   run's at most `medium`, because its symptoms may come from the load
   generators (`validity_caps_confidence`). They are ranked by confidence,
-  then score, then the number of symptoms explained, and the best 100 kept;
+  then score, then the number of symptoms explained. A supported cause that
+  lies behind a slow or failing dependency and explains one of the same
+  symptoms then ranks just above that dependency's own hypothesis, because it
+  says why the dependency slowed. The best 100 are kept;
   the validity cap is applied after ranking, so a capped run keeps the order
   its evidence earned.
 - **Outcome.** `supported` with any hypothesis; `insufficient_evidence` when
@@ -714,7 +740,9 @@ returning v1.
   and reads unscored telemetry as unknown rather than healthy; `archive.12`
   adds the device crash series; `archive.13` coarsens long series, rates
   counters read at an instant, counts only action rows in dependency timing
-  and says which evidence was skipped or not read). Changing a value makes a new analysis; a change to
+  and says which evidence was skipped or not read; `archive.14` adds the
+  dependencies' server time, errors, total time and throughput and reads the
+  busiest dependencies rather than the first). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
