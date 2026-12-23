@@ -21,8 +21,8 @@ import (
 // signatures.v6 adds downstream_slowdown, downstream_errors and payload_growth,
 // judged on the run's own per-dependency series, and lets the kind of failure that rose
 // favour a signature. It also adds
-// provider_event, signatures that never pass a ceiling of confidence, and
-// load_generator.
+// provider_event, signatures that never pass a ceiling of confidence,
+// load_generator and broker_backlog.
 const Version = "signatures.v6"
 
 // Evidence kinds: what a series measures.
@@ -208,6 +208,9 @@ type Signature struct {
 	// for the signature to be judged.
 	Required   []string
 	Indicators []Indicator
+	// Principal, when set, is the indicator kind the others only add to: while
+	// it has not risen in time they support nothing.
+	Principal string
 	// Symptoms are the symptom kinds the signature can explain.
 	Symptoms      []string
 	Competing     []string
@@ -312,6 +315,9 @@ func (s Signature) Judge(ctx Context) Result {
 		r.Verdict, r.Missing = MissingEvidence, append([]string{}, s.Required...)
 		return r
 	}
+	led := s.Principal == "" || slices.ContainsFunc(ctx.Observations, func(o Observation) bool {
+		return o.Kind == s.Principal && o.Order != Follows && s.indicates(o)
+	})
 	moved := map[string]bool{}
 	var support, late []contribution
 	// After-onset (InWindow) support is weak and, however many series give
@@ -320,7 +326,7 @@ func (s Signature) Judge(ctx Context) Result {
 	var underWay, underWayCap float64
 	for _, o := range ctx.Observations {
 		indicator := s.indicates(o)
-		if !indicator {
+		if !indicator || !led && o.Kind != s.Principal {
 			continue
 		}
 		moved[o.Kind] = true
@@ -358,6 +364,9 @@ func (s Signature) Judge(ctx Context) Result {
 	explained := false
 	for _, indicator := range s.Indicators {
 		available := ctx.Available[indicator.Kind]
+		if s.Principal != "" && indicator.Kind != s.Principal {
+			continue
+		}
 		if !available.Any || available.Partial || moved[indicator.Kind] || len(r.Supporting) > 0 {
 			continue
 		}
@@ -501,7 +510,7 @@ func All() []Signature {
 		ResourcePressure, GarbageCollection, PoolExhaustion, ConsumerLag, Rebalance,
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
-		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator,
+		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator, BrokerBacklog,
 	}
 }
 

@@ -39,6 +39,7 @@ const (
 	// problems, alerts and error logs, or the run's own failovers. Events
 	// says by which rule it is judged.
 	SeriesEvent = "event"
+	// SeriesBroker (messaging.go) is a message broker's own state.
 )
 
 // SeriesUnitPer100Requests is the unit of a rate that can pass 100%.
@@ -232,7 +233,7 @@ func (s Series) role() string {
 			return RoleSymptom
 		}
 	}
-	if s.External() || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
+	if s.External() || s.Kind == SeriesBroker || s.eventRule() != "" || strings.HasPrefix(s.ID, NodeDependency+"/") || measures(s) == signatures.KindRateLimit {
 		return RoleCause
 	}
 	return RoleContext
@@ -695,7 +696,7 @@ func seriesRank(s Series) int {
 		return 4
 	case strings.HasPrefix(s.ID, SeriesJointPrefix):
 		return 3
-	case s.External(), s.Kind == SeriesEvent, strings.HasPrefix(s.ID, SeriesGenerator+"/"):
+	case s.External(), s.Kind == SeriesEvent, strings.HasPrefix(s.ID, SeriesBroker+"/"), strings.HasPrefix(s.ID, SeriesGenerator+"/"):
 		return 2
 	case strings.HasPrefix(s.ID, NodeDependency+"/"), s.Kind == SeriesDevice:
 		return 1
@@ -1072,10 +1073,14 @@ func medianSorted(sorted []float64) float64 {
 }
 
 // unitFloor is the smallest scale a series' unit allows: 5 ms of latency, 0.5
-// points of error rate, a tenth of a request per second, 1 KiB of response.
+// points of error rate, a tenth of a request per second, 1 KiB of response, 10
+// messages of backlog.
 func unitFloor(s Series, p DetectParams) float64 {
-	if s.Measures == signatures.KindPayloadSize {
+	switch {
+	case s.Measures == signatures.KindPayloadSize:
 		return p.PayloadFloorBytes
+	case s.Unit == SeriesUnitMessages && (s.Measures == signatures.KindQueueDepth || s.Measures == signatures.KindConsumerLag):
+		return p.BacklogFloor
 	}
 	switch s.Kind {
 	case SeriesLatency:
@@ -1094,7 +1099,7 @@ func unitFloor(s Series, p DetectParams) float64 {
 		return p.LatencyFloorMs * 1e3
 	case "ns", "nanosecond", "nanoseconds":
 		return p.LatencyFloorMs * 1e6
-	case "%", "percent", SeriesUnitPer100Requests:
+	case "%", "percent", SeriesUnitPer100Requests, SeriesUnitPer100Messages:
 		return p.ErrorRateFloorPct
 	case "score":
 		return p.ScoreFloor

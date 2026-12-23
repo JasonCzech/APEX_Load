@@ -232,6 +232,31 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 			}
 			limit -= len(own)
 		}
+		// What the clients measured of their messages and the brokers of their
+		// queues counts among the dependencies' series.
+		messages, cut := rows.messaging.series()
+		input.Limitations = append(input.Limitations, cut...)
+		if limit >= 0 && len(messages) > limit {
+			ownDropped += len(messages) - limit
+			input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationMessagingDimensionsCut, Detail: fmt.Sprintf("the series budget left out %d client measures of queues and topics", len(messages)-limit)})
+			messages = messages[:limit]
+		}
+		own = append(own, messages...)
+		if limit >= 0 {
+			limit -= len(messages)
+		}
+		brokers, dropped, cut, err := readBrokerSeries(ctx, record, manifest, rows.messaging, budgeter, limit, budget.MaxSeriesPoints)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return input, ctxErr
+		}
+		if err != nil {
+			unreadable("the brokers' state", err)
+		}
+		input.Limitations = append(input.Limitations, cut...)
+		own, ownDropped = append(own, brokers...), ownDropped+dropped
+		if limit >= 0 {
+			limit = max(0, limit-len(brokers))
+		}
 	}
 	monitors := newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	cut, unknown, rated, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, observe)
@@ -761,6 +786,10 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+		}
+		if point.MetricVersion == managementMetricVersion && manifest.MonitorManagementFile != "" {
+			// readBrokerSeries reads the snapshots these repeat.
+			return nil
 		}
 		if point.Provider == nil {
 			skip(point.Source, "no provider semantics")

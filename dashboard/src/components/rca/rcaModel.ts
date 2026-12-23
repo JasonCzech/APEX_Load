@@ -78,6 +78,7 @@ const SIGNATURE_LABELS: Record<string, string> = {
   pool_exhaustion: 'Pool exhaustion',
   provider_event: 'Provider event',
   load_generator: 'Load generator',
+  broker_backlog: 'Broker backlog',
   rebalance: 'Consumer rebalance',
   resource_pressure: 'Resource pressure',
   payload_growth: 'Larger responses',
@@ -161,9 +162,18 @@ export function parseRcaSeries(id: string): RcaSeriesRef {
   if (parts[0] === 'event' && parts.length >= 4) {
     return { dimension: 'event', provider: parts[1], name: parts.slice(2, -1).join('/'), metric: parts[parts.length - 1] }
   }
+  // dependency/<label>/messaging/<metric> and
+  // dependency/<label>/broker/<consumer group>/<metric>.
+  if (parts[0] === 'dependency' && MESSAGING_METRICS.has(parts[parts.length - 1])) {
+    const at = parts.findIndex((part, i) => i > 1 && i < parts.length - 1 && (part === 'messaging' || part === 'broker'))
+    if (at > 0) return { dimension: 'dependency', name: [...parts.slice(1, at), ...parts.slice(at + 1, -1)].join('/'), metric: parts[parts.length - 1] }
+  }
   if (parts.length >= 3) return { dimension: parts[0], name: parts.slice(1, -1).join('/'), metric: parts[parts.length - 1] }
   return { dimension: '', name: id, metric: '' }
 }
+
+// Go rcaMessagingMetrics.
+const MESSAGING_METRICS = new Set(['offset_lag', 'age_ms', 'redelivery_rate', 'ack_ms', 'depth', 'lag', 'dead_letter'])
 
 // Go rcaErrorClassTitles.
 const ERROR_CLASS_LABELS: Record<string, string> = {
@@ -205,6 +215,13 @@ const METRIC_LABELS: Record<string, string> = {
   failover: 'controller failovers',
   vuser_restart: 'VUsers started again',
   refused_requests_pct: 'requests refused by the generator',
+  offset_lag: 'consumer offset lag',
+  age_ms: 'message age',
+  redelivery_rate: 'redeliveries',
+  ack_ms: 'acknowledgement time',
+  depth: 'queue depth',
+  lag: 'consumer lag at the broker',
+  dead_letter: 'dead-lettered messages',
   problem: 'problems',
   alert: 'firing alerts',
   alert_pending: 'pending alerts',

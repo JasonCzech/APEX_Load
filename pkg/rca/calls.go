@@ -342,11 +342,8 @@ type dependencyFit struct {
 // fit compares a change of a dependency the symptom calls with the symptom's
 // own. A dependency's series pools every call to it, so one that others call
 // too may have changed only for them.
-func (w symptomWalk) fit(symptom, cause Anomaly, kind, evidence string, change *stepChange) dependencyFit {
-	name, _, _ := strings.Cut(strings.TrimPrefix(cause.Series, NodeDependency+"/"), "\x00")
-	if i := strings.LastIndex(name, "/"); i > 0 {
-		name = name[:i]
-	}
+func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence string, change *stepChange) dependencyFit {
+	name := causeDependency(cause.Series, nodes)
 	dependency := DependencyNodeID(name)
 	others := w.otherCallers(dependency)
 	ms, failures, known := w.ownChange(dependency, change)
@@ -367,6 +364,10 @@ func (w symptomWalk) fit(symptom, cause Anomaly, kind, evidence string, change *
 	if others > 0 {
 		shared = dependencyFit{ceiling: ConfidenceMedium, reason: fmt.Sprintf("%s is also called outside the symptom (%d other callers), and nothing shows that the symptom's own calls to it changed", name, others)}
 	}
+	if queueState(evidence) {
+		// A queue's state is the same for all of its clients.
+		shared = dependencyFit{ceiling: ConfidenceHigh}
+	}
 	slowed := evidence == signatures.KindDownstreamLatency || evidence == signatures.KindPayloadSize
 	failed := evidence == signatures.KindDownstreamErrors
 	switch {
@@ -375,7 +376,7 @@ func (w symptomWalk) fit(symptom, cause Anomaly, kind, evidence string, change *
 	case kind == signatures.KindErrors && failed && known && change.addedFailures() >= ContributionMinFailures:
 		added := change.addedFailures()
 		return bySize(failures/added, fmt.Sprintf("the symptom's own calls to %s account for %.0f of its %.0f added failures (%.0f%%)", name, math.Max(failures, 0), added, math.Max(failures/added*100, 0)), true)
-	case kind == signatures.KindLatency && evidence == signatures.KindDownstreamLatency && symptom.Effect > 0:
+	case kind == signatures.KindLatency && (evidence == signatures.KindDownstreamLatency || evidence == signatures.KindConsumerLag && cause.Unit == "ms") && symptom.Effect > 0:
 		// Pooled with other callers, a small rise may hide the symptom's own.
 		f := bySize(cause.Effect*DependencyAssumedCalls/symptom.Effect, fmt.Sprintf("%s rose by %s against the symptom's %s, too little to explain it unless each transaction calls it many times", name, millis(cause.Effect), millis(symptom.Effect)), others == 0)
 		if f.ceiling == ConfidenceHigh {

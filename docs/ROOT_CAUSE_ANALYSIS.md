@@ -217,6 +217,35 @@ evidence.
   the least busy dependencies (`dependency_candidates_cut`). Only the last
   limits what can be concluded. A baseline run's are built the same
   way, so they are compared at the same level too.
+- **Message queues.** What the run's clients measured of their messages gives
+  `dependency/<label>/messaging/<measure>`: `ack_ms` (acknowledgement time),
+  `age_ms` (message age), `offset_lag`, and `redelivery_rate` per 100 messages
+  received (JMS only: the other consumers are not told of a redelivery). Each is
+  the mean over its window's messages; the largest single value is only named in
+  the evidence locator, and there are no percentiles. Windows are widened and
+  matched with the baseline's as for a rate of requests, and a change must pass
+  the sampling error of its mean. The interval summaries name a queue by
+  protocol family and name; the rows of the same action say which dependency
+  that is, and where they name several (a topic and its consumer groups) the
+  series is of all of them. The 128 busiest queues and topics are read
+  (`messaging_dimensions_cut`); intervals that dropped part of what they saw,
+  and measures with fewer than five messages in most windows, are
+  `messaging_evidence_incomplete`.
+  The message brokers' own state, from the archived management polls, gives
+  `dependency/<label>/broker/<measure>`: `depth` (Service Bus active messages,
+  Solace), `dead_letter` (Service Bus) and `lag` (Kafka, summed over the
+  partitions of one consumer group and never across groups). A consumer group or
+  a subscription has its name before the measure. These are gauges at each
+  poll. A poll that failed, that observed something longer ago than the time
+  between polls, or that missed a partition of a group is a gap, never a zero
+  (`broker_snapshot_stale`). A partition whose lag was seldom known is left out
+  of its group's (`messaging_evidence_incomplete`). An entity belongs to a
+  dependency only when its queue or topic has exactly the dependency's name and
+  a compatible type, and no other broker has one of that name; otherwise its
+  series is `broker/<source>/<entity>/<measure>`, connected to nothing
+  (`broker_entity_unmatched`). At most 128 entities are read, the run's own
+  first. A change of fewer than about ten messages of depth or lag is noise.
+  Brokers do not report rebalances here.
 - **Client-observed causes.** The same rows give, per dependency,
   `retry_rate` (the engine's attempts beyond the first, per 100 requests),
   `throttled_rate` (the percentage of attempts throttled, such as HTTP 429)
@@ -758,7 +787,7 @@ errors, or falling throughput, on a transaction or action series.
   change, that counts against it by 0.5; when the download time cannot be
   divided between dependencies, or did not grow, it is at most `medium`),
   `provider_event` (see Provider events below), `load_generator` (see Load
-  generators below) and
+  generators below), `broker_backlog` (see Message queues below) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per
@@ -863,6 +892,16 @@ errors, or falling throughput, on a transaction or action series.
   `provider_events_unconnected`. A provider that recorded no event says nothing
   of what else was measured, so it does not turn `insufficient_evidence` into
   `no_supported_hypothesis`.
+- **Message queues.** `broker_backlog` explains latency and throughput by a
+  queue whose depth grew. Consumer lag and the arrival rate only add to it: with
+  no growing depth they support nothing, though lag alone still supports
+  `consumer_lag`. A depth is evidence only when its series names a queue, never
+  a disk's or a thread pool's, and one that drained before the symptom began is
+  a reason against it. It competes with `consumer_lag`, `rebalance` and
+  `dead_letters`, and is falsified when the depth drains or stays flat while the
+  symptom holds. A queue's state is shared by all of its clients, so its size
+  is not weighed against the symptom's own calls; the clients' acknowledgement
+  time and message age are, like any dependency's.
 - **New connections.** A `network_phase` hypothesis also cites the
   `new_connection_rate` of the dependencies behind it when it rose in the
   symptom's window. It adds no weight and supports nothing alone.
@@ -910,7 +949,7 @@ Capacity is reported beside the hypotheses:
   result says why there is none.
 - **Little's law** applies only at a broker queue (a queue named in the
   series' dimensions, or else the provider entity they name) whose depth, arrival rate
-  (per second) and residence time (a time unit) were all measured, in each
+  (a count per time, such as `/s`, `per minute` or `per 15 s`, read as per second) and residence time (a time unit) were all measured, in each
   steady level with at least three points of each and a depth trend that
   moves it by no more than 10% of its mean (or one message). It reports the
   time-average depth against arrival rate × residence time and their ratio.
@@ -1003,7 +1042,8 @@ returning v1.
   busiest dependencies rather than the first, and reads the actions of a run
   with authored transactions as detail and counts its steps and the kinds of
   failure, and gives the dependencies' retries, throttling, response sizes,
-  fallbacks and new connections). Changing a value makes a new analysis; a change to
+  fallbacks and new connections, the clients' message measures and the
+  brokers' queue state). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

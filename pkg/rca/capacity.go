@@ -209,8 +209,9 @@ func LittlesLawChecks(series []Series, levels []LoadLevel) []LittlesLaw {
 			out = append(out, LittlesLaw{Queue: queue, Reason: "the residence time's unit is not a time unit"})
 			continue
 		}
-		if !perSecond(q[signatures.KindArrivalRate].Unit) {
-			out = append(out, LittlesLaw{Queue: queue, Reason: "the arrival rate's unit is not per second"})
+		period, known := ratePeriod(q[signatures.KindArrivalRate].Unit)
+		if !known {
+			out = append(out, LittlesLaw{Queue: queue, Reason: "the arrival rate's unit is not a count per time"})
 			continue
 		}
 		depthSpans := segments(withSortedPoints(q[signatures.KindQueueDepth]), sorted)
@@ -229,7 +230,7 @@ func LittlesLawChecks(series []Series, levels []LoadLevel) []LittlesLaw {
 					break
 				}
 				check.Eligible, check.Depth = true, mean
-				check.ArrivalRate, check.ResidenceSeconds = meanValue(rate), meanValue(residence)*scale
+				check.ArrivalRate, check.ResidenceSeconds = meanValue(rate)/period, meanValue(residence)*scale
 				check.Predicted = check.ArrivalRate * check.ResidenceSeconds
 				if check.Predicted > 0 {
 					check.Ratio = check.Depth / check.Predicted
@@ -316,10 +317,4 @@ func secondsPer(unit string) (float64, bool) {
 		return analysis.DurationSeconds("min")
 	}
 	return 0, false
-}
-
-// perSecond reports whether a rate's unit is per second.
-func perSecond(unit string) bool {
-	u := strings.ToLower(strings.TrimSpace(unit))
-	return strings.HasSuffix(u, "/s") || strings.HasSuffix(u, "per_second") || strings.HasSuffix(u, "/sec")
 }

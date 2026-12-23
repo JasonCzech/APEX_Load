@@ -697,6 +697,7 @@ var rcaSignatureTitles = map[string]string{
 	"pool_exhaustion":     "Pool exhaustion",
 	"provider_event":      "Provider event",
 	"load_generator":      "Load generator",
+	"broker_backlog":      "Broker backlog",
 	"rebalance":           "Consumer rebalance",
 	"resource_pressure":   "Resource pressure",
 	"retries":             "Retries",
@@ -737,6 +738,13 @@ var rcaMetricTitles = map[string]string{
 	"failover":                  "controller failovers",
 	"vuser_restart":             "VUsers started again",
 	rca.SeriesGeneratorRefusals: "requests refused by the generator",
+	"offset_lag":                "consumer offset lag",
+	"age_ms":                    "message age",
+	"redelivery_rate":           "redeliveries",
+	"ack_ms":                    "acknowledgement time",
+	"depth":                     "queue depth",
+	"lag":                       "consumer lag at the broker",
+	"dead_letter":               "dead-lettered messages",
 	"problem":                   "problems",
 	"alert":                     "firing alerts",
 	"alert_pending":             "pending alerts",
@@ -745,6 +753,10 @@ var rcaMetricTitles = map[string]string{
 	"event":                     "events",
 	"error_log":                 "error logs",
 }
+
+// rcaMessagingMetrics are the measures of a queue whose series IDs say who
+// measured them.
+var rcaMessagingMetrics = map[string]struct{}{"offset_lag": {}, "age_ms": {}, "redelivery_rate": {}, "ack_ms": {}, "depth": {}, "lag": {}, "dead_letter": {}}
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,
 // action/<name>/<metric>, dependency/<label>/<metric>,
@@ -767,6 +779,13 @@ func rcaSeriesTitle(id string) string {
 	if parts[0] == rca.SeriesEvent && len(parts) >= 4 {
 		// event/<source>/<entity>/<kind>
 		parts = append([]string{parts[0]}, parts[2:]...)
+	}
+	// dependency/<label>/messaging/<metric> and
+	// dependency/<label>/broker/<consumer group>/<metric>.
+	if _, measured := rcaMessagingMetrics[metric]; measured && parts[0] == rca.NodeDependency && len(parts) >= 4 {
+		if i := slices.IndexFunc(parts[2:len(parts)-1], func(p string) bool { return p == rca.SeriesMessaging || p == rca.SeriesBroker }) + 2; i >= 2 {
+			parts = slices.Delete(slices.Clone(parts), i, i+1)
+		}
 	}
 	// transaction/<name>/errors/<class>: one kind of a transaction's failures.
 	if title, ok := rcaErrorClassTitles[metric]; ok && len(parts) >= 4 && parts[len(parts)-2] == "errors" && (parts[0] == rca.NodeTransaction || parts[0] == rca.NodeAction) {

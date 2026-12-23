@@ -584524,6 +584524,9 @@ paths:
                           params:
                             type: object
                             properties:
+                              backlog_floor_messages:
+                                type: number
+                                format: double
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -584613,6 +584616,7 @@ paths:
                               version:
                                 type: string
                             required:
+                              - backlog_floor_messages
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -586163,6 +586167,9 @@ paths:
                           params:
                             type: object
                             properties:
+                              backlog_floor_messages:
+                                type: number
+                                format: double
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -586252,6 +586259,7 @@ paths:
                               version:
                                 type: string
                             required:
+                              - backlog_floor_messages
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -587352,6 +587360,9 @@ paths:
                           params:
                             type: object
                             properties:
+                              backlog_floor_messages:
+                                type: number
+                                format: double
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -587441,6 +587452,7 @@ paths:
                               version:
                                 type: string
                             required:
+                              - backlog_floor_messages
                               - confirm_buckets
                               - cusum_h
                               - cusum_k
@@ -589401,6 +589413,9 @@ paths:
                           params:
                             type: object
                             properties:
+                              backlog_floor_messages:
+                                type: number
+                                format: double
                               confirm_buckets:
                                 type: integer
                                 format: int64
@@ -589490,6 +589505,7 @@ paths:
                               version:
                                 type: string
                             required:
+                              - backlog_floor_messages
                               - confirm_buckets
                               - cusum_h
                               - cusum_k

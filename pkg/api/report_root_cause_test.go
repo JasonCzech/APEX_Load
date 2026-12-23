@@ -85,6 +85,19 @@ func TestReportRootCauseFromV2(t *testing.T) {
 	if text := rcaEvidenceText(rca.EvidenceRef{Kind: rca.EvidenceProviderEvent, Title: "High latency", Source: "prom", Locator: "x"}); text != "High latency (event of prom)" {
 		t.Errorf("event evidence %q", text)
 	}
+	for id, want := range map[string]string{
+		"dependency/jms_queue:shop/orders/messaging/age_ms": "jms_queue:shop/orders · message age",
+		"dependency/kafka_topic:orders/broker/billing/lag":  "kafka_topic:orders/billing · consumer lag at the broker",
+		"broker/bus-1/orders/depth":                         "bus-1/orders · queue depth",
+		"dependency/broker/server_ms":                       "broker · server time",
+	} {
+		if title := rcaSeriesTitle(id); title != want {
+			t.Errorf("%s: %q", id, title)
+		}
+	}
+	if title := rcaSignatureTitles["broker_backlog"]; title != "Broker backlog" {
+		t.Fatal(title)
+	}
 	if title := rcaSeriesTitle("dependency/http:pay/response_bytes"); title != "http:pay · response size" {
 		t.Fatal(title)
 	}

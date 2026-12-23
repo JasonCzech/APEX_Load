@@ -84,7 +84,9 @@ const (
 // archived problems, changes, alerts, targets down and error logs become event
 // series, and their archive is part of the input digest. The load generators'
 // samples, the requests their own limits refused and the run's controller
-// failovers become series too.
+// failovers become series too. What the run's clients measured of their
+// messages, and the message brokers' own state of the run's queues, are
+// dependency series, and the brokers' snapshots are part of the input digest.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -296,7 +298,7 @@ func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
 	read.BrowserHARArtifacts, read.BrowserHARIncomplete, read.BrowserHAROmitted = nil, false, nil
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
-	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
+	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.MonitorManagementFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
 		if strings.TrimSpace(name) != "" {
 			inputs[name] = true
 		}
@@ -1399,7 +1401,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 			generators++
 		case series.Kind == rca.SeriesEvent:
 			events++
-		case series.Kind == rca.SeriesProvider:
+		case series.Kind == rca.SeriesProvider, strings.HasPrefix(series.ID, rca.SeriesBroker+"/"):
 			providers++
 		case series.Kind == rca.SeriesImported:
 			imported++
@@ -1689,12 +1691,12 @@ var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudg
 	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
-	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
 var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
-	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

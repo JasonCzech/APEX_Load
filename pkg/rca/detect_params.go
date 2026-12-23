@@ -37,6 +37,9 @@ type DetectParams struct {
 	// dependency's mean response size.
 	PayloadRelativeFloor float64 `json:"payload_relative_floor"`
 	PayloadFloorBytes    float64 `json:"payload_floor_bytes"`
+	// BacklogFloor is the robust scale's floor, in messages, for a queue's
+	// depth and a consumer's lag: a few messages waiting are no backlog.
+	BacklogFloor float64 `json:"backlog_floor_messages"`
 	// ScoreFloor is the robust scale's floor for unitless scores (layout
 	// shift): a change well below it builds no onset.
 	ScoreFloor float64 `json:"score_floor"`
@@ -97,7 +100,7 @@ type DetectParams struct {
 // DefaultDetectParams are the plan's starting values.
 var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
-	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
+	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, BacklogFloor: 10, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
 	EventNoiseSigmas: 3, EventNoiseMargin: 1, EventMinCount: 5, EventSurge: 2,
 	K: 0.5, H: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,

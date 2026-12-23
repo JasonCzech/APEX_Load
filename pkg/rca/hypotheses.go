@@ -92,9 +92,10 @@ func betterDeviceBurst(a, b, symptom Anomaly) bool {
 
 // deviceEvidence reports whether a series may stand as evidence of its kind:
 // an app crash is evidence only on a device's own series (SeriesDevice),
-// never on a backend counter the classifier calls a crash.
+// never on a backend counter the classifier calls a crash, and a depth only on
+// a queue (queueEvidence).
 func deviceEvidence(s Series, evidence string) bool {
-	return evidence != signatures.KindAppCrash || s.Kind == SeriesDevice
+	return (evidence != signatures.KindAppCrash || s.Kind == SeriesDevice) && queueEvidence(s, evidence)
 }
 
 // measures is the evidence kind a series measures.
@@ -275,7 +276,8 @@ func callEvidence(series, evidence string) bool {
 		return false
 	}
 	switch evidence {
-	case signatures.KindDownstreamLatency, signatures.KindDownstreamErrors, signatures.KindPayloadSize, signatures.KindRetries, signatures.KindRateLimit:
+	case signatures.KindDownstreamLatency, signatures.KindDownstreamErrors, signatures.KindPayloadSize, signatures.KindRetries, signatures.KindRateLimit,
+		signatures.KindConsumerLag, signatures.KindQueueDepth, signatures.KindDeadLetters:
 		return true
 	}
 	return false
@@ -301,6 +303,8 @@ type entities struct {
 	parent map[string]string
 	// mapped are the provider entities a dependency is known to be.
 	mapped map[string][]string
+	// known are the graph's nodes.
+	known map[string]bool
 }
 
 func newEntities(g Graph) entities {
@@ -320,7 +324,11 @@ func newEntities(g Graph) entities {
 			parent[child] = from
 		}
 	}
-	return entities{graph: g, parent: parent, mapped: mapped}
+	known := make(map[string]bool, len(kinds))
+	for id := range kinds {
+		known[id] = true
+	}
+	return entities{graph: g, parent: parent, mapped: mapped, known: known}
 }
 
 func (e entities) of(s Series) string {
@@ -641,8 +649,14 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if walk.excludes(s.ID, evidence, connected) {
 				continue
 			}
+			if reason := drained(a, symptom, evidence); reason != "" {
+				available := ctx.Available[evidence]
+				available.Slight = append(available.Slight, reason)
+				ctx.Available[evidence] = available
+				continue
+			}
 			if connected && callEvidence(s.ID, evidence) && observed(a, s) == DirectionIncrease {
-				fit := walk.fit(symptom, a, kind, evidence, changes[symptom.ID])
+				fit := walk.fit(symptom, a, seriesNodes(s), kind, evidence, changes[symptom.ID])
 				if fit.slight {
 					available := ctx.Available[evidence]
 					available.Slight = append(available.Slight, fit.reason)
@@ -664,7 +678,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {
-				causeNodes[a.ID] = append(causeNodes[a.ID], graph.Resolve(n))
+				if n = graph.Resolve(n); len(causeNodes[a.ID]) == 0 || !strings.HasPrefix(n, NodeInfrastructure+":") || named.known[n] {
+					causeNodes[a.ID] = append(causeNodes[a.ID], n)
+				}
 			}
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,

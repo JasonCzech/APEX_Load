@@ -29,15 +29,16 @@ type rcaRowCollectors struct {
 	dependencies *dependencyCollector
 	steps        *stepCollector
 	errors       *errorCollector
+	messaging    *messagingCollector
 }
 
 // newRCARowCollectors reads a run whose load levels, those detection judges,
 // its arrival model decides.
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
 	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
-		errors: newErrorCollector(manifest, summaries)}
+		errors: newErrorCollector(manifest, summaries), messaging: newMessagingCollector(manifest, summaries)}
 	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
-	c.dependencies.rows.levels, c.errors.rows.levels = levels, levels
+	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
 	return c
 }
 
@@ -45,12 +46,14 @@ func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.dependencies.add(tx)
 	c.steps.add(tx)
 	c.errors.add(tx)
+	c.messaging.add(tx)
 }
 
 // compareWith has two runs' collectors count each series on windows as wide.
 func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	compareDependencies(c.dependencies, baseline.dependencies)
 	c.errors.peer, baseline.errors.peer = baseline.errors, c.errors
+	c.messaging.peer, baseline.messaging.peer = baseline.messaging, c.messaging
 }
 
 type stepKey struct{ transaction, action string }

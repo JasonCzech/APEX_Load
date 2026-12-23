@@ -36116,6 +36116,7 @@ export interface operations {
                   "vusers"?: number;
                 }>;
                 "params": {
+                  "backlog_floor_messages": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -94447,6 +94448,7 @@ export interface operations {
                   "vusers"?: number;
                 }>;
                 "params": {
+                  "backlog_floor_messages": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -94956,6 +94958,7 @@ export interface operations {
                   "vusers"?: number;
                 }>;
                 "params": {
+                  "backlog_floor_messages": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
@@ -95477,6 +95480,7 @@ export interface operations {
                   "vusers"?: number;
                 }>;
                 "params": {
+                  "backlog_floor_messages": number;
                   "confirm_buckets": number;
                   "cusum_h": number;
                   "cusum_k": number;
