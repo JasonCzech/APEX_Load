@@ -189,8 +189,9 @@ func (r *rcaSeriesReader) list() []rca.Series {
 // takes only what every other series leaves. reserved is how many series the
 // caller adds that come before the monitors'. Evidence that cannot be
 // read becomes a limitation; only cancellation fails the read.
-// observe, when set, sees every provider point read.
-func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint), rows *rcaRowCollectors, reserved int) (rca.DetectionInput, error) {
+// observe, when set, sees every provider point read. semantics says what the
+// monitors' metrics measure; nil reads them without an operator's decisions.
+func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint), rows *rcaRowCollectors, reserved int, semantics *rcaMetricSemantics) (rca.DetectionInput, error) {
 	input := rca.DetectionInput{Levels: archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)}
 	unreadable := func(what string, err error) {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: what + " could not be read: " + err.Error()})
@@ -285,7 +286,10 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		limit = max(0, limit-reserved)
 	}
 	monitors := newRCASeriesReader(limit, budget.MaxSeriesPoints)
-	cut, unknown, rated, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, observe)
+	if semantics == nil {
+		semantics = newRCAMetricSemantics(manifest, nil)
+	}
+	cut, unknown, rated, err := readMonitorSeries(ctx, record, manifest, monitors, budgeter, semantics, observe)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return input, ctxErr
 	}
@@ -802,7 +806,7 @@ func finiteNonNegative(value float64) bool {
 // as the count added per bucket. It reports whether the budget stopped the
 // read, how many points had no declared semantics and how many counter
 // series were rated.
-func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, observe func(analysis.MetricPoint)) (bool, map[skippedMonitor]int, int, error) {
+func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, reader *rcaSeriesReader, budgeter *rca.Budgeter, semantics *rcaMetricSemantics, observe func(analysis.MetricPoint)) (bool, map[skippedMonitor]int, int, error) {
 	if manifest.MonitorEvidenceFile == "" {
 		return false, nil, 0, nil
 	}
@@ -841,7 +845,7 @@ func readMonitorSeries(ctx context.Context, record *storage.RunArchiveRecord, ma
 		key := monitorSeriesKey(*point)
 		template, cached := templates[key]
 		if !cached {
-			built, ok := monitorSeriesTemplate(*point, project, manifest.MonitorEvidenceFile)
+			built, ok := monitorSeriesTemplate(*point, project, manifest.MonitorEvidenceFile, semantics)
 			if ok {
 				template = &built
 			}
@@ -1017,7 +1021,7 @@ const providerSeriesEntityKey = "series"
 // values accumulate, are cumulative); a point recorded without a project
 // belongs to the run's. A point whose identity fields are incomplete keeps
 // the archive.2 key and no identity.
-func monitorSeriesTemplate(point analysis.MetricPoint, project, file string) (rca.Series, bool) {
+func monitorSeriesTemplate(point analysis.MetricPoint, project, file string, metrics *rcaMetricSemantics) (rca.Series, bool) {
 	m := point.Provider
 	descriptor, known := monitorprovider.ByProviderName(m.Name)
 	if !known {
@@ -1069,13 +1073,13 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string) (rc
 		digest := sha256.Sum256([]byte(strings.Join(legacy, "\x00")))
 		digestOf = hex.EncodeToString(digest[:])
 	}
-	semantics := signatures.Describe(point.MetricName + " " + m.MetricID)
+	semantics, role := metrics.provider(point)
 	id := fmt.Sprintf("monitor/%s/%s/%s/%s", m.Name, point.Source, point.MetricName, digestOf[:12])
 	return rca.Series{
 		ID: id, Kind: rca.SeriesProvider, Unit: point.Unit, Observation: observation, Identity: identity.SHA256,
 		Bucket: time.Duration(seconds) * time.Second, ClockUncertainty: pointClockUncertainty(point),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: file + "#" + id},
-		Measures: semantics.Kind, Semantics: semantics, Nodes: pointNodes(point),
+		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: pointNodes(point),
 		Measured: &rca.Measured{Source: point.Source, Metric: point.MetricName, Unit: point.Unit, Query: m.QueryID, Statistic: m.Statistic, Dimensions: maps.Clone(point.Dimensions)},
 	}, true
 }

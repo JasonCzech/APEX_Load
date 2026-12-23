@@ -809,12 +809,48 @@ points and the mapping decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v6` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v7` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series.
 
-- **Evidence kinds.** Provider series are classified by keywords in their
-  metric names (`signatures.Classify`), written with underscores or camel case,
+- **Metric semantics.** What a monitored or imported metric measures (kind,
+  the way it worsens, bound, unit, role) is resolved when the run is analyzed,
+  first match first:
+  1. the project's `rca_metric_kind` decision for the source and metric;
+  2. the metric's declaration in `pkg/metricsemantics`, the one table of every
+     metric the packs, presets, readiness contracts and collectors ship and of
+     common ones besides. A shipped Prometheus query ID counts only while the
+     frozen expression still reads the metric it was shipped with. Otherwise
+     the expression's one base metric is looked up through `sum`, `avg`, `min`,
+     `max`, `rate`, `irate`, `increase` and multiplication or division by a
+     positive constant; a ratio or `1 - x` can turn a metric around, so nothing
+     is read through it. When the followed metric and the query ID disagree,
+     the metric wins. Dynatrace selectors are looked up by metric key. Imported
+     metrics are looked up by name;
+  3. the keywords in its name (next item), listed as
+     `metric_semantics_keyword_only`;
+  4. nothing: the series is shown and is evidence of no kind.
+
+  A metric declared as measuring none of the kinds (a memory limit, a core
+  count, disk queue depth) stops there and is never read by its name. A
+  declared or decided latency, error or throughput metric restates a symptom
+  and is never a cause. An anomaly keeps the direction the metric moved; only
+  the evidence reads it as better or worse. A bound survives `avg`, `min` and
+  `max`, is scaled with its metric, and is dropped where units disagree.
+- **Metric decisions.** An editor records one as an `rca_metric_kind`
+  definition at `/api/v1/analysis/rca-metric-kinds?project_id=…` (GET, POST;
+  GET, PUT and DELETE by ID; viewer to read; available where the project
+  computes root-cause analyses) with `{source_id, metric, kind, polarity?,
+  bound?, unit?}`. `source_id` is the monitor source, or an imported dataset's
+  source, and `metric` its metric's (for Prometheus, its query's) name. `kind`
+  is one of the evidence kinds or `none`; `polarity` is `higher_is_worse` or
+  `lower_is_worse` and defaults to the kind's own. Decisions are revisioned
+  and have their own allowance of 1,000 per project. They are frozen into the
+  evidence revision with their digest, the analysis's `metric_kinds` input, so
+  a changed decision makes a new analysis. Of two that name one metric, the
+  one with the lowest ID applies (`metric_semantics_override_conflict`).
+- **Evidence kinds.** A metric nothing declares is classified by keywords in
+  its name (`signatures.Classify`), written with underscores or camel case,
   singular or plural. A measure of what is left (available, free, idle,
   remaining, headroom) worsens as it falls, so for CPU, memory, pool, GPU,
   KV cache and rate-limit evidence its fall supports the signature. CPU
@@ -1168,14 +1204,14 @@ returning v1.
   before its evidence and SLA details.
 - **Frozen inputs.** An analysis's `input_digest` hashes the archive's
   manifest digest, the evidence revision, the baseline archive's digest, the
-  digest of the mapping decisions frozen into the evidence revision, the
+  digests of the mapping and metric decisions frozen into the evidence revision, the
   policy revision (unused: the pinned `browser_policy` the browser baseline
   applies is covered by the archive manifest digest, and its revision is
   immutable), the signature set and the engine version. The
   engine version (`rca.EngineVersion`) carries the rules', parameters' and
   signatures' versions and a fingerprint of every value the stages use: the
   budget, detection parameters, validity rules, hypothesis, graph and
-  capacity bounds, signature weights and the classifier, followed by the
+  capacity bounds, the metric table, signature weights and the classifier, followed by the
   archive adapter's version (how the archive is read into series, levels and
   evidence; `archive.3` keys provider series by measurement identity, gives
   every series an identity, adds joint, imported and browser document series,
@@ -1190,14 +1226,16 @@ returning v1.
   fallbacks and new connections, the clients' message measures and the
   brokers' queue state, and makes gaps of windows with too few results for a
   p95 and adds p50 and p99, names databases by host, reads the other
-  protocols' and the browser's dependencies, and matches the run's targets). Changing a value makes a new analysis; a change to
+  protocols' and the browser's dependencies, and matches the run's targets;
+  `archive.15` reads metrics by their declaration or decision before their
+  names). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
   a failed or cancelled one can be retried. A run keeps at most 50
   analyses and 50 evidence revisions.
 - **Evidence revisions** freeze the archive's evidence sidecars, the run's
-  monitor sources with their outcomes, the project's mapping decisions and the
+  monitor sources with their outcomes, the project's mapping and metric decisions and the
   associated analysis datasets (at most eight, by ID; `imported_datasets_truncated`
   beyond that, or when the project's dataset listing exceeds the 2,000 rows
   scanned; the listing pages by offset, so a dataset can be missed by a
@@ -1206,7 +1244,7 @@ returning v1.
   digest. An analysis reads a dataset only while all three still match; one
   that changed or lost its association afterwards is
   `imported_dataset_changed` and is not read. A POST captures a revision when
-  the run has none, when the archive, the mapping decisions or the associated
+  the run has none, when the archive, the mapping or metric decisions or the associated
   datasets changed since the latest, or when `enrich` is true.
   A project that captures provider evidence at archive time (`auto_enrich`)
   gets an enriched revision at archive finalize. Provider evidence pulls (topology and diagnostics) arrive with the

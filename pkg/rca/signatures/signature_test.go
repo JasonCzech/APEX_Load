@@ -209,7 +209,7 @@ func TestDeviceAppCrashSignatureFires(t *testing.T) {
 	if r := DeviceAppCrash.Judge(Context{Symptom: errorsSymptom, Available: map[string]Availability{}}); r.Verdict != MissingEvidence {
 		t.Fatalf("no device observer: %+v", r)
 	}
-	if !slices.ContainsFunc(All(), func(s Signature) bool { return s.Name == "device_app_crash" }) || Version != "signatures.v6" {
+	if !slices.ContainsFunc(All(), func(s Signature) bool { return s.Name == "device_app_crash" }) || Version != "signatures.v7" {
 		t.Fatalf("device_app_crash is not in the set %s", Version)
 	}
 }

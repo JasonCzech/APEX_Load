@@ -83,6 +83,7 @@ pkg/
   runtimetuning/ — GOMAXPROCS/GOMEMLIMIT resolution from cgroup limits
   perfevidence/  — Controlled local performance probes + component evidence reports
   analysis/      — Shared validated metric-point model and time-series correlation primitives
+  metricsemantics/ — What each shipped or common monitoring metric measures (evidence kind, polarity, bound, unit, role); the only such table, pure, read by root-cause analysis before name keywords
   rca/           — Pure root-cause analysis engine (workload qualification, run validity, budgets, onset detection, typed run graph, signatures and hypotheses, capacity, v2 assessment); no storage, provider or HTTP imports
   prometheus/    — Governed PromQL target monitoring and Azure managed Prometheus query adapter
   monitorprovider/ — Provider-neutral monitoring topology, diagnostics, coverage, cursors, and the governed provider registry (dispatch through it; never compare provider names)

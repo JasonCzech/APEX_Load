@@ -1,0 +1,64 @@
+package prometheus
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestExpressionMetricsFollowsOneMetric(t *testing.T) {
+	for expr, want := range map[string]BaseMetric{
+		`node_memory_MemAvailable_bytes`:                                  {Name: "node_memory_MemAvailable_bytes", Scale: 1},
+		`{__name__="up_time"}`:                                            {Name: "up_time", Scale: 1},
+		`avg by (pod) (vllm:kv_cache_usage_perc) * 100`:                   {Name: "vllm:kv_cache_usage_perc", Scale: 100},
+		`(2) * max(cache_ratio{pod="a"} / 4)`:                             {Name: "cache_ratio", Scale: 0.5},
+		`sum by (pod) (rate(container_cpu_usage_seconds_total[2m]))`:      {Name: "container_cpu_usage_seconds_total", Scale: 1, Reshaped: true},
+		`sum(queue_messages)`:                                             {Name: "queue_messages", Scale: 1, Reshaped: true},
+		`min(increase(kube_pod_container_status_restarts_total[5m]))`:     {Name: "kube_pod_container_status_restarts_total", Scale: 1, Reshaped: true},
+		`avg(irate(node_cpu_seconds_total{mode="idle"}[1m])) * (100) * 2`: {Name: "node_cpu_seconds_total", Scale: 200, Reshaped: true},
+	} {
+		got, ok, names := ExpressionMetrics(Query{Expression: expr})
+		if !ok || got.Name != want.Name || got.Scale != want.Scale || got.Reshaped != want.Reshaped || !slices.Contains(names, want.Name) {
+			t.Errorf("%s: %+v %v %v", expr, got, ok, names)
+		}
+	}
+}
+
+func TestExpressionMetricsFollowsNothingThatCouldTurnAround(t *testing.T) {
+	for expr, names := range map[string]int{
+		`1 - node_memory_free_ratio`:  1,
+		`100 / requests_per_second`:   1,
+		`free_bytes / total_bytes`:    2,
+		`free_bytes * -1`:             1,
+		`-free_bytes`:                 1,
+		`free_bytes * 0`:              1,
+		`free_bytes > 5`:              1,
+		`free_bytes + 5`:              1,
+		`a_total * b_total`:           2,
+		`count(up)`:                   1,
+		`topk(3, cpu_seconds)`:        1,
+		`stddev(cpu_seconds)`:         1,
+		`deriv(free_bytes[5m])`:       1,
+		`{job="cart"}`:                0,
+		`rate(cpu_total[1m:10s])`:     1,
+		`sum(`:                        0,
+		`cpu{pod={{param.missing}}}`:  0,
+		`histogram_quantile(0.95, x)`: 1,
+	} {
+		if got, ok, read := ExpressionMetrics(Query{Expression: expr}); ok || len(read) != names {
+			t.Errorf("%s: followed %+v (%v), names %v", expr, got, ok, read)
+		}
+	}
+}
+
+func TestExpressionMetricsReadsParametersAndLabels(t *testing.T) {
+	q := Query{Expression: `node_cpu_seconds_total{mode={{param.mode}}}`, Parameters: map[string]Parameter{"mode": {Type: "label_value", Value: "idle"}}}
+	got, ok, _ := ExpressionMetrics(q)
+	if !ok || !got.Only("mode", "idle") || got.Only("mode", "user") || got.Only("cpu", "idle") {
+		t.Fatalf("%+v %v", got, ok)
+	}
+	for expr, only := range map[string]bool{`c{mode=~"idle"}`: true, `c{mode=~"idle|iowait"}`: false, `c{mode!="idle"}`: false, `c`: false} {
+		if got, _, _ := ExpressionMetrics(Query{Expression: expr}); got.Only("mode", "idle") != only {
+			t.Errorf("%s: only idle should be %v", expr, only)
+		}
+	}
+}

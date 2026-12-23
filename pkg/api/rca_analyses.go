@@ -93,7 +93,9 @@ const (
 // Java, database and browser actions recorded of their dependencies, the hosts
 // pages loaded from included, are dependency series. The targets the run was
 // judged by are matched with the series that measure them.
-const rcaArchiveAdapterVersion = "archive.14"
+// archive.15: monitored and imported metrics are read by their declared
+// meaning, or an operator's decision, before their names.
+const rcaArchiveAdapterVersion = "archive.15"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.
@@ -157,6 +159,10 @@ type rcaEvidence struct {
 	// evidence was captured; MappingDigest identifies them.
 	Mappings      []rca.GraphMapping `json:"mappings"`
 	MappingDigest string             `json:"mapping_digest,omitempty"`
+	// MetricKinds are the project's decisions about what metrics measure;
+	// MetricKindsDigest identifies them.
+	MetricKinds       []rcaMetricKind `json:"metric_kinds,omitempty"`
+	MetricKindsDigest string          `json:"metric_kinds_digest,omitempty"`
 	// Datasets are the project's ready analysis datasets associated with the
 	// run when the evidence was captured, each at the revision, mapping and
 	// partition digest an analysis reads; DatasetsTruncated says more existed.
@@ -422,6 +428,9 @@ func captureRCAEvidenceForAdmission(ctx context.Context, store any, project, tes
 	if evidence.Mappings, evidence.MappingDigest, err = loadRCAMappings(store, project); err != nil {
 		return nil, err
 	}
+	if evidence.MetricKinds, evidence.MetricKindsDigest, err = loadRCAMetricKinds(store, project); err != nil {
+		return nil, err
+	}
 	if evidence.Datasets, evidence.DatasetsTruncated, err = loadRCADatasets(store, project, testID); err != nil {
 		return nil, err
 	}
@@ -447,12 +456,12 @@ func captureRCAEvidenceForAdmission(ctx context.Context, store any, project, tes
 }
 
 // sameEvidence reuses a revision captured from the same archive evidence
-// under the same mapping decisions and associated dataset revisions. The
-// sidecar inventory is not compared: a sidecar the assessment reads is in
+// under the same mapping and metric decisions and associated dataset
+// revisions. The sidecar inventory is not compared: a sidecar the assessment reads is in
 // the evidence digest, and one it does not read (exemplars, phase events)
 // must not make identical requests two analyses.
 func sameEvidence(latest, current rcaEvidence) bool {
-	return latest.ArchiveDigest == current.ArchiveDigest && latest.MappingDigest == current.MappingDigest &&
+	return latest.ArchiveDigest == current.ArchiveDigest && latest.MappingDigest == current.MappingDigest && latest.MetricKindsDigest == current.MetricKindsDigest &&
 		rcaDatasetsDigest(latest.Datasets) == rcaDatasetsDigest(current.Datasets) && latest.DatasetsTruncated == current.DatasetsTruncated
 }
 
@@ -608,7 +617,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		request.BaselineTestID = baseline.TestID
 	}
 	// Evidence is captured afresh when asked, when the run has none, or when
-	// the archive or the project's mapping decisions changed since the latest
+	// the archive or the project's decisions changed since the latest
 	// capture; otherwise the latest is reused, so identical requests share
 	// one evidence revision.
 	var reuse func(latest, current rcaEvidence) bool
@@ -625,7 +634,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	inputs.EvidenceRevision = evidence.Revision
 	var frozen rcaEvidence
 	if json.Unmarshal(evidence.Payload, &frozen) == nil {
-		inputs.Mapping = frozen.MappingDigest
+		inputs.Mapping, inputs.MetricKinds = frozen.MappingDigest, frozen.MetricKindsDigest
 	}
 	var analysis *storage.RCAAnalysis
 	var created bool
@@ -1228,6 +1237,9 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if payload.Inputs.Mapping != "" && (!frozen || evidence.MappingDigest != payload.Inputs.Mapping) {
 		return nil, nil, errors.New("the evidence revision holding the analysis's mapping decisions could not be read")
 	}
+	if payload.Inputs.MetricKinds != "" && (!frozen || evidence.MetricKindsDigest != payload.Inputs.MetricKinds) {
+		return nil, nil, errors.New("the evidence revision holding the analysis's metric kind decisions could not be read")
+	}
 	// One pass over the rows counts results for validity and collects the
 	// calls the graph is built from.
 	counter := newValidityResultCounter(archiveValidityIntervals(manifest, summaries))
@@ -1297,7 +1309,8 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		eventSeries, cutEvents = events.series(-1)
 		reserved += len(eventSeries)
 	}
-	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows, reserved); err != nil {
+	semantics := newRCAMetricSemantics(manifest, evidence.MetricKinds)
+	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows, reserved, semantics); err != nil {
 		return nil, nil, err
 	}
 	generators.join(whole, rcaSeriesRoom(input.Detection.Series, budget))
@@ -1326,13 +1339,14 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		if budget.MaxSeries > 0 {
 			limit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
 		}
-		imported, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare)
+		imported, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare, semantics)
 		if err != nil {
 			return nil, nil, err
 		}
 		input.Detection.Series = append(input.Detection.Series, imported...)
 		input.Detection.Limitations = append(input.Detection.Limitations, limitations...)
 	}
+	input.Detection.Limitations = append(input.Detection.Limitations, semantics.limitations()...)
 	// Browser document metrics join as their measurement tuples' final
 	// document p75 series, within what the series budget leaves.
 	documentLimit := -1
@@ -1685,7 +1699,7 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 		if rows != nil {
 			refused = rows.errors.refusals()
 		}
-		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows, len(generators.series)+len(refused)); err == nil {
+		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows, len(generators.series)+len(refused), nil); err == nil {
 			if b.rowsErr != nil {
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's rows could not be read: " + b.rowsErr.Error()})
 			}
@@ -1744,7 +1758,7 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
 var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
-	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true,
+	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationMetricSemanticsKeywordOnly: true, limitationMetricSemanticsOverrideConflict: true,
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,

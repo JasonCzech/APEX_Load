@@ -211,16 +211,41 @@ func preclassify(n tokenized) (string, bool) {
 const (
 	HigherIsWorse = "higher_is_worse"
 	LowerIsWorse  = "lower_is_worse"
+	// Neutral measures worsen neither way; they have no kind.
+	Neutral = "neutral"
 )
 
-// SourceKeyword marks semantics read from a metric's name.
-const SourceKeyword = "keyword"
+// Sources of a metric's semantics.
+const (
+	// SourceKeyword marks semantics read from a metric's name.
+	SourceKeyword = "keyword"
+	// SourceTyped marks semantics declared for the metric (metricsemantics).
+	SourceTyped = "typed"
+	// SourceOverride marks an operator's decision about the metric.
+	SourceOverride = "override"
+)
+
+// Where a bound came from.
+const (
+	BoundDeclared = "declared"
+	BoundOperator = "operator"
+)
+
+// Bound is the value a measure cannot pass, in its series' unit; one without
+// a Source is not known.
+type Bound struct {
+	Value  float64
+	Source string
+}
 
 // Semantics is what a metric measures: its evidence kind, which way it
-// worsens and how that was decided. It is zero when no kind applies.
+// worsens, its bound and unit, and how that was decided. It is zero when
+// nothing says; a typed one with no Kind is evidence of nothing.
 type Semantics struct {
 	Kind     string
 	Polarity string
+	Bound    Bound
+	Unit     string
 	Source   string
 }
 

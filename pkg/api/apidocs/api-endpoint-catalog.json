@@ -563,6 +563,56 @@
       "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/analysis/rca-metric-kinds",
+      "operationId": "handleAnalysisDefinitions_21",
+      "summary": "Analysis Definitions",
+      "category": "Analysis",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/analysis/rca-metric-kinds",
+      "operationId": "handleAnalysisDefinitions_22",
+      "summary": "Analysis Definitions",
+      "category": "Analysis",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/analysis/rca-metric-kinds/{id}",
+      "operationId": "handleAnalysisDefinitions_23",
+      "summary": "Analysis Definitions",
+      "category": "Analysis",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/analysis/rca-metric-kinds/{id}",
+      "operationId": "handleAnalysisDefinitions_24",
+      "summary": "Analysis Definitions",
+      "category": "Analysis",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/analysis/rca-metric-kinds/{id}",
+      "operationId": "handleAnalysisDefinitions_25",
+      "summary": "Analysis Definitions",
+      "category": "Analysis",
+      "public": false,
+      "authenticated": true,
+      "access": "Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/application-repository/categories/{id}",
       "operationId": "handleDeleteRepositoryCategory",

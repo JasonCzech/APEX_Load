@@ -17,7 +17,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/analysis"
 	analytics "github.com/jasonczech/apexload/pkg/analysis/duckdb"
 	"github.com/jasonczech/apexload/pkg/rca"
-	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -194,7 +193,7 @@ func rcaImportedWindow(summaries []IntervalSummaryRecord) (time.Time, time.Time,
 // queries. A dataset that changed while it was read is dropped. What cannot
 // be read is a limitation; only cancellation, or a native-analysis slot that
 // stays busy past the read budget, fails the read.
-func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, frozen []rcaEvidenceDataset, summaries []IntervalSummaryRecord, limit int, budgeter *rca.Budgeter, readBudget time.Duration) ([]rca.Series, []rca.Limitation, error) {
+func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, frozen []rcaEvidenceDataset, summaries []IntervalSummaryRecord, limit int, budgeter *rca.Budgeter, readBudget time.Duration, semantics *rcaMetricSemantics) ([]rca.Series, []rca.Limitation, error) {
 	if len(frozen) == 0 {
 		return nil, nil, nil
 	}
@@ -270,7 +269,7 @@ datasets:
 					return nil, errRCAImportedEvidenceBusy
 				}
 				defer func() { <-readGate }()
-				return s.readImportedSeries(readCtx, snapshot, key, from, to, bucket)
+				return s.readImportedSeries(readCtx, snapshot, key, from, to, bucket, semantics)
 			})
 			expired := readCtx.Err() != nil
 			cancel()
@@ -353,7 +352,7 @@ func rcaReadWithAdmission(ctx context.Context, deadline time.Time, wait time.Dur
 
 // readImportedSeries runs one bounded native query for a dataset series. A
 // counter is read as its per-second rate; other kinds as the bucket mean.
-func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImport, key rcaImportedSeriesKey, from, to time.Time, bucket time.Duration) (*rca.Series, error) {
+func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImport, key rcaImportedSeriesKey, from, to time.Time, bucket time.Duration, metrics *rcaMetricSemantics) (*rca.Series, error) {
 	aggregation := "avg"
 	switch key.kind {
 	case analysis.KindCounter:
@@ -387,10 +386,10 @@ func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImp
 		return nil, err
 	}
 	id := "imported/" + in.ID + "/" + key.metric + "/" + identity.SHA256[:12]
-	semantics := signatures.Describe(key.metric)
+	semantics, role := metrics.imported(key.identity.Source, key.metric, sample.Unit)
 	out := &rca.Series{ID: id, Kind: rca.SeriesImported, Unit: sample.Unit, Observation: rca.ObservationInterval, Bucket: bucket, Identity: identity.SHA256, Points: seriesPoints,
 		Evidence: rca.EvidenceRef{Kind: "imported_series", Locator: fmt.Sprintf("dataset:%s@%d#%s", in.ID, in.Revision, id)},
-		Measures: semantics.Kind, Semantics: semantics, Nodes: importedSeriesNodes(sample)}
+		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: importedSeriesNodes(sample)}
 	return out, nil
 }
 

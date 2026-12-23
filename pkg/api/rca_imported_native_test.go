@@ -135,7 +135,7 @@ func TestRCAImportedSeriesFromAnAssociatedDataset(t *testing.T) {
 	}
 	read := func() rca.Series {
 		t.Helper()
-		series, limitations, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0)
+		series, limitations, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 		if err != nil || len(limitations) != 0 || len(series) != 1 {
 			t.Fatalf("series %+v limitations %+v err %v", series, limitations, err)
 		}
@@ -171,7 +171,7 @@ func TestRCAImportedSeriesFromAnAssociatedDataset(t *testing.T) {
 		defer cancel()
 		_ = restarted.Shutdown(ctx)
 	})
-	if after, _, err := restarted.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0); err != nil || len(after) != 1 || after[0].ID != s.ID || after[0].Identity != s.Identity {
+	if after, _, err := restarted.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err != nil || len(after) != 1 || after[0].ID != s.ID || after[0].Identity != s.Identity {
 		t.Fatalf("identity after restart: %+v %v", after, err)
 	}
 
@@ -182,7 +182,7 @@ func TestRCAImportedSeriesFromAnAssociatedDataset(t *testing.T) {
 	for i := 1; i <= 120; i++ {
 		fine = append(fine, IntervalSummaryRecord{Timestamp: start.Add(time.Duration(i) * time.Second)})
 	}
-	if regridded, _, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, fine, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0); err != nil || len(regridded) != 1 || regridded[0].Bucket != 5*time.Second || regridded[0].Points[1].Value != 20 || !regridded[0].Points[1].Valid || regridded[0].Identity == s.Identity {
+	if regridded, _, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, fine, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err != nil || len(regridded) != 1 || regridded[0].Bucket != 5*time.Second || regridded[0].Points[1].Value != 20 || !regridded[0].Points[1].Valid || regridded[0].Identity == s.Identity {
 		t.Fatalf("regridded %+v %v", regridded, err)
 	}
 
@@ -198,7 +198,7 @@ func TestRCAImportedSeriesFromAnAssociatedDataset(t *testing.T) {
 		if reply.Code != http.StatusOK {
 			t.Fatalf("reassociation: %d %s", reply.Code, reply.Body.String())
 		}
-		series, limitations, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0)
+		series, limitations, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 		if err != nil || len(series) != 0 || limitationCodes(limitations) != limitationImportedDatasetChanged {
 			t.Fatalf("changed dataset read: %+v %+v %v", series, limitations, err)
 		}
@@ -223,7 +223,7 @@ func TestRCAImportedSeriesFromAnAssociatedDataset(t *testing.T) {
 		}
 		return points, err
 	}
-	series, limitations, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0)
+	series, limitations, err := server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if err != nil || len(series) != 0 || !strings.Contains(limitationCodes(limitations), limitationImportedDatasetChanged) {
 		t.Fatalf("dataset changed during its read: %+v %+v %v", series, limitations, err)
 	}
@@ -306,7 +306,7 @@ func TestRCAImportedReadsFailOnlyWhenBusyAndUnread(t *testing.T) {
 		summaries = append(summaries, IntervalSummaryRecord{Timestamp: start.Add(time.Duration(i) * 10 * time.Second)})
 	}
 	read := func(budget time.Duration) ([]rca.Series, []rca.Limitation, error) {
-		return server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), budget)
+		return server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), budget, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	}
 
 	// A bad resource configuration is not a busy slot: it is said once, for
@@ -427,7 +427,7 @@ func TestRCAImportedReadsOfConcurrentAnalysesQueue(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, _, errs[i] = server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 10*time.Second)
+			_, _, errs[i] = server.rcaImportedSeries(context.Background(), "proj-a", "rca-imported", frozen, summaries, -1, rca.NewBudgeter(rca.DefaultBudget, nil, nil), 10*time.Second, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 		}(i)
 	}
 	wg.Wait()

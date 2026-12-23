@@ -142,7 +142,7 @@ func TestRCAImportedSeriesReportsWhatItCannotRead(t *testing.T) {
 	budgeter := rca.NewBudgeter(rca.DefaultBudget, nil, nil)
 	// Native analysis off for the project: nothing is read, and it says so.
 	t.Setenv("APEXLOAD_ANALYSIS_PROJECTS", "")
-	series, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0)
+	series, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if err != nil || len(series) != 0 || limitationCodes(limitations) != limitationImportedDatasetUnavailable {
 		t.Fatalf("%+v %+v %v", series, limitations, err)
 	}
@@ -151,22 +151,22 @@ func TestRCAImportedSeriesReportsWhatItCannotRead(t *testing.T) {
 	available := rcaNativeAnalysisAvailable
 	t.Cleanup(func() { rcaNativeAnalysisAvailable = available })
 	rcaNativeAnalysisAvailable = func() bool { return false }
-	if _, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0); err != nil || limitationCodes(limitations) != limitationImportedDatasetUnavailable {
+	if _, limitations, err := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err != nil || limitationCodes(limitations) != limitationImportedDatasetUnavailable {
 		t.Fatalf("unavailable build: %+v %v", limitations, err)
 	}
 	rcaNativeAnalysisAvailable = func() bool { return true }
 	// A frozen dataset that no longer matches is reported, never read.
-	series, limitations, err = server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0)
+	series, limitations, err = server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if err != nil || len(series) != 0 || limitationCodes(limitations) != limitationImportedDatasetChanged {
 		t.Fatalf("%+v %+v %v", series, limitations, err)
 	}
 	// Without intervals there is no window to read.
-	if _, limitations, _ := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, nil, -1, budgeter, 0); limitationCodes(limitations) != limitationImportedDatasetUnavailable {
+	if _, limitations, _ := server.rcaImportedSeries(context.Background(), storage.DefaultProjectID, "rca-run", frozen, nil, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); limitationCodes(limitations) != limitationImportedDatasetUnavailable {
 		t.Fatalf("%+v", limitations)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := server.rcaImportedSeries(cancelled, storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0); err == nil {
+	if _, _, err := server.rcaImportedSeries(cancelled, storage.DefaultProjectID, "rca-run", frozen, summaries, -1, budgeter, 0, newRCAMetricSemantics(&RunArchiveManifest{}, nil)); err == nil {
 		t.Fatal("cancellation was not reported")
 	}
 }
@@ -174,18 +174,18 @@ func TestRCAImportedSeriesReportsWhatItCannotRead(t *testing.T) {
 func TestRCASeriesIdentitiesAreMeasurementIdentities(t *testing.T) {
 	point := analysis.MetricPoint{Source: "dt-1", MetricName: "builtin:host.cpu.usage", Kind: analysis.KindGauge, Unit: "%", Dimensions: map[string]string{"host": "app-1"},
 		Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, MetricID: "builtin:host.cpu.usage", ResolutionSeconds: 60, Statistic: "avg", EntityIDs: map[string]string{"dt.entity.host": "HOST-1"}}}
-	first, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl")
+	first, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok || len(first.Identity) != 64 || !strings.HasSuffix(first.ID, "/"+first.Identity[:12]) {
 		t.Fatalf("%+v", first)
 	}
 	// Entity IDs are nodes, not identity; the run's project fills a point
 	// recorded without one; a rebuilt template is identical (restart).
 	point.Provider.EntityIDs = map[string]string{"dt.entity.host": "HOST-1", "dt.entity.process_group": "PG-2"}
-	if again, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); again.ID != first.ID || again.Identity != first.Identity {
+	if again, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); again.ID != first.ID || again.Identity != first.Identity {
 		t.Fatalf("entity IDs split the series: %s vs %s", again.ID, first.ID)
 	}
 	point.ProjectID = "project-a"
-	if explicit, _ := monitorSeriesTemplate(point, "ignored", "monitor_points.jsonl"); explicit.Identity != first.Identity {
+	if explicit, _ := monitorSeriesTemplate(point, "ignored", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); explicit.Identity != first.Identity {
 		t.Fatal("an explicit project changed the identity")
 	}
 	measured := point
@@ -200,11 +200,11 @@ func TestRCASeriesIdentitiesAreMeasurementIdentities(t *testing.T) {
 	// Another host is another series; a point without a recorded metric ID
 	// keeps the archive.2 key and no identity.
 	point.Dimensions = map[string]string{"host": "app-2"}
-	if other, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); other.ID == first.ID {
+	if other, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); other.ID == first.ID {
 		t.Fatal("different hosts share a series")
 	}
 	point.MetricName = ""
-	if legacy, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); !ok || legacy.Identity != "" || legacy.ID == "" {
+	if legacy, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); !ok || legacy.Identity != "" || legacy.ID == "" {
 		t.Fatalf("legacy %+v", legacy)
 	}
 
@@ -246,7 +246,7 @@ func TestRCAJointIntervalEvidenceBecomesTupleSeries(t *testing.T) {
 		m.IntervalDistributionsFile = intervalDistributionsArchiveFileName
 	})
 	manifest, _ := loadRunArchiveManifestFromRecord(record)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestRCAJointIntervalEvidenceBecomesTupleSeries(t *testing.T) {
 	// A series budget that the transactions fill leaves joint slices out.
 	tight := rca.DefaultBudget
 	tight.MaxSeries = 3
-	input, _ = archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(tight, nil, nil), tight, nil, nil, 0)
+	input, _ = archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(tight, nil, nil), tight, nil, nil, 0, nil)
 	for _, s := range input.Series {
 		if strings.HasPrefix(s.ID, rca.SeriesJointPrefix) {
 			t.Fatalf("joint series %s kept beyond the budget", s.ID)
@@ -385,19 +385,19 @@ func TestRCAJointSlicesRankLast(t *testing.T) {
 func TestRCAProviderSeriesIDsAreRunIndependent(t *testing.T) {
 	point := analysis.MetricPoint{ProjectID: "project-a", ScenarioID: "scenario-1", Source: "prom-1", MetricName: "node_cpu", Kind: analysis.KindGauge, Unit: "%", Dimensions: map[string]string{"namespace": "shop"},
 		Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, QueryID: "q1", ResolutionSeconds: 15, Statistic: "avg", EntityIDs: map[string]string{"series": "aaaa"}}}
-	original, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl")
+	original, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok {
 		t.Fatal("no series")
 	}
 	copied := point
 	copied.ScenarioID = "scenario-copy"
-	other, _ := monitorSeriesTemplate(copied, "project-a", "monitor_points.jsonl")
+	other, _ := monitorSeriesTemplate(copied, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if other.ID != original.ID || other.Identity == original.Identity {
 		t.Fatalf("scenario changed the pairing ID (%s vs %s) or not the identity", other.ID, original.ID)
 	}
 	pod := point
 	pod.Provider = &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, QueryID: "q1", ResolutionSeconds: 15, Statistic: "avg", EntityIDs: map[string]string{"series": "bbbb"}}
-	second, _ := monitorSeriesTemplate(pod, "project-a", "monitor_points.jsonl")
+	second, _ := monitorSeriesTemplate(pod, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if second.ID == original.ID || monitorSeriesKey(pod) == monitorSeriesKey(point) {
 		t.Fatal("two Prometheus label sets merged into one series")
 	}

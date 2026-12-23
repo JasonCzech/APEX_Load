@@ -30,6 +30,10 @@ const AnalysisDefinitionKindConnectionLinks = "connection_links"
 // run dependency is, or is not, a provider entity, for root-cause graphs.
 const AnalysisDefinitionKindRCAMapping = "rca_mapping"
 
+// AnalysisDefinitionKindRCAMetricKind records an operator's decision about
+// what a monitored or imported metric measures, for root-cause analysis.
+const AnalysisDefinitionKindRCAMetricKind = "rca_metric_kind"
+
 // AnalysisDefinitionKindBusinessKeyMapping is a project admin's approval to
 // join a script extraction (a business key such as an order ID) to a log
 // field of a monitor source.
@@ -57,7 +61,7 @@ var AnalysisPolicyKinds = []string{
 // ownBudgetAnalysisKinds have a definition budget of their own, apart from
 // the mappings' and comparisons' shared budget.
 var ownBudgetAnalysisKinds = map[string]bool{
-	AnalysisDefinitionKindRCAMapping: true, AnalysisDefinitionKindBusinessKeyMapping: true,
+	AnalysisDefinitionKindRCAMapping: true, AnalysisDefinitionKindRCAMetricKind: true, AnalysisDefinitionKindBusinessKeyMapping: true,
 	AnalysisDefinitionKindTelemetryPolicy: true, AnalysisDefinitionKindTelemetryAcceptancePolicy: true,
 	AnalysisDefinitionKindBrowserPolicy: true, AnalysisDefinitionKindJourneyPolicy: true,
 	AnalysisDefinitionKindDerivedOperation: true,
@@ -130,7 +134,7 @@ func (s *SQLiteStore) saveAnalysisDefinition(in AnalysisDefinition, expected int
 	}
 	// Connection link settings are one per connection and stay out of the
 	// mappings' and comparisons' budget; root-cause and business-key mapping
-	// decisions each have a budget of their own.
+	// decisions and metric kinds each have a budget of their own.
 	if expected == 0 && in.Kind != AnalysisDefinitionKindConnectionLinks {
 		var n int
 		query := `SELECT COUNT(DISTINCT id) FROM analysis_definitions WHERE project_id=? AND kind IN (?, ?)`

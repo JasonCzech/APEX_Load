@@ -15,6 +15,7 @@ export interface RcaInputDigests {
   evidence_revision: number
   baseline?: string
   mapping?: string
+  metric_kinds?: string
   policy?: string
   browser_symptoms?: boolean
   engine: string

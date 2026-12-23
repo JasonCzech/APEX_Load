@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/metricsemantics"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
@@ -33,12 +34,12 @@ const LimitationStageSkipped = "stage_skipped"
 
 // EngineVersionBase names the engine's generation; EngineVersion appends the
 // versions and a fingerprint of every value that shapes an assessment.
-const EngineVersionBase = "apexload.rca.engine.v11"
+const EngineVersionBase = "apexload.rca.engine.v12"
 
 // EngineVersion identifies everything that decides an assessment from frozen
 // inputs: the rules' and parameters' versions, a fingerprint of every value
 // the stages use (budget, detection parameters, validity rules, hypothesis,
-// graph and capacity bounds) and the signature set's. Changing a value
+// graph and capacity bounds, what each metric measures) and the signature set's. Changing a value
 // changes it, so identical requests are not answered with an analysis
 // computed under different behaviour; a change to a stage's logic bumps
 // EngineVersionBase.
@@ -59,6 +60,7 @@ func EngineVersion() string {
 		Targets    []any
 		Shape      []any
 		Browser    BrowserBaselineParams
+		Metrics    string
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
 		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
@@ -76,6 +78,7 @@ func EngineVersion() string {
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		DefaultBrowserBaselineParams,
+		metricsemantics.Fingerprint(),
 	})
 	sum := sha256.Sum256(body)
 	return EngineVersionBase + "+" + ValidityRulesVersion + "+" + DetectParamsVersion + "+" + BrowserBaselineVersion + "+" + GraphSchemaVersion + "+" + signatures.Version +
@@ -129,7 +132,10 @@ type InputDigests struct {
 	EvidenceRevision int64  `json:"evidence_revision"`
 	Baseline         string `json:"baseline,omitempty"`
 	Mapping          string `json:"mapping,omitempty"`
-	Policy           string `json:"policy,omitempty"`
+	// MetricKinds identifies the operator's decisions about what metrics
+	// measure.
+	MetricKinds string `json:"metric_kinds,omitempty"`
+	Policy      string `json:"policy,omitempty"`
 	// BrowserSymptoms says the analysis was asked to read page metrics as
 	// symptoms.
 	BrowserSymptoms bool   `json:"browser_symptoms,omitempty"`

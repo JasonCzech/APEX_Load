@@ -21,7 +21,7 @@ import (
 
 func TestRCAExpandedElasticPreservesSnapshotAndQuerySemantics(t *testing.T) {
 	point := analysis.MetricPoint{Source: "elastic-source", MetricName: "cluster_nodes", Kind: analysis.KindGauge, Unit: "count", Provider: &analysis.ProviderMeasurement{Name: "elasticsearch", QueryID: "health-query", MetricID: "health-query", Statistic: "value", WindowKind: "instant"}}
-	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence")
+	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok || series.Observation != rca.ObservationSnapshot || series.Bucket != 0 {
 		t.Fatalf("instantaneous health acquired interval semantics: %+v", series)
 	}
@@ -39,7 +39,7 @@ func TestRCAExpandedElasticPreservesSnapshotAndQuerySemantics(t *testing.T) {
 			meta := *point.Provider
 			altered.Provider = &meta
 			change(&altered)
-			other, ok := monitorSeriesTemplate(altered, storage.DefaultProjectID, "monitor-evidence")
+			other, ok := monitorSeriesTemplate(altered, storage.DefaultProjectID, "monitor-evidence", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 			if !ok || other.ID == series.ID || monitorSeriesKey(altered) == monitorSeriesKey(point) {
 				t.Fatal("incompatible series semantics collapsed")
 			}
@@ -162,7 +162,7 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	budget := rca.DefaultBudget
 	budget.MaxSeries = 4
 	budgeter := rca.NewBudgeter(budget, nil, nil)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, budget, nil, nil, 0)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, budget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,14 +182,14 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(record.ArchivePath, "monitor_points.jsonl"), []byte("{not json\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	input, err = archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0)
+	input, err = archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil || len(input.Series) != 3 || !strings.Contains(limitationCodes(input.Limitations), limitationDetectionEvidenceUnreadable) {
 		t.Fatalf("%v: %d series, %+v", err, len(input.Series), input.Limitations)
 	}
 	// Cancellation still fails the read.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := archiveDetectionInput(cancelled, record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0); err == nil {
+	if _, err := archiveDetectionInput(cancelled, record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil); err == nil {
 		t.Fatal("cancelled read succeeded")
 	}
 }
@@ -250,7 +250,7 @@ func TestRCADetectionInputFromSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	budgeter := rca.NewBudgeter(rca.DefaultBudget, nil, nil)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, rca.DefaultBudget, nil, nil, 0)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestRCALateTransactionsStartWhenTheyAppear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,17 +450,17 @@ func TestRCAMonitorSeriesIdentity(t *testing.T) {
 	point := analysis.MetricPoint{Source: "dt-1", MetricName: "builtin:service.response.time", Kind: analysis.KindGauge, Unit: "ms",
 		Dimensions: map[string]string{"service": "checkout", "region": "eu"}, Timing: &analysis.PointTiming{ClockUncertaintyMs: &uncertainty},
 		Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, ResolutionSeconds: 60, Statistic: "avg"}}
-	first, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl")
+	first, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok || first.Observation != rca.ObservationInterval || first.Bucket != time.Minute || first.ClockUncertainty != 250*time.Millisecond {
 		t.Fatalf("%+v", first)
 	}
 	// Dimension order does not change the series; a dimension value does.
 	point.Dimensions = map[string]string{"region": "eu", "service": "checkout"}
-	if again, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); again.ID != first.ID {
+	if again, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); again.ID != first.ID {
 		t.Fatalf("%s != %s", again.ID, first.ID)
 	}
 	point.Dimensions["service"] = "cart"
-	if other, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); other.ID == first.ID {
+	if other, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); other.ID == first.ID {
 		t.Fatal("different dimensions share a series")
 	}
 }
@@ -603,7 +603,7 @@ func TestRCADetectionLLMSeriesAndGPUReadinessProfile(t *testing.T) {
 // counter still accumulates, so it is rated rather than judged as a snapshot.
 func TestRCAInstantCounterIsCumulative(t *testing.T) {
 	point := analysis.MetricPoint{Source: "elastic-source", MetricName: "indexing_total", Kind: analysis.KindCounter, Unit: "count", Provider: &analysis.ProviderMeasurement{Name: "elasticsearch", QueryID: "health-query", MetricID: "health-query", Statistic: "value", WindowKind: "instant"}}
-	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence")
+	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok || series.Observation != rca.ObservationCumulative {
 		t.Fatalf("%+v", series)
 	}

@@ -1,0 +1,230 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/metricsemantics"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/prometheus"
+	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+	"github.com/jasonczech/apexload/pkg/storage"
+)
+
+func promSemantics(q prometheus.Query, dimensions map[string]string, decisions ...rcaMetricKind) (signatures.Semantics, string, *rcaMetricSemantics) {
+	if q.Name == "" {
+		q.Name = q.ID
+	}
+	m := newRCAMetricSemantics(&RunArchiveManifest{MonitorCoverage: []RunMonitorCoverage{{SourceID: "prom", PrometheusSelection: &prometheus.Selection{Queries: []prometheus.Query{q}}}}}, decisions)
+	semantics, role := m.provider(analysis.MetricPoint{Source: "prom", MetricName: q.Name, Unit: q.Unit, Dimensions: dimensions,
+		Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, QueryID: q.ID, MetricID: q.ID}})
+	return semantics, role, m
+}
+
+func TestRCAMetricSemanticsOfQueries(t *testing.T) {
+	declared := func(value float64) signatures.Bound {
+		return signatures.Bound{Value: value, Source: signatures.BoundDeclared}
+	}
+	const typed, keyword = signatures.SourceTyped, signatures.SourceKeyword
+	for name, tc := range map[string]struct {
+		query      prometheus.Query
+		dimensions map[string]string
+		want       signatures.Semantics
+		role       string
+	}{
+		"shipped": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * (1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
+		"shipped ID now returning what is free": {query: prometheus.Query{ID: "host_memory_percent", Unit: "bytes", Expression: `sum(node_memory_MemAvailable_bytes)`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Bound: declared(0), Unit: "bytes", Source: typed}},
+		"shipped ID on another metric": {query: prometheus.Query{ID: "http_request_rate", Unit: "bytes", Expression: `avg(jvm_memory_used_bytes)`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Unit: "bytes", Source: typed}},
+		"scaled": {query: prometheus.Query{ID: "cache", Expression: `max(vllm:kv_cache_usage_perc) * 100`},
+			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Bound: declared(100), Source: typed}},
+		"summed": {query: prometheus.Query{ID: "cache", Expression: `sum(vllm:kv_cache_usage_perc)`},
+			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Source: typed}},
+		"a limit": {query: prometheus.Query{ID: "memory_limit", Expression: `max(container_spec_memory_limit_bytes)`},
+			want: signatures.Semantics{Polarity: signatures.Neutral, Unit: "", Source: typed}, role: rca.RoleContext},
+		"requests": {query: prometheus.Query{ID: "traffic", Expression: `sum(rate(http_requests_total[1m]))`},
+			want: signatures.Semantics{Kind: signatures.KindThroughput, Polarity: signatures.LowerIsWorse, Source: typed}, role: rca.RoleContext},
+		"idle by selector": {query: prometheus.Query{ID: "spare", Expression: `avg(rate(node_cpu_seconds_total{mode="idle"}[1m]))`},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.LowerIsWorse, Bound: declared(0), Source: typed}},
+		"idle by label": {query: prometheus.Query{ID: "cpu_time", Expression: `avg by (mode) (rate(node_cpu_seconds_total[1m]))`}, dimensions: map[string]string{"mode": "idle"},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.LowerIsWorse, Bound: declared(0), Source: typed}},
+		"busy by label": {query: prometheus.Query{ID: "cpu_time", Expression: `avg by (mode) (rate(node_cpu_seconds_total[1m]))`}, dimensions: map[string]string{"mode": "user"},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: typed}},
+		"inverted falls back to the name": {query: prometheus.Query{ID: "cpu_busy", Expression: `1 - avg(rate(node_cpu_seconds_total{mode="idle"}[1m]))`},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: keyword}},
+		"unlisted metric's own name": {query: prometheus.Query{ID: "q7", Expression: `avg(cart_heap_free_bytes)`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Source: keyword}},
+		"nothing known": {query: prometheus.Query{ID: "orders", Expression: `avg(orders_open)`}},
+	} {
+		got, role, m := promSemantics(tc.query, tc.dimensions)
+		if got != tc.want || role != tc.role {
+			t.Errorf("%s: %+v role %q, want %+v role %q", name, got, role, tc.want, tc.role)
+		}
+		if named := limitationCodes(m.limitations()) == limitationMetricSemanticsKeywordOnly; named != (tc.want.Source == keyword) {
+			t.Errorf("%s: limitations %v", name, m.limitations())
+		}
+	}
+}
+
+func TestRCAMetricSemanticsOfSelectors(t *testing.T) {
+	m := newRCAMetricSemantics(&RunArchiveManifest{}, nil)
+	read := func(name, selector, unit string) (signatures.Semantics, string) {
+		return m.provider(analysis.MetricPoint{Source: "dt", MetricName: name, Unit: unit, Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, MetricID: "metrics:0a1b", CatalogPath: selector, Statistic: "avg"}})
+	}
+	if s, _ := read("spare", "builtin:host.cpu.idle:avg", "percent"); s.Kind != signatures.KindCPU || s.Polarity != signatures.LowerIsWorse || s.Bound.Source == "" {
+		t.Errorf("idle: %+v", s)
+	}
+	if s, role := read("cpu_and_all", "builtin:service.response.time:avg", "ms"); s.Kind != signatures.KindLatency || role != rca.RoleContext {
+		t.Errorf("latency: %+v %q", s, role)
+	}
+	if s, _ := read("m", "builtin:host.cpu.usage:avg", "%"); s.Bound != (signatures.Bound{Value: 100, Source: signatures.BoundDeclared}) {
+		t.Errorf("bound: %+v", s)
+	}
+	if s, _ := read("m", "builtin:host.cpu.usage:avg:toUnit(Percent,Ratio)", "ratio"); s.Kind != signatures.KindCPU || s.Bound.Source != "" {
+		t.Errorf("converted: %+v", s)
+	}
+	if s, _ := read("m", "ext:cart.heap.free:avg", "bytes"); s.Kind != signatures.KindMemory || s.Polarity != signatures.LowerIsWorse || s.Source != signatures.SourceKeyword {
+		t.Errorf("unlisted: %+v", s)
+	}
+	if s, _ := m.imported("prod", "node_memory_MemAvailable_bytes", "bytes"); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
+		t.Errorf("imported: %+v", s)
+	}
+	if s, _ := m.imported("prod", "FreeableMemory", "bytes"); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
+		t.Errorf("imported from a cloud: %+v", s)
+	}
+}
+
+func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
+	bound := 40.0
+	decision := func(id string, kind rcaMetricKindDefinition) rcaMetricKind {
+		kind.SourceID, kind.Metric = "prom", "host_cpu_percent"
+		return rcaMetricKind{ID: id, Revision: 1, rcaMetricKindDefinition: kind}
+	}
+	shipped := prometheus.Query{ID: "host_cpu_percent", Unit: "%", Expression: `100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[2m])))`}
+	got, role, m := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: signatures.KindPool, Polarity: signatures.LowerIsWorse, Bound: &bound, Unit: "percent"}), decision("b", rcaMetricKindDefinition{Kind: signatures.KindGC}))
+	want := signatures.Semantics{Kind: signatures.KindPool, Polarity: signatures.LowerIsWorse, Bound: signatures.Bound{Value: 40, Source: signatures.BoundOperator}, Unit: "%", Source: signatures.SourceOverride}
+	if got != want || role != "" || limitationCodes(m.limitations()) != limitationMetricSemanticsOverrideConflict || !strings.Contains(m.limitations()[0].Detail, "prom/host_cpu_percent") {
+		t.Fatalf("%+v %q %v", got, role, m.limitations())
+	}
+	if got, role, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: metricsemantics.KindNone})); got.Kind != "" || got.Source != signatures.SourceOverride || role != rca.RoleContext {
+		t.Fatalf("none: %+v %q", got, role)
+	}
+	if got, _, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: signatures.KindCPU, Bound: &bound, Unit: "cores"})); got.Bound.Source != "" {
+		t.Fatalf("a bound in another unit: %+v", got)
+	}
+	// A repeated decision no series was read by says nothing of this run.
+	other := decision("c", rcaMetricKindDefinition{Kind: signatures.KindGC})
+	other.Metric = "elsewhere"
+	again := other
+	again.ID = "d"
+	if _, _, m := promSemantics(shipped, nil, other, again); len(m.limitations()) != 0 {
+		t.Fatalf("%v", m.limitations())
+	}
+}
+
+func TestRCAMetricKindDefinitionsAreValidatedAndGated(t *testing.T) {
+	server := rcaGraphServer(t)
+	path := "/api/v1/analysis/rca-metric-kinds?project_id=" + storage.DefaultProjectID
+	for name, definition := range map[string]map[string]any{
+		"unknown kind":     {"source_id": "prom", "metric": "m", "kind": "magic"},
+		"engine's kind":    {"source_id": "prom", "metric": "m", "kind": signatures.KindDownstreamLatency},
+		"no source":        {"metric": "m", "kind": "cpu"},
+		"no metric":        {"source_id": "prom", "kind": "cpu"},
+		"bad polarity":     {"source_id": "prom", "metric": "m", "kind": "cpu", "polarity": "neutral"},
+		"negative bound":   {"source_id": "prom", "metric": "m", "kind": "cpu", "bound": -1},
+		"none with bound":  {"source_id": "prom", "metric": "m", "kind": "none", "bound": 1},
+		"unknown field":    {"source_id": "prom", "metric": "m", "kind": "cpu", "extra": true},
+		"a mapping's body": {"dependency": "x", "provider": monitorprovider.ProviderDynatrace, "entity_id": "E", "decision": rca.MappingApproved},
+	} {
+		if reply := timeslotRequest(t, server, http.MethodPost, path, map[string]any{"name": name, "definition": definition}); reply.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", name, reply.Code, reply.Body.String())
+		}
+	}
+	saved := timeslotRequest(t, server, http.MethodPost, path, map[string]any{"name": "ok", "definition": map[string]any{"source_id": "prom", "metric": "m", "kind": "cpu"}})
+	var definition storage.AnalysisDefinition
+	if saved.Code != http.StatusOK || json.Unmarshal(saved.Body.Bytes(), &definition) != nil || definition.Kind != storage.AnalysisDefinitionKindRCAMetricKind {
+		t.Fatalf("%d %s", saved.Code, saved.Body.String())
+	}
+	// A decision of one kind is not another kind's.
+	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/analysis/rca-mappings/"+definition.ID+"?project_id="+storage.DefaultProjectID, nil); reply.Code != http.StatusNotFound {
+		t.Fatalf("read as a mapping: %d", reply.Code)
+	}
+	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", "")
+	if reply := timeslotRequest(t, server, http.MethodGet, path, nil); reply.Code != http.StatusConflict {
+		t.Fatalf("gate off: %d", reply.Code)
+	}
+}
+
+// Memory available on the host supports pressure as it falls and not as it
+// rises, whatever its query is called; an operator's decision then changes the
+// answer to the same request.
+func TestRCAMetricSemanticsDecideTheHypothesis(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after float64
+		pressure      bool
+	}{{"falling", 8e9, 1e9, true}, {"rising", 1e9, 8e9, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := rcaGraphServer(t)
+			store := server.store.(*storage.SQLiteStore)
+			record := exemplarArchiveFixture(t, server, store, "rca-run", func(i int, tx *TransactionEvent) {
+				tx.DurationMs = 100 + float64(i%7)
+				if i >= 200 {
+					tx.DurationMs = 400 + float64(i%7)
+				}
+			})
+			query := prometheus.Query{ID: "spare", Name: "spare", Expression: `sum by (instance) (node_memory_MemAvailable_bytes)`, Unit: "bytes", Semantics: "gauge"}
+			var points []analysis.MetricPoint
+			for i := range 36 {
+				value := tc.before
+				if i >= 15 {
+					value = tc.after
+				}
+				value += float64(i%3) * 1e7
+				points = append(points, analysis.MetricPoint{Source: "prom", MetricName: "spare", Kind: analysis.KindGauge, Unit: "bytes", Quality: analysis.QualityValid,
+					TimestampUTC: exemplarFixtureStart.Add(time.Duration(i) * 10 * time.Second), Value: &value,
+					Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, Mode: "evaluation_point", QueryID: "spare", MetricID: "spare", Statistic: "gauge", EvaluationStepSeconds: 10}})
+			}
+			writeArchiveSidecar(t, record, "monitor_points.jsonl", points, func(m *RunArchiveManifest) {
+				m.MonitorEvidenceFile = "monitor_points.jsonl"
+				m.MonitorCoverage = []RunMonitorCoverage{{SourceID: "prom", PrometheusSelection: &prometheus.Selection{Queries: []prometheus.Query{query}}}}
+			})
+			t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+			first := completedRCAAssessment(t, server, "rca-run", map[string]any{})
+			if got := rcaHypothesis(first, "resource_pressure") != nil; got != tc.pressure || first.Inputs.MetricKinds != "" {
+				t.Fatalf("pressure %v, want %v: %+v %+v", got, tc.pressure, first.Hypotheses, first.Limitations)
+			}
+			kind, polarity := metricsemantics.KindNone, ""
+			if !tc.pressure {
+				kind, polarity = signatures.KindMemory, signatures.HigherIsWorse
+			}
+			path := "/api/v1/analysis/rca-metric-kinds"
+			project := "?project_id=" + storage.DefaultProjectID
+			reply := timeslotRequest(t, server, http.MethodPost, path+project, map[string]any{"name": "spare", "definition": map[string]any{"source_id": "prom", "metric": "spare", "kind": kind, "polarity": polarity}})
+			var saved storage.AnalysisDefinition
+			if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &saved) != nil {
+				t.Fatalf("%d %s", reply.Code, reply.Body.String())
+			}
+			second := completedRCAAssessment(t, server, "rca-run", map[string]any{})
+			if got := rcaHypothesis(second, "resource_pressure") != nil; got == tc.pressure || second.Inputs.MetricKinds == "" || second.AnalysisID == first.AnalysisID {
+				t.Fatalf("decided: pressure %v, inputs %+v, %+v", got, second.Inputs, second.Hypotheses)
+			}
+			// Withdrawn, the first answer stands again.
+			if reply := timeslotRequest(t, server, http.MethodDelete, fmt.Sprintf("%s/%s%s&revision=%d", path, saved.ID, project, saved.Revision), nil); reply.Code >= 300 {
+				t.Fatalf("delete: %d %s", reply.Code, reply.Body.String())
+			}
+			third := completedRCAAssessment(t, server, "rca-run", map[string]any{})
+			if got := rcaHypothesis(third, "resource_pressure") != nil; got != tc.pressure || third.Inputs.MetricKinds != "" {
+				t.Fatalf("withdrawn: pressure %v, inputs %+v", got, third.Inputs)
+			}
+		})
+	}
+}

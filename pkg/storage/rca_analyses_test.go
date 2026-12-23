@@ -349,16 +349,21 @@ func TestRCALegacyRunWithoutProjectBelongsToTheDefaultProject(t *testing.T) {
 	}
 }
 
-func TestRCAMappingDecisionsHaveTheirOwnDefinitionBudget(t *testing.T) {
+func TestRCADecisionsHaveTheirOwnDefinitionBudgets(t *testing.T) {
 	s, _ := rcaFixture(t)
-	definition := json.RawMessage(`{"dependency":"x","provider":"dynatrace","entity_id":"E","decision":"approved"}`)
-	for i := 0; i < 1000; i++ {
-		if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: fmt.Sprintf("rca-%04d", i), ProjectID: "rca-p", Kind: AnalysisDefinitionKindRCAMapping, Name: "decision", Definition: definition}, 0); err != nil {
-			t.Fatal(i, err)
+	for kind, body := range map[string]string{
+		AnalysisDefinitionKindRCAMapping:    `{"dependency":"x","provider":"dynatrace","entity_id":"E","decision":"approved"}`,
+		AnalysisDefinitionKindRCAMetricKind: `{"source_id":"prom","metric":"m","kind":"cpu"}`,
+	} {
+		definition := json.RawMessage(body)
+		for i := 0; i < 1000; i++ {
+			if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: fmt.Sprintf("%s-%04d", kind, i), ProjectID: "rca-p", Kind: kind, Name: "decision", Definition: definition}, 0); err != nil {
+				t.Fatal(kind, i, err)
+			}
 		}
-	}
-	if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: "rca-over", ProjectID: "rca-p", Kind: AnalysisDefinitionKindRCAMapping, Name: "decision", Definition: definition}, 0); err == nil {
-		t.Fatal("decision over the budget saved")
+		if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: kind + "-over", ProjectID: "rca-p", Kind: kind, Name: "decision", Definition: definition}, 0); err == nil {
+			t.Fatalf("%s over the budget saved", kind)
+		}
 	}
 	// A full set of decisions leaves the other definitions' budget alone.
 	if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: "comparison", ProjectID: "rca-p", Kind: "comparison", Name: "comparison", Definition: json.RawMessage(`{}`)}, 0); err != nil {

@@ -24,12 +24,12 @@ const limitationGraphEvidenceCut = "graph_evidence_cut"
 // Bounds on the graph evidence one archive contributes, beyond the graph's
 // own node and edge budgets.
 const (
-	maxGraphCalls              = 20000
-	maxGraphObservedPerSource  = 1000
-	maxRCAMappingsPerProject   = 1000
-	rcaMappingDefinitionsPage  = 100
-	maxRCAMappingFieldBytes    = 512
-	maxRCAMappingEntityIDBytes = 256
+	maxGraphCalls               = 20000
+	maxGraphObservedPerSource   = 1000
+	maxRCADefinitionsPerProject = 1000
+	rcaDefinitionsPage          = 100
+	maxRCAMappingFieldBytes     = 512
+	maxRCAMappingEntityIDBytes  = 256
 )
 
 // rcaMappingDefinition is the body of an rca_mapping analysis definition.
@@ -70,40 +70,53 @@ func validateRCAMappingDefinition(raw json.RawMessage) error {
 }
 
 // loadRCAMappings reads a project's current mapping decisions, ordered by
-// ID, and a digest that changes whenever any of them does. A project with
-// none has an empty digest.
+// ID, and their digest.
 func loadRCAMappings(store any, project string) ([]rca.GraphMapping, string, error) {
+	return loadRCADefinitions(store, project, storage.AnalysisDefinitionKindRCAMapping, func(d storage.AnalysisDefinition) (rca.GraphMapping, bool) {
+		var m rcaMappingDefinition
+		if json.Unmarshal(d.Definition, &m) != nil {
+			return rca.GraphMapping{}, false
+		}
+		return rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: m.Dependency, Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, Decision: m.Decision}, true
+	}, func(a, b rca.GraphMapping) int { return strings.Compare(a.ID, b.ID) })
+}
+
+// loadRCADefinitions reads a project's current decisions of one kind, in
+// order, and a digest that changes whenever any of them does. A project with
+// none has an empty digest.
+func loadRCADefinitions[T any](store any, project, kind string, read func(storage.AnalysisDefinition) (T, bool), order func(a, b T) int) ([]T, string, error) {
 	definitions, ok := store.(storage.AnalysisDefinitionStore)
 	if !ok {
 		return nil, "", nil
 	}
-	var mappings []rca.GraphMapping
-	for offset := 0; offset < maxRCAMappingsPerProject; offset += rcaMappingDefinitionsPage {
-		page, err := definitions.ListAnalysisDefinitions(project, storage.AnalysisDefinitionKindRCAMapping, rcaMappingDefinitionsPage, offset)
+	out := []T{}
+	for offset := 0; offset < maxRCADefinitionsPerProject; offset += rcaDefinitionsPage {
+		page, err := definitions.ListAnalysisDefinitions(project, kind, rcaDefinitionsPage, offset)
 		if err != nil {
 			return nil, "", err
 		}
 		for _, d := range page {
-			var m rcaMappingDefinition
-			if d.Deleted || json.Unmarshal(d.Definition, &m) != nil {
+			if d.Deleted {
 				continue
 			}
-			mappings = append(mappings, rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: m.Dependency, Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, Decision: m.Decision})
+			if decision, ok := read(d); ok {
+				out = append(out, decision)
+			}
 		}
-		if len(page) < rcaMappingDefinitionsPage {
+		if len(page) < rcaDefinitionsPage {
 			break
 		}
 	}
-	if len(mappings) == 0 {
-		return []rca.GraphMapping{}, "", nil
+	if len(out) == 0 {
+		return out, "", nil
 	}
-	slices.SortFunc(mappings, func(a, b rca.GraphMapping) int { return strings.Compare(a.ID, b.ID) })
-	body, err := json.Marshal(mappings)
+	slices.SortFunc(out, order)
+	body, err := json.Marshal(out)
 	if err != nil {
 		return nil, "", err
 	}
 	sum := sha256.Sum256(body)
-	return mappings, hex.EncodeToString(sum[:]), nil
+	return out, hex.EncodeToString(sum[:]), nil
 }
 
 // graphCallCollector keeps a run's distinct archived calls, within bounds, and

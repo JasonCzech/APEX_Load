@@ -23,7 +23,9 @@ import (
 // favour a signature. It also adds
 // provider_event, signatures that never pass a ceiling of confidence,
 // load_generator and broker_backlog.
-const Version = "signatures.v6"
+// signatures.v7 reads what a metric measures from its declaration
+// (metricsemantics) or an operator's decision before its name.
+const Version = "signatures.v7"
 
 // Evidence kinds: what a series measures.
 const (

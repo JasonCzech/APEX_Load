@@ -1,0 +1,211 @@
+// Package metricsemantics declares what the metrics the platform ships, and
+// the common ones it can read, measure: their evidence kind, which way they
+// worsen, their bound, unit and role. It is the only such table; a metric it
+// does not hold is read by the keywords in its name (signatures.Describe).
+// The package is pure: resolving a query or selector to a table key is its
+// owner's work (prometheus.BaseMetric, dynatrace.BaseMetric).
+package metricsemantics
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// Namespaces say what an entry's key names.
+const (
+	// PrometheusMetric keys are metric names, as a PromQL selector writes
+	// them. A key may end in one label matcher, {mode="idle"}, for the part
+	// of a metric that reads differently.
+	PrometheusMetric = "prometheus_metric"
+	// PrometheusQuery keys are the query IDs of the shipped packs and presets.
+	PrometheusQuery = "prometheus_query"
+	// DynatraceSelector keys are metric keys, without transformations.
+	DynatraceSelector = "dynatrace_selector"
+	// Canonical keys are the platform's own metric contracts.
+	Canonical = "canonical"
+	// Collector keys are <pack>/<metric> of the collector agent's packs.
+	Collector = "collector"
+	// CloudWatch and AzureMonitor keys are the providers' metric names.
+	CloudWatch   = "cloudwatch"
+	AzureMonitor = "azure_monitor"
+)
+
+// PackPrometheusPresets names the dashboard's Prometheus query presets among
+// the packs that emit an entry.
+const PackPrometheusPresets = "prometheus_presets"
+
+// Roles an entry gives its series. They are the engine's series roles.
+const (
+	RoleCause   = "cause"
+	RoleDetail  = "detail"
+	RoleContext = "context"
+)
+
+// KindNone is how an operator says a metric is evidence of nothing. In the
+// table and in a series it is the empty kind.
+const KindNone = "none"
+
+// Entry is what one metric measures.
+type Entry struct {
+	Namespace string `json:"namespace"`
+	Key       string `json:"key"`
+	// Kind is the evidence kind, "" for a metric that is evidence of none.
+	Kind     string `json:"kind,omitempty"`
+	Polarity string `json:"polarity"`
+	// Bound is the value the metric cannot pass, in Unit; nil when it has
+	// none of its own.
+	Bound *float64 `json:"bound,omitempty"`
+	Unit  string   `json:"unit,omitempty"`
+	Role  string   `json:"role"`
+	Label string   `json:"label"`
+	// Metrics are the metrics a shipped query reads, any one of which must
+	// still be in its expression for its ID to say what it measures.
+	Metrics []string `json:"metrics,omitempty"`
+	// Packs are the packs and presets that emit it, none for a metric only
+	// recognized.
+	Packs []string `json:"packs,omitempty"`
+}
+
+// ID identifies the entry.
+func (e Entry) ID() string { return e.Namespace + "/" + e.Key }
+
+// Semantics is the entry as a series carries it.
+func (e Entry) Semantics() signatures.Semantics {
+	out := signatures.Semantics{Kind: e.Kind, Polarity: e.Polarity, Unit: e.Unit, Source: signatures.SourceTyped}
+	if e.Bound != nil {
+		out.Bound = signatures.Bound{Value: *e.Bound, Source: signatures.BoundDeclared}
+	}
+	return out
+}
+
+var byID = func() map[string]Entry {
+	out := make(map[string]Entry, len(table))
+	for _, e := range table {
+		out[e.ID()] = e
+	}
+	return out
+}()
+
+// All returns every entry, in table order.
+func All() []Entry { return slices.Clone(table) }
+
+// Lookup finds the entry of a key.
+func Lookup(namespace, key string) (Entry, bool) {
+	e, ok := byID[namespace+"/"+key]
+	return e, ok
+}
+
+// Query finds a shipped query's entry while one of the metrics it was shipped
+// with is still among those its expression reads. An edited query that kept
+// only its ID is not the shipped one.
+func Query(id string, reads []string) (Entry, bool) {
+	e, ok := Lookup(PrometheusQuery, id)
+	if !ok || !slices.ContainsFunc(e.Metrics, func(m string) bool { return slices.Contains(reads, m) }) {
+		return Entry{}, false
+	}
+	return e, true
+}
+
+// Metric finds a Prometheus metric's entry. only reports whether the series
+// holds one value of a label alone, by its query or its own labels; an entry
+// for that part of the metric comes before the metric's own.
+func Metric(name string, only func(label, value string) bool) (Entry, bool) {
+	for _, part := range parts[name] {
+		if only != nil && only(part.label, part.value) {
+			return part.entry, true
+		}
+	}
+	return Lookup(PrometheusMetric, name)
+}
+
+// metricPart is an entry for one label value of a metric.
+type metricPart struct {
+	label, value string
+	entry        Entry
+}
+
+var parts = func() map[string][]metricPart {
+	out := map[string][]metricPart{}
+	for _, e := range table {
+		name, matcher, split := strings.Cut(e.Key, "{")
+		if e.Namespace != PrometheusMetric || !split {
+			continue
+		}
+		label, value, _ := strings.Cut(strings.TrimSuffix(matcher, "}"), "=")
+		out[name] = append(out[name], metricPart{label: label, value: strings.Trim(value, `"`), entry: e})
+	}
+	return out
+}()
+
+// Kind is an evidence kind an operator can give a metric.
+type Kind struct {
+	Name, Label string
+	// Polarity is the way it worsens unless said otherwise.
+	Polarity string
+}
+
+// kinds are those a monitored or imported series can be evidence of. What the
+// engine measures or judges itself (the run's own dependencies, load
+// generators, device crashes, provider events) is not among them.
+var kinds = []Kind{
+	{KindNone, "Evidence of nothing", signatures.Neutral},
+	{signatures.KindCPU, "CPU", signatures.HigherIsWorse},
+	{signatures.KindMemory, "Memory", signatures.HigherIsWorse},
+	{signatures.KindGC, "Garbage collection", signatures.HigherIsWorse},
+	{signatures.KindPool, "Connection or worker pool", signatures.HigherIsWorse},
+	{signatures.KindDBWait, "Database waits", signatures.HigherIsWorse},
+	{signatures.KindScaling, "Replicas, restarts and kills", signatures.HigherIsWorse},
+	{signatures.KindRetries, "Retries", signatures.HigherIsWorse},
+	{signatures.KindRateLimit, "Rate limiting", signatures.HigherIsWorse},
+	{signatures.KindConsumerLag, "Consumer lag", signatures.HigherIsWorse},
+	{signatures.KindRebalance, "Consumer rebalances", signatures.HigherIsWorse},
+	{signatures.KindDeadLetters, "Dead letters", signatures.HigherIsWorse},
+	{signatures.KindQueueDepth, "Queue depth", signatures.HigherIsWorse},
+	{signatures.KindArrivalRate, "Queue arrival rate", signatures.HigherIsWorse},
+	{signatures.KindResidenceTime, "Time in queue", signatures.HigherIsWorse},
+	{signatures.KindKVCache, "KV cache", signatures.HigherIsWorse},
+	{signatures.KindGPUCompute, "GPU compute", signatures.HigherIsWorse},
+	{signatures.KindInferenceQueue, "Inference queue", signatures.HigherIsWorse},
+	{signatures.KindPreemption, "Inference preemptions", signatures.HigherIsWorse},
+	{signatures.KindTTFT, "Time to first token", signatures.HigherIsWorse},
+	{signatures.KindTPOT, "Time per output token", signatures.HigherIsWorse},
+	{signatures.KindLatency, "Latency", signatures.HigherIsWorse},
+	{signatures.KindErrors, "Errors", signatures.HigherIsWorse},
+	{signatures.KindThroughput, "Throughput", signatures.LowerIsWorse},
+}
+
+// Kinds returns the kinds an operator can give a metric.
+func Kinds() []Kind { return slices.Clone(kinds) }
+
+// KindNamed finds a kind an operator can give a metric.
+func KindNamed(name string) (Kind, bool) {
+	i := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name == name })
+	if i < 0 {
+		return Kind{}, false
+	}
+	return kinds[i], true
+}
+
+// RoleOf is the role a series has for its kind: what a provider says of
+// latency, errors and throughput restates a symptom and is never its cause.
+func RoleOf(kind string) string {
+	switch kind {
+	case "", KindNone, signatures.KindLatency, signatures.KindErrors, signatures.KindThroughput, signatures.KindTTFT, signatures.KindTPOT:
+		return RoleContext
+	}
+	return RoleCause
+}
+
+// Fingerprint identifies the table exactly; it is part of the engine version.
+func Fingerprint() string { return fingerprint(table) }
+
+func fingerprint(entries []Entry) string {
+	body, _ := json.Marshal([]any{entries, kinds})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:6])
+}

@@ -21,14 +21,16 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		kind = "comparison"
 	case strings.Contains(r.URL.Path, "/rca-mappings"):
 		kind = storage.AnalysisDefinitionKindRCAMapping
+	case strings.Contains(r.URL.Path, "/rca-metric-kinds"):
+		kind = storage.AnalysisDefinitionKindRCAMetricKind
 	case strings.Contains(r.URL.Path, "/business-key-mappings"):
 		kind = storage.AnalysisDefinitionKindBusinessKeyMapping
 	}
-	// Root-cause mappings follow the root-cause v2 gate and business-key
-	// mappings the business-key gate.
+	// Root-cause mappings and metric kinds follow the root-cause v2 gate and
+	// business-key mappings the business-key gate.
 	var enabled bool
 	switch kind {
-	case storage.AnalysisDefinitionKindRCAMapping:
+	case storage.AnalysisDefinitionKindRCAMapping, storage.AnalysisDefinitionKindRCAMetricKind:
 		enabled = rcaV2ProjectEnabled(s.store, project)
 	case storage.AnalysisDefinitionKindBusinessKeyMapping:
 		enabled = businessKeyProjectEnabled(s.store, project)
@@ -121,6 +123,11 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		in.ID, in.ProjectID, in.Kind, in.Deleted = id, project, kind, false
 		if kind == storage.AnalysisDefinitionKindRCAMapping {
 			if err := validateRCAMappingDefinition(in.Definition); err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+		} else if kind == storage.AnalysisDefinitionKindRCAMetricKind {
+			if err := validateRCAMetricKindDefinition(in.Definition); err != nil {
 				writeError(w, 400, err.Error())
 				return
 			}
