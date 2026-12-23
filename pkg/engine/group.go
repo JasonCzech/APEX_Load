@@ -45,6 +45,11 @@ type GroupConfig struct {
 	// TransactionResponseTimeSLAMs is the already-resolved response-time SLA
 	// for every named business transaction in this group. Zero disables it.
 	TransactionResponseTimeSLAMs float64
+	// WithoutDeviceTransitionSLABuiltin builds the group's response-time SLA
+	// judge from its script's config alone, without the Appium device
+	// transition built-in: set by a generator whose controller did not ask
+	// for the built-in (an older controller, which archives none).
+	WithoutDeviceTransitionSLABuiltin bool
 	// StartOffset delays group activation from the common load epoch. It is
 	// measured in active test time, so Pause/Resume never consumes the delay.
 	StartOffset time.Duration
@@ -692,11 +697,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	mge.metrics.setGroupThroughputCapWaitProvider(mge.throughputCapWaitReadings)
 	slaJudges := make(map[string]*dsl.TransactionSLAJudge)
 	for _, group := range cfg.Groups {
-		var slaCfg *dsl.TransactionSLAConfig
-		if group.Script != nil {
-			slaCfg = group.Script.Config.TransactionSLA
-		}
-		if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(slaCfg, group.TransactionResponseTimeSLAMs); judge != nil {
+		if judge := dsl.NewTransactionSLAJudgeForAssignedScript(group.Script, group.TransactionResponseTimeSLAMs, !group.WithoutDeviceTransitionSLABuiltin); judge != nil {
 			trimmedGroupName := strings.TrimSpace(group.Name)
 			if trimmedGroupName != "" {
 				slaJudges[trimmedGroupName] = judge
@@ -4220,6 +4221,20 @@ func (mge *MultiGroupEngine) GroupWindowResponseTimes(group string) ([]int64, []
 
 func (mge *MultiGroupEngine) LatestSnapshot() (MetricsSnapshot, bool) {
 	return mge.metrics.LatestSnapshot()
+}
+
+// LatestSnapshotTakingDevice is the latest snapshot with the device samples
+// of every window since the previous call (see
+// MetricsCollector.LatestSnapshotTakingDevice); only the run's metrics
+// publisher calls it.
+func (mge *MultiGroupEngine) LatestSnapshotTakingDevice() (MetricsSnapshot, bool) {
+	return mge.metrics.LatestSnapshotTakingDevice()
+}
+
+// TakeUnpublishedDevice takes the device samples the publisher has not
+// published yet (see MetricsCollector.TakeUnpublishedDevice).
+func (mge *MultiGroupEngine) TakeUnpublishedDevice() *protocol.DeviceSummary {
+	return mge.metrics.TakeUnpublishedDevice()
 }
 
 // CollectionTicked returns a channel closed after the engine's next metrics

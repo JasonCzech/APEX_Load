@@ -590,6 +590,91 @@ type AppiumConfig struct {
 	// ElementTimeoutMs is how long a step waits for its element unless it
 	// says otherwise; defaults to 15 seconds.
 	ElementTimeoutMs int `json:"element_timeout_ms,omitempty"`
+	// Provider is where the device lives (pkg/deviceprovider): generic, the
+	// default, opens the session as written; local marks a lab device or
+	// emulator next to the generator. omitzero keeps the digest of a script
+	// that names none.
+	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// Timing is how a step's time is measured: until the next screen is
+	// ready (settled), with the automation overhead left out.
+	Timing AppiumTimingConfig `json:"timing,omitzero"`
+	// Metrics samples the app's and device's CPU, memory, battery, network
+	// and frames between steps.
+	Metrics AppiumMetricsConfig `json:"metrics,omitzero"`
+	// Evidence is what follows an app crash in a device session (the whole
+	// device log's key returns with its storage in MP4.3).
+	Evidence AppiumEvidenceConfig `json:"evidence,omitzero"`
+}
+
+// AppiumEvidenceConfig sets what follows an app crash. Crash and
+// not-responding detection is always on.
+type AppiumEvidenceConfig struct {
+	// RelaunchAfterCrash starts the app again before the step after a
+	// crash or not-responding event; on by default.
+	RelaunchAfterCrash *bool `json:"relaunch_after_crash,omitempty"`
+}
+
+// IsZero reports an evidence block the script did not set.
+func (e AppiumEvidenceConfig) IsZero() bool {
+	return e.RelaunchAfterCrash == nil
+}
+
+// AppiumMetricsConfig sets the device metrics sampler.
+type AppiumMetricsConfig struct {
+	// Enabled turns sampling on or off; unset, it is on for any provider
+	// but generic (a lab device the run owns) and off for generic.
+	Enabled *bool `json:"enabled,omitempty"`
+	// IntervalMs is how often a sample is due, in milliseconds; defaults to
+	// 5000, from 1000 to 600000 when set. Samples are taken only between
+	// steps.
+	IntervalMs int `json:"interval_ms,omitempty" jsonschema:"minimum=1000,maximum=600000"`
+}
+
+// IsZero reports a metrics block the script did not set.
+func (m AppiumMetricsConfig) IsZero() bool {
+	return m.Enabled == nil && m.IntervalMs == 0
+}
+
+// AppiumTimingConfig sets how device steps are timed. The schema enums and
+// bounds mirror the validator (a schemagen test checks); the validator and
+// the runtime trim and fold case, so the schema does too (x-apex-enum-fold).
+type AppiumTimingConfig struct {
+	// Settle is the default for steps that move to a new screen (taps and
+	// app launches): "auto" or empty (a tap waits for a stable screen, or
+	// for params.ready when it names one), "stable" (the same), or "none"
+	// (the whole step, finding the element included, as before settle
+	// timing). A step's
+	// params.settle overrides it.
+	Settle string `json:"settle,omitempty" jsonschema:"enum=,enum=auto,enum=stable,enum=none" jsonschema_extras:"x-apex-enum-fold=true"`
+	// StableMs is how far apart two identical screen reads must be for the
+	// screen to count as stable; defaults to 500.
+	StableMs int `json:"stable_ms,omitempty" jsonschema:"minimum=0,maximum=60000"`
+	// Probe is what a stable settle compares: "source" (the default, the
+	// page source) or "screenshot" (for apps whose page source does not
+	// reflect what is drawn).
+	Probe string `json:"probe,omitempty" jsonschema:"enum=,enum=source,enum=screenshot" jsonschema_extras:"x-apex-enum-fold=true"`
+	// HubCorrection subtracts the measured server round trip from a step's
+	// perceived time; on unless false.
+	HubCorrection *bool `json:"hub_correction,omitempty"`
+}
+
+// IsZero reports a timing block the script did not set.
+func (t AppiumTimingConfig) IsZero() bool {
+	return t.Settle == "" && t.StableMs == 0 && t.Probe == "" && t.HubCorrection == nil
+}
+
+// AppiumProviderConfig names a device provider. The device cloud adapters
+// add their options here.
+type AppiumProviderConfig struct {
+	// Name is a deviceprovider registry name; empty means generic. Lookup
+	// trims and folds case, so the schema does too (x-apex-enum-fold); its
+	// values mirror deviceprovider.Names() (a schemagen test checks).
+	Name string `json:"name,omitempty" jsonschema:"enum=,enum=generic,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+}
+
+// IsZero reports a provider block the script did not set.
+func (p AppiumProviderConfig) IsZero() bool {
+	return p.Name == ""
 }
 
 type SAPGUIConfig struct {

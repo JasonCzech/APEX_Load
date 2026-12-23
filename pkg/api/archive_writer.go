@@ -639,6 +639,7 @@ func (w *runArchiveWriter) RecordIntervalSummary(live *LiveMetrics) error {
 		Browser:                  cloneBrowserLiveMetrics(live.Browser),
 		BrowserDocuments:         live.BrowserDocuments.Clone(),
 		BrowserByDevice:          cloneBrowserByDeviceMetrics(live.BrowserByDevice),
+		Device:                   live.Device.Clone(),
 		Telemetry:                archivedTelemetryHealth(live.Telemetry),
 		TelemetryStatus:          cloneTelemetryRunHealth(live.TelemetryStatus),
 		ELK:                      cloneELKCaptureStatus(live.ELK),

@@ -220,6 +220,9 @@ func catalogCrossFieldIssue(issue string) bool {
 // "pac") or offering a rejected one fails. TestConfigCatalogClosedSelects-
 // HaveVocabulary requires a row here for every closed select.
 var catalogClosedSelectVocabulary = map[string][]string{
+	"config.appium.provider.name":                          {"generic", "local"},
+	"config.appium.timing.settle":                          {"auto", "stable", "none"},
+	"config.appium.timing.probe":                           {"source", "screenshot"},
 	"config.think_time.type":                               {"none", "fixed", "recorded", "random_percentage", "gaussian", "normal", "uniform", "exponential"},
 	"config.think_time.distribution":                       {"uniform", "exponential"},
 	"config.pacing.type":                                   {"none", "fixed_delay", "random_delay", "fixed_interval", "random_interval", "tps", "quota"},
@@ -719,6 +722,13 @@ func TestConfigCatalogBrowserEmulationOptionsMatchEmulationCatalog(t *testing.T)
 // Adding, removing or changing a Default fails until this table is updated,
 // so a catalog default cannot drift from the runtime without review.
 var reviewedCatalogDefaults = map[string]string{
+	"config.appium.provider.name":                             "\"generic\"", // deviceprovider.Lookup("")
+	"config.appium.timing.settle":                             "\"auto\"",    // appium.parseTimingConfig
+	"config.appium.timing.stable_ms":                          "500",         // appium.defaultStableWindow
+	"config.appium.timing.probe":                              "\"source\"",  // appium.parseTimingConfig
+	"config.appium.timing.hub_correction":                     "true",        // appium.parseTimingConfig
+	"config.appium.metrics.interval_ms":                       "5000",        // appium.DefaultMetricsInterval
+	"config.appium.evidence.relaunch_after_crash":             "true",        // appium.parseEvidenceConfig
 	"config.appium.element_timeout_ms":                        "15000",
 	"config.appium.session_timeout_ms":                        "180000",
 	"config.browser.available_screen_height":                  "0",

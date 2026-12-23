@@ -273,7 +273,10 @@ type archiveIntervalSummary struct {
 	ByRegion            map[string]*archiveIntervalTransactionMetrics `json:"by_region,omitempty"`
 	Browser             *archiveBrowserLiveMetrics                    `json:"browser,omitempty"`
 	BrowserByDevice     map[string]*archiveBrowserDeviceMetric        `json:"browser_by_device,omitempty"`
-	Telemetry           *archiveTelemetryHealth                       `json:"telemetry,omitempty"`
+	// Device is the window's device observer summary, with the JSON key of
+	// api.IntervalSummaryRecord so distributed finalization merges it.
+	Device    *protocol.DeviceSummary `json:"device,omitempty"`
+	Telemetry *archiveTelemetryHealth `json:"telemetry,omitempty"`
 	// The generator's network-phase breakdown over the same attempts, with the
 	// JSON keys of api.IntervalSummaryRecord, so distributed finalization can
 	// merge it into the fleet interval. Absent when the batch has none.
@@ -958,6 +961,7 @@ type parquetIntervalSummary struct {
 	BrowserDeviceJSON     string  `parquet:"name=browser_by_device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	TelemetryJSON         string  `parquet:"name=telemetry_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 	NetworkPhasesJSON     string  `parquet:"name=network_phases_json, type=BYTE_ARRAY, convertedtype=UTF8"`
+	DeviceJSON            string  `parquet:"name=device_json, type=BYTE_ARRAY, convertedtype=UTF8"`
 }
 
 func newArchiveRecorder(generatorID string, testID string, testName string) (*archiveRecorder, error) {
@@ -1434,6 +1438,7 @@ func cloneArchiveClientMetrics(metrics *protocol.ClientMetrics) *protocol.Client
 		return nil
 	}
 	cloned := *metrics
+	cloned.Device = metrics.Device.Clone()
 	cloned.DeviceProfile = truncateSnapshotField(cloned.DeviceProfile, 512)
 	cloned.DevicePlatform = truncateSnapshotField(cloned.DevicePlatform, 512)
 	cloned.DeviceTier = truncateSnapshotField(cloned.DeviceTier, 512)
@@ -1557,6 +1562,7 @@ func (w *archiveRecorder) RecordIntervalSummary(summary archiveIntervalSummary) 
 	}
 	summary.JavaHTTP = summary.JavaHTTP.Retained()
 	summary.BrowserDocuments = summary.BrowserDocuments.Clone()
+	summary.Device = summary.Device.Clone()
 	summary.MessagingProgress = summary.MessagingProgress.Clone()
 	summary.TestID = w.manifest.TestID
 	summary.TestName = w.manifest.TestName
@@ -2090,6 +2096,7 @@ func toParquetSummaries(items []archiveIntervalSummary) []parquetIntervalSummary
 			BrowserDeviceJSON:     mustJSON(item.BrowserByDevice),
 			TelemetryJSON:         mustJSON(item.Telemetry),
 			NetworkPhasesJSON:     parquetGeneratorNetworkPhasesJSON(item),
+			DeviceJSON:            mustJSON(item.Device),
 		})
 	}
 	return rows

@@ -366,6 +366,9 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 	// A branch's samples belong to the parent's iteration.
 	branchVU.currentIteration.Store(vu.currentIteration.Load())
 	branchVU.runCtx, branchVU.lifetime = vu.runCtx, vu.lifetime
+	// The branch's protocol instance opens its own device session, whose
+	// sampler keeps its own running counts.
+	branchVU.deviceSampler = nextDeviceSampler()
 	defer func() { result.publicationRedactionFailed = branchVU.runtimePublicationUnavailable() }()
 	defer branchVU.closeErrorLogs()
 	branchVU.ensureImportedCredentialInspection()
@@ -400,6 +403,10 @@ func (vu *VUser) runParallelBranch(ctx context.Context, index int, branch dsl.Pa
 		return
 	}
 	defer func() {
+		// The samples the branch's observer took after its last step, which
+		// no step will carry.
+		branchVU.flushDeviceSamples()
+		branchVU.handOffDeviceLogs(vu.ResultSink)
 		teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if teardownErr := callProtocolTeardown(teardownCtx, instance, branchVU.resultPublicationRedactionConfig()); teardownErr != nil && result.err == nil {

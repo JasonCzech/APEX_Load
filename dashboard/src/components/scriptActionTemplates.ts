@@ -54,6 +54,16 @@ export const EMPTY_APPIUM_ACTION: Action = {
   think_time_after: true,
 }
 
+// Measures one app launch: cold closes the app first, warm sends it to the
+// background. The target is the element that shows the app is ready (located
+// by accessibility id unless params.using names another, as in the catalog);
+// the app defaults to the session's appium:appPackage / appium:bundleId.
+export const APPIUM_LAUNCH_APP_ACTION: Action = {
+  name: 'Cold launch', type: 'appium_launch_app', target: '', headers: {}, body: '',
+  params: { mode: 'cold' }, metadata: {}, extractors: [], assertions: [],
+  think_time_after: true,
+}
+
 export const EMPTY_SOAP_ACTION: Action = {
   name: '', type: 'POST', method: 'POST', target: '', headers: {}, body: '',
   extractors: [], assertions: [{ type: 'status_code', expected: 200 }], think_time_after: true,

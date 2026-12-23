@@ -83,6 +83,7 @@ func (rt *distributedTestRuntime) resetForPreparation(
 	rt.remoteArchiveClientsByTarget = nil
 	rt.remoteMetricsStreamsByTarget = cloneMetricsStreamMap(streamsByTarget)
 	rt.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
+	rt.remoteDevicePendingByTarget = nil
 	rt.remoteTransactionResponseTimeSLA = nil
 	rt.remoteTransactionResponseTimeSLALegacyByTarget = nil
 	rt.remoteTargetStates = make(map[string]string)
@@ -129,6 +130,7 @@ func (rt *distributedTestRuntime) restorePreparation(r distributedPreparationRol
 	rt.remoteArchiveClientsByTarget = nil
 	rt.remoteMetricsStreamsByTarget = nil
 	rt.remoteMetricsBatchesByTarget = nil
+	rt.remoteDevicePendingByTarget = nil
 	rt.remoteTransactionResponseTimeSLA = nil
 	rt.remoteTransactionResponseTimeSLALegacyByTarget = nil
 	rt.remoteTargetStates = nil
@@ -576,6 +578,7 @@ func (b *distributedExecutionBackend) closeRemoteResources(tr *TestRunner, test 
 	test.remoteGroupTargets = nil
 	test.remoteGroupShards = nil
 	test.remoteMetricsBatchesByTarget = nil
+	test.remoteDevicePendingByTarget = nil
 	clearDistributedThroughputCapStateLocked(&test.distributedTestRuntime)
 	test.remoteTransactionResponseTimeSLA = nil
 	test.remoteTransactionResponseTimeSLALegacyByTarget = nil
@@ -1559,6 +1562,10 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 		if live.NativeEvidence != nil {
 			live.NativeEvidence.JointPublications = takePendingJointPublicationsLocked(test, live.NativeEvidence.Publication)
 		}
+		// And their device windows, each exactly once: a stored batch keeps
+		// no device summary, so a generator that finished early repeats
+		// nothing and two windows accepted between points both count.
+		live.Device = takePendingRemoteDeviceSummariesLocked(test)
 		return true
 	})
 	if !installed {
@@ -1748,7 +1755,8 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 		}
 	}
 	carryRemoteHTTPVersionMixLocked(test, target, &batch)
-	countDistributedWindowLocked(test, target, own, &batch)
+	fresh := countDistributedWindowLocked(test, target, own, &batch)
+	acceptRemoteDeviceSummaryLocked(test, target, &batch, fresh)
 	observeRemoteShardDeliveryLocked(test, target, own)
 	test.remoteMetricsBatchesByTarget[target] = batch
 	// Each generator's stages and run totals are counted where its batch is
@@ -1805,8 +1813,9 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 // as repeated only when an available collection identity proves it: an older
 // generator with no identity must still have its terminal timing sampled.
 // Telemetry is copied because the caller's batch may be retained elsewhere.
-// The caller holds tr.mu.
-func countDistributedWindowLocked(test *ManagedTest, target string, own generatorrpc.MetricsBatch, accepted *generatorrpc.MetricsBatch) {
+// It reports whether the window was fresh (counted now). The caller holds
+// tr.mu.
+func countDistributedWindowLocked(test *ManagedTest, target string, own generatorrpc.MetricsBatch, accepted *generatorrpc.MetricsBatch) bool {
 	var window *runTotalsWindow
 	fresh := test.runTotals.newDistributedWindow(target, own)
 	if fresh {
@@ -1823,6 +1832,7 @@ func countDistributedWindowLocked(test *ManagedTest, target string, own generato
 			(own.Telemetry != nil && (own.Telemetry.CollectionSequence > 0 || own.Telemetry.PublishedAtUnixMs > 0)))
 		accepted.Telemetry = &telemetry
 	}
+	return fresh
 }
 
 // A lifecycle-only replay retains metrics for the live summary, but does not
@@ -1971,7 +1981,9 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 			continue
 		}
 		if test.Groups[index].ResolvedTransactionSLA != nil {
-			if test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+			// The Appium built-in is derived again by the generator from the
+			// shipped script; a scalar would judge every row against it.
+			if !test.Groups[index].ResolvedTransactionSLA.TransitionsOnly && test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
 				return *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs, true
 			}
 			return 0, false
@@ -1982,6 +1994,23 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 		return defaultMs, defaultMs > 0
 	}
 	return 0, false
+}
+
+// transactionSLADeviceTransitionBuiltinForTestGroup reports whether the
+// group's stored policy has the Appium device-transition built-in: the
+// assignment then asks the generator to derive it, as the archive judges it.
+func transactionSLADeviceTransitionBuiltinForTestGroup(test *ManagedTest, groupName string) bool {
+	if test == nil {
+		return false
+	}
+	for index := range test.Groups {
+		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
+			continue
+		}
+		policy := test.Groups[index].ResolvedTransactionSLA
+		return policy != nil && policy.RequiresFeatureDeviceTransitionSLAV1()
+	}
+	return false
 }
 
 func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.ResolvedTransactionSLAPolicy, bool) {
@@ -1997,7 +2026,7 @@ func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.
 			continue
 		}
 		g := test.Groups[index]
-		if g.ResolvedTransactionSLA != nil && g.ResolvedTransactionSLA.ToScriptConfig() != nil {
+		if g.ResolvedTransactionSLA != nil && (g.ResolvedTransactionSLA.TransitionsOnly || g.ResolvedTransactionSLA.ToScriptConfig() != nil) {
 			return *g.ResolvedTransactionSLA, true
 		}
 		threshold := g.TransactionResponseTimeSLAMs
@@ -2124,7 +2153,7 @@ func remoteTransactionResponseTimeSLAResults(test *ManagedTest) []TransactionRes
 			}
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
 		}
-		if !observedGroups[name] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+		if !observedGroups[name] && !policy.TransitionsOnly && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
 	}
@@ -2282,7 +2311,8 @@ func isWindowlessTerminalMetricsBatch(batch, prior generatorrpc.MetricsBatch) bo
 		batch.JointInfo != nil ||
 		len(batch.RegionMetrics) > 0 ||
 		batch.Browser != nil ||
-		len(batch.BrowserByDevice) > 0 {
+		len(batch.BrowserByDevice) > 0 ||
+		!batch.Device.Empty() {
 		return false
 	}
 	for _, group := range batch.Groups {
@@ -2713,7 +2743,8 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 			}
 		} else {
 			carryRemoteHTTPVersionMixLocked(test, target, &batch)
-			countDistributedWindowLocked(test, target, own, &batch)
+			fresh := countDistributedWindowLocked(test, target, own, &batch)
+			acceptRemoteDeviceSummaryLocked(test, target, &batch, fresh)
 			observeRemoteShardDeliveryLocked(test, target, own)
 			test.remoteMetricsBatchesByTarget[target] = batch
 			accepted = true
