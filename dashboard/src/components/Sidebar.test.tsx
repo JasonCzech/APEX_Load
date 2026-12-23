@@ -1281,6 +1281,153 @@ describe('Sidebar', () => {
   const navButton = (label: string) => container.querySelector<HTMLButtonElement>(`.sidebar-nav button[aria-label="${label}"]`)
   const tooltipText = () => document.querySelector('[role="tooltip"]')?.textContent ?? null
 
+  describe('hover preview', () => {
+    const navigate = vi.fn()
+    const rail = () => container.querySelector<HTMLElement>('aside.sidebar')!
+    const pin = () => container.querySelector<HTMLButtonElement>('.sidebar-keep-visible-btn')!
+    const pointer = async (type: 'pointerenter' | 'pointerleave' | 'pointerdown', pointerType = 'mouse') => {
+      await act(async () => {
+        rail().dispatchEvent(new PointerEvent(type, { bubbles: type === 'pointerdown', pointerType }))
+      })
+    }
+    const advance = async (ms: number) => {
+      await act(async () => { vi.advanceTimersByTime(ms) })
+    }
+    const escape = async () => {
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+    }
+
+    beforeEach(async () => {
+      vi.useFakeTimers()
+      await act(async () => {
+        root.render(<Sidebar active="dashboard" onNavigate={navigate} connectionState="connected" />)
+      })
+    })
+
+    it('cancels brief entries and leaves and never persists a hover', async () => {
+      await pointer('pointerenter')
+      await advance(99)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      await pointer('pointerleave')
+      await advance(200)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      await pointer('pointerenter')
+      await advance(100)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      expect(container.querySelector('.sidebar-shell.overlay-open')).toBeNull()
+      expect(pin().getAttribute('aria-pressed')).toBe('false')
+      await pointer('pointerleave')
+      await advance(149)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      await pointer('pointerenter')
+      await advance(200)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      await pointer('pointerleave')
+      await advance(150)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      expect(localStorage.getItem('apexload.sidebarKeepVisible')).toBeNull()
+    })
+
+    it('pins a preview across navigation and requires re-entry after Hide or navigation', async () => {
+      await pointer('pointerenter')
+      await advance(100)
+      await act(async () => pin().click())
+      await pointer('pointerleave')
+      await advance(200)
+      await act(async () => navButton('Scripts')?.click())
+      expect(navigate).toHaveBeenCalledWith('scripts')
+      expect(container.querySelector('.sidebar-shell.overlay-open')).not.toBeNull()
+      expect(localStorage.getItem('apexload.sidebarKeepVisible')).toBe('true')
+      await pointer('pointerenter')
+      await act(async () => pin().click())
+      await advance(200)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      await pointer('pointerleave')
+      await pointer('pointerenter')
+      await advance(100)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      await act(async () => navButton('Scripts')?.click())
+      await advance(200)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      expect(localStorage.getItem('apexload.sidebarKeepVisible')).toBeNull()
+    })
+
+    it('ignores touch and cancels pending hover when pressing a rail control', async () => {
+      await pointer('pointerenter', 'touch')
+      await advance(200)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      await pointer('pointerenter')
+      await pointer('pointerdown')
+      await advance(200)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      await act(async () => rail().querySelector<HTMLButtonElement>('.workspace-summary')?.click())
+      await pointer('pointerleave')
+      await advance(200)
+      expect(container.querySelector('.sidebar-shell.overlay-open')).not.toBeNull()
+    })
+
+    it('lets Escape dismiss the inner menu, then the preview without reopening or losing focus', async () => {
+      await pointer('pointerenter')
+      await advance(100)
+      const workspace = rail().querySelector<HTMLButtonElement>('.workspace-summary')!
+      await act(async () => workspace.click())
+      await act(async () => rail().querySelector<HTMLButtonElement>('.project-selector')?.focus())
+      await escape()
+      expect(workspace.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(workspace)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      await escape()
+      await advance(300)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      expect(document.activeElement).toBe(workspace)
+      await pointer('pointerleave')
+      await pointer('pointerenter')
+      await advance(100)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      await act(async () => pin().click())
+      await escape()
+      expect(pin().getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('restores focus as Escape closes the permissions panel and then the hover preview', async () => {
+      await act(async () => {
+        root.render(<Sidebar active="dashboard" onNavigate={navigate} connectionState="connected"
+          authStatus={{ enabled: false, mode: 'dev', authenticated: false }} />)
+      })
+      await pointer('pointerenter')
+      await advance(100)
+      const toggle = rail().querySelector<HTMLButtonElement>('.dev-view-toggle')!
+      await act(async () => toggle.click())
+      await act(async () => rail().querySelector<HTMLButtonElement>('.dev-view-panel button')?.focus())
+      await escape()
+      expect(document.activeElement).toBe(toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      await escape()
+      expect(document.activeElement).toBe(pin())
+      expect(rail().classList.contains('collapsed')).toBe(true)
+    })
+
+    it('waits for keyboard focus to leave expanded controls before closing workspace menus', async () => {
+      await pointer('pointerenter')
+      await advance(100)
+      await act(async () => rail().querySelector<HTMLButtonElement>('.workspace-summary')?.click())
+      const domain = rail().querySelector<HTMLButtonElement>('[aria-controls="sidebar-domain-options"]')!
+      await act(async () => {
+        rail().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+        domain.focus()
+      })
+      await pointer('pointerleave')
+      await advance(200)
+      expect(document.activeElement).toBe(domain)
+      expect(rail().classList.contains('hover-open')).toBe(true)
+      await act(async () => navButton('Scripts')?.focus())
+      await advance(150)
+      expect(rail().classList.contains('collapsed')).toBe(true)
+      expect(rail().querySelector('.sidebar-workspace.open')).toBeNull()
+      expect(document.activeElement).toBe(navButton('Scripts'))
+    })
+  })
+
   it('starts as the collapsed icon rail and reserves space when expanded', async () => {
     await act(async () => {
       root.render(<Sidebar active="dashboard" onNavigate={vi.fn()} connectionState="connected" />)
