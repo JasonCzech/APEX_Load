@@ -48,6 +48,33 @@ func in(namespace string, packs []string, entries ...Entry) []Entry {
 	return entries
 }
 
+// inverse marks a shipped query that falls as the metric it reads rises.
+func (e Entry) inverse() Entry {
+	e.Inverse = true
+	return e
+}
+
+// memoryStates are the parts of an OpenTelemetry host memory metric that are
+// not memory in use, under the attribute's name now and before: what is left,
+// and what the kernel gives back when asked.
+func memoryStates(metric, unit string) []Entry {
+	var out []Entry
+	for _, attribute := range []string{"system.memory.state", "state"} {
+		part := func(state, kind, label string) Entry {
+			return entry(metric+"{"+attribute+"=\""+state+"\"}", kind, unit, label)
+		}
+		out = append(out,
+			part("free", signatures.KindMemory, "Host memory free").falling(),
+			part("available", signatures.KindMemory, "Host memory available").falling(),
+			part("cached", "", "Host page cache"),
+			part("buffers", "", "Host buffers"),
+			part("buffered", "", "Host buffers"),
+			part("inactive", "", "Host inactive memory"),
+			part("slab_reclaimable", "", "Host reclaimable kernel memory"))
+	}
+	return out
+}
+
 // table is every metric's meaning. A metric whose words mislead the keywords
 // (a limit, a total, a heap's next collection) is here to say so.
 var table = slices.Concat(
@@ -80,7 +107,7 @@ var table = slices.Concat(
 		entry("tomcat_threads_busy_percent", signatures.KindThreads, "percent", "Tomcat worker threads busy").of(100).reads("tomcat_threads_busy_threads"),
 		entry("executor_queued_tasks", signatures.KindThreadQueue, "tasks", "Tasks waiting for an executor thread").reads("executor_queued_tasks"),
 		entry("deployment_replicas_desired", signatures.KindReplicasDesired, "replicas", "Replicas wanted").reads("kube_deployment_spec_replicas"),
-		entry("deployment_rollout_percent", signatures.KindDeployEvent, "percent", "Replicas not yet on the new version").of(100).reads("kube_deployment_status_replicas_updated"),
+		entry("deployment_rollout_percent", signatures.KindDeployEvent, "percent", "Replicas not yet on the new version").of(100).reads("kube_deployment_status_replicas_updated").inverse(),
 		entry("node_condition_pressure", signatures.KindNodeCondition, "percent", "Node under memory, disk or process ID pressure").of(100).reads("kube_node_status_condition"),
 		entry("node_condition_not_ready", signatures.KindNodeCondition, "percent", "Node not ready").of(100).reads("kube_node_status_condition"),
 		entry("pod_evicted_percent", signatures.KindEviction, "percent", "Pods evicted").of(100).reads("kube_pod_status_reason"),
@@ -182,9 +209,11 @@ var table = slices.Concat(
 		entry("kube_deployment_spec_replicas", signatures.KindReplicasDesired, "replicas", "Replicas wanted"),
 		entry("kube_deployment_status_replicas_ready", signatures.KindReplicasReady, "replicas", "Ready replicas"),
 		// A condition holds one series for each status it may have.
-		entry(`kube_node_status_condition{status="false"}`, "", "", "Node condition that does not hold"),
-		entry(`kube_node_status_condition{status="unknown"}`, signatures.KindNodeCondition, "ratio", "Node condition not known").of(1),
+		entry(`kube_node_status_condition{condition="Ready",status="true"}`, signatures.KindNodeCondition, "ratio", "Node ready").falling(),
+		entry(`kube_node_status_condition{condition="Ready",status!="true"}`, signatures.KindNodeCondition, "ratio", "Node not ready").of(1),
 		entry(`kube_node_status_condition{condition="Ready"}`, signatures.KindNodeCondition, "ratio", "Node ready").falling(),
+		entry(`kube_node_status_condition{status="unknown"}`, signatures.KindNodeCondition, "ratio", "Node condition not known").of(1),
+		entry(`kube_node_status_condition{status!="true"}`, "", "", "Node condition that does not hold"),
 		entry("kube_node_status_condition", signatures.KindNodeCondition, "ratio", "Node condition").of(1),
 		entry(`kube_pod_status_reason{reason="Evicted"}`, signatures.KindEviction, "ratio", "Pod evicted").of(1),
 		entry("kube_deployment_status_replicas_available", signatures.KindReplicasReady, "replicas", "Available replicas"),
@@ -380,23 +409,19 @@ var table = slices.Concat(
 
 	// The collector accepts OpenTelemetry gauges and cumulative monotonic sums,
 	// in the units it can normalize: a time arrives in milliseconds.
+	in(OTelMetric, nil, memoryStates("system.memory.usage", "bytes")...),
+	in(OTelMetric, nil, memoryStates("system.memory.utilization", "ratio")...),
 	in(OTelMetric, nil,
 		entry("system.cpu.utilization", signatures.KindCPU, "ratio", "Host CPU in use").of(1),
 		entry(`system.cpu.utilization{state="idle"}`, signatures.KindCPU, "ratio", "Host CPU idle").falling(),
 		entry(`system.cpu.utilization{cpu.mode="idle"}`, signatures.KindCPU, "ratio", "Host CPU idle").falling(),
+		entry(`system.cpu.utilization{system.cpu.state="idle"}`, signatures.KindCPU, "ratio", "Host CPU idle").falling(),
 		entry("system.cpu.time", signatures.KindCPU, "ms", "Host CPU time"),
 		entry(`system.cpu.time{state="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
 		entry(`system.cpu.time{cpu.mode="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
+		entry(`system.cpu.time{system.cpu.state="idle"}`, signatures.KindCPU, "ms", "Host CPU time idle").falling(),
 		entry("system.memory.usage", signatures.KindMemory, "bytes", "Host memory in use"),
-		entry(`system.memory.usage{state="free"}`, signatures.KindMemory, "bytes", "Host memory free").falling(),
-		entry(`system.memory.usage{state="cached"}`, "", "bytes", "Host page cache"),
-		entry(`system.memory.usage{state="buffered"}`, "", "bytes", "Host buffers"),
-		entry(`system.memory.usage{state="slab_reclaimable"}`, "", "bytes", "Host reclaimable kernel memory"),
 		entry("system.memory.utilization", signatures.KindMemory, "ratio", "Host memory in use").of(1),
-		entry(`system.memory.utilization{state="free"}`, signatures.KindMemory, "ratio", "Host memory free").falling(),
-		entry(`system.memory.utilization{state="cached"}`, "", "ratio", "Host page cache"),
-		entry(`system.memory.utilization{state="buffered"}`, "", "ratio", "Host buffers"),
-		entry(`system.memory.utilization{state="slab_reclaimable"}`, "", "ratio", "Host reclaimable kernel memory"),
 		entry("system.memory.limit", "", "bytes", "Host memory installed"),
 		entry("system.disk.io_time", signatures.KindDiskBusy, "ms", "Disk time in use"),
 		entry("system.network.dropped", signatures.KindNetLoss, "count", "Packets the host dropped"),

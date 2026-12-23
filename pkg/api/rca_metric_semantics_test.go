@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,16 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: typed}},
 		"inverted falls back to the name": {query: prometheus.Query{ID: "cpu_busy", Expression: `1 - avg(rate(node_cpu_seconds_total{mode="idle"}[1m]))`},
 			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Source: keyword}},
+		"shipped ID now a free ratio": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes)`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Unit: "%", Source: typed}},
+		"shipped ID now a miss ratio": {query: prometheus.Query{ID: "redis_cache_hit_percent", Unit: "%", Expression: `100 * sum(rate(redis_keyspace_misses_total[2m])) / (sum(rate(redis_keyspace_hits_total[2m])) + sum(rate(redis_keyspace_misses_total[2m])))`},
+			want: signatures.Semantics{Kind: signatures.KindCacheHit, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed}},
+		"shipped ID by busy modes": {query: prometheus.Query{ID: "host_cpu_percent", Unit: "%", Expression: `100 * sum(rate(node_cpu_seconds_total{mode!="idle"}[2m])) / sum(rate(node_cpu_seconds_total[2m]))`},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
+		"shipped ID that no longer says": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * deriv(node_memory_MemAvailable_bytes[5m])`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Source: keyword}},
+		"nodes not ready": {query: prometheus.Query{ID: "bad_nodes", Expression: `sum by (node) (kube_node_status_condition{condition="Ready",status!="true"})`},
+			want: signatures.Semantics{Kind: signatures.KindNodeCondition, Polarity: signatures.HigherIsWorse, Source: typed}},
 		"unlisted metric's own name": {query: prometheus.Query{ID: "q7", Expression: `avg(cart_heap_free_bytes)`},
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.LowerIsWorse, Source: keyword}},
 		"nothing known": {query: prometheus.Query{ID: "orders", Expression: `avg(orders_open)`}},
@@ -94,10 +105,19 @@ func TestRCAMetricSemanticsOfSelectors(t *testing.T) {
 	if s, _ := read("m", "ext:cart.heap.free:avg", "bytes"); s.Kind != signatures.KindMemory || s.Polarity != signatures.LowerIsWorse || s.Source != signatures.SourceKeyword {
 		t.Errorf("unlisted: %+v", s)
 	}
-	if s, _ := m.imported("prod", "node_memory_MemAvailable_bytes", "bytes"); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
+	if s, _ := m.imported("prod", "node_memory_MemAvailable_bytes", "bytes", nil); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
 		t.Errorf("imported: %+v", s)
 	}
-	if s, _ := m.imported("prod", "FreeableMemory", "bytes"); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
+	for _, idle := range []struct{ metric, label, value string }{
+		{"node_cpu_seconds_total", "mode", "idle"},
+		{"kube_node_status_condition", "condition", "Ready"},
+		{"system.memory.usage", "system.memory.state", "free"},
+	} {
+		if s, _ := m.imported("prod", idle.metric, "", map[string]string{idle.label: idle.value}); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
+			t.Errorf("an imported %s{%s=%q}: %+v", idle.metric, idle.label, idle.value, s)
+		}
+	}
+	if s, _ := m.imported("prod", "FreeableMemory", "bytes", nil); s.Source != signatures.SourceTyped || s.Polarity != signatures.LowerIsWorse {
 		t.Errorf("imported from a cloud: %+v", s)
 	}
 }
@@ -226,5 +246,35 @@ func TestRCAMetricSemanticsDecideTheHypothesis(t *testing.T) {
 				t.Fatalf("withdrawn: pressure %v, inputs %+v", got, third.Inputs)
 			}
 		})
+	}
+}
+
+// Every query the platform ships still says which way its metric moves it, so
+// none is taken for an edit.
+func TestRCAMetricSemanticsKeepShippedQueriesTyped(t *testing.T) {
+	raw, err := os.ReadFile("../prometheus/testdata/dashboard-presets.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queries []prometheus.Query
+	if err := json.Unmarshal(raw, &queries); err != nil {
+		t.Fatal(err)
+	}
+	for _, pack := range prometheus.InferenceMetricPacks() {
+		rendered, err := pack.BuildQueries(prometheus.PackRenderOptions{})
+		if err != nil {
+			t.Fatal(pack.ID, err)
+		}
+		queries = append(queries, rendered...)
+	}
+	for _, q := range queries {
+		entry, ok := metricsemantics.Lookup(metricsemantics.PrometheusQuery, q.ID)
+		if !ok {
+			t.Errorf("%s is not in the table", q.ID)
+			continue
+		}
+		if got, _, _ := promSemantics(q, nil); got.Kind != entry.Kind || got.Polarity != entry.Polarity || got.Source != signatures.SourceTyped {
+			t.Errorf("%s reads %+v, declared %s %s", q.ID, got, entry.Kind, entry.Polarity)
+		}
 	}
 }

@@ -929,13 +929,18 @@ errors, or falling throughput, on a transaction or action series.
      frozen expression still reads the metric it was shipped with. Otherwise
      the expression's one base metric is looked up through `sum`, `avg`, `min`,
      `max`, `rate`, `irate`, `increase` and multiplication or division by a
-     positive constant; a ratio or `1 - x` can turn a metric around, so nothing
-     is read through it. When the followed metric and the query ID disagree,
-     the metric wins. Dynatrace selectors are looked up by metric key, and a
+     positive constant; a ratio or `1 - x` can turn a metric around, so none
+     is looked up through it. When the followed metric and the query ID
+     disagree, the metric wins. A shipped query edited into another ratio is
+     read by the way its value now moves with the metric it was shipped with:
+     turned around (a free share, a miss ratio), it worsens the other way and
+     has no bound; where the expression does not say, only its name is read. Dynatrace selectors are looked up by metric key, and a
      collector's metrics by its pack: its own names, or Prometheus,
      OpenTelemetry, CloudWatch or Azure Monitor names. A label can say which
-     part of a metric a series is (`mode="idle"`, `state="free"`). Imported
-     metrics are looked up by name;
+     part of a metric a series is (`mode="idle"`, `state="free"` or
+     `system.memory.state="free"`, a node's `condition="Ready"` with
+     `status!="true"`), by the query's matchers or the series' own labels.
+     Imported metrics are looked up by their name and labels;
   3. the keywords in its name (next item), listed as
      `metric_semantics_keyword_only`;
   4. nothing: the series is shown and is evidence of no kind.

@@ -386,7 +386,7 @@ func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImp
 		return nil, err
 	}
 	id := "imported/" + in.ID + "/" + key.metric + "/" + identity.SHA256[:12]
-	semantics, role := metrics.imported(key.identity.Source, key.metric, sample.Unit)
+	semantics, role := metrics.imported(key.identity.Source, key.metric, sample.Unit, key.identity.Dimensions)
 	out := &rca.Series{ID: id, Kind: rca.SeriesImported, Unit: sample.Unit, Observation: rca.ObservationInterval, Bucket: bucket, Identity: identity.SHA256, Points: seriesPoints,
 		Evidence: rca.EvidenceRef{Kind: "imported_series", Locator: fmt.Sprintf("dataset:%s@%d#%s", in.ID, in.Revision, id)},
 		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: importedSeriesNodes(sample)}

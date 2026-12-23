@@ -63,7 +63,7 @@ func TestQueryNeedsItsMetric(t *testing.T) {
 }
 
 func TestMetricReadsTheSelectedPart(t *testing.T) {
-	idle := func(label, value string) bool { return label == "mode" && value == "idle" }
+	idle := Labels(map[string]string{"mode": "idle"})
 	if e, ok := Metric(PrometheusMetric, "node_cpu_seconds_total", idle); !ok || e.Kind != signatures.KindCPU || e.Polarity != signatures.LowerIsWorse {
 		t.Errorf("idle time: %+v", e)
 	}
@@ -118,5 +118,30 @@ func TestFingerprintFollowsTheTable(t *testing.T) {
 	changed[i].Polarity = signatures.HigherIsWorse
 	if fingerprint(changed) == Fingerprint() || Fingerprint() != fingerprint(All()) {
 		t.Fatal("the fingerprint does not follow the table")
+	}
+}
+
+func TestMetricReadsLaterPartsOfOneMetric(t *testing.T) {
+	const condition = "kube_node_status_condition"
+	for name, tc := range map[string]struct {
+		namespace, metric string
+		labels            map[string]string
+		kind, polarity    string
+	}{
+		"ready":             {PrometheusMetric, condition, map[string]string{"condition": "Ready", "status": "true"}, signatures.KindNodeCondition, signatures.LowerIsWorse},
+		"not ready":         {PrometheusMetric, condition, map[string]string{"condition": "Ready", "status": "false"}, signatures.KindNodeCondition, signatures.HigherIsWorse},
+		"ready not known":   {PrometheusMetric, condition, map[string]string{"condition": "Ready", "status": "unknown"}, signatures.KindNodeCondition, signatures.HigherIsWorse},
+		"pressure":          {PrometheusMetric, condition, map[string]string{"condition": "DiskPressure", "status": "true"}, signatures.KindNodeCondition, signatures.HigherIsWorse},
+		"no pressure":       {PrometheusMetric, condition, map[string]string{"condition": "DiskPressure", "status": "false"}, "", signatures.Neutral},
+		"memory free":       {OTelMetric, "system.memory.utilization", map[string]string{"system.memory.state": "free"}, signatures.KindMemory, signatures.LowerIsWorse},
+		"memory available":  {OTelMetric, "system.memory.usage", map[string]string{"state": "available"}, signatures.KindMemory, signatures.LowerIsWorse},
+		"memory page cache": {OTelMetric, "system.memory.utilization", map[string]string{"system.memory.state": "cached"}, "", signatures.Neutral},
+		"memory buffers":    {OTelMetric, "system.memory.usage", map[string]string{"system.memory.state": "buffers"}, "", signatures.Neutral},
+		"memory used":       {OTelMetric, "system.memory.utilization", map[string]string{"system.memory.state": "used"}, signatures.KindMemory, signatures.HigherIsWorse},
+		"processor idle":    {OTelMetric, "system.cpu.utilization", map[string]string{"system.cpu.state": "idle"}, signatures.KindCPU, signatures.LowerIsWorse},
+	} {
+		if e, ok := Metric(tc.namespace, tc.metric, Labels(tc.labels)); !ok || e.Kind != tc.kind || e.Polarity != tc.polarity {
+			t.Errorf("%s: %+v", name, e)
+		}
 	}
 }

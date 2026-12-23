@@ -129,6 +129,10 @@ type readExpression struct {
 	base    prometheus.BaseMetric
 	follows bool
 	names   []string
+	// lead is the shipped metric the value still moves with (1) or against
+	// (-1), for a query that kept a preset's ID; direction 0 says neither.
+	lead      prometheus.BaseMetric
+	direction int
 }
 
 // newRCAMetricSemantics reads the queries a run froze and a project's
@@ -210,8 +214,11 @@ func (m *rcaMetricSemantics) provider(point analysis.MetricPoint) (signatures.Se
 
 // queried is the entry of the Prometheus query behind a point. The metric the
 // expression follows says more than the query's ID, which an edit keeps: a
-// preset made to return what is free, not what is used, still has its ID. The
-// followed metric's name is returned too.
+// preset made to return what is free, not what is used, still has its ID. Where
+// it follows none, as through a ratio, the shipped meaning holds only while the
+// value moves with the shipped metric as it did: turned around, it worsens the
+// other way, and when nothing says which way it moves only its name is read.
+// The followed metric's name is returned too.
 func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantics.Entry, string, bool) {
 	key := sourceMetric{point.Source, point.Provider.QueryID}
 	query, frozen := m.queries[key]
@@ -221,14 +228,17 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 	expression, seen := m.read[key]
 	if !seen {
 		expression.base, expression.follows, expression.names = prometheus.ExpressionMetrics(query)
+		if entry, ok := metricsemantics.Lookup(metricsemantics.PrometheusQuery, query.ID); ok {
+			expression.lead, expression.direction = prometheus.LeadingMetric(query, entry.Metrics)
+		}
 		m.read[key] = expression
 	}
 	shipped, isShipped := metricsemantics.Query(query.ID, expression.names)
 	if expression.follows {
-		only := func(label, value string) bool {
-			return expression.base.Only(label, value) || point.Dimensions[label] == value
-		}
-		if entry, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, expression.base.Name, only); ok && (!isShipped || entry.Kind != shipped.Kind || entry.Polarity != shipped.Polarity) {
+		if entry, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, expression.base.Name, selectedPart(expression.base, point.Dimensions)); ok {
+			if isShipped && entry.Kind == shipped.Kind && entry.Polarity == shipped.Polarity {
+				return shipped, expression.base.Name, true
+			}
 			entry = boundThrough(entry, expression.base.Scale, expression.base.Reshaped)
 			// The frozen expression gives the value's scale, and nothing its
 			// unit but what the query calls it.
@@ -236,22 +246,52 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 			return entry, expression.base.Name, true
 		}
 	}
-	return shipped, expression.base.Name, isShipped
+	if !isShipped || shipped.Kind == "" {
+		return shipped, expression.base.Name, isShipped
+	}
+	if expression.direction == 0 {
+		return metricsemantics.Entry{}, expression.lead.Name, false
+	}
+	turned := (expression.direction < 0) != shipped.Inverse
+	if entry, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, expression.lead.Name, selectedPart(expression.lead, point.Dimensions)); ok && entry.Kind == shipped.Kind {
+		turned = (expression.direction < 0) == (entry.Polarity == shipped.Polarity)
+	}
+	if turned {
+		shipped = shipped.Flipped()
+		shipped.Unit = point.Unit
+	}
+	return shipped, expression.base.Name, true
+}
+
+// selectedPart reads which part of a metric a series is from its query's
+// matchers and its own labels.
+func selectedPart(base prometheus.BaseMetric, dimensions map[string]string) metricsemantics.Part {
+	labels := metricsemantics.Labels(dimensions)
+	return func(label, value string) (bool, bool) {
+		only, never := labels(label, value)
+		return only || base.Only(label, value), never || base.Never(label, value)
+	}
 }
 
 // imported is what an imported dataset's series measures, and its role. A
-// dataset keeps the name its metric had where it was exported.
-func (m *rcaMetricSemantics) imported(source, metric, unit string) (signatures.Semantics, string) {
+// dataset keeps the name and labels its metric had where it was exported.
+func (m *rcaMetricSemantics) imported(source, metric, unit string, dimensions map[string]string) (signatures.Semantics, string) {
 	key := sourceMetric{source, metric}
 	if semantics, role, ok := m.decided(key, unit); ok {
 		return semantics, role
 	}
-	for _, namespace := range []string{metricsemantics.Canonical, metricsemantics.PrometheusMetric, metricsemantics.DynatraceSelector, metricsemantics.CloudWatch, metricsemantics.AzureMonitor} {
-		if entry, ok := metricsemantics.Lookup(namespace, metric); ok {
+	for _, namespace := range []string{metricsemantics.Canonical, metricsemantics.PrometheusMetric, metricsemantics.OTelMetric, metricsemantics.DynatraceSelector, metricsemantics.CloudWatch, metricsemantics.AzureMonitor} {
+		if entry, ok := metricsemantics.Metric(namespace, metric, metricsemantics.Labels(dimensions)); ok {
 			return typedSemantics(entry, unit)
 		}
 	}
-	return m.named(key, metric)
+	return m.named(key, partWords(metric, dimensions))
+}
+
+// partWords are the words of a metric's name and of the state its series is
+// of: idle, free, used.
+func partWords(metric string, dimensions map[string]string) string {
+	return strings.Join([]string{metric, dimensions["state"], dimensions["mode"]}, " ")
 }
 
 // limitations say which metrics were read by name alone and which more than

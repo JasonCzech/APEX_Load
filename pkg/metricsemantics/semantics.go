@@ -19,8 +19,9 @@ import (
 // Namespaces say what an entry's key names.
 const (
 	// PrometheusMetric keys are metric names, as a PromQL selector writes
-	// them. A key may end in one label matcher, {mode="idle"}, for the part
-	// of a metric that reads differently.
+	// them. A key may end in label matchers, {mode="idle"} or
+	// {condition="Ready",status!="true"}, for the part of a metric that reads
+	// differently; the first such entry in table order applies.
 	PrometheusMetric = "prometheus_metric"
 	// PrometheusQuery keys are the query IDs of the shipped packs and presets.
 	PrometheusQuery = "prometheus_query"
@@ -28,8 +29,8 @@ const (
 	DynatraceSelector = "dynatrace_selector"
 	// Canonical keys are the platform's own metric contracts.
 	Canonical = "canonical"
-	// OTelMetric keys are OpenTelemetry metric names, which may end in one
-	// attribute matcher too.
+	// OTelMetric keys are OpenTelemetry metric names, which may end in
+	// attribute matchers too.
 	OTelMetric = "otel_metric"
 	// Collector keys are <pack>/<metric> of the collector agent's packs.
 	Collector = "collector"
@@ -69,6 +70,9 @@ type Entry struct {
 	// Metrics are the metrics a shipped query reads, any one of which must
 	// still be in its expression for its ID to say what it measures.
 	Metrics []string `json:"metrics,omitempty"`
+	// Inverse says a shipped query falls as those metrics rise. It is needed
+	// only where they have no entry of the query's kind to say so.
+	Inverse bool `json:"inverse,omitempty"`
 	// Packs are the packs and presets that emit it, none for a metric only
 	// recognized.
 	Packs []string `json:"packs,omitempty"`
@@ -114,22 +118,61 @@ func Query(id string, reads []string) (Entry, bool) {
 	return e, true
 }
 
-// Metric finds the entry of a Prometheus or OpenTelemetry metric. only reports whether the series
-// holds one value of a label alone, by its query or its own labels; an entry
-// for that part of the metric comes before the metric's own.
-func Metric(namespace, name string, only func(label, value string) bool) (Entry, bool) {
-	for _, part := range parts[namespace+"/"+name] {
-		if only != nil && only(part.label, part.value) {
-			return part.entry, true
+// Part says what is known of a label of a series, by its query or its own
+// labels: that it holds this value alone, or that it never does.
+type Part func(label, value string) (only, never bool)
+
+// Labels reads the parts of a series from its own labels.
+func Labels(labels map[string]string) Part {
+	return func(label, value string) (bool, bool) {
+		own, ok := labels[label]
+		return ok && own == value, ok && own != value
+	}
+}
+
+// Metric finds the entry of a Prometheus or OpenTelemetry metric. An entry for
+// the part of the metric a series is comes before the metric's own.
+func Metric(namespace, name string, part Part) (Entry, bool) {
+	for _, p := range parts[namespace+"/"+name] {
+		if part != nil && p.holds(part) {
+			return p.entry, true
 		}
 	}
 	return Lookup(namespace, name)
 }
 
-// metricPart is an entry for one label value of a metric.
+// Flipped is the entry read the other way around, as an edit of its query
+// made it: no bound survives that.
+func (e Entry) Flipped() Entry {
+	switch e.Polarity {
+	case signatures.HigherIsWorse:
+		e.Polarity = signatures.LowerIsWorse
+	case signatures.LowerIsWorse:
+		e.Polarity = signatures.HigherIsWorse
+	}
+	e.Bound = nil
+	return e
+}
+
+// metricPart is an entry for some label values of a metric.
 type metricPart struct {
+	matchers []partMatcher
+	entry    Entry
+}
+
+type partMatcher struct {
 	label, value string
-	entry        Entry
+	not          bool
+}
+
+func (p metricPart) holds(part Part) bool {
+	for _, m := range p.matchers {
+		only, never := part(m.label, m.value)
+		if m.not && !never || !m.not && !only {
+			return false
+		}
+	}
+	return true
 }
 
 var parts = func() map[string][]metricPart {
@@ -139,9 +182,14 @@ var parts = func() map[string][]metricPart {
 		if e.Namespace != PrometheusMetric && e.Namespace != OTelMetric || !split {
 			continue
 		}
-		label, value, _ := strings.Cut(strings.TrimSuffix(matcher, "}"), "=")
+		part := metricPart{entry: e}
+		for _, one := range strings.Split(strings.TrimSuffix(matcher, "}"), ",") {
+			label, value, _ := strings.Cut(one, "=")
+			label, not := strings.CutSuffix(label, "!")
+			part.matchers = append(part.matchers, partMatcher{label: label, value: strings.Trim(value, `"`), not: not})
+		}
 		id := e.Namespace + "/" + name
-		out[id] = append(out[id], metricPart{label: label, value: strings.Trim(value, `"`), entry: e})
+		out[id] = append(out[id], part)
 	}
 	return out
 }()

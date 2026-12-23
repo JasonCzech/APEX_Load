@@ -143,7 +143,7 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 	case "":
 		entry, found = metricsemantics.Lookup(metricsemantics.Collector, pack+"/"+point.MetricName)
 	case metricsemantics.PrometheusMetric, metricsemantics.OTelMetric:
-		entry, found = metricsemantics.Metric(namespace, point.MetricName, func(label, value string) bool { return point.Dimensions[label] == value })
+		entry, found = metricsemantics.Metric(namespace, point.MetricName, metricsemantics.Labels(point.Dimensions))
 	default:
 		entry, found = metricsemantics.Lookup(namespace, point.MetricName)
 	}
@@ -153,8 +153,7 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 	if found {
 		return typedSemantics(boundThrough(entry, 1, point.Kind == analysis.KindCounter || point.Dimensions["statistic"] == "Sum"), point.Unit)
 	}
-	// A state says which part of a metric a series is: idle, free, used.
-	return m.named(key, strings.Join([]string{point.MetricName, point.Dimensions["state"], point.Dimensions["mode"]}, " "))
+	return m.named(key, partWords(point.MetricName, point.Dimensions))
 }
 
 // sampledMetricsSource names, for decisions and series, the source of what a
