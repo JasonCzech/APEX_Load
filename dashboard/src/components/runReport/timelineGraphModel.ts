@@ -229,7 +229,11 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
       { key: 'errAssertion', name: 'Assertion' },
       { key: 'errResourceLimit', name: 'Generator resource limit' },
       { key: 'errSessionLost', name: 'Observer session lost' },
-      { key: 'errOther', name: 'Other' },
+      // Past the eight chart slots: the live chart's mixed shades, and
+      // Other on its slot, so no two classes share a colour.
+      { key: 'errAppCrash', name: 'App crash', color: 'color-mix(in srgb, var(--chart-4) 55%, var(--text-primary))' },
+      { key: 'errAppNotResponding', name: 'App not responding', color: 'color-mix(in srgb, var(--chart-3) 55%, var(--text-primary))' },
+      { key: 'errOther', name: 'Other', color: 'var(--chart-8)' },
     ],
   },
   {

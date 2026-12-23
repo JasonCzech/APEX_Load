@@ -224,6 +224,7 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 		"browser_by_device_json",
 		"telemetry_json",
 		"telemetry_status_json",
+		"device_json",
 	}); err != nil {
 		return err
 	}
@@ -252,6 +253,7 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 			formatArchiveCSVJSON(item.BrowserByDevice),
 			formatArchiveCSVJSON(item.Telemetry),
 			formatArchiveCSVJSON(item.TelemetryStatus),
+			formatArchiveCSVJSON(item.Device),
 		}); err != nil {
 			return err
 		}

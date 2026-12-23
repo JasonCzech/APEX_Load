@@ -615,6 +615,10 @@ type ArchiveRetentionSettings struct {
 	// (har_capture policies). HAR-with-bodies is the most sensitive artifact
 	// class, so it defaults shorter than run archives (7 days).
 	HARRetentionDays int `json:"har_retention_days,omitempty"`
+	// DeviceEvidenceRetentionDays is how long a run's device screen
+	// recordings and screenshots are served after the run (0 = 7 days).
+	// Pixels can show personal data, so they expire before the archive.
+	DeviceEvidenceRetentionDays int `json:"device_evidence_retention_days,omitempty"`
 	// HARArtifactDir is where runtime HAR artifacts are swept from. Empty uses
 	// the OS temp directory, the browser protocol's default artifact location.
 	HARArtifactDir string `json:"har_artifact_dir,omitempty"`
@@ -1677,6 +1681,12 @@ func validateArchiveRetentionSettings(settings ArchiveRetentionSettings) error {
 	}
 	if _, ok := checkedDuration(settings.HARRetentionDays, 24*time.Hour); !ok {
 		return fmt.Errorf("archive_retention.har_retention_days is too large")
+	}
+	if settings.DeviceEvidenceRetentionDays < 0 {
+		return fmt.Errorf("archive_retention.device_evidence_retention_days must be greater than or equal to 0")
+	}
+	if _, ok := checkedDuration(settings.DeviceEvidenceRetentionDays, 24*time.Hour); !ok {
+		return fmt.Errorf("archive_retention.device_evidence_retention_days is too large")
 	}
 	for index, policy := range settings.Policies {
 		if policy.RetentionDays < 1 {

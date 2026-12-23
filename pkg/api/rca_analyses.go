@@ -69,7 +69,8 @@ const (
 // browser group must belong to both workloads; baseline IDs are canonical.
 // archive.9: latest-compatible admission freezes its selection/rejection receipt.
 // archive.11: distributed browser clock envelopes project multi-generator steady spans and document windows.
-const rcaArchiveAdapterVersion = "archive.11"
+// archive.12: device crash and not-responding counts per interval window per device label.
+const rcaArchiveAdapterVersion = "archive.12"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.
@@ -278,6 +279,7 @@ func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
 	read.TelemetryPolicySegments = nil
 	read.PhaseEventsFile, read.PhaseEventCount, read.PhaseEventsTruncated = "", 0, false
 	read.BrowserHARArtifacts, read.BrowserHARIncomplete, read.BrowserHAROmitted = nil, false, nil
+	read.DeviceArtifacts, read.DeviceEvidenceFile, read.DeviceEvidenceSessionCount, read.DeviceEvidenceArtifact, read.DeviceEvidenceIncomplete, read.DeviceEvidenceOmitted, read.DevicePixelsKeptAfterSecret = nil, "", 0, nil, false, nil, false
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
 	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
@@ -1335,9 +1337,11 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, timing, providers, imported, joint, documents := 0, 0, 0, 0, 0, 0
+	transactions, timing, providers, imported, joint, documents, devices := 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
+		case series.Kind == rca.SeriesDevice:
+			devices++
 		case series.Kind == rca.SeriesProvider:
 			providers++
 		case series.Kind == rca.SeriesImported:
@@ -1365,6 +1369,9 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	if documents > 0 {
 		seriesDetail += fmt.Sprintf(", %d browser document series", documents)
+	}
+	if devices > 0 {
+		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "detection_series", Status: seriesStatus, Detail: seriesDetail})
 	topology := rca.CoverageComplete

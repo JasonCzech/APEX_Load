@@ -162,6 +162,8 @@ export function mapExecutionMetricToHistoryPoint(metric: LiveMetrics): MetricsHi
     errAssertion: rounded(metric.error_breakdown?.assertion),
     errResourceLimit: rounded(metric.error_breakdown?.resource_limit),
     errSessionLost: rounded(metric.error_breakdown?.session_lost),
+    errAppCrash: rounded(metric.error_breakdown?.app_crash),
+    errAppNotResponding: rounded(metric.error_breakdown?.app_not_responding),
     errOther: rounded(metric.error_breakdown?.other),
     llmTtftP50Ms: roundedOptional(metric.llm?.summary?.p50_ttft_ms),
     llmTtftP95Ms: roundedOptional(metric.llm?.summary?.p95_ttft_ms),

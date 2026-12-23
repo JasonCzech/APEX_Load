@@ -396,6 +396,9 @@ export const chartConfigs: ChartConfig[] = [
       { k: 'errAssertion', n: 'Assertion', c: 'var(--chart-6)' },
       { k: 'errResourceLimit', n: 'Generator resource limit', c: 'var(--chart-7)' },
       { k: 'errSessionLost', n: 'Observer session lost', c: 'var(--chart-2)' },
+      // Eight chart slots are taken: the device app classes are mixed shades.
+      { k: 'errAppCrash', n: 'App crash', c: 'color-mix(in srgb, var(--chart-4) 55%, var(--text-primary))' },
+      { k: 'errAppNotResponding', n: 'App not responding', c: 'color-mix(in srgb, var(--chart-3) 55%, var(--text-primary))' },
       { k: 'errOther', n: 'Other', c: 'var(--chart-8)' },
     ],
     domain: [0, 'auto'],

@@ -297,3 +297,34 @@ func testArchiveFinalizationPublishesReceipts(t *testing.T, s *SQLiteStore) {
 		t.Fatalf("receipts after completion %+v %v", receipts, err)
 	}
 }
+
+// Device evidence receipts: each segment and screenshot of one session has
+// its own source generation, so a session's artifacts never collide.
+func TestRunEvidenceReceiptDeviceKinds(t *testing.T) {
+	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	if err := s.SaveTest(&TestRecord{ID: "device-run", Name: "device-run", Status: "COMPLETE", StartTime: now, EndTime: &now}); err != nil {
+		t.Fatal(err)
+	}
+	recording := strings.Repeat("ab", 16)
+	for index, kind := range []string{EvidenceKindDeviceVideo, EvidenceKindDeviceVideo, EvidenceKindDeviceScreenshot} {
+		stem := kind + "_" + recording + "_0000" + string(rune('1'+index))
+		receipt := RunEvidenceReceipt{TestID: "device-run", ExecutionGeneration: 1, SourceIdentity: "source-a", SourceGeneration: stem, Sequence: int64(index + 1), Kind: kind, Name: stem + ".bin", SHA256: strings.Repeat("c", 64), Bytes: 7}
+		if state, err := s.AcceptRunEvidenceReceipt(receipt); err != nil || state != EvidenceReceiptAccepted {
+			t.Fatalf("%s: %q %v", kind, state, err)
+		}
+	}
+	receipts, err := s.ListRunEvidenceReceipts("device-run")
+	if err != nil || len(receipts) != 3 {
+		t.Fatalf("receipts %+v %v", receipts, err)
+	}
+	bad := evidenceReceiptFixture("device-run", "source-a", "x1", 1)
+	bad.Kind = "device_log"
+	if _, err := s.AcceptRunEvidenceReceipt(bad); err == nil {
+		t.Fatal("an unknown evidence kind was accepted")
+	}
+}

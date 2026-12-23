@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MetricsHistoryPoint } from '../../types'
 import { transactionChartSeriesKey } from '../transactionChartSeries'
 import { DEFAULT_TIMELINE_GRAPHS, graphHasData, graphSupportsTransactions, TIMELINE_GRAPHS, timelineGraphsDefaultIn, timelineGraphsForSection, timelineMetricKeys, type TimelinePickerSection } from './timelineGraphModel'
+import { seriesColor } from './timelineLaneSeries'
 
 describe('timeline picker sections', () => {
   const sections: TimelinePickerSection[] = ['performance', 'errors', 'time', 'infrastructure']
@@ -66,5 +67,17 @@ describe('timeline graph catalog', () => {
     // No other graph stacks, and the Performance defaults are unchanged.
     expect(TIMELINE_GRAPHS.filter(graph => graph.stacked).map(graph => graph.id)).toEqual(['networkPhases'])
     expect(DEFAULT_TIMELINE_GRAPHS).toEqual(['vusers', 'throughput', 'latency', 'errors'])
+  })
+})
+
+describe('timeline Error Breakdown colours', () => {
+  it('gives every error class its own colour, as the live chart does', () => {
+    const lane = TIMELINE_GRAPHS.find(graph => graph.id === 'errorTypes')
+    expect(lane).toBeDefined()
+    const colors = lane!.series.map((series, index) => series.color ?? seriesColor(index))
+    expect(colors.length).toBeGreaterThan(8)
+    expect(new Set(colors).size).toBe(colors.length)
+    const other = lane!.series.find(series => series.key === 'errOther')
+    expect(other?.color).toBe('var(--chart-8)')
   })
 })

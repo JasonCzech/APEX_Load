@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -131,13 +132,33 @@ func runtimeOverrideSetValuePaths(prefix string, value reflect.Value, viaPointer
 // groups[N].runtime_settings.
 func ignoredRuntimeFieldsForRequest(root *RuntimeSettingsOverride, groups []CreateGroupEntry) []string {
 	var out []string
-	for _, path := range ignoredRuntimeOverrideValuePaths(root) {
+	for _, path := range withAuthorOnlyRuntimePaths(root, ignoredRuntimeOverrideValuePaths(root)) {
 		out = append(out, "runtime_settings."+path)
 	}
 	for index, group := range groups {
-		for _, path := range ignoredRuntimeOverrideValuePaths(group.RuntimeSettings) {
+		for _, path := range withAuthorOnlyRuntimePaths(group.RuntimeSettings, ignoredRuntimeOverrideValuePaths(group.RuntimeSettings)) {
 			out = append(out, fmt.Sprintf("groups[%d].runtime_settings.%s", index, path))
 		}
 	}
 	return out
+}
+
+// withAuthorOnlyRuntimePaths adds to ignored the author-only paths a row
+// sets or names (keep_pixels_after_sensitive_input, D-K8): the row is
+// stored, but no override changes them, so the write response warns that
+// the value does not apply.
+func withAuthorOnlyRuntimePaths(row *RuntimeSettingsOverride, ignored []string) []string {
+	if row == nil || slices.Contains(ignored, authorOnlyPixelsOverridePath) {
+		return ignored
+	}
+	named := row.Appium != nil && row.Appium.Evidence.KeepPixelsAfterSecret != nil
+	for _, field := range row.OverrideFields {
+		named = named || strings.TrimPrefix(strings.TrimSpace(field), "config.") == authorOnlyPixelsOverridePath
+	}
+	if !named {
+		return ignored
+	}
+	ignored = append(ignored, authorOnlyPixelsOverridePath)
+	sort.Strings(ignored)
+	return ignored
 }

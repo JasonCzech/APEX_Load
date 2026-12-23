@@ -100,6 +100,9 @@ type Assignment struct {
 	MessageDetailMaxItemBytes    int64
 	MessageDetailMaxTotalBytes   int64
 	TransactionResponseTimeSLAMs float64
+	// DeviceTransitionSLABuiltin: the group's stored SLA policy has the
+	// Appium device-transition built-in, which the generator then derives.
+	DeviceTransitionSLABuiltin bool
 }
 
 type AssignmentResult struct {
@@ -195,6 +198,9 @@ type PauseResult struct {
 }
 
 type MetricsBatch struct {
+	// Device is the window's device observer summary; nil from an older
+	// generator, or when the window had none.
+	Device                    *protocol.DeviceSummary
 	CollectionWindows         []MetricsCollectionWindow
 	CollectionWindowsComplete bool
 	BrowserDocuments          *protocol.BrowserDocumentSummary
@@ -2143,6 +2149,7 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 		RegionMetrics:               metricAggregatesFromProto(batch.GetRegionMetrics()),
 		Browser:                     browserMetricsFromProto(batch.GetBrowserMetrics()),
 		BrowserByDevice:             browserDeviceMetricsFromProto(batch.GetBrowserDeviceMetrics()),
+		Device:                      protocol.DecodeDeviceSummary(batch.GetDeviceSummaryJson(), batch.GetDeviceSummaryVersion()),
 		Groups:                      groups,
 		LifecycleState:              batch.GetLifecycleState(),
 		LifecycleError:              batch.GetLifecycleError(),
@@ -2349,6 +2356,7 @@ func toProtoAssignment(assignment Assignment) *pb.WorkAssignment {
 		MessageDetailMaxItemBytes:    assignment.MessageDetailMaxItemBytes,
 		MessageDetailMaxTotalBytes:   partitionAssignmentInt64(assignment.MessageDetailMaxTotalBytes, assignment.ShardCount, assignment.ShardOrdinal),
 		TransactionResponseTimeSlaMs: assignment.TransactionResponseTimeSLAMs,
+		DeviceTransitionSlaBuiltin:   assignment.DeviceTransitionSLABuiltin,
 	}
 }
 

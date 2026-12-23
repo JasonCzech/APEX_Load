@@ -522,6 +522,7 @@ type archiveHistoryRow struct {
 	ByRegion            map[string]*IntervalTransactionMetrics `json:"by_region,omitempty"`
 	Browser             *BrowserLiveMetrics                    `json:"browser,omitempty"`
 	BrowserByDevice     map[string]*BrowserDeviceLiveMetrics   `json:"browser_by_device,omitempty"`
+	Device              *protocol.DeviceSummary                `json:"device,omitempty"`
 	Telemetry           *TelemetryHealth                       `json:"telemetry,omitempty"`
 	Latency             *NetworkLatency                        `json:"latency,omitempty"`
 }
@@ -637,6 +638,7 @@ func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
 		ByRegion:            archiveIntervalTransactionsToLive(row.ByRegion),
 		Browser:             row.Browser,
 		BrowserByDevice:     row.BrowserByDevice,
+		Device:              row.Device.Sanitized(),
 		Latency:             row.Latency,
 	}
 	if telemetry := row.Telemetry; telemetry != nil {

@@ -733,6 +733,20 @@ func (run *vuserRun) finalize() {
 	run.vu.stopAllAsyncConversations(run.iterCtx, "virtual user end")
 	run.runTeardown()
 	run.vu.stopAllAsyncConversations(run.iterCtx, "virtual user end")
+	// Device samples taken after the last step ride on no step's result:
+	// hand them to the metrics before the protocol's teardown drops them.
+	run.vu.flushDeviceSamples()
+	// Device logs a protocol kept leave scrubbed (none does until MP4.3).
+	run.vu.handOffDeviceLogs(run.vu.ResultSink)
+	// Device evidence (screen recording segments and screenshots) is
+	// finished while the session is still open: the recording is stopped
+	// and its last segment pulled; the protocol's teardown hands it off
+	// after the session was deleted.
+	func() {
+		ctx, cancel := run.vu.deviceEvidenceContext(teardownTimeout())
+		defer cancel()
+		run.vu.finishDeviceArtifacts(ctx)
+	}()
 	// A VUser that leaves because it was told to stop (the run, its
 	// group, a scale-down or a goal boundary) leaves its open
 	// transactions cut, not failed; one that ended on its own (its
@@ -818,6 +832,12 @@ func (run *vuserRun) recordIterationTransaction(success bool) {
 	if !success && run.iterTransactionSource != nil {
 		copied := *run.iterTransactionSource
 		copied.AuthoredStep = nil
+		// An iteration is not a screen transition or an app launch,
+		// whatever step failed it.
+		copied.DeviceTransition = false
+		copied.DeviceTransitions = 0
+		copied.DeviceLaunch = ""
+		copied.DeviceLaunches = 0
 		source = &copied
 	}
 	run.vu.recordTransactionSpan(run.vu.iterationTransactionName(), duration, success, source, run.iterTxStart)
