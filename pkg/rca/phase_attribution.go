@@ -44,8 +44,8 @@ const (
 )
 
 // LimitationPhaseTransfer: a symptom transaction's extra time went mostly
-// to download, which points at bandwidth or payload size, and no signature
-// measures either.
+// to download, and larger responses do not account for it: they were not
+// measured, or did not grow, which points at bandwidth.
 const LimitationPhaseTransfer = "phase_transfer_unmodeled"
 
 // Phase attribution limitations. Unavailable: a time anatomy could not be
@@ -187,13 +187,13 @@ func symptomPhaseShift(kind string, s Series, shifts map[string]signatures.Phase
 }
 
 // transferLimitation names the symptom transactions whose extra time went
-// mostly to download.
+// mostly to download without payload_growth explaining it.
 func transferLimitation(transactions []string) (Limitation, bool) {
 	if len(transactions) == 0 {
 		return Limitation{}, false
 	}
 	transactions = slices.Compact(slices.Sorted(slices.Values(transactions)))
-	return Limitation{Code: LimitationPhaseTransfer, Detail: fmt.Sprintf("the extra time of %s went mostly to download, which points at bandwidth or payload size; no signature measures either", strings.Join(transactions, ", "))}, true
+	return Limitation{Code: LimitationPhaseTransfer, Detail: fmt.Sprintf("the extra time of %s went mostly to download, and no measured growth of the responses explains it, which points at bandwidth, or at response sizes that were not measured", strings.Join(transactions, ", "))}, true
 }
 
 // streamedTransactions are the transaction nodes with their own LLM

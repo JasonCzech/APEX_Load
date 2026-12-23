@@ -36126,6 +36126,8 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "payload_floor_bytes": number;
+                  "payload_relative_floor": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "score_floor": number;
@@ -94441,6 +94443,8 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "payload_floor_bytes": number;
+                  "payload_relative_floor": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "score_floor": number;
@@ -94934,6 +94938,8 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "payload_floor_bytes": number;
+                  "payload_relative_floor": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "score_floor": number;
@@ -95439,6 +95445,8 @@ export interface operations {
                   "min_baseline_buckets": number;
                   "min_baseline_buckets_floor": number;
                   "min_baseline_span_ns": number;
+                  "payload_floor_bytes": number;
+                  "payload_relative_floor": number;
                   "recovery_buckets": number;
                   "relative_floor": number;
                   "score_floor": number;

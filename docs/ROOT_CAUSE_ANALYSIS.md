@@ -193,6 +193,24 @@ evidence.
   measured (`dependency_candidates_cut`, which also says when the collector's
   64 MiB bound dropped the least busy). A baseline run's are built the same
   way, so they are compared at the same level too.
+- **Client-observed causes.** The same rows give, per dependency,
+  `retry_rate` (the engine's attempts beyond the first, per 100 requests),
+  `throttled_rate` (the percentage of attempts throttled, such as HTTP 429)
+  and `response_bytes` (the mean size of a successful response), which can be
+  causes, and `fallback_rate` (requests that did not get the HTTP version
+  asked for, of those that recorded one) and `new_connection_rate` (requests
+  that opened a connection, of those known to have opened or reused one),
+  which are detail. Each needs five such requests (attempts for
+  `throttled_rate`) in the interval, and evidence that was not recorded is a
+  gap, not zero. The HTTP attempts inside one engine attempt are not added to
+  its retries. Sizes are averaged within one byte contract, the one most of
+  the dependency's responses used, and are not compared with a baseline run's
+  of another contract; a change must stand out from 1 KiB and a tenth of the
+  size. `byte_evidence_missing` counts successful HTTP, gRPC and WebSocket
+  requests without a measured size. When the connection of over half a
+  dependency's requests is unknown, `new_connection_rate` is withheld
+  (`connection_class_unknown`): a response that does not report reuse is
+  unknown, not new.
 - **Step contributions.** An anomaly of an authored transaction's p95 or error
   rate carries `contributions`: which of its steps account for the change
   (`pkg/rca/contribution.go`). A step is an action whose row names the
@@ -571,15 +589,16 @@ errors, or falling throughput, on a transaction or action series.
   a monitor series the classifier calls a crash count is never evidence for
   `device_app_crash`. The run's own dependency
   series are `downstream_latency` (server time), `downstream_errors` (error
-  rate), and DNS, connect and TLS evidence.
+  rate), `payload_size` (response bytes), DNS, connect and TLS evidence, and
+  retries and rate-limit evidence beside any provider's.
 - **Window and path.** For each symptom, the anomalies of the same scope that
   began within five minutes before its onset and before its end are
   candidates. The graph is walked from the symptom's transaction or action
   through used `calls`, `contains`, `maps_to` and `shares_infrastructure`
   edges (eight hops at most); evidence on a reached node, or on one of its
   aliases, is connected. Once the run recorded which dependencies the
-  symptom calls, the server time and errors of any other dependency are not
-  evidence for it. Only series detection judged in the symptom's scope
+  symptom calls, the server time, errors, response size, retries and
+  throttling of any other dependency are not evidence for it. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
   nothing by staying quiet. An indicator "stayed within its baseline" only if
   it was judged through at least 90% of the symptom's window and did not move
@@ -597,7 +616,10 @@ errors, or falling throughput, on a transaction or action series.
   `gpu_compute_saturation`, `inference_queueing`, `rate_limited`,
   `downstream_slowdown` (a dependency's server time rose; explains latency and
   throughput), `downstream_errors` (its error rate rose; explains errors,
-  latency and throughput) and
+  latency and throughput), `payload_growth` (its responses grew; explains
+  latency and throughput; competes with `network_phase` and
+  `downstream_slowdown`; falsified when the bytes per response are unchanged,
+  or the time per byte rose instead) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per
@@ -638,7 +660,7 @@ errors, or falling throughput, on a transaction or action series.
   positive score after every other weight), so it never turns a
   contradicted signature into a hypothesis, and is cited as `time_anatomy`
   supporting evidence, with the transaction and numbers in the confidence
-  reasons: connect for `network_phase` and `pool_exhaustion` (a client pool,
+  reasons: download for `payload_growth`, connect for `network_phase` and `pool_exhaustion` (a client pool,
   SNAT or port exhaustion), DNS and TLS for `network_phase`, server for
   `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`
   and `pool_exhaustion`, and TLS for `resource_pressure` (handshake CPU) only
@@ -650,8 +672,9 @@ errors, or falling throughput, on a transaction or action series.
   from `high`. Error-rate and throughput symptoms do not read the anatomy.
   Attribution alone never
   supports a signature: it has no onset and no graph path. A change
-  dominated by download points at bandwidth or payload size, which no
-  signature measures (`phase_transfer_unmodeled`), except on a transaction
+  dominated by download that `payload_growth` does not explain points at
+  bandwidth, or at sizes that were not measured
+  (`phase_transfer_unmodeled`), except on a transaction
   that streamed (its own TTFT or TPOT series has a valid point; the run-level interval-summary fallback does not count), whose tokens all
   arrive after the first byte: there download growth is neither a transfer
   problem nor evidence for or against any signature. A run or comparable
@@ -668,6 +691,9 @@ errors, or falling throughput, on a transaction or action series.
   under the same rule as a phase (the signature is already supported):
   connection errors to `network_phase`, HTTP 429 to `rate_limited`, HTTP 5xx
   to `downstream_errors`. The confidence reasons say so.
+- **New connections.** A `network_phase` hypothesis also cites the
+  `new_connection_rate` of the dependencies behind it when it rose in the
+  symptom's window. It adds no weight and supports nothing alone.
 - **Hypotheses** carry the symptoms they explain (one cause behind several
   symptoms, or seen both over time and against the baseline, is one
   hypothesis: the same signature on the same evidence series), score, rank,
@@ -796,7 +822,8 @@ returning v1.
   dependencies' server time, errors, total time and throughput and reads the
   busiest dependencies rather than the first, and reads the actions of a run
   with authored transactions as detail and counts its steps and the kinds of
-  failure). Changing a value makes a new analysis; a change to
+  failure, and gives the dependencies' retries, throttling, response sizes,
+  fallbacks and new connections). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

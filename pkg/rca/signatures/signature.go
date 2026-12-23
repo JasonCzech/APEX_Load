@@ -18,8 +18,8 @@ import (
 // signatures.v5 groups support by the entity measured, reads metric names
 // more exactly, with their polarity, and says "stayed flat" only of evidence
 // judged through the symptom's window.
-// signatures.v6 adds downstream_slowdown and downstream_errors, judged on the
-// run's own per-dependency series, and lets the kind of failure that rose
+// signatures.v6 adds downstream_slowdown, downstream_errors and payload_growth,
+// judged on the run's own per-dependency series, and lets the kind of failure that rose
 // favour a signature.
 const Version = "signatures.v6"
 
@@ -56,6 +56,8 @@ const (
 	// causes, apart from the latency and errors a symptom is made of.
 	KindDownstreamLatency = "downstream_latency"
 	KindDownstreamErrors  = "downstream_errors"
+	// KindPayloadSize is the mean size of a dependency's responses.
+	KindPayloadSize = "payload_size"
 )
 
 // Directions an anomaly moves in.
@@ -439,7 +441,7 @@ func All() []Signature {
 		ResourcePressure, GarbageCollection, PoolExhaustion, ConsumerLag, Rebalance,
 		DeadLetters, Retries, ColdStart, DatabaseWait, NetworkPhase,
 		KVCacheSaturation, GPUComputeSaturation, InferenceQueueing, RateLimited,
-		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors,
+		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth,
 	}
 }
 

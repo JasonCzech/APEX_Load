@@ -44,6 +44,7 @@ describe('rcaModel', () => {
     expect(rcaSeriesLabel('monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345')).toBe('builtin:service.cpu.time · Dynatrace')
     expect(rcaSeriesLabel('transaction/Checkout/errors/timeout')).toBe('Checkout · timeouts')
     expect(rcaSeriesLabel('transaction/Checkout/success_p95_ms')).toBe('Checkout · p95 latency of successes')
+    expect(rcaSeriesLabel('dependency/http:pay/response_bytes')).toBe('http:pay · response size')
     expect(rcaSeriesLabel('odd')).toBe('odd')
     expect(rcaSeriesPopulation('transaction/Checkout/p95_ms')).toEqual({ population: 'transaction', name: 'Checkout' })
     expect(rcaSeriesPopulation('dependency/http:api/dns_ms')).toBeNull()

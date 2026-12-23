@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -136,7 +137,8 @@ func TestRCADependencySeriesFromArchiveTiming(t *testing.T) {
 	// Too few requests for a percentile or a rate, but not for a count.
 	add(25, TransactionEvent{Population: "action", DNSMs: 30, TTFBMs: 70, DurationMs: 90, Success: true})
 	causes, detail, limitations := collector.series()
-	if len(limitations) != 0 {
+	// These rows recorded neither response sizes nor connection reuse.
+	if limitationCodes(limitations) != limitationByteEvidenceMissing+","+limitationConnectionClassUnknown {
 		t.Fatalf("%+v", limitations)
 	}
 	got := seriesByID(causes, detail)
@@ -186,7 +188,8 @@ func TestRCADependencyBoundsAreDisclosed(t *testing.T) {
 		for d := 0; d < n; d++ {
 			// The first dependency is the least busy.
 			for i := 0; i < 5+min(d, 1); i++ {
-				c.add(&TransactionEvent{Timestamp: exemplarFixtureStart.Add(5 * time.Second), Population: "action", DependencyType: "http", DependencyTarget: fmt.Sprintf("d%03d", d), DurationMs: 10 + float64(i*7), TTFBMs: 9, Success: true})
+				c.add(&TransactionEvent{Timestamp: exemplarFixtureStart.Add(5 * time.Second), Population: "action", DependencyType: "http", DependencyTarget: fmt.Sprintf("d%03d", d), DurationMs: 10 + float64(i*7), TTFBMs: 9, Success: true,
+					ByteEvidence: protocol.ByteEvidenceNone, ServerTelemetry: &protocol.ServerTelemetry{ConnectionReused: true}})
 			}
 		}
 		return c

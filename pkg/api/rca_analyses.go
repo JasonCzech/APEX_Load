@@ -79,6 +79,8 @@ const (
 // the clock the transaction series use. Beside authored transactions the
 // actions are read as detail, and each transaction's steps are counted. What
 // transactions failed with, and the latency of their successes, are detail too.
+// Dependencies also give the retries, throttling, response sizes, protocol
+// fallbacks and new connections the run's requests saw.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1613,11 +1615,13 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
 var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, rca.LimitationSeriesCoarsened: true,
-	limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true}
+	limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true,
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetailLimitations do not limit a comparison with the baseline run they
 // were found in.
-var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true}
+var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true,
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

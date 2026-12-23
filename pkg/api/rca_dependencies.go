@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
@@ -20,6 +21,9 @@ import (
 const (
 	limitationDependencySeriesCut     = "dependency_series_cut"
 	limitationDependencyCandidatesCut = "dependency_candidates_cut"
+	// Response sizes, or whether connections were new, were not recorded.
+	limitationByteEvidenceMissing    = "byte_evidence_missing"
+	limitationConnectionClassUnknown = "connection_class_unknown"
 )
 
 // maxDependencyCollectorBytes bounds what one archive's dependency collector
@@ -135,7 +139,9 @@ func (h latencyHistogram) quantile(q float64) float64 {
 // dependencyCollector measures each dependency the run's requests reached,
 // per archived interval: server time (time to first byte less connection
 // set-up), total time, error rate, throughput, and mean DNS, connect and TLS
-// time over the requests that spent any. Only action rows count: a
+// time over the requests that spent any; and what the client saw besides:
+// retries, throttled attempts, response sizes, protocol fallbacks and new
+// connections. Only action rows count: a
 // transaction row copies its source action's dependency and phase times, so
 // taking it too would count one request twice.
 type dependencyCollector struct {
@@ -155,6 +161,24 @@ type dependencyStats struct {
 	requests int
 	bytes    int
 	cells    []*dependencyCell
+	// sized are the successful requests with a measured response size, per
+	// contract, and unsized those of a protocol that measures it without one.
+	sized   [len(rcaByteContracts)]int
+	unsized int
+	// connected are the requests of a protocol that holds connections, and
+	// unclassed those of them whose connection is not known.
+	connected, unclassed int
+}
+
+// contract is the byte contract most of the dependency's sizes are in.
+func (d *dependencyStats) contract() int {
+	best := 0
+	for i, n := range d.sized {
+		if n > d.sized[best] {
+			best = i
+		}
+	}
+	return best
 }
 
 type dependencyCell struct {
@@ -162,7 +186,23 @@ type dependencyCell struct {
 	server, total    latencyHistogram
 	phaseSums        [len(networkPhases)]float64
 	phaseCounts      [len(networkPhases)]int
+	// attempted are the requests whose attempts the engine recorded, and
+	// attempts, retries and throttled what they add up to.
+	attempted, attempts, retries, throttled int
+	// bytes and sized are the successful requests' response bytes and their
+	// number, per byte contract.
+	bytes [len(rcaByteContracts)]int64
+	sized [len(rcaByteContracts)]int
+	// versioned requests recorded their HTTP version; fellBack of them did
+	// not get the one asked for.
+	versioned, fellBack int
+	// opened and reused are the requests whose connection is known.
+	opened, reused int
 }
+
+// rcaByteContracts are the measured byte contracts. Each counts something
+// else, so sizes are only ever averaged within one.
+var rcaByteContracts = [...]string{protocol.ByteEvidenceHTTPBody, protocol.ByteEvidenceGRPCUncompressedPayload, protocol.ByteEvidenceWebSocketApplicationPayload}
 
 func newDependencyCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *dependencyCollector {
 	return &dependencyCollector{rows: newRCARowWindows(manifest, summaries), file: manifest.TransactionsFile, dependencies: map[string]*dependencyStats{}, dropped: map[string]bool{}}
@@ -213,8 +253,52 @@ func (c *dependencyCollector) add(tx *TransactionEvent) {
 			cell.phaseCounts[i]++
 		}
 	}
+	d.observe(cell, tx)
 	if c.bytes > maxDependencyCollectorBytes {
 		c.prune()
+	}
+}
+
+// observe counts what the client saw of a request besides its timing.
+func (d *dependencyStats) observe(cell *dependencyCell, tx *TransactionEvent) {
+	// Attempts are the engine's, retries of the whole action. AttemptCount
+	// counts HTTP attempts inside one of them and is never added to it.
+	if tx.Attempts > 0 {
+		cell.attempted++
+		cell.attempts += tx.Attempts
+		cell.retries += tx.Attempts - 1
+		cell.throttled += min(max(tx.ThrottledAttempts, 0), tx.Attempts)
+	}
+	_, transfers := protocol.ExpectedByteEvidenceForProtocol(tx.DependencyType)
+	evidence := strings.TrimSpace(tx.ByteEvidence)
+	if tx.Success {
+		if i := slices.Index(rcaByteContracts[:], evidence); i >= 0 {
+			cell.bytes[i] += max(tx.BytesReceived, 0)
+			cell.sized[i]++
+			d.sized[i]++
+		} else if transfers && evidence != protocol.ByteEvidenceNone {
+			d.unsized++
+		}
+	}
+	if tx.HTTPVersion != "" {
+		cell.versioned++
+		if tx.HTTPVersionFallback != "" {
+			cell.fellBack++
+		}
+	}
+	class, _ := timeAnatomyConnectionClass(tx)
+	switch class {
+	case timeAnatomyConnectionNew:
+		cell.opened++
+	case timeAnatomyConnectionReused:
+		cell.reused++
+	default:
+		if transfers {
+			d.unclassed++
+		}
+	}
+	if transfers || class != timeAnatomyConnectionUnknown {
+		d.connected++
 	}
 }
 
@@ -260,8 +344,21 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 	if n := len(c.dropped); n > 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationDependencyCandidatesCut, Detail: fmt.Sprintf("%d of the least busy dependencies were not measured, to stay within the collector's memory bound", n)})
 	}
+	unsized, sizeless, unclassed := 0, 0, 0
 	for _, d := range ordered {
+		if d.unsized > 0 {
+			unsized += d.unsized
+			sizeless++
+		}
+		// Most connections unknown: the rest say nothing about them.
+		connectionsUnknown := 2*d.unclassed > d.connected
+		if connectionsUnknown {
+			unclassed++
+		}
 		for _, measure := range dependencyMeasures {
+			if connectionsUnknown && measure.suffix == rca.SeriesNewConnections {
+				continue
+			}
 			s, seen := c.measure(d, measure)
 			switch {
 			case !seen:
@@ -272,6 +369,12 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 			}
 		}
 	}
+	if sizeless > 0 {
+		limitations = append(limitations, rca.Limitation{Code: limitationByteEvidenceMissing, Detail: fmt.Sprintf("%d successful requests to %d dependencies recorded no measured response size and are not in their mean response size", unsized, sizeless)})
+	}
+	if unclassed > 0 {
+		limitations = append(limitations, rca.Limitation{Code: limitationConnectionClassUnknown, Detail: fmt.Sprintf("%d dependencies did not record for most requests whether the connection was new or reused, so how many opened one is not judged", unclassed)})
+	}
 	return causes, detail, limitations
 }
 
@@ -279,32 +382,51 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 // a gap; seconds is the window's width.
 type dependencyMeasure struct {
 	suffix, kind, measures, unit, role string
-	value                              func(cell *dependencyCell, seconds float64) (float64, bool)
+	value                              func(d *dependencyStats, cell *dependencyCell, seconds float64) (float64, bool)
 }
 
 var dependencyMeasures = func() []dependencyMeasure {
-	p95 := func(of func(*dependencyCell) latencyHistogram) func(*dependencyCell, float64) (float64, bool) {
-		return func(cell *dependencyCell, _ float64) (float64, bool) {
+	p95 := func(of func(*dependencyCell) latencyHistogram) func(*dependencyStats, *dependencyCell, float64) (float64, bool) {
+		return func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
 			h := of(cell)
 			return h.quantile(.95), h.total() >= rca.DependencyMinRequests
 		}
 	}
 	out := []dependencyMeasure{
 		{"server_ms", rca.SeriesLatency, signatures.KindDownstreamLatency, "ms", rca.RoleCause, p95(func(cell *dependencyCell) latencyHistogram { return cell.server })},
-		{"error_rate", rca.SeriesErrorRate, signatures.KindDownstreamErrors, "%", rca.RoleCause, func(cell *dependencyCell, _ float64) (float64, bool) {
+		{"error_rate", rca.SeriesErrorRate, signatures.KindDownstreamErrors, "%", rca.RoleCause, func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
 			return float64(cell.errors) / float64(max(cell.requests, 1)) * 100, cell.requests >= rca.DependencyMinRequests
 		}},
 	}
 	for i, phase := range networkPhases {
 		// An interval where every connection was reused is a gap.
-		out = append(out, dependencyMeasure{phase.suffix, rca.SeriesLatency, phase.kind, "ms", rca.RoleCause, func(cell *dependencyCell, _ float64) (float64, bool) {
+		out = append(out, dependencyMeasure{phase.suffix, rca.SeriesLatency, phase.kind, "ms", rca.RoleCause, func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
 			return cell.phaseSums[i] / float64(max(cell.phaseCounts[i], 1)), cell.phaseCounts[i] > 0
 		}})
 	}
+	percent := func(n, of int) (float64, bool) {
+		return float64(n) / float64(max(of, 1)) * 100, of >= rca.DependencyMinRequests
+	}
 	return append(out,
+		dependencyMeasure{"retry_rate", rca.SeriesClient, signatures.KindRetries, rca.SeriesUnitPer100Requests, rca.RoleCause, func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
+			return percent(cell.retries, cell.attempted)
+		}},
+		dependencyMeasure{"throttled_rate", rca.SeriesClient, signatures.KindRateLimit, "%", rca.RoleCause, func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
+			return percent(cell.throttled, cell.attempts)
+		}},
+		dependencyMeasure{"response_bytes", rca.SeriesClient, signatures.KindPayloadSize, "bytes", rca.RoleCause, func(d *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
+			i := d.contract()
+			return float64(cell.bytes[i]) / float64(max(cell.sized[i], 1)), cell.sized[i] >= rca.DependencyMinRequests
+		}},
+		dependencyMeasure{"fallback_rate", rca.SeriesClient, "", "%", rca.RoleDetail, func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
+			return percent(cell.fellBack, cell.versioned)
+		}},
+		dependencyMeasure{rca.SeriesNewConnections, rca.SeriesClient, "", "%", rca.RoleDetail, func(_ *dependencyStats, cell *dependencyCell, _ float64) (float64, bool) {
+			return percent(cell.opened, cell.opened+cell.reused)
+		}},
 		dependencyMeasure{"total_ms", rca.SeriesLatency, "", "ms", rca.RoleDetail, p95(func(cell *dependencyCell) latencyHistogram { return cell.total })},
 		// Few requests, or none, are a throughput like any other.
-		dependencyMeasure{"throughput", rca.SeriesThroughput, "", "1/s", rca.RoleDetail, func(cell *dependencyCell, seconds float64) (float64, bool) {
+		dependencyMeasure{"throughput", rca.SeriesThroughput, "", "1/s", rca.RoleDetail, func(_ *dependencyStats, cell *dependencyCell, seconds float64) (float64, bool) {
 			return float64(cell.requests) / seconds, true
 		}})
 }()
@@ -324,6 +446,9 @@ func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure) (
 	if first < 0 {
 		return s, false
 	}
+	if m.measures == signatures.KindPayloadSize {
+		s.Contract = rcaByteContracts[d.contract()]
+	}
 	seen := false
 	s.Points = make([]rca.SeriesPoint, 0, len(d.cells)-first)
 	for i, cell := range d.cells[first:] {
@@ -332,7 +457,7 @@ func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure) (
 			cell = &dependencyCell{}
 		}
 		point := rca.SeriesPoint{At: window.start}
-		if value, ok := m.value(cell, window.end.Sub(window.start).Seconds()); ok {
+		if value, ok := m.value(d, cell, window.end.Sub(window.start).Seconds()); ok {
 			point.Value, point.Valid, seen = value, true, true
 		}
 		s.Points = append(s.Points, point)
@@ -402,7 +527,7 @@ func rcaYieldedLimitations(dropped []rca.Series) []rca.Limitation {
 		out = append(out, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d joint action-dimension series gave way to other evidence within the series budget", joint)})
 	}
 	if dependencies > 0 {
-		out = append(out, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("%d dependency detail series (total time, throughput) gave way within the series budget", dependencies)})
+		out = append(out, rca.Limitation{Code: limitationDependencySeriesCut, Detail: fmt.Sprintf("%d dependency detail series (total time, throughput, protocol fallbacks, new connections) gave way within the series budget", dependencies)})
 	}
 	if failures > 0 {
 		out = append(out, rca.Limitation{Code: limitationErrorClassSeriesCut, Detail: fmt.Sprintf("%d series of kinds of failure and of successful requests gave way within the series budget", failures)})

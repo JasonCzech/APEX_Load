@@ -77,6 +77,7 @@ const SIGNATURE_LABELS: Record<string, string> = {
   pool_exhaustion: 'Pool exhaustion',
   rebalance: 'Consumer rebalance',
   resource_pressure: 'Resource pressure',
+  payload_growth: 'Larger responses',
   retries: 'Retries',
 }
 
@@ -180,6 +181,11 @@ const METRIC_LABELS: Record<string, string> = {
   tls_ms: 'TLS time',
   server_ms: 'server time',
   total_ms: 'total time',
+  retry_rate: 'retries',
+  throttled_rate: 'throttled attempts',
+  response_bytes: 'response size',
+  fallback_rate: 'HTTP version fallbacks',
+  new_connection_rate: 'new connections',
 }
 
 const PROVIDER_LABELS: Record<string, string> = {

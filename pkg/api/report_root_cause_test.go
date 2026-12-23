@@ -78,6 +78,9 @@ func TestReportRootCauseFromV2(t *testing.T) {
 	if title := rcaSeriesTitle("transaction/Checkout/errors/timeout"); title != "Checkout · timeouts" {
 		t.Fatal(title)
 	}
+	if title := rcaSeriesTitle("dependency/http:pay/response_bytes"); title != "http:pay · response size" {
+		t.Fatal(title)
+	}
 	if view.Hypotheses[1].Contradicting[0] != "monitor_points.jsonl#gc" || view.Limitations[0] != "Validity caps confidence: run validity is unknown" {
 		t.Fatalf("%+v", view)
 	}

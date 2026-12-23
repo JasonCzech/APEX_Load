@@ -31,7 +31,14 @@ const (
 	// bucket. Detection judges it as events (detectOutput.events), not
 	// with the robust CUSUM.
 	SeriesDevice = "device"
+	// SeriesClient is what the run's own requests observed of a dependency
+	// besides latency, errors and throughput: retries, throttling, response
+	// sizes, connections. Its unit says what it counts.
+	SeriesClient = "client"
 )
+
+// SeriesUnitPer100Requests is the unit of a rate that can pass 100%.
+const SeriesUnitPer100Requests = "per 100 requests"
 
 // SeriesUnitEvents is the unit of a count of rare events per bucket.
 const SeriesUnitEvents = "events"
@@ -40,6 +47,10 @@ const SeriesUnitEvents = "events"
 // dimension tuple (joint interval evidence), never one synthesized from
 // marginals.
 const SeriesJointPrefix = "action_dimensions/"
+
+// SeriesNewConnections ends the ID of a dependency's share of requests that
+// opened a new connection.
+const SeriesNewConnections = "new_connection_rate"
 
 // Series observations. Interval and snapshot values can be compared bucket to
 // bucket; cumulative values accumulate from an origin and cannot.
@@ -124,6 +135,9 @@ type Series struct {
 	// Measures is the evidence kind the series measures (signatures.Kind*),
 	// or "" when none applies; transaction series default by Kind.
 	Measures string
+	// Contract names what a size counts (a protocol byte evidence contract),
+	// or "". Series of different contracts are never compared.
+	Contract string
 	// Semantics is how a provider series' kind and polarity were read;
 	// Measures holds its kind.
 	Semantics signatures.Semantics
@@ -498,7 +512,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			continue
 		}
 		out.inRun(s, detection.Levels)
-		if b, ok := baseline[s.ID]; ok {
+		if b, ok := baseline[s.ID]; ok && b.Contract == s.Contract {
 			matched++
 			run, b := comparable(s, b)
 			out.againstBaseline(run, detection.Levels, b, baselineLevels, BaselineRef{TestID: input.Baseline.TestID, Qualification: input.Baseline.Qualification})
@@ -867,7 +881,11 @@ func (o *detectOutput) reference(n int, value func(int) float64, s Series) refer
 	sort.Float64s(deviations)
 	o.sorted, o.deviations = sorted, deviations
 	p := o.params
-	scale := math.Max(p.MADScale*medianSorted(deviations), math.Max(p.RelativeFloor*math.Abs(median), unitFloor(s, p)))
+	relative := p.RelativeFloor
+	if s.Measures == signatures.KindPayloadSize {
+		relative = p.PayloadRelativeFloor
+	}
+	scale := math.Max(p.MADScale*medianSorted(deviations), math.Max(relative*math.Abs(median), unitFloor(s, p)))
 	if scale <= 0 {
 		scale = p.UnitFloor
 	}
@@ -886,8 +904,11 @@ func medianSorted(sorted []float64) float64 {
 }
 
 // unitFloor is the smallest scale a series' unit allows: 5 ms of latency, 0.5
-// points of error rate, a tenth of a request per second.
+// points of error rate, a tenth of a request per second, 1 KiB of response.
 func unitFloor(s Series, p DetectParams) float64 {
+	if s.Measures == signatures.KindPayloadSize {
+		return p.PayloadFloorBytes
+	}
 	switch s.Kind {
 	case SeriesLatency:
 		return p.LatencyFloorMs
@@ -905,7 +926,7 @@ func unitFloor(s Series, p DetectParams) float64 {
 		return p.LatencyFloorMs * 1e3
 	case "ns", "nanosecond", "nanoseconds":
 		return p.LatencyFloorMs * 1e6
-	case "%", "percent":
+	case "%", "percent", SeriesUnitPer100Requests:
 		return p.ErrorRateFloorPct
 	case "score":
 		return p.ScoreFloor

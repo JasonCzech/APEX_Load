@@ -626,6 +626,7 @@ var rcaSignatureTitles = map[string]string{
 	"dead_letters":        "Dead letters",
 	"device_app_crash":    "App crash on device",
 	"downstream_errors":   "Failing dependency",
+	"payload_growth":      "Larger responses",
 	"downstream_slowdown": "Slow dependency",
 	"garbage_collection":  "Garbage collection",
 	"network_phase":       "Network phase delay",
@@ -645,15 +646,20 @@ func rcaSignatureTitle(name string) string {
 }
 
 var rcaMetricTitles = map[string]string{
-	"p95_ms":         "p95 latency",
-	"error_rate":     "error rate",
-	"throughput":     "throughput",
-	"dns_ms":         "DNS time",
-	"connect_ms":     "connect time",
-	"tls_ms":         "TLS time",
-	"server_ms":      "server time",
-	"total_ms":       "total time",
-	"success_p95_ms": "p95 latency of successes",
+	"p95_ms":              "p95 latency",
+	"error_rate":          "error rate",
+	"throughput":          "throughput",
+	"dns_ms":              "DNS time",
+	"connect_ms":          "connect time",
+	"tls_ms":              "TLS time",
+	"server_ms":           "server time",
+	"total_ms":            "total time",
+	"success_p95_ms":      "p95 latency of successes",
+	"retry_rate":          "retries",
+	"throttled_rate":      "throttled attempts",
+	"response_bytes":      "response size",
+	"fallback_rate":       "HTTP version fallbacks",
+	"new_connection_rate": "new connections",
 }
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,

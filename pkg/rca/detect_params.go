@@ -11,7 +11,7 @@ import "time"
 // detect.v5 judges series longer than their point budget on wider buckets
 // instead of only their start, and marks what it did not judge.
 // detect.v6 judges detail series, which rank last for the series budget and
-// the anomaly cap.
+// the anomaly cap, and gives response sizes their own floors.
 const DetectParamsVersion = "detect.v6"
 
 // DetectParams are onset detection's starting values.
@@ -30,6 +30,10 @@ type DetectParams struct {
 	ErrorRateFloorPct float64 `json:"error_rate_floor_pct"`
 	ThroughputFloor   float64 `json:"throughput_floor_per_s"`
 	UnitFloor         float64 `json:"unit_floor"`
+	// PayloadRelativeFloor and PayloadFloorBytes are those floors for a
+	// dependency's mean response size.
+	PayloadRelativeFloor float64 `json:"payload_relative_floor"`
+	PayloadFloorBytes    float64 `json:"payload_floor_bytes"`
 	// ScoreFloor is the robust scale's floor for unitless scores (layout
 	// shift): a change well below it builds no onset.
 	ScoreFloor float64 `json:"score_floor"`
@@ -75,7 +79,7 @@ type DetectParams struct {
 // DefaultDetectParams are the plan's starting values.
 var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
-	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, ScoreFloor: 0.01, EventFloor: 0.1,
+	MADScale: 1.4826, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, ScoreFloor: 0.01, EventFloor: 0.1,
 	K: 0.5, H: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,
 	ConfirmBuckets: 3, RecoveryBuckets: 3,

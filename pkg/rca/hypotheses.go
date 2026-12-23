@@ -245,8 +245,22 @@ func (w graphWalker) path(start, targets []string) []string {
 // dependency the symptom is known not to call: the graph names the
 // dependencies it calls and this is none of them. Without any recorded call
 // nothing is known, and the evidence stays, unconnected.
-func otherDependency(evidence string, connected, callsKnown bool) bool {
-	return callsKnown && !connected && (evidence == signatures.KindDownstreamLatency || evidence == signatures.KindDownstreamErrors)
+func otherDependency(series, evidence string, connected, callsKnown bool) bool {
+	return callsKnown && !connected && callEvidence(series, evidence)
+}
+
+// callEvidence reports whether evidence is of one dependency as the run's own
+// requests found it, so it explains only what calls that dependency.
+// Connection timing is not: a slow resolver or network path is shared.
+func callEvidence(series, evidence string) bool {
+	if !strings.HasPrefix(series, NodeDependency+"/") {
+		return false
+	}
+	switch evidence {
+	case signatures.KindDownstreamLatency, signatures.KindDownstreamErrors, signatures.KindPayloadSize, signatures.KindRetries, signatures.KindRateLimit:
+		return true
+	}
+	return false
 }
 
 // connected reports whether any of a series' nodes, through the graph's
@@ -465,9 +479,6 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			ctx.Phase = shift
 			ref := shiftRefs[node]
 			phaseRef = &ref
-			if shift.Dominant == signatures.PhaseDownload {
-				transfer = append(transfer, shift.Transaction)
-			}
 		}
 		windowStart := symptom.Onset.Add(-LeadMargin)
 		loadGroup := levelGroupAt(levels, groups, symptom.Onset)
@@ -491,7 +502,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if otherDependency(evidence, connected, callsKnown) {
+			if otherDependency(s.ID, evidence, connected, callsKnown) {
 				continue
 			}
 			available := ctx.Available[evidence]
@@ -552,7 +563,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if otherDependency(evidence, connected, callsKnown) {
+			if otherDependency(s.ID, evidence, connected, callsKnown) {
 				continue
 			}
 			causes[a.ID] = a
@@ -577,12 +588,20 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				supported = append(supported, sig.Name)
 			}
 		}
+		// Larger responses account for the download time; otherwise what does
+		// is not known.
+		if ctx.Phase != nil && ctx.Phase.Dominant == signatures.PhaseDownload && results[signatures.PayloadGrowth.Name].Verdict != signatures.Supported {
+			transfer = append(transfer, ctx.Phase.Transaction)
+		}
 		became := map[string]string{}
 		for _, sig := range all {
 			if r := results[sig.Name]; r.Verdict == signatures.Supported {
 				h := buildHypothesis(sig, r, symptom, causes, causeNodes, results, supported, phaseRef)
 				if best := strongestConnected(r.Supporting); best != nil {
 					h.Path = walker.path(seriesNodes(byID[symptom.Series]), causeNodes[best.AnomalyID])
+				}
+				if sig.Name == signatures.NetworkPhase.Name {
+					citeNewConnections(&h, r.Supporting, bySeries, symptom, windowStart)
 				}
 				became[sig.Name] = mergeHypothesis(merged, h, r)
 			}
@@ -701,7 +720,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	} else {
 		if connected {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence is connected to the symptom through the run's graph")
-		} else if signatures.Downstream(sig.Name) {
+		} else if !slices.ContainsFunc(r.Supporting, func(o signatures.Observation) bool { return !callEvidence(o.Series, o.Kind) }) {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the run recorded no call from the symptom to any dependency, so nothing connects this one to it")
 		} else {
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "no used graph path connects the evidence to the symptom; approve the dependency's mapping to connect it")
@@ -722,6 +741,33 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		h.Limitations = append(h.Limitations, strings.Join(r.Partial, ", ")+" partly cut in the symptom's window: detection dropped some of its series' events there")
 	}
 	return h
+}
+
+// citeNewConnections adds to a network hypothesis the dependencies behind it
+// that also began to open new connections for more requests, which is why
+// connection set-up costs more. It never changes the score.
+func citeNewConnections(h *Hypothesis, supporting []signatures.Observation, bySeries map[string][]Anomaly, symptom Anomaly, windowStart time.Time) {
+	cited := map[string]bool{}
+	for _, o := range supporting {
+		cut := strings.LastIndex(o.Series, "/")
+		if cut < 0 || !strings.HasPrefix(o.Series, NodeDependency+"/") {
+			continue
+		}
+		id := o.Series[:cut+1] + SeriesNewConnections
+		if cited[id] {
+			continue
+		}
+		for _, a := range bySeries[id] {
+			if a.Scope != symptom.Scope || a.Direction != DirectionIncrease || a.Onset.Before(windowStart) || a.Onset.After(symptom.End) {
+				continue
+			}
+			h.Supporting = append(h.Supporting, a.Evidence...)
+			if !cited[id] {
+				cited[id] = true
+				h.ConfidenceReasons = append(h.ConfidenceReasons, id+" rose too: more requests opened a new connection")
+			}
+		}
+	}
 }
 
 // strongestConnected is the heaviest supporting observation the graph

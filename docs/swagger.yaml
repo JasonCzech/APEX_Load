@@ -584531,6 +584531,12 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              payload_floor_bytes:
+                                type: number
+                                format: double
+                              payload_relative_floor:
+                                type: number
+                                format: double
                               recovery_buckets:
                                 type: integer
                                 format: int64
@@ -584565,6 +584571,8 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - payload_floor_bytes
+                              - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
                               - score_floor
@@ -586113,6 +586121,12 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              payload_floor_bytes:
+                                type: number
+                                format: double
+                              payload_relative_floor:
+                                type: number
+                                format: double
                               recovery_buckets:
                                 type: integer
                                 format: int64
@@ -586147,6 +586161,8 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - payload_floor_bytes
+                              - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
                               - score_floor
@@ -587245,6 +587261,12 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              payload_floor_bytes:
+                                type: number
+                                format: double
+                              payload_relative_floor:
+                                type: number
+                                format: double
                               recovery_buckets:
                                 type: integer
                                 format: int64
@@ -587279,6 +587301,8 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - payload_floor_bytes
+                              - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
                               - score_floor
@@ -589237,6 +589261,12 @@ paths:
                                 type: integer
                                 format: int64
                                 description: Duration in nanoseconds.
+                              payload_floor_bytes:
+                                type: number
+                                format: double
+                              payload_relative_floor:
+                                type: number
+                                format: double
                               recovery_buckets:
                                 type: integer
                                 format: int64
@@ -589271,6 +589301,8 @@ paths:
                               - min_baseline_buckets
                               - min_baseline_buckets_floor
                               - min_baseline_span_ns
+                              - payload_floor_bytes
+                              - payload_relative_floor
                               - recovery_buckets
                               - relative_floor
                               - score_floor
