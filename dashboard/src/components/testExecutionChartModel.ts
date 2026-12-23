@@ -39,6 +39,7 @@ import {
   transactionChartSeriesName,
   transactionChartSeriesPresentation,
 } from './transactionChartSeries'
+import { deviceLabelText, deviceSeriesKey } from './deviceHistorySeries'
 
 // The percentiles the aggregate, per-group, and per-transaction series all
 // report, each with its own Live Metrics graph.
@@ -396,6 +397,9 @@ export const chartConfigs: ChartConfig[] = [
       { k: 'errAssertion', n: 'Assertion', c: 'var(--chart-6)' },
       { k: 'errResourceLimit', n: 'Generator resource limit', c: 'var(--chart-7)' },
       { k: 'errSessionLost', n: 'Observer session lost', c: 'var(--chart-2)' },
+      // Eight chart slots are taken: the device app classes are mixed shades.
+      { k: 'errAppCrash', n: 'App crash', c: 'color-mix(in srgb, var(--chart-4) 55%, var(--text-primary))' },
+      { k: 'errAppNotResponding', n: 'App not responding', c: 'color-mix(in srgb, var(--chart-3) 55%, var(--text-primary))' },
       { k: 'errOther', n: 'Other', c: 'var(--chart-8)' },
     ],
     domain: [0, 'auto'],
@@ -707,6 +711,10 @@ export function chartPrimaryYAxisLabel(chart: ChartConfig) {
       return 'TPOT / ITL (ms)'
     case 'llm_tokens':
       return 'Tokens / s'
+    case DEVICE_CPU_CHART_ID:
+      return 'Device CPU (%)'
+    case DEVICE_MEMORY_CHART_ID:
+      return 'Memory PSS (MB)'
     case LOAD_IMPACT_PERCENTILES_CHART_ID:
       return 'Response time (ms)'
     default:
@@ -823,6 +831,29 @@ export function buildLLMCharts(hasLLMData: boolean): ChartConfig[] {
   return hasLLMData ? llmChartConfigs : []
 }
 
+// Device observer charts (MP4.2): one line per device label on the device's
+// CPU and memory (PSS), read from the history point's `device:<metric>:<label>`
+// keys. Built only when the run has device data, like the LLM charts.
+export const DEVICE_CPU_CHART_ID = 'device_cpu'
+export const DEVICE_MEMORY_CHART_ID = 'device_memory'
+const DEVICE_CHART_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)']
+
+export function isDeviceChart(chart: ChartConfig): boolean {
+  return chart.id === DEVICE_CPU_CHART_ID || chart.id === DEVICE_MEMORY_CHART_ID
+}
+
+export function buildDeviceCharts(cpuLabels: readonly string[], memoryLabels: readonly string[]): ChartConfig[] {
+  const keys = (metric: 'cpu_pct' | 'mem_pss_mb', labels: readonly string[]) => labels.map((label, index) => ({
+    k: deviceSeriesKey(metric, label),
+    n: deviceLabelText(label),
+    c: DEVICE_CHART_COLORS[index % DEVICE_CHART_COLORS.length],
+  }))
+  const charts: ChartConfig[] = []
+  if (cpuLabels.length) charts.push({ id: DEVICE_CPU_CHART_ID, title: 'Device CPU (%)', type: 'area-multi', keys: keys('cpu_pct', cpuLabels), domain: [0, 'auto'] })
+  if (memoryLabels.length) charts.push({ id: DEVICE_MEMORY_CHART_ID, title: 'Device memory (MB)', type: 'area-multi', keys: keys('mem_pss_mb', memoryLabels), domain: [0, 'auto'] })
+  return charts
+}
+
 // presetExemptChartIds returns the ids of charts built dynamically at runtime
 // (the Prometheus pack; imported dashboard panels once they are wired in). Monitor
 // presets curate only the *static* chartConfigs list, so chartStateForMonitorPreset
@@ -830,7 +861,7 @@ export function buildLLMCharts(hasLLMData: boolean): ChartConfig[] {
 // default visible instead — the same exemption loadImpactDefaultVisibleChartIds
 // already applies to load-impact charts.
 export function presetExemptChartIds(charts: ChartConfig[]): string[] {
-  return charts.filter(chart => isPrometheusChart(chart) || isImportedDashboardChart(chart) || isLLMChart(chart) || isGoalTargetComparisonChart(chart)).map(chart => chart.id)
+  return charts.filter(chart => isPrometheusChart(chart) || isImportedDashboardChart(chart) || isLLMChart(chart) || isDeviceChart(chart) || isGoalTargetComparisonChart(chart)).map(chart => chart.id)
 }
 
 export const monitorPresets = [
@@ -1774,7 +1805,7 @@ export function chartMetricRows(
       rows = routeLatencyMetricRowsForMode(latencyKeys, groupColors, routeLatencyMode, selectedRouteLatencyKey)
       break
     default: {
-      const keyedUnit = chart.id === 'cpu'
+      const keyedUnit = chart.id === 'cpu' || chart.id === DEVICE_CPU_CHART_ID
         ? '%'
         : chart.id === 'tx_network_phases' || chart.id === 'llm_ttft' || chart.id === 'llm_tpot'
           ? 'ms'

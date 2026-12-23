@@ -413,7 +413,7 @@ func (c *docxConverter) block(out *bytes.Buffer, n *html.Node) {
 	switch {
 	case isTag(n, "script", "style", "head", "title", "meta", "link", "svg"):
 		return
-	case hasClass(n, "skip-link"), hasClass(n, "back-link"), hasClass(n, "masthead"), hasClass(n, "header-rule"):
+	case hasClass(n, "skip-link"), hasClass(n, "back-link"), hasClass(n, "masthead"), hasClass(n, "header-rule"), hasClass(n, "pdf-only"):
 		return
 	case hasClass(n, "page-footer"):
 		c.inlineParagraph(out, n, docxRunProps{size: 16, color: docxSlate}, docxParaProps{before: 240, align: "center"}, false)

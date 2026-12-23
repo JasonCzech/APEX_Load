@@ -377,11 +377,15 @@ Replays an imported XML document operation, saving the result into a variable.
 
 ### `appium_activate_app`
 
-Brings an app to the foreground, launching it if needed.
+Brings an app to the foreground, launching it if needed; timed until the element in params.ready shows when it names one.
 
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
 | `params.bundle_id` | string | yes | The app's bundle id (iOS) or package (Android). |
+| `params.timeout_ms` | int |  | How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this. |
+| `params.settle` | enum |  | How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps. One of: `ready`, `stable`, `none`. |
+| `params.ready` | string |  | An element that shows the next screen is ready; the step is timed until it is found. |
+| `params.ready_using` | enum |  | Locator strategy for params.ready; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
 
 ### `appium_execute`
 
@@ -391,6 +395,23 @@ Runs an Appium mobile command, such as mobile: swipe or mobile: scroll.
 |-------|------|----------|-------------|
 | `params.script` | string | yes | The command, such as mobile: swipe. |
 | `params.args` | object |  | The command's arguments, such as {"direction": "up"}. |
+| `params.timeout_ms` | int |  | How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this. |
+| `params.settle` | enum |  | How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps. One of: `ready`, `stable`, `none`. |
+| `params.ready` | string |  | An element that shows the next screen is ready; the step is timed until it is found. |
+| `params.ready_using` | enum |  | Locator strategy for params.ready; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
+
+### `appium_launch_app`
+
+Measures a cold or warm app launch: closes the app (cold) or sends it to the background (warm), starts it, and is timed until its target element shows.
+
+| Field | Kind | Required | Description |
+|-------|------|----------|-------------|
+| `params.mode` | enum | yes | cold (close the app first, so the launch starts its process) or warm (send it to the background first, so the launch brings it back). One of: `cold`, `warm`. |
+| `target` | string | yes | The element that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless params.using names another locator. |
+| `params.using` | enum |  | Locator strategy for the target; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
+| `params.bundle_id` | string |  | The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options). Required when the capabilities name none of appium:appPackage, appium:bundleId or appium:app, and when appium:app comes with appium:autoLaunch false; with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found. |
+| `params.activity` | string |  | Android only: the activity to start (".Main", a full class name, or package/class, the package being the launched app's); defaults to the session's appium:appActivity when the app is the session's (one a launch may not start leaves the app activated, with a note). On a UiAutomator2 session the activity is started with am start -W and the launch reports the OS's launch time (os_launch_ms); otherwise the app is activated and the OS reports none. |
+| `params.timeout_ms` | int |  | How long to wait for the target after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). |
 
 ### `appium_screenshot`
 
@@ -398,13 +419,16 @@ Takes a screenshot of the device for the step's evidence.
 
 ### `appium_tap`
 
-Waits for an element on the device and taps it.
+Waits for an element on the device and taps it, timed until the next screen is ready.
 
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
 | `target` | string | yes | The element to tap. Its accessibility id unless params.using names another locator. |
 | `params.using` | enum |  | Locator strategy; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
-| `params.timeout_ms` | int |  | How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). |
+| `params.timeout_ms` | int |  | How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen. |
+| `params.settle` | enum |  | How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps. One of: `ready`, `stable`, `none`. |
+| `params.ready` | string |  | An element that shows the next screen is ready; the step is timed until it is found. |
+| `params.ready_using` | enum |  | Locator strategy for params.ready; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
 
 ### `appium_terminate_app`
 
@@ -413,6 +437,7 @@ Closes an app, so the next iteration starts it fresh.
 | Field | Kind | Required | Description |
 |-------|------|----------|-------------|
 | `params.bundle_id` | string | yes | The app's bundle id (iOS) or package (Android). |
+| `params.timeout_ms` | int |  | How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this. |
 
 ### `appium_type`
 
@@ -422,9 +447,12 @@ Waits for a text field on the device and types into it.
 |-------|------|----------|-------------|
 | `target` | string | yes | The field to type into. Its accessibility id unless params.using names another locator. |
 | `params.using` | enum |  | Locator strategy; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
-| `params.timeout_ms` | int |  | How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). |
+| `params.timeout_ms` | int |  | How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen. |
 | `value` | string |  | The text to type; template variables are expanded. |
 | `params.clear` | bool |  | Clear the field first. |
+| `params.settle` | enum |  | How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps. One of: `ready`, `stable`, `none`. |
+| `params.ready` | string |  | An element that shows the next screen is ready; the step is timed until it is found. |
+| `params.ready_using` | enum |  | Locator strategy for params.ready; defaults to accessibility id. One of: `accessibility id`, `id`, `name`, `xpath`, `class name`, `-ios predicate string`, `-ios class chain`, `-android uiautomator`. |
 
 ### `appium_wait`
 

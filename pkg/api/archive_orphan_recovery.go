@@ -523,7 +523,7 @@ func orphanArchiveRecordFromDirectoryWithIdentity(ctx context.Context, archivePa
 	record.IntervalSummaryCount = manifest.IntervalSummaryCount
 	record.CreatedAt = manifest.CreatedAt
 	record.CompletedAt = manifest.CompletedAt
-	if err := validateOrphanArchiveArtifacts(ctx, runRoot, &manifest, int64(len(data))); err != nil {
+	if err := validateOrphanArchiveArtifacts(ctx, runRoot, &manifest, int64(len(data)), backend.Backend); err != nil {
 		return nil, nil, err
 	}
 	return record, &manifest, nil

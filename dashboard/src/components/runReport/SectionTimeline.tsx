@@ -6,7 +6,7 @@ type TimelineProps = ComponentProps<typeof SynchronizedTimeline>
 
 interface Props extends Omit<TimelineProps, 'viewState' | 'onViewStateChange' | 'defaultGraphs' | 'syncId'> {
   /** Which section's lanes these are: the wrapper's name for tests and styles. */
-  section: 'time' | 'errors' | 'infrastructure'
+  section: 'time' | 'errors' | 'infrastructure' | 'device'
   /** The lanes this section opens with (graph ids from timelineGraphModel). */
   lanes: readonly string[]
   /** The report's view state: the zoom window and transaction scope are shared with Performance. */

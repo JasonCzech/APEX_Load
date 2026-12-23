@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,7 +62,18 @@ type archiveMaterializationLease struct {
 	cacheRoot   string
 	cacheID     os.FileInfo
 	downloaded  bool
-	once        sync.Once
+	// lazyDownloaded is set when a device file was fetched into the cache
+	// under this lease, so Release bounds the cache like a download.
+	lazyDownloaded atomic.Bool
+	once           sync.Once
+}
+
+// noteLazyDownload records that a lazily fetched file grew this lease's
+// cache entry.
+func (l *archiveMaterializationLease) noteLazyDownload() {
+	if l != nil {
+		l.lazyDownloaded.Store(true)
+	}
 }
 
 type archiveMaterializationCacheMarker struct {
@@ -248,7 +260,7 @@ func (l *archiveMaterializationLease) Release() {
 		// A new download grows disk usage even inside the periodic sweep's
 		// coalescing window. Bound a sequential startup/read burst before the
 		// next download can begin. Active readers remain protected by tryEvict.
-		if l.downloaded {
+		if l.downloaded || l.lazyDownloaded.Load() {
 			m.enforceRetention(l.scanRoot)
 		}
 		m.enforceRetentionIfDue(l.scanRoot)
@@ -440,6 +452,11 @@ func touchArchiveMaterializationCacheMarkerExpected(cacheRoot string, expected o
 	if strings.TrimSpace(cacheRoot) == "" {
 		return
 	}
+	// A touch and a lazy fetch's size growth read and rewrite the same
+	// marker: one lock per cache root keeps either from losing the other.
+	lock := archiveCacheMarkerLock(cacheRoot)
+	lock.Lock()
+	defer lock.Unlock()
 	root, err := openArchiveDirectoryNoSymlink(cacheRoot)
 	if err != nil {
 		return

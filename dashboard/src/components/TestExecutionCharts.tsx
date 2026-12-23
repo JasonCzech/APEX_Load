@@ -80,6 +80,8 @@ import {
   isStatTileChart,
   buildImportedDashboardCharts,
   buildLLMCharts,
+  buildDeviceCharts,
+  isDeviceChart,
   latestRouteLatencyValues,
   presetExemptChartIds,
   loadImpactHeatmapChart,
@@ -133,6 +135,7 @@ import {
   type ResponseTimeNetworkMode,
   type RouteLatencyMode,
 } from './testExecutionChartModel'
+import { deviceSeriesLabels, mergeDeviceSeriesLabels } from './deviceHistorySeries'
 import { carryForwardPositiveResponseTimes } from './testExecutionArchiveChartModel'
 import { hasGoalTarget } from './goalTargetComparisonModel'
 import {
@@ -241,7 +244,7 @@ interface Props {
 }
 
 type ChartDropPosition = 'before' | 'after'
-export type GraphGroupTabId = 'test_results' | 'under_load' | 'infrastructure' | 'llm' | 'prometheus' | 'imported'
+export type GraphGroupTabId = 'test_results' | 'under_load' | 'infrastructure' | 'llm' | 'device' | 'prometheus' | 'imported'
 export type UnderLoadDisplayMode = 'graphs' | 'heatmap'
 type ChartCardSize = { width: number; height: number }
 type ChartCardElement = HTMLElement | null
@@ -282,6 +285,7 @@ const graphGroupTabs: Array<{ id: GraphGroupTabId; label: string }> = [
   { id: 'under_load', label: 'Under Load' },
   { id: 'infrastructure', label: 'Infrastructure' },
   { id: 'llm', label: 'LLM' },
+  { id: 'device', label: 'Device' },
   { id: 'prometheus', label: 'Prometheus' },
   { id: 'imported', label: 'Dashboards' },
 ]
@@ -313,6 +317,7 @@ function graphGroupForChart(chart: ChartConfig): GraphGroupTabId {
   if (isLoadImpactChart(chart) || isLoadImpactHeatmapChart(chart) || isLoadImpactPercentilesChart(chart)) return 'under_load'
   if (infrastructureChartIds.has(chart.id)) return 'infrastructure'
   if (llmChartIds.has(chart.id)) return 'llm'
+  if (isDeviceChart(chart)) return 'device'
   return 'test_results'
 }
 
@@ -842,9 +847,31 @@ export default function TestExecutionCharts({
     [filteredData, latestMetrics],
   )
   const llmCharts = useMemo(() => buildLLMCharts(hasLLMData), [hasLLMData])
+  // Device observer charts appear once the run reports a device window, and
+  // stay for the run: filteredData is the chosen time range's slice, and a
+  // device too busy to be sampled in a short range must not lose its charts
+  // (and the Device tab, sending the viewer back to Test results).
+  const windowDeviceCpuLabels = useMemo(() => deviceSeriesLabels(filteredData, 'cpu_pct'), [filteredData])
+  const windowDeviceMemoryLabels = useMemo(() => deviceSeriesLabels(filteredData, 'mem_pss_mb'), [filteredData])
+  const [deviceLabelsSeen, setDeviceLabelsSeen] = useState<{ runId: string | undefined; cpu: readonly string[]; memory: readonly string[] }>(() => ({ runId, cpu: [], memory: [] }))
+  const deviceLabelsBase = deviceLabelsSeen.runId === runId ? deviceLabelsSeen : { runId, cpu: [], memory: [] }
+  const deviceCpuLabels = mergeDeviceSeriesLabels(deviceLabelsBase.cpu, windowDeviceCpuLabels)
+  const deviceMemoryLabels = mergeDeviceSeriesLabels(deviceLabelsBase.memory, windowDeviceMemoryLabels)
+  if (deviceLabelsBase !== deviceLabelsSeen || deviceCpuLabels !== deviceLabelsSeen.cpu || deviceMemoryLabels !== deviceLabelsSeen.memory) {
+    setDeviceLabelsSeen({ runId, cpu: deviceCpuLabels, memory: deviceMemoryLabels })
+  }
+  const deviceCpuLabelSignature = deviceCpuLabels.join('\u0000')
+  const deviceMemoryLabelSignature = deviceMemoryLabels.join('\u0000')
+  const deviceCharts = useMemo(() => buildDeviceCharts(
+    deviceCpuLabelSignature ? deviceCpuLabelSignature.split('\u0000') : [],
+    deviceMemoryLabelSignature ? deviceMemoryLabelSignature.split('\u0000') : [],
+  ), [deviceCpuLabelSignature, deviceMemoryLabelSignature])
+  // The Device tab shows once a device chart has a series: a window from a
+  // device with no CPU or memory sample yet would leave it empty.
+  const hasDeviceData = deviceCharts.length > 0
   const showGoalComparisonCard = Boolean(renderGoalComparison) && hasGoalTarget(filteredData)
   const goalComparisonCharts = useMemo(() => showGoalComparisonCard ? [goalTargetComparisonChart] : [], [showGoalComparisonCard])
-  const allChartConfigs = useMemo(() => [...goalComparisonCharts, ...chartConfigs, ...llmCharts, ...prometheusGraphCharts, ...importedDashboardCharts, ...loadImpactGraphCharts], [goalComparisonCharts, llmCharts, loadImpactGraphCharts, prometheusGraphCharts, importedDashboardCharts])
+  const allChartConfigs = useMemo(() => [...goalComparisonCharts, ...chartConfigs, ...llmCharts, ...deviceCharts, ...prometheusGraphCharts, ...importedDashboardCharts, ...loadImpactGraphCharts], [goalComparisonCharts, llmCharts, deviceCharts, loadImpactGraphCharts, prometheusGraphCharts, importedDashboardCharts])
   const allChartIds = useMemo(() => allChartConfigs.map(chart => chart.id), [allChartConfigs])
   const allChartIdSignature = allChartIds.join('|')
   const visibleLoadImpactChartIdSignature = visibleLoadImpactChartIds.join('|')
@@ -1185,6 +1212,7 @@ export default function TestExecutionCharts({
   const showImportedTab = importedDashboardsAvailable ?? importedDashboardCharts.length > 0
   const visibleGraphGroupTabs = graphGroupTabs.filter(tab => {
     if (tab.id === 'llm') return hasLLMData
+    if (tab.id === 'device') return hasDeviceData
     if (tab.id === 'prometheus') return showPrometheusTab
     if (tab.id === 'imported') return showImportedTab
     return true
@@ -1398,7 +1426,7 @@ export default function TestExecutionCharts({
   }
 
   const contextChart = chartMenu ? displayedCharts.find(chart => chart.id === chartMenu.chartId) : undefined
-  const graphGroupCounts: Record<GraphGroupTabId, number> = { test_results: 0, under_load: 0, infrastructure: 0, llm: 0, prometheus: 0, imported: 0 }
+  const graphGroupCounts: Record<GraphGroupTabId, number> = { test_results: 0, under_load: 0, infrastructure: 0, llm: 0, device: 0, prometheus: 0, imported: 0 }
   visibleCharts.forEach(chart => {
     graphGroupCounts[graphGroupForChart(chart)] += 1
   })

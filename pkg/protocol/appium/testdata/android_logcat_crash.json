@@ -1,0 +1,92 @@
+[
+ {
+  "timestamp": 1797780370253,
+  "level": "ALL",
+  "message": "12-20 10:26:10.402 29038 29038 D AndroidRuntime: Shutting down VM"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: FATAL EXCEPTION: main"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: Process: com.google.android.contacts, PID: 29038"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2377)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.app.ActivityThread.-$$Nest$mthrowRemoteServiceException(Unknown Source:0)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.app.ActivityThread$H.handleMessage(ActivityThread.java:2741)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.os.Handler.dispatchMessage(Handler.java:110)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.os.Looper.loopOnce(Looper.java:248)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.os.Looper.loop(Looper.java:338)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat android.app.ActivityThread.main(ActivityThread.java:9067)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat java.lang.reflect.Method.invoke(Native Method)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)"
+ },
+ {
+  "timestamp": 1797780370254,
+  "level": "ALL",
+  "message": "12-20 10:26:10.403 29038 29038 E AndroidRuntime: \tat com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)"
+ },
+ {
+  "timestamp": 1797780370420,
+  "level": "ALL",
+  "message": "12-20 10:26:10.570   672 29595 I DropBoxManagerService: add tag=system_app_crash isTagEnabled=true flags=0x2"
+ },
+ {
+  "timestamp": 1797780370425,
+  "level": "ALL",
+  "message": "12-20 10:26:10.576 29038 29038 I Process : Sending signal. PID: 29038 SIG: 9"
+ },
+ {
+  "timestamp": 1797780370434,
+  "level": "ALL",
+  "message": "12-20 10:26:10.583   672  2014 I ActivityManager: Process com.google.android.contacts (pid 29038) has died: fg  TOP "
+ },
+ {
+  "timestamp": 1797780370434,
+  "level": "ALL",
+  "message": "12-20 10:26:10.584   464   464 I Zygote  : Process 29038 exited due to signal 9 (Killed)"
+ }
+]

@@ -105,6 +105,15 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	iterationIndex := newArchiveIterationIndexAccumulator()
 	auraActions := newArchiveAuraActionAccumulator()
 	browserVersionSkews := newArchiveBrowserVersionSkewAccumulator()
+	deviceSessions := newArchiveDeviceSessionAccumulator()
+	var deviceExperience *archiveDeviceExperienceAccumulator
+	if manifest != nil {
+		deviceSessions.watchAppiumGroups(manifest.Provenance.Groups)
+		deviceExperience = newArchiveDeviceExperienceAccumulator(manifest.Provenance.Groups, transactionSLAJudgesFromManifest(manifest))
+	} else {
+		deviceExperience = newArchiveDeviceExperienceAccumulator(nil, nil)
+	}
+	deviceExperience.unlisted = deviceSessions.unlisted
 	browserEvidenceWithheld := newArchiveBrowserEvidenceWithheldAccumulator()
 	authoredPages := newArchiveAuthoredPageAccumulator()
 	browserIterations := newArchiveBrowserIterationAccumulator()
@@ -284,7 +293,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		}
 		incrementArchiveCount(report.BySOAPFaultCode, faultCode)
 		incrementArchiveCount(report.BySOAPFaultCategory, faultCategory)
-		if tx.ClientMetrics != nil {
+		// A device observer's samples are not browser measures.
+		if tx.ClientMetrics.HasBrowserMetrics() {
 			if report.Overview.Browser == nil {
 				report.Overview.Browser = &BrowserLiveMetrics{}
 			}
@@ -334,6 +344,8 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.BrowserResources = appendTopBrowserResourceTimingsFromTransaction(report.BrowserResources, tx, 50)
 		auraActions.merge(tx)
 		browserVersionSkews.merge(tx)
+		deviceSessions.merge(tx)
+		deviceExperience.merge(&tx)
 		browserEvidenceWithheld.merge(tx)
 		authoredPages.merge(tx, manifest.Provenance.BrowserAuthoredSources)
 		browserIterations.merge(tx)
@@ -566,6 +578,9 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.SummaryTimeline = make([]RunArchiveSummaryPoint, 0, len(summaries))
 	}
 	telemetrySummary := RunArchiveTelemetrySummary{}
+	// The Appium built-in that judged nothing gave the run no SLA: its
+	// windows' 0/0 counts are no SLA line (as the interval API reports).
+	stripWindowSLA := archiveSLAOnlyUnjudgedBuiltin(manifest)
 	for _, summary := range summaries {
 		if summary.TPS > report.Overview.PeakTPS {
 			report.Overview.PeakTPS = summary.TPS
@@ -585,10 +600,12 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		if summary.MessagingProgress != nil {
 			protocol.MergeMessagingProgress(&report.MessagingProgress, summary.MessagingProgress)
 		}
+		mergeReportDeviceMetrics(&report.DeviceMetrics, summary.Device)
+		deviceSessions.mergeFlushed(summary.Device)
 		mergeRunArchiveTelemetrySummary(&telemetrySummary, summary)
 		var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
 		var summarySLAEligible, summarySLAMissed *int64
-		if summary.SLAEligible != nil && summary.SLAMissed != nil {
+		if !stripWindowSLA && summary.SLAEligible != nil && summary.SLAMissed != nil {
 			summarySLAEligible = cloneInt64Ptr(summary.SLAEligible)
 			summarySLAMissed = cloneInt64Ptr(summary.SLAMissed)
 			for key, tx := range summary.Transactions {
@@ -638,6 +655,11 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 	report.NetworkPhases = networkPhases.finalizeWithExpectation(manifest.Provenance.ProtocolMix)
 	report.AuraActions = auraActions.result()
 	report.BrowserVersionSkews = browserVersionSkews.result()
+	report.DeviceSessions = deviceSessions.result()
+	report.DeviceSessionsOmitted = deviceSessions.omittedCount()
+	report.DeviceSessionsStale = deviceSessions.staleCount()
+	report.DeviceSessionsUnopened, report.DeviceSessionsUnopenedOmitted = deviceSessions.unopened()
+	report.DeviceExperience = buildReportDeviceExperience(record, manifest, report, deviceExperience, deviceSessions)
 	report.BrowserEvidenceWithheld = browserEvidenceWithheld.result()
 	report.BrowserAuthoredPages = authoredPages.result()
 	report.BrowserIterations = browserIterations.result()
@@ -939,7 +961,7 @@ func (acc *runArchiveWeb2MigrationAccumulator) merge(tx TransactionEvent) error 
 	}
 	acc.evidence["console_entries"] += len(tx.ConsoleEntries)
 	acc.evidence["network_entries"] += len(tx.NetworkEntries)
-	if tx.ClientMetrics != nil {
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		acc.evidence["client_metrics"]++
 	}
 	return nil
@@ -1074,8 +1096,8 @@ func buildRunArchiveReportProfiles() []RunArchiveReportProfile {
 			Audience:         "Performance engineers, SREs, developers, and test analysts.",
 			BestFor:          "Bottleneck isolation, regression diagnosis, resource saturation, and remediation planning.",
 			ExportFormats:    []string{"html", "json", "csv", "analysis_zip", "pdf", "docx", "jsonl", "parquet"},
-			IncludedSections: []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "soap", "time_anatomy", "network_phases", "web2_migration"},
-			SectionOrder:     []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "soap", "time_anatomy", "network_phases", "web2_migration"},
+			IncludedSections: []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "device_experience", "soap", "time_anatomy", "network_phases", "web2_migration"},
+			SectionOrder:     []string{"baseline_comparison", "verdict", "technical_overview", "sla_detail", reportSectionGoalAttainment, "graphs", "dashboard_panels", "rca", "root_cause", "recommendations", "test_setup", "raw_exports", "generator_manifest", "controller_failover", "telemetry_acceptance", "completeness", "schema_compatibility", "change_attribution", "summary_timeline", "errors", "resources", "actions", "llm_performance", "protocol_diagnostics", "browser", "browser_findings", "interaction_map", "journey_risk", "device_experience", "soap", "time_anatomy", "network_phases", "web2_migration"},
 		},
 		{
 			ID:               "audit",
@@ -1084,8 +1106,8 @@ func buildRunArchiveReportProfiles() []RunArchiveReportProfile {
 			Audience:         "Compliance, governance, change-control, and QA gatekeepers.",
 			BestFor:          "Evidence integrity, authorization traceability, reproducibility, and audit review.",
 			ExportFormats:    []string{"html", "json", "csv", "analysis_zip", "pdf", "docx"},
-			IncludedSections: []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "artifact_integrity", "report_authorship"},
-			SectionOrder:     []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "artifact_integrity", "report_authorship"},
+			IncludedSections: []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "device_experience", "artifact_integrity", "report_authorship"},
+			SectionOrder:     []string{"baseline_comparison", "official_outcome", "audit_identity", "authorization", "governance", "provenance", "schema_compatibility", "evidence_tiers", "controller_failover", "telemetry_acceptance", "completeness", "change_attribution", "device_experience", "artifact_integrity", "report_authorship"},
 		},
 	}
 }
@@ -1532,7 +1554,7 @@ func countBrowserArtifactsForTransaction(tx TransactionEvent) int64 {
 	if tx.DOMSummary != nil {
 		count++
 	}
-	if tx.ClientMetrics != nil {
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		count++
 	}
 	if tx.PageURL != "" || tx.PageTitle != "" {
