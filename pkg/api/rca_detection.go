@@ -33,7 +33,7 @@ const (
 	limitationActionsJudged                      = "actions_judged"
 	limitationDetectionEvidenceUnreadable        = "detection_evidence_unreadable"
 	limitationCumulativeSeriesRated              = "cumulative_series_rated"
-	limitationActionsNotJudged                   = "actions_not_judged"
+	limitationActionDetailCut                    = "action_series_detail_cut"
 )
 
 // rcaJointDimension is the archive dimension of joint (version 3) interval
@@ -185,10 +185,11 @@ func (r *rcaSeriesReader) list() []rca.Series {
 // per transaction, the interval p95, error rate and throughput from the
 // interval distributions, and every provider series from the monitor points.
 // Transaction series take the series budget first, then the dependencies the
-// run's rows reached (nil when they were not read). Evidence that cannot be
+// run's rows reached (rows is nil when they were not read), and action detail
+// takes only what every other series leaves. Evidence that cannot be
 // read becomes a limitation; only cancellation fails the read.
 // observe, when set, sees every provider point read.
-func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint), dependencies *dependencyCollector) (rca.DetectionInput, error) {
+func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string, budgeter *rca.Budgeter, budget rca.Budget, observe func(analysis.MetricPoint), rows *rcaRowCollectors) (rca.DetectionInput, error) {
 	input := rca.DetectionInput{Levels: archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)}
 	unreadable := func(what string, err error) {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: what + " could not be read: " + err.Error()})
@@ -197,7 +198,11 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if budget.MaxSeries > 0 {
 		limit = budget.MaxSeries
 	}
-	transactions, joint, limitations, err := readTransactionSeries(ctx, record, manifest, budgeter, limit, budget.MaxSeriesPoints)
+	var detailActions map[string]bool
+	if rows != nil {
+		detailActions = rows.steps.detailActions()
+	}
+	transactions, joint, actionDetail, limitations, err := readTransactionSeries(ctx, record, manifest, budgeter, limit, budget.MaxSeriesPoints, detailActions)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return input, ctxErr
 	}
@@ -213,9 +218,9 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	var own, detail []rca.Series
 	ownDropped := 0
-	if dependencies != nil {
+	if rows != nil {
 		var cut []rca.Limitation
-		own, detail, cut = dependencies.series()
+		own, detail, cut = rows.dependencies.series()
 		input.Limitations = append(input.Limitations, cut...)
 		if limit >= 0 {
 			if ownDropped = max(0, len(own)-limit); ownDropped > 0 {
@@ -266,7 +271,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	// One record of what the budget cut, across every kind of series.
 	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
-	input.Series = slices.Concat(transactions.list(), own, monitors.list(), jointSeries, devices.list(), detail)
+	input.Series = slices.Concat(transactions.list(), own, monitors.list(), jointSeries, devices.list(), detail, actionDetail)
 	if budget.MaxSeries > 0 {
 		var dropped []rca.Series
 		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)
@@ -338,6 +343,8 @@ type transactionSeries struct {
 	// names is the sorted list of keys seen so far.
 	names     []string
 	templates map[string]*transactionTemplates
+	// only, when set, are the keys read from now on.
+	only map[string]bool
 }
 
 type transactionTemplates struct {
@@ -352,6 +359,24 @@ type distributionInterval struct {
 
 func newTransactionSeries(dimension string, scope rcaIdentityScope, limit, maxPoints int) *transactionSeries {
 	return &transactionSeries{dimension: dimension, scope: scope, reader: newRCASeriesReader(limit, maxPoints), templates: map[string]*transactionTemplates{}}
+}
+
+// restrict drops every key but these; nil keeps them all.
+func (t *transactionSeries) restrict(only map[string]bool) {
+	if t.only = only; only == nil {
+		return
+	}
+	t.names = slices.DeleteFunc(t.names, func(name string) bool { return !only[name] })
+	for name, templates := range t.templates {
+		if only[name] {
+			continue
+		}
+		delete(t.templates, name)
+		for _, s := range []*rca.Series{&templates.latency, &templates.errorRate, &templates.throughput, &templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
+			delete(t.reader.series, s.ID)
+			delete(t.reader.coarsening, s.ID)
+		}
+	}
 }
 
 // templatesFor returns a key's series templates, created on first sight.
@@ -404,6 +429,9 @@ func (t *transactionSeries) add(r IntervalDistributionRecord, current distributi
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(present)) {
+		if t.only != nil && !t.only[name] {
+			continue
+		}
 		metric := present[name]
 		templates, _ := t.templatesFor(name, bucket)
 		counted := metric.Count > 0
@@ -534,13 +562,14 @@ func automaticIterationTransactions(manifest *RunArchiveManifest) map[string]boo
 // readTransactionSeries reads the run's transaction series. A run whose
 // scripts defined no business transactions, so that it recorded at most the
 // engine's automatic per-iteration ones, is judged on its actions too; once
-// an authored transaction appears, actions are no longer collected. Runs
+// an authored transaction appears, the actions are detail, returned
+// separately and only for detailActions (nil for every one). Runs
 // archived without the distributions sidecar are rebuilt from their rows,
 // within bounds.
 // Joint interval evidence (version 3) also becomes series, one per exact
 // [action, network profile, hierarchy, phase] tuple it recorded, returned
 // separately; absence from a record of another version is not a zero.
-func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budgeter *rca.Budgeter, limit, maxPoints int) (*rcaSeriesReader, *rcaSeriesReader, []rca.Limitation, error) {
+func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, budgeter *rca.Budgeter, limit, maxPoints int, detailActions map[string]bool) (*rcaSeriesReader, *rcaSeriesReader, []rca.Series, []rca.Limitation, error) {
 	var limitations []rca.Limitation
 	scope := archiveIdentityScope(manifest)
 	transactions := newTransactionSeries("transaction", scope, limit, maxPoints)
@@ -556,7 +585,9 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		return false
 	}
 	read := 0
-	// The distinct actions seen, to say how many go unjudged.
+	// Whether actions are detail, and the distinct ones seen, to say how
+	// many are left out.
+	asDetail := false
 	actionNames := map[string]bool{}
 	emit := func(r IntervalDistributionRecord) error {
 		if read%1000 == 999 && budgeter.Exhausted() {
@@ -577,11 +608,11 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 				actionNames[name] = true
 			}
 		}
-		if actions != nil && authored() {
-			actions = nil
-		} else if actions != nil {
-			actions.add(r, current, bucket)
+		if !asDetail && authored() {
+			asDetail = true
+			actions.restrict(detailActions)
 		}
+		actions.add(r, current, bucket)
 		return ctx.Err()
 	}
 	var err error
@@ -604,11 +635,17 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		err = nil
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
+	var detail []rca.Series
 	chosen := transactions
 	switch {
-	case actions == nil || len(actions.names) == 0:
+	case asDetail:
+		detail = actions.reader.list()
+		for i := range detail {
+			detail[i].Role = rca.RoleDetail
+		}
+	case len(actions.names) == 0:
 	case len(transactions.names) == 0:
 		chosen = actions
 		limitations = append(limitations, rca.Limitation{Code: limitationActionsJudged, Detail: "the run defined no business transactions, so its actions were judged"})
@@ -625,12 +662,12 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 		transactions.reader.droppedSeries += actions.reader.droppedSeries
 		limitations = append(limitations, rca.Limitation{Code: limitationActionsJudged, Detail: "the run's scripts defined no business transactions, so its actions were judged beside their automatic per-iteration transactions"})
 	}
-	if actions == nil && len(actionNames) > 0 {
-		count := strconv.Itoa(len(actionNames))
+	if left := len(actionNames) - len(actions.names); asDetail && left > 0 {
+		count := strconv.Itoa(left)
 		if len(actionNames) == maxRCAActionNames {
 			count = "at least " + count
 		}
-		limitations = append(limitations, rca.Limitation{Code: limitationActionsNotJudged, Detail: count + " actions were not judged, because the run defines business transactions and those were judged"})
+		limitations = append(limitations, rca.Limitation{Code: limitationActionDetailCut, Detail: count + " of the least busy actions have no detail series; the transactions they belong to were judged"})
 	}
 	if len(chosen.names) == 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationIntervalDistributionsMissing, Detail: "no transaction intervals were available, so only provider series were judged"})
@@ -638,7 +675,7 @@ func readTransactionSeries(ctx context.Context, record *storage.RunArchiveRecord
 	if chosen.reader.droppedSeries > 0 {
 		limitations = append(limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("the series budget left out %d %s series", chosen.reader.droppedSeries, chosen.dimension)})
 	}
-	return chosen.reader, joint.reader, limitations, nil
+	return chosen.reader, joint.reader, detail, limitations, nil
 }
 
 func finiteNonNegative(value float64) bool {

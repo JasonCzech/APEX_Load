@@ -52,6 +52,7 @@ func EngineVersion() string {
 		Capacity   []any
 		Graph      []any
 		Dependency []any
+		Steps      []any
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
@@ -60,6 +61,7 @@ func EngineVersion() string {
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests},
+		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs},
 		DefaultBrowserBaselineParams,
 	})
 	sum := sha256.Sum256(body)
@@ -146,6 +148,9 @@ type Anomaly struct {
 	PeakZ    float64       `json:"peak_z"`
 	Baseline BaselineRef   `json:"baseline"`
 	Evidence []EvidenceRef `json:"evidence"`
+	// Contributions are the steps that account for a transaction's change,
+	// the largest first and the remainder last.
+	Contributions []Contribution `json:"contributions,omitempty"`
 }
 
 // BaselineRef names what an anomaly was measured against.
@@ -235,6 +240,9 @@ type AnalysisInput struct {
 	// slow tail against its median and, with a qualified baseline, its
 	// mean against the baseline's.
 	Phases []PhaseAttribution
+	// Steps are the run's authored transactions and their requests, and
+	// BaselineSteps the baseline run's; nil when there are none.
+	Steps, BaselineSteps *StepEvidence
 }
 
 // Analyze builds an assessment within budget: acceptance, validity, the
@@ -270,6 +278,8 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		var limitations []Limitation
 		out.Anomalies, out.Detection, limitations = Detect(input.Detection, DefaultDetectParams, budgeter)
 		out.Limitations = append(out.Limitations, limitations...)
+		// Which steps account for each transaction's change.
+		out.Limitations = append(out.Limitations, contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)...)
 		// Browser document cohorts against the baseline run's: advisory,
 		// apart from onsets and hypotheses.
 		out.BrowserBaseline = DetectBrowserBaseline(input.Detection, BrowserBaselineParamsFor(input.Detection.BrowserPolicy))

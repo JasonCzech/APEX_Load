@@ -393,6 +393,9 @@ type Detection struct {
 	// Judged is what detection compared with a baseline; it is not part of
 	// the assessment.
 	Judged JudgedSeries `json:"-"`
+	// references are, per anomaly of a transaction whose steps can account
+	// for it, the baseline buckets it was measured against.
+	references map[string][]timeSpan
 }
 
 // Spike is a one-bucket excursion beyond the alarm, with in-band neighbours.
@@ -445,7 +448,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 			baseline[s.ID] = boundedSeries(s, budgeter)
 		}
 	}
-	out := &detectOutput{params: params, judged: JudgedSeries{}, insufficient: map[string]bool{}}
+	out := &detectOutput{params: params, judged: JudgedSeries{}, insufficient: map[string]bool{}, references: map[string][]timeSpan{}}
 	matched := 0
 	baselineComparableEvaluated := 0
 	qualificationSeen := map[string]bool{}
@@ -546,7 +549,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		}
 		return spikes[i].Series+spikes[i].Scope < spikes[j].Series+spikes[j].Scope
 	})
-	detection.Spikes, detection.Judged = spikes, out.judged
+	detection.Spikes, detection.Judged, detection.references = spikes, out.judged, out.references
 	if anomalies == nil {
 		anomalies = []Anomaly{}
 	}
@@ -836,6 +839,8 @@ type detectOutput struct {
 	// insufficient names the series that lacked baseline at some level, in
 	// either scope, each once.
 	insufficient map[string]bool
+	// references are the baseline buckets behind each contributed anomaly.
+	references map[string][]timeSpan
 	// burstsCut counts the device bursts events() dropped over its bound.
 	burstsCut int
 	// Scratch space for robust references, reused across series.
@@ -1016,6 +1021,9 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 			}
 			label := levels[index].Label()
 			d := o.newDetector(s, ScopeTime, label, BaselineRef{Qualification: BaselineSameRun}, len(spans[index]))
+			d.against = func(onset time.Time) []timeSpan {
+				return bucketSpans(slices.DeleteFunc(slices.Clone(baseline), func(b SeriesPoint) bool { return !b.At.Before(onset) }), s.Bucket)
+			}
 			for _, point := range spans[index] {
 				if !usableForSeries(s, point) {
 					continue
@@ -1195,17 +1203,22 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 	minimum := p.minBaseline(s)
 	spans := segments(s, levels)
 	baselineSpans := segments(b, baselineLevels)
+	_, _, contributed := contributedSeries(s.ID)
 	short := false
 	for index, level := range levels {
 		if len(spans[index]) == 0 {
 			continue
 		}
 		var values []float64
+		var used []SeriesPoint
 		for bi, bl := range baselineLevels {
 			if sameLoad(level, bl, p.LevelTolerance) {
 				for _, point := range baselineSpans[bi] {
 					if usableForSeries(b, point) {
 						values = append(values, point.Value)
+						if contributed {
+							used = append(used, point)
+						}
 					}
 				}
 			}
@@ -1215,6 +1228,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 			continue
 		}
 		d := o.newDetector(s, ScopeLoad, level.Label(), ref, len(spans[index]))
+		d.against = func(time.Time) []timeSpan { return bucketSpans(used, b.Bucket) }
 		d.ref = o.reference(len(values), func(i int) float64 { return values[i] }, s)
 		for _, point := range spans[index] {
 			if usableForSeries(s, point) {
@@ -1248,6 +1262,8 @@ type detector struct {
 	zs       []float64
 	last     time.Time
 	dirs     [2]direction
+	// against gives the baseline buckets an onset is measured from.
+	against func(onset time.Time) []timeSpan
 }
 
 // direction is one side of the CUSUM: index 0 watches increases, 1 decreases.
@@ -1264,6 +1280,7 @@ type direction struct {
 	onset       int
 	uncertainty time.Duration
 	ref         reference
+	against     []timeSpan
 	peak        float64
 	inBand      int
 }
@@ -1394,6 +1411,9 @@ func (d *detector) open(dir *direction, i int) {
 	}
 	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun = true, onset, d.ref, 0, 0
 	dir.uncertainty = spread + s.Bucket + clockUncertainty
+	if _, _, ok := contributedSeries(s.ID); ok && d.against != nil {
+		dir.against = d.against(d.points[onset].At)
+	}
 	dir.peak = 0
 	for j := onset; j <= i; j++ {
 		dir.peak = math.Max(dir.peak, dir.sign*d.zs[j])
@@ -1434,7 +1454,25 @@ func (d *detector) close(dir *direction, end int, recovered bool) {
 		Baseline: d.baseline,
 		Evidence: []EvidenceRef{{ID: stableID("evidence", window), Kind: s.Evidence.Kind, Locator: window}},
 	})
+	if dir.against != nil {
+		d.o.references[id], dir.against = dir.against, nil
+	}
 	dir.active = false
+}
+
+// bucketSpans is the time a series' points cover, consecutive buckets
+// joined.
+func bucketSpans(points []SeriesPoint, bucket time.Duration) []timeSpan {
+	out := []timeSpan{}
+	for _, p := range points {
+		from, to := p.At, p.At.Add(bucket)
+		if n := len(out); n > 0 && !from.After(out[n-1].to) {
+			out[n-1].to = latest(out[n-1].to, to)
+			continue
+		}
+		out = append(out, timeSpan{from, to})
+	}
+	return out
 }
 
 func (d *detector) spikeAt(dir *direction, i int) {

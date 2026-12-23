@@ -17,6 +17,7 @@ import {
   parseRcaWindow,
   rcaAnomalyWindow,
   rcaCollapseLabels,
+  rcaContributionText,
   rcaConfidenceLabel,
   rcaHypothesisPath,
   rcaHypothesisWindow,
@@ -354,6 +355,7 @@ export default function RootCausePanel({ testId, model, report, history, history
     : rcaOutcomeLabel(assessment?.outcome || '')
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
+  const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
 
   return (
     <section className="run-report-panel rca-panel" aria-label="Root cause" data-report-focus="root-cause">
@@ -411,6 +413,14 @@ export default function RootCausePanel({ testId, model, report, history, history
           : <RcaOverview testId={testId} assessment={assessment} report={report} history={history} historyLoading={historyLoading} window={window}
               onWindowChange={w => onRouteChange({ ...pinned, hypothesis: undefined, window: w ? formatRcaWindow(w) : undefined })} />}
 
+        {contributed.length > 0 && <details open>
+          <summary>Steps behind each change ({contributed.length})</summary>
+          <p className="run-report-muted">Each step's part of the change of its transaction's mean. Steps that run in parallel can add up to more than 100%.</p>
+          {contributed.map(a => <div key={a.id}>
+            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
+            <ul>{a.contributions!.map((c, i) => <li key={i}>{rcaContributionText(a, c)}</li>)}</ul>
+          </div>)}
+        </details>}
         <details>
           <summary>Anomalies ({assessment.anomalies.length})</summary>
           {assessment.anomalies.length === 0 ? <p className="run-report-muted">No anomaly was detected.</p> : (

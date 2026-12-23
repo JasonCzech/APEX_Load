@@ -46,6 +46,8 @@ type ReportRootCause struct {
 	Acceptance      string                      `json:"acceptance,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
 	Coverage        []rca.Coverage              `json:"coverage,omitempty"`
+	// Contributions say which steps account for each transaction's change.
+	Contributions []ReportStepContributions `json:"contributions,omitempty"`
 	// Considered is what every signature concluded for each symptom.
 	Considered  []ReportConsideredCauses `json:"considered,omitempty"`
 	Limitations []string                 `json:"limitations,omitempty"`
@@ -59,6 +61,54 @@ type ReportRootCause struct {
 	// BrowserSelection is v2's browser baseline admission receipt
 	// (browser_selection.v1), present even when no baseline comparison ran.
 	BrowserSelection *ReportBrowserSelection `json:"browser_selection,omitempty"`
+}
+
+// ReportStepContributions divides one transaction's change between its
+// steps, the largest first, each stated with its share.
+type ReportStepContributions struct {
+	Change string   `json:"change"`
+	Steps  []string `json:"steps"`
+}
+
+// reportStepContributions states each anomaly's step contributions.
+func reportStepContributions(anomalies []rca.Anomaly) []ReportStepContributions {
+	var out []ReportStepContributions
+	for _, a := range anomalies {
+		if len(a.Contributions) == 0 {
+			continue
+		}
+		against := "earlier intervals at the same load"
+		if a.Contributions[0].Basis == rca.ContributionBaselineRun {
+			against = "the baseline run"
+		}
+		item := ReportStepContributions{Change: fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), against)}
+		for _, c := range a.Contributions {
+			item.Steps = append(item.Steps, rcaContributionText(c, strings.HasSuffix(a.Series, "/error_rate")))
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// rcaContributionText states one contribution, as the dashboard's
+// rcaContributionText does.
+func rcaContributionText(c rca.Contribution, failures bool) string {
+	name := c.Action
+	if c.Node == "" {
+		switch {
+		case failures:
+			name = "Other steps"
+		case c.SharePct < 0:
+			name = "Other steps and overlap between parallel steps"
+		default:
+			name = "Other steps and time outside requests"
+		}
+	}
+	amount := rcaEffectText(rca.Anomaly{Effect: c.DeltaMs, Unit: "ms"}) + " mean"
+	if failures {
+		amount = fmt.Sprintf("%+.0f failures", c.DeltaErrors)
+	}
+	return fmt.Sprintf("%s: %s, %.0f%% of the change", name, amount, c.SharePct)
 }
 
 // ReportConsideredCauses is what each applicable signature concluded about
@@ -421,6 +471,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		view.Hypotheses = append(view.Hypotheses, out)
 	}
+	view.Contributions = reportStepContributions(a.Anomalies)
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {

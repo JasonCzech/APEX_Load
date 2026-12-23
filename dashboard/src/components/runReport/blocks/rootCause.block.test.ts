@@ -63,6 +63,17 @@ describe('root cause block', () => {
     expect(snapshot.notes?.some(note => note.startsWith('Evidence coverage gaps'))).toBe(true)
   })
 
+  it('lists the steps behind each change', async () => {
+    const anomaly = {
+      id: 'a1', series: 'transaction/Checkout/error_rate', onset: '2026-10-05T12:03:20Z', end: '2026-10-05T12:06:00Z', onset_uncertainty_ns: 0, scope: 'load', direction: 'increase',
+      recovered: false, level: '', effect: 30, unit: '%', peak_z: 9, baseline: {}, evidence: [],
+      contributions: [{ action: 'POST /pay', node: 'action:POST /pay', delta_errors: 600, share_pct: 100, basis: 'baseline_run' }],
+    } as RcaAssessment['anomalies'][number]
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ anomalies: [anomaly] })) }))
+    const table = snapshot.tables!.find(t => t.caption === 'Steps behind each change')
+    expect(table?.rows).toEqual([['Checkout · error rate', 'The baseline run', 'POST /pay: +600 failures, 100% of the change']])
+  })
+
   it('says when no cause was supported', async () => {
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'insufficient_evidence', hypotheses: [] })) }))
     expect(snapshot.facts?.find(fact => fact.label === 'Hypotheses')?.value).toBe('Too little evidence was measured to judge any cause.')

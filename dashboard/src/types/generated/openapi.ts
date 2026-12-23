@@ -8150,6 +8150,10 @@ export interface operations {
                 "causes"?: Array<Record<string, unknown>>;
                 "symptom"?: string;
               }>;
+              "contributions"?: Array<{
+                "change"?: string;
+                "steps"?: Array<string>;
+              }>;
               "coverage"?: Array<{
                 "detail"?: string;
                 "evidence"?: string;
@@ -35972,6 +35976,7 @@ export interface operations {
                   "reasons"?: Array<string>;
                   "test_id"?: string;
                 };
+                "contributions"?: Array<Record<string, unknown>>;
                 "direction": string;
                 "effect": number;
                 "end": string;
@@ -94276,6 +94281,7 @@ export interface operations {
                   "reasons"?: Array<string>;
                   "test_id"?: string;
                 };
+                "contributions"?: Array<Record<string, unknown>>;
                 "direction": string;
                 "effect": number;
                 "end": string;
@@ -94758,6 +94764,7 @@ export interface operations {
                   "reasons"?: Array<string>;
                   "test_id"?: string;
                 };
+                "contributions"?: Array<Record<string, unknown>>;
                 "direction": string;
                 "effect": number;
                 "end": string;
@@ -95252,6 +95259,7 @@ export interface operations {
                   "reasons"?: Array<string>;
                   "test_id"?: string;
                 };
+                "contributions"?: Array<Record<string, unknown>>;
                 "direction": string;
                 "effect": number;
                 "end": string;
@@ -111967,6 +111975,10 @@ export interface operations {
               "considered"?: Array<{
                 "causes": Array<Record<string, unknown>>;
                 "symptom": string;
+              }>;
+              "contributions"?: Array<{
+                "change": string;
+                "steps": Array<string>;
               }>;
               "coverage"?: Array<{
                 "detail"?: string;

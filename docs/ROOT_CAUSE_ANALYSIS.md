@@ -151,8 +151,11 @@ evidence.
   A run whose scripts authored no business transactions is judged on its
   actions too (`actions_judged`), beside the automatic per-iteration
   transaction the engine records under each script's name, so a slow request
-  is named rather than only a slow iteration; an authored transaction takes
-  precedence. A transaction absent from a complete interval completed
+  is named rather than only a slow iteration. Once a script authored a
+  transaction, transactions are the symptoms and the actions' series are
+  detail: detected, but never a symptom or cause and not fitted for a knee.
+  The 100 busiest actions keep detail series, within what the series budget
+  leaves (`action_series_detail_cut`). A transaction absent from a complete interval completed
   nothing in it, so its throughput there is zero. Provider series come from the
   archived monitor points, one per measurement series identity
   (`analysis.MeasurementSeriesIdentity`, `apexload.series_identity.v1`) on the
@@ -169,8 +172,7 @@ evidence.
   providers that declare no observation semantics are skipped, and the sources
   are named with their counts (`monitor_semantics_unknown`). A series longer
   than the point budget is judged on wider buckets over its whole span, not
-  cut at its start (`series_coarsened`). Actions left unjudged because the run
-  authored business transactions are counted (`actions_not_judged`). Every
+  cut at its start (`series_coarsened`). Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
@@ -191,6 +193,28 @@ evidence.
   measured (`dependency_candidates_cut`, which also says when the collector's
   64 MiB bound dropped the least busy). A baseline run's are built the same
   way, so they are compared at the same level too.
+- **Step contributions.** An anomaly of an authored transaction's p95 or error
+  rate carries `contributions`: which of its steps account for the change
+  (`pkg/rca/contribution.go`). A step is an action whose row names the
+  transaction, counted per transaction, so an action two transactions share is
+  a step of each; background and asynchronous requests are not steps. The
+  anomaly's window is compared with the buckets detection used as its
+  baseline: earlier intervals at the same load, or the baseline run's same
+  level (`basis`). For latency, a step's `delta_ms` is the change of its total
+  duration per completed transaction, and `share_pct` that change over the
+  change of the transaction's mean; means are used because percentiles do not
+  add up. For errors, `delta_errors` is the step's failures beyond its earlier
+  rate, and the share is over all steps' added failures. The ten largest steps
+  with at least 5% are listed, then `other`: the remaining steps and time
+  outside requests. Shares are never normalized: steps that run in parallel
+  can pass 100% together, `other` is then negative, and a step that got faster
+  has a negative share. At most 2,000 (transaction, action) pairs are counted,
+  the busiest kept. `step_contribution_cut` says when pairs were left out, or
+  when a change could not be divided (no instances on one side, or a mean that
+  moved by less than 1 ms or against the percentile);
+  `step_membership_missing` when no request names the transaction. The stage
+  makes one pass over a transaction's steps per anomaly and is listed as
+  `stage_skipped` when the budget ran out.
 - **Joint and imported series.** Joint interval evidence (version 3) becomes
   series on its exact `[action, network profile, hierarchy, phase]` tuple
   (`action_dimensions/<tuple>/p95_ms`, `error_rate`, `throughput`), measuring
@@ -645,7 +669,7 @@ errors, or falling throughput, on a transaction or action series.
 
 Capacity is reported beside the hypotheses:
 
-- **Knee.** For each transaction or action latency series measured at three
+- **Knee.** For each transaction or action latency series (detail excepted) measured at three
   or more steady loads, the median p95 per load is fitted with two lines
   joined at an interior level, choosing the join with the least squared
   error. The join is the knee when the second slope is positive, at least
@@ -720,7 +744,8 @@ returning v1.
   not failed. The least load-bearing parts go first: the coverage rows'
   source lists, validity windows,
   spikes, capacity results, the graph's unused and weakest edges and uncited
-  nodes, anomalies no hypothesis cites, and then the lowest-ranked
+  nodes, the smallest step contributions (folded into their anomaly's
+  remainder), anomalies no hypothesis cites, and then the lowest-ranked
   hypotheses. A kept hypothesis's anomalies and nodes stay. The cut is
   listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
   before its evidence and SLA details.
@@ -742,7 +767,8 @@ returning v1.
   counters read at an instant, counts only action rows in dependency timing
   and says which evidence was skipped or not read; `archive.14` adds the
   dependencies' server time, errors, total time and throughput and reads the
-  busiest dependencies rather than the first). Changing a value makes a new analysis; a change to
+  busiest dependencies rather than the first, and reads the actions of a run
+  with authored transactions as detail and counts its steps). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

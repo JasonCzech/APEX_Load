@@ -258,9 +258,9 @@ func TestRCADetectionInputFromSidecars(t *testing.T) {
 	for _, s := range input.Series {
 		byID[s.ID] = s
 	}
-	// Business transactions take precedence over actions.
+	// Business transactions take precedence over actions, which are detail.
 	throughput, ok := byID["transaction/checkout/throughput"]
-	if !ok || byID["action/GET /cart/p95_ms"].ID != "" || len(throughput.Points) != 36 || byID["transaction/checkout/error_rate"].Points[0].Value != 10 {
+	if !ok || byID["action/GET /cart/p95_ms"].Role != rca.RoleDetail || len(throughput.Points) != 36 || byID["transaction/checkout/error_rate"].Points[0].Value != 10 {
 		t.Fatalf("series %v", byID)
 	}
 	zeros := 0
@@ -407,7 +407,7 @@ func TestRCAJudgesActionsBesideAutomaticIterationTransactions(t *testing.T) {
 	manifest, _ := loadRunArchiveManifestFromRecord(record)
 	read := func(manifest *RunArchiveManifest) (map[string]bool, string) {
 		t.Helper()
-		reader, _, limitations, err := readTransactionSeries(context.Background(), record, manifest, rca.NewBudgeter(rca.DefaultBudget, nil, nil), -1, rca.MaxSeriesPoints)
+		reader, _, detail, limitations, err := readTransactionSeries(context.Background(), record, manifest, rca.NewBudgeter(rca.DefaultBudget, nil, nil), -1, rca.MaxSeriesPoints, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -415,17 +415,24 @@ func TestRCAJudgesActionsBesideAutomaticIterationTransactions(t *testing.T) {
 		for _, s := range reader.list() {
 			ids[s.ID] = true
 		}
+		for _, s := range detail {
+			if s.Role != rca.RoleDetail {
+				t.Fatalf("%s has role %q", s.ID, s.Role)
+			}
+			ids["detail:"+s.ID] = true
+		}
 		return ids, limitationCodes(limitations)
 	}
 	ids, codes := read(manifest)
 	if !ids["transaction/Checkout script/p95_ms"] || !ids["action/GET /cart/p95_ms"] || !ids["action/POST /pay/p95_ms"] || !strings.Contains(codes, limitationActionsJudged) {
 		t.Fatalf("series %v, limitations %s", ids, codes)
 	}
-	// A transaction the script authored takes precedence, as before.
+	// A transaction the script authored takes precedence; its actions are
+	// detail.
 	authored := *manifest
 	authored.Provenance.Groups = []TestGroup{{Name: "shop", ScriptName: "Another script"}}
 	authored.InitialProvenance = nil
-	if ids, codes := read(&authored); ids["action/GET /cart/p95_ms"] || !ids["transaction/Checkout script/p95_ms"] || strings.Contains(codes, limitationActionsJudged) {
+	if ids, codes := read(&authored); ids["action/GET /cart/p95_ms"] || !ids["detail:action/GET /cart/p95_ms"] || !ids["transaction/Checkout script/p95_ms"] || strings.Contains(codes, limitationActionsJudged) {
 		t.Fatalf("authored transaction: series %v, limitations %s", ids, codes)
 	}
 }

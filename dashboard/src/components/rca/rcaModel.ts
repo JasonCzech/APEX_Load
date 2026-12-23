@@ -4,6 +4,7 @@ import { formatDateTime, formatTimeOfDay } from '../../utils/dateTime'
 import type {
   RcaAnomaly,
   RcaAssessment,
+  RcaContribution,
   RcaConfidence,
   RcaHypothesis,
   RcaLoadLevel,
@@ -416,6 +417,22 @@ export function rcaLimitationLabel(code: string): string {
 
 export function rcaGraphNodeLabel(assessment: RcaAssessment, id: string): string {
   return assessment.graph?.nodes.find(node => node.id === id)?.label || id
+}
+
+// rcaContributionText states one step's part of a transaction's change (Go
+// rcaContributionText).
+export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaContribution): string {
+  const failures = anomaly.series.endsWith('/error_rate')
+  let name = c.action
+  if (!c.node) {
+    if (failures) name = 'Other steps'
+    else name = c.share_pct < 0 ? 'Other steps and overlap between parallel steps' : 'Other steps and time outside requests'
+  }
+  const errors = Math.round(c.delta_errors ?? 0)
+  const amount = failures
+    ? `${errors < 0 ? '−' : '+'}${Math.abs(errors).toLocaleString()} failures`
+    : `${formatRcaEffect({ effect: c.delta_ms ?? 0, unit: 'ms' })} mean`
+  return `${name}: ${amount}, ${Math.round(c.share_pct)}% of the change`
 }
 
 // rcaHypothesisPath names the nodes from a symptom to a hypothesis's

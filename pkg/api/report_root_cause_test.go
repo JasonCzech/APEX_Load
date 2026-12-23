@@ -25,7 +25,9 @@ func reportRootCauseTestAssessment() *rca.Assessment {
 		Validity:   rca.Validity{Verdict: rca.ValidityUnknown, Reasons: []string{"no load generator statistics were archived"}},
 		Anomalies: []rca.Anomaly{
 			{ID: "anomaly-cpu", Series: "monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345", Onset: onset.Add(-50 * time.Second), Effect: 60, Unit: "%"},
-			{ID: "anomaly-sym", Series: "transaction/Checkout/p95_ms", Onset: onset, Effect: 300, Unit: "ms"},
+			{ID: "anomaly-sym", Series: "transaction/Checkout/p95_ms", Onset: onset, Effect: 300, Unit: "ms", Contributions: []rca.Contribution{
+				{Action: "POST /pay", Node: "action:POST /pay", DeltaMs: 270, SharePct: 90, Basis: rca.ContributionEarlierIntervals},
+				{Action: rca.ContributionOther, DeltaMs: 30, SharePct: 10, Basis: rca.ContributionEarlierIntervals}}},
 		},
 		Hypotheses: []rca.Hypothesis{
 			{ID: "hypothesis-cpu", Signature: "resource_pressure", Symptoms: []string{"anomaly-sym"}, Rank: 1, Confidence: rca.ConfidenceMedium,
@@ -62,6 +64,10 @@ func TestReportRootCauseFromV2(t *testing.T) {
 		top.Chain[0] != "builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency" ||
 		!slices.Equal(top.Path, []string{"Checkout", "http:cart"}) || top.Competing[0] != "Garbage collection" || len(top.Contradicting) != 0 || top.Evidence[0] != "monitor_points.jsonl#cpu" {
 		t.Fatalf("%+v", top)
+	}
+	if len(view.Contributions) != 1 || view.Contributions[0].Change != "Checkout · p95 latency (+300 ms, against earlier intervals at the same load)" ||
+		view.Contributions[0].Steps[0] != "POST /pay: +270 ms mean, 90% of the change" {
+		t.Fatalf("%+v", view.Contributions)
 	}
 	if view.Hypotheses[1].Contradicting[0] != "monitor_points.jsonl#gc" || view.Limitations[0] != "Validity caps confidence: run validity is unknown" {
 		t.Fatalf("%+v", view)
@@ -110,7 +116,7 @@ func TestRootCauseSectionRendersOneModelInEveryFormat(t *testing.T) {
 		title string
 		extra []string
 	}{
-		{"v2", func(*RunArchiveReport) *ReportRootCause { return &v2 }, "Resource pressure", []string{"CPU stays below saturation while latency rises", "Contradicting evidence", "http:cart",
+		{"v2", func(*RunArchiveReport) *ReportRootCause { return &v2 }, "Resource pressure", []string{"CPU stays below saturation while latency rises", "Contradicting evidence", "http:cart", "270 ms mean, 90% of the change", "Other steps and time outside requests",
 			"2 cohorts compared with baseline run base-run at the same load, 1 anomaly, 1 unscored", "p75 3100 ms, higher than the baseline",
 			"Baseline run base-run partial: pacing changed", "Browser policy policy-1@3", "Excluded outside steady load: 4 buckets", "Unscored " + strings.ReplaceAll(rca.BrowserBaselineNoBaselineCohort, "_", " ") + ": 1 cohort"}},
 		{"v1", func(r *RunArchiveReport) *ReportRootCause {

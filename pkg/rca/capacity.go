@@ -110,7 +110,7 @@ func Capacities(series []Series, levels []LoadLevel, params DetectParams) []Capa
 	}
 	out := []Capacity{}
 	for _, s := range series {
-		if measures(s) != signatures.KindLatency || !strings.HasPrefix(s.ID, NodeTransaction+"/") && !strings.HasPrefix(s.ID, NodeAction+"/") {
+		if s.role() == RoleDetail || measures(s) != signatures.KindLatency || !strings.HasPrefix(s.ID, NodeTransaction+"/") && !strings.HasPrefix(s.ID, NodeAction+"/") {
 			continue
 		}
 		s.Points = sortedPoints(s.Points)

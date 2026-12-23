@@ -22379,6 +22379,17 @@ paths:
                                   additionalProperties: true
                               symptom:
                                 type: string
+                        contributions:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              change:
+                                type: string
+                              steps:
+                                type: array
+                                items:
+                                  type: string
                         coverage:
                           type: array
                           items:
@@ -581267,6 +581278,20 @@ paths:
                           required:
                             - causes
                             - symptom
+                      contributions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            steps:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - steps
                       coverage:
                         type: array
                         items:
@@ -584009,6 +584034,11 @@ paths:
                                     type: string
                                 test_id:
                                   type: string
+                            contributions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             direction:
                               type: string
                             effect:
@@ -585558,6 +585588,11 @@ paths:
                                     type: string
                                 test_id:
                                   type: string
+                            contributions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             direction:
                               type: string
                             effect:
@@ -586657,6 +586692,11 @@ paths:
                                     type: string
                                 test_id:
                                   type: string
+                            contributions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             direction:
                               type: string
                             effect:
@@ -588616,6 +588656,11 @@ paths:
                                     type: string
                                 test_id:
                                   type: string
+                            contributions:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             direction:
                               type: string
                             effect:

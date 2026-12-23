@@ -68,6 +68,21 @@ describe('RootCausePanel', () => {
   }
   const button = (name: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === name)
 
+  it('says which steps account for a change', async () => {
+    const response = rcaTestResponse()
+    await render(model(response))
+    expect(container.textContent).not.toContain('Steps behind each change')
+    response.assessment!.anomalies[1].contributions = [
+      { action: 'POST /pay', node: 'action:POST /pay', delta_ms: 270, share_pct: 90, basis: 'earlier_intervals' },
+      { action: 'other', delta_ms: -30, share_pct: -10, basis: 'earlier_intervals' },
+    ]
+    await render(model({ ...response }))
+    const text = container.textContent || ''
+    expect(text).toContain('Steps behind each change (1)')
+    expect(text).toContain('POST /pay: +270 ms mean, 90% of the change')
+    expect(text).toContain('Other steps and overlap between parallel steps: −30 ms mean, -10% of the change')
+  })
+
   it('names the path to a slow dependency', async () => {
     const response = rcaTestResponse()
     const assessment = response.assessment!

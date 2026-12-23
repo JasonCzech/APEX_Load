@@ -253,6 +253,12 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		*lines = append(*lines, fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
 	}
+	for _, c := range view.Contributions {
+		*lines = append(*lines, "Steps behind "+c.Change)
+		for _, step := range c.Steps {
+			*lines = append(*lines, "  "+step)
+		}
+	}
 	if b := view.BrowserBaseline; b != nil {
 		*lines = append(*lines, b.Summary)
 		for _, finding := range b.Findings {
@@ -319,6 +325,10 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		if view.Source == reportRootCauseV2 {
 			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")})
 		}
+	}
+	for i, c := range view.Contributions {
+		key := fmt.Sprintf("step_contributions_%d", i+1)
+		rows = append(rows, [3]string{key, "change", c.Change}, [3]string{key, "steps", strings.Join(c.Steps, "; ")})
 	}
 	if b := view.BrowserBaseline; b != nil {
 		rows = append(rows, [3]string{"browser_baseline", "summary", b.Summary})

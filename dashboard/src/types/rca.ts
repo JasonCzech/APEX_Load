@@ -42,6 +42,20 @@ export interface RcaAnomaly {
   peak_z: number
   baseline: { test_id?: string; qualification?: string }
   evidence: RcaEvidenceRef[]
+  // contributions divide a transaction's change between its steps, the
+  // largest first and the remainder last.
+  contributions?: RcaContribution[]
+}
+
+// One step's part of a transaction's change. Shares are not normalized:
+// parallel steps can pass 100% together. The remainder has no node.
+export interface RcaContribution {
+  action: string
+  node?: string
+  delta_ms?: number
+  delta_errors?: number
+  share_pct: number
+  basis: 'earlier_intervals' | 'baseline_run' | string
 }
 
 export interface RcaChainStep {
@@ -342,6 +356,8 @@ export interface ReportRootCause {
   acceptance?: string
   hypotheses: ReportRootCauseHypothesis[]
   coverage?: RcaCoverage[]
+  // contributions say which steps account for each transaction's change.
+  contributions?: { change: string; steps: string[] }[]
   limitations?: string[]
   next_actions?: string[]
   notes?: string[]

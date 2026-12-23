@@ -463,6 +463,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 </div>
 {{end}}
 {{if .RootCause}}{{if gt (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}}<p class="muted">{{sub (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}} more ranked in the Engineer report.</p>{{end}}
+{{if .RootCause.Contributions}}<h3>Steps behind each change</h3>{{range .RootCause.Contributions}}<div class="step-contributions"><p>{{.Change}}</p><ul>{{range .Steps}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{with .RootCause.BrowserBaseline}}<div class="browser-baseline"><p>{{.Summary}}</p>{{if .Findings}}<ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .Qualification}}<p class="muted">{{range $i, $q := .Qualification}}{{if $i}}; {{end}}{{$q}}{{end}}.</p>{{end}}{{range .Limitations}}<p class="muted">Limitation: {{.}}</p>{{end}}</div>{{end}}
 {{with .RootCause.BrowserSelection}}<div class="browser-selection"><p>{{.Summary}}</p>{{if .Reasons}}<p class="muted">Reasons: {{join .Reasons}}.</p>{{end}}{{if .Rejected}}<ul>{{range .Rejected}}<li>Rejected {{.TestID}}{{if .Reasons}} ({{join .Reasons}}){{end}}{{if .Digest}} [{{.Digest}}]{{end}}</li>{{end}}</ul>{{end}}</div>{{end}}
 {{if .RootCause.Limitations}}<h3>Limitations</h3><ul>{{range .RootCause.Limitations}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
