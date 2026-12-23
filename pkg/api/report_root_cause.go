@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,11 @@ type ReportRootCause struct {
 	Contributions []ReportStepContributions `json:"contributions,omitempty"`
 	// Errors say what failed behind each change.
 	Errors []ReportErrorStructure `json:"errors,omitempty"`
+	// Targets are the limits the run breached, failures first, each with the
+	// changes that breached it or that there was none.
+	Targets []ReportBreachedTarget `json:"targets,omitempty"`
+	// MoreTargets is how many of them a profile left to the Engineer report.
+	MoreTargets int `json:"-"`
 	// MoreChanges is how many of both a profile left to the Engineer report.
 	MoreChanges int `json:"-"`
 	// Considered is what every signature concluded for each symptom.
@@ -66,6 +72,98 @@ type ReportRootCause struct {
 	// BrowserSelection is v2's browser baseline admission receipt
 	// (browser_selection.v1), present even when no baseline comparison ran.
 	BrowserSelection *ReportBrowserSelection `json:"browser_selection,omitempty"`
+}
+
+// ReportBreachedTarget is one limit the run breached.
+type ReportBreachedTarget struct {
+	// Target states the limit and what was observed; Status is fail or
+	// warning.
+	Target string `json:"target"`
+	Status string `json:"status"`
+	// Findings name the changes that breached it, or say there was none.
+	Findings []string `json:"findings"`
+}
+
+// reportBreachedTargets gathers a run's breached targets from its changes and
+// its state symptoms.
+func reportBreachedTargets(a *rca.Assessment) []ReportBreachedTarget {
+	var out []ReportBreachedTarget
+	at := map[string]int{}
+	add := func(t rca.Target, finding string) {
+		i, seen := at[t.ID]
+		if !seen {
+			i = len(out)
+			at[t.ID] = i
+			out = append(out, ReportBreachedTarget{Target: rcaTargetText(t), Status: t.Status})
+		}
+		out[i].Findings = append(out[i].Findings, finding)
+	}
+	for _, anomaly := range a.Anomalies {
+		for _, t := range anomaly.Targets {
+			finding := rcaChangeText(anomaly) + " from " + anomaly.Onset.UTC().Format("2006-01-02 15:04:05 UTC")
+			if t.Ambiguous {
+				finding += ", counted over every group that ran it"
+			}
+			add(t, finding)
+		}
+	}
+	for _, s := range a.StateSymptoms {
+		add(s.Target, firstNonEmpty(rcaStateTexts[s.State], rcaHumanize(s.State)))
+	}
+	slices.SortStableFunc(out, func(x, y ReportBreachedTarget) int {
+		return cmp.Compare(rcaTargetRank(x.Status), rcaTargetRank(y.Status))
+	})
+	return out
+}
+
+func rcaTargetRank(status string) int {
+	if status == rca.TargetFail {
+		return 0
+	}
+	return 1
+}
+
+// rcaStateTexts say why a breached target has no change; the dashboard's
+// STATE_TEXT holds the same table.
+var rcaStateTexts = map[string]string{
+	rca.StateNoOnset:   "No change found: it held throughout, or drifted too slowly to detect",
+	rca.StateNotJudged: "Nothing that measures it was judged over time, so when it began is not known",
+}
+
+var rcaComparatorTexts = map[string]string{"lt": "<", "lte": "≤", "gt": ">", "gte": "≥", "eq": "=", "neq": "≠"}
+
+// rcaTargetText states a target's limit and what was observed, as the
+// dashboard's rcaTargetText does.
+func rcaTargetText(t rca.Target) string {
+	unit := t.Unit
+	switch unit {
+	case "", "%", "1/s":
+		unit = strings.TrimPrefix(unit, "1")
+	default:
+		unit = " " + unit
+	}
+	name := t.Name + ": "
+	if metric := strings.TrimSpace(t.Statistic + " " + strings.ReplaceAll(t.Metric, "_", " ")); t.Source == rca.TargetTransactionSLA {
+		name += "met by "
+	} else {
+		name += metric + " "
+	}
+	text := fmt.Sprintf("%s%s %.6g%s", name, firstNonEmpty(rcaComparatorTexts[t.Comparator], t.Comparator), t.Threshold, unit)
+	if t.Observed != nil {
+		text += fmt.Sprintf(", observed %.6g%s", *t.Observed, unit)
+	}
+	return text
+}
+
+// rcaFailedStates are the targets the run failed that no change explains.
+func rcaFailedStates(a *rca.Assessment) []rca.Target {
+	var out []rca.Target
+	for _, s := range a.StateSymptoms {
+		if s.Target.Status == rca.TargetFail {
+			out = append(out, s.Target)
+		}
+	}
+	return out
 }
 
 // ReportStepContributions divides one transaction's change between its
@@ -604,6 +702,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	}
 	ranks := reportHypothesesOf(a.Hypotheses)
 	view.Contributions, view.Errors = reportStepContributions(a.Anomalies, ranks), reportErrorStructure(a.Anomalies, ranks)
+	view.Targets = reportBreachedTargets(a)
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {
@@ -685,6 +784,9 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 			out.Errors = append(out.Errors, e)
 		}
 	}
+	if len(view.Targets) > reportProfileChanges {
+		out.Targets, out.MoreTargets = view.Targets[:reportProfileChanges], len(view.Targets)-reportProfileChanges
+	}
 	out.MoreChanges = len(view.Contributions) + len(view.Errors) - len(out.Contributions) - len(out.Errors)
 	return &out
 }
@@ -692,10 +794,20 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 // rcaAssessmentSummary is the assessment's one-line answer.
 func rcaAssessmentSummary(a *rca.Assessment, label func(string) string) string {
 	if a.Outcome != rca.OutcomeSupported || len(a.Hypotheses) == 0 {
+		text := "Root-cause analysis found no hypothesis the evidence supports."
 		if a.Outcome == rca.OutcomeInsufficientEvidence {
-			return "Root-cause analysis found too little evidence to judge any hypothesis."
+			text = "Root-cause analysis found too little evidence to judge any hypothesis."
 		}
-		return "Root-cause analysis found no hypothesis the evidence supports."
+		// A run that failed its targets did not go well for want of a change.
+		switch failed := rcaFailedStates(a); {
+		case len(failed) == 1:
+			text += " The run failed one target without a change that explains it: " + rcaTargetText(failed[0]) + "."
+		case len(failed) > 1:
+			text += fmt.Sprintf(" The run failed %d targets without a change that explains them, the first %s.", len(failed), rcaTargetText(failed[0]))
+		case a.Acceptance.Status == rca.AcceptanceBreached:
+			text += " The run did breach its acceptance criteria."
+		}
+		return text
 	}
 	top := a.Hypotheses[0]
 	subject := ""

@@ -64,6 +64,35 @@ export interface RcaAnomaly {
   // shape says which part of the results a p95 change moved; the changes are
   // relative (0.5 is half as long again), absent with too few results.
   shape?: { kind: 'whole' | 'tail' | 'bimodal' | 'undetermined' | string; p50_change?: number; p95_change?: number; p99_change?: number; samples: number }
+  // targets are the breached limits of what the series measures, failures
+  // first.
+  targets?: RcaTarget[]
+}
+
+// One limit the run was judged by, and how it did. node and series are absent
+// when nothing the analysis read matches it.
+export interface RcaTarget {
+  id: string
+  source: 'transaction_sla' | 'transaction_rule' | 'metric_sla' | 'monitor_rule' | string
+  name: string
+  node?: string
+  series?: string
+  metric: string
+  statistic?: string
+  comparator: string
+  threshold: number
+  observed?: number
+  unit?: string
+  status: 'fail' | 'warning' | string
+  severity?: string
+  // ambiguous: the target is of one group, the series of every group.
+  ambiguous?: boolean
+}
+
+// A breached target no change explains.
+export interface RcaStateSymptom {
+  target: RcaTarget
+  state: 'no_onset' | 'not_judged' | string
 }
 
 // One kind of failure (the engine's error taxonomy) in an anomaly's window.
@@ -266,6 +295,7 @@ export interface RcaAssessment {
   acceptance: { status: string; details: string[] }
   validity: RcaValidity
   anomalies: RcaAnomaly[]
+  state_symptoms?: RcaStateSymptom[]
   hypotheses: RcaHypothesis[]
   outcome: RcaOutcome
   coverage: RcaCoverage[]
@@ -397,6 +427,9 @@ export interface ReportRootCause {
   acceptance?: string
   hypotheses: ReportRootCauseHypothesis[]
   coverage?: RcaCoverage[]
+  // targets are the limits the run breached, failures first, each with the
+  // changes that breached it or that there was none.
+  targets?: { target: string; status: string; findings: string[] }[]
   // contributions say which steps account for each transaction's change.
   contributions?: { change: string; steps: string[]; hypotheses?: number[] }[]
   // errors say what failed behind each change.
@@ -545,6 +578,8 @@ export interface ReportRootCauseSummary {
   top_hypothesis?: ReportRootCauseHypothesis
   hypothesis_count: number
   anomaly_count: number
+  // How many targets the run failed without a change that says when.
+  unexplained_target_count?: number
   completed_at?: string
   archive_changed?: boolean
   // latest is the newest analysis when it is not the completed one.

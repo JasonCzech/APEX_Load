@@ -44,7 +44,10 @@ type ReportRootCauseSummary struct {
 	TopHypothesis   *ReportRootCauseHypothesis `json:"top_hypothesis,omitempty"`
 	HypothesisCount int                        `json:"hypothesis_count"`
 	AnomalyCount    int                        `json:"anomaly_count"`
-	CompletedAt     *time.Time                 `json:"completed_at,omitempty"`
+	// UnexplainedTargetCount is how many targets the run failed without a
+	// change that says when.
+	UnexplainedTargetCount int        `json:"unexplained_target_count,omitempty"`
+	CompletedAt            *time.Time `json:"completed_at,omitempty"`
 	// ArchiveChanged says the run's archive evidence changed after the
 	// completed analysis read it.
 	ArchiveChanged bool `json:"archive_changed,omitempty"`
@@ -69,6 +72,7 @@ type rcaVerdict struct {
 	Top             *ReportRootCauseHypothesis
 	HypothesisCount int
 	AnomalyCount    int
+	FailedTargets   int
 	Payload         rcaAnalysisPayload
 }
 
@@ -105,7 +109,7 @@ func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) 
 		return nil, false
 	}
 	verdict := &rcaVerdict{Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Top: rcaSummaryTop(payload.Assessment),
-		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies)}
+		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies), FailedTargets: len(rcaFailedStates(payload.Assessment))}
 	// Keep only what the archive-changed check reads.
 	verdict.Payload = rcaAnalysisPayload{Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest}
 	if rcaVerdictCount.Add(1) > rcaVerdictCacheLimit {
@@ -149,6 +153,7 @@ func (s *Server) rootCauseSummaries(ctx context.Context, project string, testIDs
 				summary.AnalysisID, summary.Revision, summary.Origin, summary.CompletedAt = completed.ID, completed.Revision, completed.Origin, completed.CompletedAt
 				summary.Outcome, summary.Validity, summary.TopHypothesis = verdict.Outcome, verdict.Validity, verdict.Top
 				summary.HypothesisCount, summary.AnomalyCount = verdict.HypothesisCount, verdict.AnomalyCount
+				summary.UnexplainedTargetCount = verdict.FailedTargets
 				summary.ArchiveChanged = s.rcaArchiveChanged(ctx, id, verdict.Payload)
 			}
 		}

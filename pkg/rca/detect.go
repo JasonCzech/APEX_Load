@@ -173,6 +173,8 @@ type Series struct {
 	// Equal identities name the same measurement; they never by themselves
 	// authorize a baseline comparison.
 	Identity string
+	// Measured is what a provider series was read as; nil for every other.
+	Measured *Measured
 	// Document describes a browser document series' cohort (browser
 	// baseline, browser_baseline.v1); nil for every other series.
 	Document *DocumentCohort

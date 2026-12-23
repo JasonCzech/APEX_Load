@@ -91,7 +91,8 @@ const (
 // transaction gives its p50 and p99 too, on windows that hold enough.
 // Databases are named by host rather than driver, and what gRPC, WebSocket,
 // Java, database and browser actions recorded of their dependencies, the hosts
-// pages loaded from included, are dependency series.
+// pages loaded from included, are dependency series. The targets the run was
+// judged by are matched with the series that measure them.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1339,8 +1340,10 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		input.BaselineErrors = baselineArchive.rows.errors.evidence()
 		input.BaselinePercentiles = baselineArchive.rows.percentiles.evidence()
 	}
+	var targetLimitations []rca.Limitation
+	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, input.Detection.Series)
 	assessment := rca.Analyze(input, budgeter)
-	assessment.Limitations = append(assessment.Limitations, phaseLimitations...)
+	assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations)
 	assessment.BrowserSelection = payload.BrowserSelection
 	assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
 	return &assessment, rcaEvidenceExcerpts(&assessment, input.Detection.Series), nil

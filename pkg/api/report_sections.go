@@ -253,6 +253,15 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
 		*lines = append(*lines, fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
 	}
+	for _, t := range view.Targets {
+		*lines = append(*lines, "Breached target ("+t.Status+"): "+t.Target)
+		for _, finding := range t.Findings {
+			*lines = append(*lines, "  "+finding)
+		}
+	}
+	if view.MoreTargets > 0 {
+		*lines = append(*lines, fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets))
+	}
 	for _, c := range view.Contributions {
 		*lines = append(*lines, "Steps behind "+c.Change)
 		for _, step := range c.Steps {
@@ -334,6 +343,13 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		if view.Source == reportRootCauseV2 {
 			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")})
 		}
+	}
+	for i, t := range view.Targets {
+		key := fmt.Sprintf("breached_target_%d", i+1)
+		rows = append(rows, [3]string{key, "target", t.Target}, [3]string{key, "status", t.Status}, [3]string{key, "findings", strings.Join(t.Findings, "; ")})
+	}
+	if view.MoreTargets > 0 {
+		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more breached targets in the Engineer report.", view.MoreTargets)})
 	}
 	for i, c := range view.Contributions {
 		key := fmt.Sprintf("step_contributions_%d", i+1)

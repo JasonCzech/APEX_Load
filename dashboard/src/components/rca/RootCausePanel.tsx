@@ -20,7 +20,9 @@ import {
   rcaChangeCount,
   rcaCollapseLabels,
   rcaContributionText,
+  rcaBreachedTargets,
   rcaErrorDetails,
+  rcaNothingChanged,
   rcaEvidenceLabel,
   rcaEvidenceLink,
   rcaConfidenceLabel,
@@ -307,7 +309,7 @@ function rcaExplanation(assessment: RcaAssessment): string {
     case 'no_supported_hypothesis':
       return changes > 0
         ? `${changes === 1 ? 'One series' : `${changes.toLocaleString()} series`} changed, but no signature explains the symptoms. The largest changes are below; coverage lists what could not be judged.`
-        : 'Nothing changed beyond its own spread, and no signature explains a symptom.'
+        : rcaNothingChanged(assessment)
     default:
       return 'Too few series were measured to judge a cause. Coverage below lists what is missing.'
   }
@@ -368,6 +370,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
   const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
+  const breached = assessment ? rcaBreachedTargets(assessment, formatRcaTime) : []
   const failed = (assessment?.anomalies || []).filter(a => rcaErrorDetails(a, formatRcaTime).length > 0)
 
   return (
@@ -426,6 +429,11 @@ export default function RootCausePanel({ testId, model, report, history, history
           : <RcaOverview testId={testId} assessment={assessment} report={report} history={history} historyLoading={historyLoading} window={window}
               onWindowChange={w => onRouteChange({ ...pinned, hypothesis: undefined, window: w ? formatRcaWindow(w) : undefined })} />}
 
+        {breached.length > 0 && <details open>
+          <summary>Breached targets ({breached.length})</summary>
+          <ul>{breached.map(t => <li key={t.id}><Badge tone={t.status === 'fail' ? 'danger' : 'warning'}>{t.status === 'fail' ? 'Failed' : 'Warning'}</Badge> {t.text}
+            <ul>{t.findings.map((finding, i) => <li key={i}>{finding}</li>)}</ul></li>)}</ul>
+        </details>}
         {contributed.length > 0 && <details open>
           <summary>Steps behind each change ({contributed.length})</summary>
           <p className="run-report-muted">Each step's part of the change of its transaction's mean. Steps that run in parallel can add up to more than 100%.</p>

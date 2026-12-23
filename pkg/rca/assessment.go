@@ -56,6 +56,7 @@ func EngineVersion() string {
 		Errors     []any
 		Messaging  []any
 		Protocols  []any
+		Targets    []any
 		Shape      []any
 		Browser    BrowserBaselineParams
 	}{
@@ -71,6 +72,7 @@ func EngineVersion() string {
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct},
 		[]any{MaxMessagingDimensions, MaxMessagingCandidates, MaxBrokerEntities, BrokerMaxAgePolls},
 		[]any{MaxBrowserHosts, MaxBrowserHostCandidates, MaxBrowserRowEntries, MaxBrowserSymptomActions, browserSymptomMetrics},
+		[]any{MaxAnomalyTargets, MaxStateSymptoms},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
 		DefaultBrowserBaselineParams,
@@ -101,9 +103,11 @@ type Assessment struct {
 	Acceptance       Acceptance                `json:"acceptance"`
 	Validity         Validity                  `json:"validity"`
 	Anomalies        []Anomaly                 `json:"anomalies"`
-	Hypotheses       []Hypothesis              `json:"hypotheses"`
-	Outcome          string                    `json:"outcome"`
-	Coverage         []Coverage                `json:"coverage"`
+	// StateSymptoms are the breached targets no anomaly has, failures first.
+	StateSymptoms []StateSymptom `json:"state_symptoms,omitempty"`
+	Hypotheses    []Hypothesis   `json:"hypotheses"`
+	Outcome       string         `json:"outcome"`
+	Coverage      []Coverage     `json:"coverage"`
 	// Verdicts are every signature's verdict for the largest symptoms.
 	Verdicts    []SymptomVerdicts `json:"verdicts,omitempty"`
 	Limitations []Limitation      `json:"limitations"`
@@ -184,6 +188,9 @@ type Anomaly struct {
 	// Shape says whether a p95 change moved everyone, only the slowest, or
 	// split the results in two.
 	Shape *Shape `json:"shape,omitempty"`
+	// Targets are the breached limits of what the series measures that a
+	// change this way breaches, failures before warnings.
+	Targets []Target `json:"targets,omitempty"`
 }
 
 // BaselineRef names what an anomaly was measured against.
@@ -299,6 +306,8 @@ type AnalysisInput struct {
 	// BrowserSymptoms asks for the run's LCP and INP to be read as latency
 	// symptoms when no transaction can be judged.
 	BrowserSymptoms bool
+	// Targets are the limits the run was judged by, whatever came of them.
+	Targets []Target
 }
 
 // Analyze builds an assessment within budget: acceptance, validity, the
@@ -349,6 +358,12 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		// Browser document cohorts against the baseline run's: advisory,
 		// apart from onsets and hypotheses.
 		out.BrowserBaseline = DetectBrowserBaseline(input.Detection, BrowserBaselineParamsFor(input.Detection.BrowserPolicy))
+	}
+	// Which limits each change breached, and which were breached without one.
+	{
+		var limitations []Limitation
+		out.StateSymptoms, limitations = linkTargets(out.Anomalies, input.Targets, out.Detection.Judged)
+		out.Limitations = append(out.Limitations, limitations...)
 	}
 	if budgeter.Exhausted() {
 		out.Graph = Graph{Schema: GraphSchemaVersion, Nodes: []GraphNode{}, Edges: []GraphEdge{}, Cycles: [][]string{}}

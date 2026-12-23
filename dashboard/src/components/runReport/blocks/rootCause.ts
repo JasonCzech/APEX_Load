@@ -7,7 +7,9 @@ import {
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaContributionText,
+  rcaBreachedTargets,
   rcaErrorDetails,
+  rcaNothingChanged,
   rcaPathText,
   rcaOriginLabel,
   rcaOutcomeLabel,
@@ -51,7 +53,7 @@ function explanation(assessment: RcaAssessment): string {
     case 'no_supported_hypothesis':
       return changes > 0
         ? `${changes === 1 ? 'One series' : `${changes.toLocaleString('en-US')} series`} changed, but no signature explains the symptoms.`
-        : 'Nothing changed beyond its own spread, and no signature explains a symptom.'
+        : rcaNothingChanged(assessment)
     default:
       return 'Too few series were measured to judge a cause.'
   }
@@ -125,6 +127,11 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     ]),
     { caption: 'Anomalies' },
   )
+  const targets = snapshotTable(
+    [{ label: 'Target' }, { label: 'Result' }, { label: 'Change' }],
+    rcaBreachedTargets(assessment, rcaTime).flatMap(t => t.findings.map(finding => [t.text, t.status === 'fail' ? 'Failed' : 'Warning', finding])),
+    { caption: 'Breached targets' },
+  )
   const contributions = snapshotTable(
     [{ label: 'Series' }, { label: 'Against' }, { label: 'Step' }],
     assessment.anomalies.flatMap(a => (a.contributions || []).map(c => [
@@ -146,14 +153,14 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   // Onsets and the completion time are the viewer's clock: the note names the zone.
   const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at
   if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
-  const truncated = hypotheses.truncated + contributions.truncated + failures.truncated + anomalies.truncated
+  const truncated = hypotheses.truncated + targets.truncated + contributions.truncated + failures.truncated + anomalies.truncated
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
   return finishSnapshot({
     scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,
     facts,
-    tables: [hypotheses.table, contributions.table, failures.table, anomalies.table],
+    tables: [hypotheses.table, targets.table, contributions.table, failures.table, anomalies.table],
     notes,
   })
 }

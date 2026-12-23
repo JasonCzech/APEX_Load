@@ -745,6 +745,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		peak[symptom.ID] = math.Abs(symptom.PeakZ)
 	}
 	hypotheses := make([]Hypothesis, 0, len(merged))
+	breached := breachedSymptoms(anomalies)
+	explainsBreach := func(h Hypothesis) bool {
+		return slices.ContainsFunc(h.Symptoms, func(id string) bool { return breached[id] })
+	}
 	for _, h := range merged {
 		finishHypothesis(h)
 		hypotheses = append(hypotheses, *h)
@@ -761,6 +765,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			return confidenceOrder(a.earned) < confidenceOrder(b.earned)
 		case a.Score != b.Score:
 			return a.Score > b.Score
+		case explainsBreach(a) != explainsBreach(b):
+			return explainsBreach(a)
 		case len(a.Symptoms) != len(b.Symptoms):
 			return len(a.Symptoms) > len(b.Symptoms)
 		}

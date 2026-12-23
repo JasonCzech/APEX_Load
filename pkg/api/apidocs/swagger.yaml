@@ -22287,6 +22287,9 @@ paths:
                             title:
                               type: string
                           nullable: true
+                        unexplained_target_count:
+                          type: integer
+                          format: int64
                         validity:
                           type: string
                       nullable: true
@@ -22505,6 +22508,19 @@ paths:
                           type: string
                         summary:
                           type: string
+                        targets:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              findings:
+                                type: array
+                                items:
+                                  type: string
+                              status:
+                                type: string
+                              target:
+                                type: string
                         validity:
                           type: string
                         validity_reasons:
@@ -581185,6 +581201,9 @@ paths:
                           - rank
                           - title
                         nullable: true
+                      unexplained_target_count:
+                        type: integer
+                        format: int64
                       validity:
                         type: string
                     required:
@@ -581445,6 +581464,23 @@ paths:
                         type: string
                       summary:
                         type: string
+                      targets:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            findings:
+                              type: array
+                              items:
+                                type: string
+                            status:
+                              type: string
+                            target:
+                              type: string
+                          required:
+                            - findings
+                            - status
+                            - target
                       validity:
                         type: string
                       validity_reasons:
@@ -584194,6 +584230,11 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            targets:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             unit:
                               type: string
                           required:
@@ -584962,6 +585003,58 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_symptoms:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            state:
+                              type: string
+                            target:
+                              type: object
+                              properties:
+                                ambiguous:
+                                  type: boolean
+                                comparator:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                name:
+                                  type: string
+                                node:
+                                  type: string
+                                observed:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                series:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                statistic:
+                                  type: string
+                                status:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - id
+                                - metric
+                                - name
+                                - source
+                                - status
+                                - threshold
+                          required:
+                            - state
+                            - target
                       validity:
                         type: object
                         properties:
@@ -585869,6 +585962,11 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            targets:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             unit:
                               type: string
                           required:
@@ -586637,6 +586735,58 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_symptoms:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            state:
+                              type: string
+                            target:
+                              type: object
+                              properties:
+                                ambiguous:
+                                  type: boolean
+                                comparator:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                name:
+                                  type: string
+                                node:
+                                  type: string
+                                observed:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                series:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                statistic:
+                                  type: string
+                                status:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - id
+                                - metric
+                                - name
+                                - source
+                                - status
+                                - threshold
+                          required:
+                            - state
+                            - target
                       validity:
                         type: object
                         properties:
@@ -587092,6 +587242,11 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            targets:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             unit:
                               type: string
                           required:
@@ -587860,6 +588015,58 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_symptoms:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            state:
+                              type: string
+                            target:
+                              type: object
+                              properties:
+                                ambiguous:
+                                  type: boolean
+                                comparator:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                name:
+                                  type: string
+                                node:
+                                  type: string
+                                observed:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                series:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                statistic:
+                                  type: string
+                                status:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - id
+                                - metric
+                                - name
+                                - source
+                                - status
+                                - threshold
+                          required:
+                            - state
+                            - target
                       validity:
                         type: object
                         properties:
@@ -589177,6 +589384,11 @@ paths:
                               nullable: true
                             success_shift:
                               type: string
+                            targets:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             unit:
                               type: string
                           required:
@@ -589945,6 +590157,58 @@ paths:
                         format: int64
                       schema_version:
                         type: string
+                      state_symptoms:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            state:
+                              type: string
+                            target:
+                              type: object
+                              properties:
+                                ambiguous:
+                                  type: boolean
+                                comparator:
+                                  type: string
+                                id:
+                                  type: string
+                                metric:
+                                  type: string
+                                name:
+                                  type: string
+                                node:
+                                  type: string
+                                observed:
+                                  type: number
+                                  format: double
+                                  nullable: true
+                                series:
+                                  type: string
+                                severity:
+                                  type: string
+                                source:
+                                  type: string
+                                statistic:
+                                  type: string
+                                status:
+                                  type: string
+                                threshold:
+                                  type: number
+                                  format: double
+                                unit:
+                                  type: string
+                              required:
+                                - comparator
+                                - id
+                                - metric
+                                - name
+                                - source
+                                - status
+                                - threshold
+                          required:
+                            - state
+                            - target
                       validity:
                         type: object
                         properties:

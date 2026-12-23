@@ -14,6 +14,7 @@ import type {
   RcaValidityVerdict,
   RcaValidityWindow,
   ReportRootCause,
+  RcaTarget,
   ReportRootCauseSummary,
 } from '../../types/rca'
 
@@ -588,6 +589,64 @@ export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_fail
   return lines
 }
 
+const COMPARATOR_TEXT: Record<string, string> = { lt: '<', lte: '≤', gt: '>', gte: '≥', eq: '=', neq: '≠' }
+
+// STATE_TEXT says why a breached target has no change (Go rcaStateTexts).
+const STATE_TEXT: Record<string, string> = {
+  no_onset: 'No change found: it held throughout, or drifted too slowly to detect',
+  not_judged: 'Nothing that measures it was judged over time, so when it began is not known',
+}
+
+// rcaTargetText states a target's limit and what was observed (Go
+// rcaTargetText).
+export function rcaTargetText(t: RcaTarget): string {
+  const unit = !t.unit || t.unit === '%' ? t.unit || '' : t.unit === '1/s' ? '/s' : ` ${t.unit}`
+  const amount = (value: number) => `${Number(value.toPrecision(6))}${unit}`
+  const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(/_/g, ' ')}`.trim()
+  return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${amount(t.threshold)}${t.observed === undefined ? '' : `, observed ${amount(t.observed)}`}`
+}
+
+export interface RcaBreachedTarget {
+  id: string
+  text: string
+  status: string
+  findings: string[]
+}
+
+// rcaBreachedTargets gathers a run's breached targets, failures first, each
+// with the changes that breached it or that there was none (Go
+// reportBreachedTargets).
+export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms'>, formatTime: (iso: string) => string): RcaBreachedTarget[] {
+  const found = new Map<string, RcaBreachedTarget>()
+  const add = (t: RcaTarget, finding: string) => {
+    const known = found.get(t.id)
+    if (known) known.findings.push(finding)
+    else found.set(t.id, { id: t.id, text: rcaTargetText(t), status: t.status, findings: [finding] })
+  }
+  for (const a of assessment.anomalies || []) {
+    for (const t of a.targets || []) {
+      add(t, `${rcaSeriesLabel(a.series)} (${formatRcaEffect(a)}, against ${a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}) from ${formatTime(a.onset)}${t.ambiguous ? ', counted over every group that ran it' : ''}`)
+    }
+  }
+  for (const s of assessment.state_symptoms || []) add(s.target, STATE_TEXT[s.state] || humanize(s.state))
+  return [...found.values()].sort((a, b) => Number(a.status !== 'fail') - Number(b.status !== 'fail'))
+}
+
+// rcaUnexplainedTargetCount counts the targets the run failed that no change
+// explains.
+export function rcaUnexplainedTargetCount(assessment: Pick<RcaAssessment, 'state_symptoms'>): number {
+  return (assessment.state_symptoms || []).filter(s => s.target.status === 'fail').length
+}
+
+// rcaNothingChanged is what an analysis without a change or a hypothesis says:
+// a run that failed its targets did not go well for want of one.
+export function rcaNothingChanged(assessment: Pick<RcaAssessment, 'state_symptoms' | 'acceptance'>): string {
+  const failed = rcaUnexplainedTargetCount(assessment)
+  if (failed > 0) return `The run failed ${failed === 1 ? 'a target' : `${failed} targets`}, but nothing changed beyond its own spread: ${failed === 1 ? 'it' : 'they'} held throughout, drifted too slowly to detect, or could not be judged over time.`
+  if (assessment.acceptance?.status === 'breached') return 'The run breached its acceptance criteria, but nothing changed beyond its own spread, so no signature has a symptom to explain.'
+  return 'Nothing changed beyond its own spread, and no signature explains a symptom.'
+}
+
 // rcaHypothesisPath names the nodes from a symptom to a hypothesis's
 // evidence, or is empty when nothing connects them (Go reportHypothesisPath).
 export function rcaHypothesisPath(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'path'>): string {
@@ -703,7 +762,7 @@ export function rcaSummaryLine(summary?: ReportRootCauseSummary | null): RcaSumm
     const top = summary.top_hypothesis
     verdict = line(`#${top.rank || 1} ${top.title}${top.confidence ? ` (${top.confidence} confidence)` : ''}`, 'warning', 'investigate')
   } else if (summary.outcome === 'no_supported_hypothesis') {
-    verdict = line(`No cause supported · ${plural(summary.anomaly_count || 0, 'change', 'changes')} detected`, 'info', 'review')
+    verdict = line(`No cause supported · ${plural(summary.anomaly_count || 0, 'change', 'changes')} detected${summary.unexplained_target_count ? ` · ${plural(summary.unexplained_target_count, 'failed target', 'failed targets')} without one` : ''}`, 'info', 'review')
   } else if (summary.outcome === 'insufficient_evidence') {
     verdict = line('Too little evidence to judge a cause', 'warning', 'open')
   }

@@ -1023,6 +1023,33 @@ Capacity is reported beside the hypotheses:
   time-average depth against arrival rate × residence time and their ratio.
   Any other queue or level is `eligible: false` with the reason.
 
+### Targets
+
+The limits a run was judged by, from the archive's transaction response-time
+SLAs, transaction rules, metric SLAs and monitor rules, are matched with the
+series that measure them: a transaction or action by its name and the rule's
+metric family (any duration with p95 latency, errors with the error rate,
+throughput and counts with throughput), a provider's by source, metric, unit
+and dimensions when exactly one series has them.
+
+- **On a change.** An anomaly lists in `targets` the breached ones of its own
+  series that a change its way breaches, at most 10 (`anomaly_targets_cut`),
+  failures before warnings. A target of one group whose transaction several
+  groups ran is `ambiguous`: the series counts them all.
+- **Without one.** A breached target no anomaly has is listed in
+  `state_symptoms`, at most 100, failures first (`state_symptoms_cut`).
+  `no_onset` means its series was judged and never changed for the worse: it
+  was in breach throughout, or drifted there too slowly to detect.
+  `not_judged` means nothing that measures it was judged over time, or
+  detection dropped one of its changes. No hypothesis explains these, and the
+  summary says how many the run failed.
+- A target that matches nothing the analysis read keeps its name and has no
+  node (`sla_target_unmatched`), as do most metric SLAs and monitor rules that
+  judge route probes. One that was not evaluated is in neither list and is no
+  pass. A warning is labelled, and never counts as a failure.
+- Between hypotheses of equal confidence and score, one that explains a
+  failed target's change ranks first.
+
 ## Root-cause evaluation
 
 The engine is calibrated and judged on a labelled corpus in
@@ -1085,7 +1112,8 @@ returning v1.
   source lists, validity windows,
   spikes, capacity results, the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
-  remainder), the kinds of failure that rose least, anomalies no hypothesis cites, and then the lowest-ranked
+  remainder), the kinds of failure that rose least, the breached targets
+  without a change and then those of each change, anomalies no hypothesis cites, and then the lowest-ranked
   hypotheses. A kept hypothesis's anomalies and nodes stay. The cut is
   listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
   before its evidence and SLA details.
@@ -1112,7 +1140,8 @@ returning v1.
   failure, and gives the dependencies' retries, throttling, response sizes,
   fallbacks and new connections, the clients' message measures and the
   brokers' queue state, and makes gaps of windows with too few results for a
-  p95 and adds p50 and p99). Changing a value makes a new analysis; a change to
+  p95 and adds p50 and p99, names databases by host, reads the other
+  protocols' and the browser's dependencies, and matches the run's targets). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

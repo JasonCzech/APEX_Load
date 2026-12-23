@@ -8115,6 +8115,7 @@ export interface operations {
                 "severity"?: string;
                 "title"?: string;
               }) | null;
+              "unexplained_target_count"?: number;
               "validity"?: string;
             }) | null;
             "root_cause_view"?: ({
@@ -8192,6 +8193,11 @@ export interface operations {
               "schema_version"?: string;
               "source"?: string;
               "summary"?: string;
+              "targets"?: Array<{
+                "findings"?: Array<string>;
+                "status"?: string;
+                "target"?: string;
+              }>;
               "validity"?: string;
               "validity_reasons"?: Array<string>;
             }) | null;
@@ -36016,6 +36022,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -36244,6 +36251,25 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_symptoms"?: Array<{
+                "state": string;
+                "target": {
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "id": string;
+                  "metric": string;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "unit"?: string;
+                };
+              }>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -94359,6 +94385,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -94587,6 +94614,25 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_symptoms"?: Array<{
+                "state": string;
+                "target": {
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "id": string;
+                  "metric": string;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "unit"?: string;
+                };
+              }>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -94879,6 +94925,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -95107,6 +95154,25 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_symptoms"?: Array<{
+                "state": string;
+                "target": {
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "id": string;
+                  "metric": string;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "unit"?: string;
+                };
+              }>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -95411,6 +95477,7 @@ export interface operations {
                   "samples": number;
                 }) | null;
                 "success_shift"?: string;
+                "targets"?: Array<Record<string, unknown>>;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -95639,6 +95706,25 @@ export interface operations {
               "outcome": string;
               "revision": number;
               "schema_version": string;
+              "state_symptoms"?: Array<{
+                "state": string;
+                "target": {
+                  "ambiguous"?: boolean;
+                  "comparator": string;
+                  "id": string;
+                  "metric": string;
+                  "name": string;
+                  "node"?: string;
+                  "observed"?: (number) | null;
+                  "series"?: string;
+                  "severity"?: string;
+                  "source": string;
+                  "statistic"?: string;
+                  "status": string;
+                  "threshold": number;
+                  "unit"?: string;
+                };
+              }>;
               "validity": {
                 "anomalies": Array<{
                   "end": string;
@@ -112094,6 +112180,7 @@ export interface operations {
                 "severity"?: string;
                 "title": string;
               }) | null;
+              "unexplained_target_count"?: number;
               "validity"?: string;
             }) | null;
             "root_cause_view"?: ({
@@ -112175,6 +112262,11 @@ export interface operations {
               "schema_version": string;
               "source": string;
               "summary": string;
+              "targets"?: Array<{
+                "findings": Array<string>;
+                "status": string;
+                "target": string;
+              }>;
               "validity"?: string;
               "validity_reasons"?: Array<string>;
             }) | null;

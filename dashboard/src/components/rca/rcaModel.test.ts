@@ -7,23 +7,39 @@ import {
   normalizeRcaAssessment,
   parseRcaSeries,
   parseRcaWindow,
+  rcaBreachedTargets,
   rcaErrorPatterns,
   rcaEvidenceLabel,
   rcaEvidenceLink,
   rcaHypothesisAnomalies,
   rcaHypothesisWindow,
   rcaLoadSteps,
+  rcaNothingChanged,
   rcaPhaseMarkers,
   rcaSeriesLabel,
   rcaSeriesPopulation,
+  rcaSummaryLine,
   rcaTimelinePhases,
   rcaTimelineRows,
   rcaTone,
   rcaValidityConcerns,
 } from './rcaModel'
-import { rcaTestAssessment } from './rcaTestFixture'
+import { rcaTestAssessment, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
+  it('gathers breached targets, failures first, with or without a change', () => {
+    const a = rcaTestAssessment()
+    const target = { source: 'transaction_rule', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms' }
+    a.anomalies[1].targets = [{ ...target, id: 'w', name: 'Checkout', status: 'warning', observed: 1234.5678 }]
+    a.state_symptoms = [{ state: 'no_onset', target: { ...target, id: 's', source: 'transaction_sla', name: 'shop / Search within 200 ms', metric: 'met_pct', comparator: 'gte', threshold: 90, unit: '%', status: 'fail' } }]
+    const found = rcaBreachedTargets(a, iso => iso)
+    expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ms ≤ 500 ms, observed 1234.57 ms'])
+    expect(found[0].findings).toEqual(['No change found: it held throughout, or drifted too slowly to detect'])
+    expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
+    expect(rcaNothingChanged(a)).toContain('The run failed a target')
+    expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
+  })
+
   it('fills every list the controller sent as null', () => {
     const a = normalizeRcaAssessment(rcaTestAssessment())
     expect(a.validity.limitations).toEqual([])

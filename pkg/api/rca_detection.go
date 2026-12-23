@@ -1070,6 +1070,7 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string) (rc
 		Bucket: time.Duration(seconds) * time.Second, ClockUncertainty: pointClockUncertainty(point),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: file + "#" + id},
 		Measures: semantics.Kind, Semantics: semantics, Nodes: pointNodes(point),
+		Measured: &rca.Measured{Source: point.Source, Metric: point.MetricName, Unit: point.Unit, Query: m.QueryID, Statistic: m.Statistic, Dimensions: maps.Clone(point.Dimensions)},
 	}, true
 }
 

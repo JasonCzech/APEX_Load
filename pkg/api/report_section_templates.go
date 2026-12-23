@@ -463,6 +463,8 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 </div>
 {{end}}
 {{if .RootCause}}{{if gt (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}}<p class="muted">{{sub (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}} more ranked in the Engineer report.</p>{{end}}
+{{if .RootCause.Targets}}<h3>Breached targets</h3>{{range .RootCause.Targets}}<div class="breached-target"><p>{{.Target}} ({{.Status}})</p><ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
+{{if .RootCause.MoreTargets}}<p class="muted">{{.RootCause.MoreTargets}} more breached targets in the Engineer report.</p>{{end}}
 {{if .RootCause.Contributions}}<h3>Steps behind each change</h3>{{range .RootCause.Contributions}}<div class="step-contributions"><p>{{.Change}}</p><ul>{{range .Steps}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{if .RootCause.Errors}}<h3>Results behind each change</h3>{{range .RootCause.Errors}}<div class="error-structure"><p>{{.Change}}</p><ul>{{range .Details}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{if .RootCause.MoreChanges}}<p class="muted">{{.RootCause.MoreChanges}} more changes have their steps or failures in the Engineer report.</p>{{end}}
