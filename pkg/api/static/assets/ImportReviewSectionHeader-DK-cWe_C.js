@@ -1,0 +1,1 @@
+/* empty css                           */import{lt as e}from"./vendor-C7s4zhTl.js";var t=e();function n({title:e,description:n,actions:r}){return t.jsxs(`div`,{className:`import-review-section-heading`,children:[t.jsxs(`div`,{children:[t.jsx(`h3`,{children:e}),n&&t.jsx(`p`,{children:n})]}),r&&t.jsx(`div`,{className:`import-review-section-actions`,children:r})]})}export{n as t};

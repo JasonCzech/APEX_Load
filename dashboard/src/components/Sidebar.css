@@ -433,7 +433,7 @@ body.is-desktop.is-mac .sidebar.hover-open .sidebar-brand {
 }
 
 .sidebar.hover-open .sidebar-footer {
-  min-height: var(--rail-footer-height);
+  min-height: var(--rail-footer-height, auto);
   padding-block: 8px;
 }
 
