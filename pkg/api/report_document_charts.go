@@ -77,14 +77,14 @@ func reportDocumentChartSpecs(report *RunArchiveReport) []reportDocumentChartSpe
 		specs = append(specs, base("throughput", "Throughput (TPS)", "TPS", throughput...))
 		completeP95 := true
 		for _, point := range points {
-			if !point.HasP95() {
+			if _, recorded := point.chartP95(); !recorded {
 				completeP95 = false
 				break
 			}
 		}
 		bands := reportBreachBands(report)
 		if completeP95 {
-			responseTime := base("response-time", "Response time (P95, ms)", "ms", reportChartSeries{Label: "p95 latency", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { return p.P95Ms })})
+			responseTime := base("response-time", "Response time (P95, ms)", "ms", reportChartSeries{Label: "p95 latency", Color: reportChartAccent, Values: series(func(p RunArchiveSummaryPoint) float64 { value, _ := p.chartP95(); return value })})
 			responseTime.Bands = bands
 			specs = append(specs, responseTime)
 		}

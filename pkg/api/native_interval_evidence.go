@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"slices"
 	"sort"
 	"time"
 	"unicode/utf8"
@@ -39,7 +40,7 @@ func nativeIntervalEvidence(live *LiveMetrics, actions map[string]*TxMetrics, ac
 				out.Incomplete = true
 				continue
 			}
-			values[key] = storage.NativeIntervalMetric{DurationDigest: engine.CloneTDigestSnapshot(m.DurationDigest), DurationSketch: engine.CloneDurationSketchSnapshot(m.DurationSketch), Count: m.Count, Errors: m.Errors, BytesSent: m.BytesSent, BytesReceived: m.BytesReceived, ByteEvidence: m.ByteEvidence, ByteSamples: m.ByteSamples, Avg: m.AvgMs, P50: m.P50Ms, P90: m.P90Ms, P95: m.P95Ms, P99: m.P99Ms}
+			values[key] = storage.NativeIntervalMetric{DurationDigest: engine.CloneTDigestSnapshot(m.DurationDigest), DurationSketch: nativeDurationSketch(m), Count: m.Count, Errors: m.Errors, BytesSent: m.BytesSent, BytesReceived: m.BytesReceived, ByteEvidence: m.ByteEvidence, ByteSamples: m.ByteSamples, Avg: m.AvgMs, P50: m.P50Ms, P90: m.P90Ms, P95: m.P95Ms, P99: m.P99Ms}
 		}
 		out.Dimensions[dimension] = values
 	}
@@ -47,6 +48,68 @@ func nativeIntervalEvidence(live *LiveMetrics, actions map[string]*TxMetrics, ac
 		out.Incomplete = true
 	}
 	return out
+}
+
+// nativeDurationSketch is the sketch stored for a metric. Stored evidence has
+// no field for rows that were not timed: the sketch holds the timed ones, so
+// a metric without any stores an empty sketch.
+func nativeDurationSketch(m *TxMetrics) *engine.DurationSketchSnapshot {
+	if m.DurationSketch == nil && noResponseTime(m.Count, m.NotTimed) {
+		empty := engine.NewDurationSketch().Snapshot()
+		return &empty
+	}
+	return engine.CloneDurationSketchSnapshot(m.DurationSketch)
+}
+
+// nativeNotTimed is how many rows of a stored metric were not timed: those
+// its sketch does not hold.
+func nativeNotTimed(m storage.NativeIntervalMetric) int64 {
+	if m.DurationSketch == nil || int64(m.DurationSketch.Count) >= m.Count {
+		return 0
+	}
+	if m.DurationDigest != nil && m.DurationDigest.Count != int64(m.DurationSketch.Count) {
+		return 0 // the sketch is of other durations
+	}
+	if _, err := engine.DurationSketchFromSnapshot(*m.DurationSketch); err != nil {
+		return 0
+	}
+	return m.Count - int64(m.DurationSketch.Count)
+}
+
+// nativeNotTimedWarning tells that a response-time selection leaves rows out.
+const nativeNotTimedWarning = "Some observations were not timed because their screen was already there: they are counted and are in no response time."
+
+// nativeResponseTimeMetric reports a metric taken over the timed rows; counts,
+// rates and error rates take them all.
+func nativeResponseTimeMetric(metric string) bool {
+	return metric != "error_rate" && !slices.Contains(nativeCountMetrics, metric)
+}
+
+// restoreTransactionsNotTimed gives the transactions and regions of a stored
+// interval their counts of rows that were not timed. The stored evidence has
+// them; without it, a name with no average had no timed row.
+func restoreTransactionsNotTimed(live *LiveMetrics) {
+	if live == nil || live.NotTimed <= 0 {
+		return
+	}
+	restore := func(dimension string, metrics map[string]*TxMetrics) {
+		for name, metric := range metrics {
+			if metric == nil {
+				continue
+			}
+			if metric.NotTimed == 0 && live.NativeEvidence != nil {
+				if stored, ok := live.NativeEvidence.Dimensions[dimension][name]; ok && stored.Count == metric.Count {
+					metric.NotTimed = nativeNotTimed(stored)
+				}
+			}
+			if metric.NotTimed == 0 && metric.AvgMs == 0 {
+				metric.NotTimed = metric.Count
+			}
+			metric.PercentileQuality = notTimedQuality(metric.PercentileQuality, metric.Count, metric.NotTimed)
+		}
+	}
+	restore("transaction", live.Transactions)
+	restore("region", live.ByRegion)
 }
 
 // telemetryWindowLost reports samples lost from a window (dropped results or
@@ -71,7 +134,7 @@ func addNativeJointEvidence(out *storage.NativeIntervalEvidence, joint map[strin
 		if m == nil {
 			continue
 		}
-		values[key] = storage.NativeIntervalMetric{Count: m.Count, Errors: m.Errors, Avg: m.AvgMs, P50: m.P50Ms, P90: m.P90Ms, P95: m.P95Ms, P99: m.P99Ms, DurationDigest: engine.CloneTDigestSnapshot(m.DurationDigest), DurationSketch: engine.CloneDurationSketchSnapshot(m.DurationSketch)}
+		values[key] = storage.NativeIntervalMetric{Count: m.Count, Errors: m.Errors, Avg: m.AvgMs, P50: m.P50Ms, P90: m.P90Ms, P95: m.P95Ms, P99: m.P99Ms, DurationDigest: engine.CloneTDigestSnapshot(m.DurationDigest), DurationSketch: nativeDurationSketch(m)}
 	}
 	out.Dimensions["action_property"] = values
 }

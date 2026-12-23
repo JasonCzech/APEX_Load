@@ -450,6 +450,9 @@ type sourceTransactionRuntimeState struct {
 	// before their command (protocol.Result.DeviceNotTimed) while the
 	// transaction was open.
 	deviceNotTimed int
+	// deviceIdleWait says that a step inside it may include the driver's
+	// idle wait (protocol.Result.DeviceIdleWait).
+	deviceIdleWait bool
 	// coldLaunches and warmLaunches count the device app launch steps
 	// (protocol.Result.DeviceLaunch) by mode while the transaction was open.
 	coldLaunches     int
@@ -1332,7 +1335,7 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 				Success:    success,
 			}
 		})
-		if launches, _ := state.launchTag(); state.deviceTransitions > 0 || state.deviceNotTimed > 0 || launches > 0 {
+		if launches, _ := state.launchTag(); state.deviceTransitions > 0 || state.deviceNotTimed > 0 || launches > 0 || state.deviceIdleWait {
 			if txSource == nil {
 				// As applySourceTransactionRollups synthesizes one.
 				txSource = &protocol.Result{ActionName: nameWithoutSpaces(endName), StartTime: state.startedAt, Success: success}

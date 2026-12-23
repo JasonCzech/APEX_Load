@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -18,13 +20,9 @@ import (
 // every goal that judges those figures. Counts, errors and throughput keep
 // them.
 
-// observe counts tx in the stats and, when it belongs there, its time in the
-// minimum, the maximum, sum and digest. A row that was not timed gives its
-// time only while no other row has: a name with none timed still shows how
-// long its command took, and the first timed row discards those times.
+// observe counts tx in the stats and adds its time to the minimum, the
+// maximum, sum and digest, unless it was not timed.
 func (s *RunArchiveActionStats) observe(tx TransactionEvent, sum *float64, digest *archiveQuantileAccumulator) {
-	onlyNotTimed := s.NotTimed == s.Transactions
-	first := s.Transactions == 0
 	s.Transactions++
 	if !tx.Success {
 		s.Errors++
@@ -34,34 +32,108 @@ func (s *RunArchiveActionStats) observe(tx TransactionEvent, sum *float64, diges
 		if !tx.Success {
 			s.NotTimedErrors++
 		}
-		if !onlyNotTimed {
-			return
-		}
-	} else if onlyNotTimed && !first {
-		s.discardTimes(sum, digest)
-		first = true
+		return
 	}
 	*sum += tx.DurationMs
 	digest.Add(tx.DurationMs)
-	if first || tx.DurationMs < s.MinResponseMs {
+	if s.timed() == 1 || tx.DurationMs < s.MinResponseMs {
 		s.MinResponseMs = tx.DurationMs
 	}
-	if tx.DurationMs > s.MaxResponseMs {
-		s.MaxResponseMs = tx.DurationMs
-	}
+	s.MaxResponseMs = max(s.MaxResponseMs, tx.DurationMs)
 }
 
-func (s *RunArchiveActionStats) discardTimes(sum *float64, digest *archiveQuantileAccumulator) {
-	s.MinResponseMs, s.MaxResponseMs, *sum = 0, 0, 0
-	digest.reset()
+// timed is how many rows the response times are taken over.
+func (s RunArchiveActionStats) timed() int64 {
+	return engine.TimedCount(s.Transactions, s.NotTimed)
 }
 
-// responseTimes is how many rows the response times are taken over.
-func (s RunArchiveActionStats) responseTimes() int64 {
-	if timed := s.Transactions - s.NotTimed; timed > 0 {
-		return timed
+// noResponseTime reports count rows of which none was timed. They have no
+// response time: their times are zero in the record, the percentile quality
+// says "unavailable", and a reader shows a gap or "Not timed".
+func noResponseTime(count, notTimed int64) bool {
+	return notTimed > 0 && engine.TimedCount(count, notTimed) == 0
+}
+
+// notTimedQuality is a percentile quality, or "unavailable" when the figures
+// are of rows of which none was timed.
+func notTimedQuality(quality string, count, notTimed int64) string {
+	if noResponseTime(count, notTimed) {
+		return archivePercentileQualityUnavailable
 	}
-	return s.Transactions
+	return quality
+}
+
+// noResponseTime reports an interval of which no attempt was timed.
+func (r IntervalSummaryRecord) noResponseTime() bool {
+	return r.NotTimed > 0 && !archivePercentileAvailable(r.PercentileQuality)
+}
+
+// noResponseTime reports a live window of which no attempt was timed.
+func (live *LiveMetrics) noResponseTime() bool {
+	return live != nil && live.NotTimed > 0 && !archivePercentileAvailable(live.PercentileQuality)
+}
+
+// noResponseTime reports stats of which no row was timed.
+func (s RunArchiveActionStats) noResponseTime() bool {
+	return noResponseTime(s.Transactions, s.NotTimed)
+}
+
+// noResponseTime reports a run of which no row was timed.
+func (o RunArchiveOverview) noResponseTime() bool {
+	return noResponseTime(o.Transactions, o.NotTimed)
+}
+
+// noResponseTime reports a transaction row of which no sample was timed.
+func (row SLAComplianceRow) noResponseTime() bool {
+	return noResponseTime(row.Volume, row.NotTimed)
+}
+
+// noResponseTime reports a breakdown row of which no record was timed.
+func (row reportKPIBreakdownRow) noResponseTime() bool {
+	return noResponseTime(row.Count, row.NotTimed)
+}
+
+// noResponseTime reports a trend point whose average is of no response time.
+func (point ReleaseTrendPoint) noResponseTime() bool { return point.ResponseNotTimed }
+
+// noResponseTime reports a load stage of which no attempt was timed.
+func (point RunArchiveScalabilityPoint) noResponseTime() bool { return point.NotTimed }
+
+// noResponseTime reports a transaction of which no instance was timed.
+func (tx RunArchiveTransactionAnatomy) noResponseTime() bool {
+	return tx.Duration.Samples == 0 && !archivePercentileAvailable(tx.Duration.PercentileQuality)
+}
+
+// responseTimed is a report row whose attempts may all be not timed.
+type responseTimed interface{ noResponseTime() bool }
+
+// reportNotTimedText stands in report text for a response time that is none.
+const reportNotTimedText = "Not timed"
+
+// reportResponseTime is a response time of the row as report text.
+func reportResponseTime(of responseTimed, value float64, format func(float64) string) string {
+	if of.noResponseTime() {
+		return reportNotTimedText
+	}
+	return format(value)
+}
+
+// csvResponseTime is a response time of the row as a CSV cell, empty when it
+// has none.
+func csvResponseTime(of responseTimed, value float64) string {
+	if of.noResponseTime() {
+		return ""
+	}
+	return formatCSVFloat(value)
+}
+
+// chartP95 is the point's P95 as a chart draws it, a gap when no attempt was
+// timed; ok is false when the interval recorded none.
+func (point RunArchiveSummaryPoint) chartP95() (value float64, ok bool) {
+	if point.HasP95() {
+		return point.P95Ms, true
+	}
+	return math.NaN(), point.NotTimed > 0
 }
 
 // latencyNotTimed reports that rows were not timed and no success was: a
@@ -72,20 +144,9 @@ func (s RunArchiveActionStats) latencyNotTimed() bool {
 	return notTimed > 0 && s.Transactions-s.Errors <= notTimed
 }
 
-// reset empties the accumulator and returns its exact samples to the budget.
-func (acc *archiveQuantileAccumulator) reset() {
-	if acc == nil {
-		return
-	}
-	if acc.gate {
-		acc.budget.release(int64(max(len(acc.exact)-acc.ordinaryExactLimit(), 0)) * archiveGateExactSampleBytes)
-	}
-	acc.exact, acc.sketch = nil, nil
-}
-
 // livePercentilesNotTimed reports that the live window's percentiles hold no
-// success: every one held a step that was not timed. A controller that merges
-// its generators' histograms does not know, and leaves NotTimed zero.
+// success: every one held a step that was not timed. Generators that predate
+// the count send none, and their percentiles hold the times of those steps.
 func livePercentilesNotTimed(live *LiveMetrics) bool {
 	if live == nil {
 		return false
@@ -95,9 +156,9 @@ func livePercentilesNotTimed(live *LiveMetrics) bool {
 }
 
 // applyLatencyGoalNotTimed marks a run whose P95 goal had nothing to judge:
-// it recorded successful transactions and timed none of them. Live checks of
-// a run on generators cannot see that, so the archive settles it. Only a run
-// with a P95 goal and an Appium group is read.
+// it recorded successful transactions and timed none of them. A live check
+// judges one sample at a time, so the archive settles the run. Only a run with
+// a P95 goal and an Appium group is read.
 func applyLatencyGoalNotTimed(root string, manifest *RunArchiveManifest) error {
 	goals, groups := transactionResponseTimeSLAConfig(manifest)
 	if goals == nil || goals.P95LatencyMs == nil || strings.TrimSpace(manifest.TransactionsFile) == "" {

@@ -141,11 +141,9 @@ func buildReportCharts(report *RunArchiveReport) reportCharts {
 			if p.TargetTPS > 0 {
 				hasTarget = true
 			}
-			if p.HasP95() {
-				p95[i] = p.P95Ms
-			} else {
-				hasCompleteP95 = false
-			}
+			var recorded bool
+			p95[i], recorded = p.chartP95()
+			hasCompleteP95 = hasCompleteP95 && recorded
 			errPct[i] = p.ErrorPct
 			vusers[i] = float64(p.ActiveVUsers)
 		}
@@ -211,6 +209,9 @@ func topActionLatencyBars(actions map[string]RunArchiveActionStats, limit int) [
 	}
 	bars := make([]reportChartBar, 0, len(names))
 	for _, name := range names {
+		if actions[name].noResponseTime() {
+			continue
+		}
 		bars = append(bars, reportChartBar{Label: name, Value: actions[name].AvgResponseMs})
 	}
 	sort.SliceStable(bars, func(i, j int) bool { return bars[i].Value > bars[j].Value })

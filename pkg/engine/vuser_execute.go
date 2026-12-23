@@ -387,6 +387,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 		tx.DeviceTransition = source.DeviceTransition
 		tx.DeviceTransitions = source.DeviceTransitions
 		tx.DeviceNotTimed = source.DeviceNotTimed
+		tx.DeviceIdleWait = source.DeviceIdleWait
 		tx.DeviceLaunch = source.DeviceLaunch
 		tx.DeviceLaunches = source.DeviceLaunches
 		tx.SourceStepID = source.SourceStepID
@@ -445,6 +446,7 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 	scrubSensitiveResultWithOptions(tx, publicationConfig, false)
 	boundResultEvidence(tx)
 	tx.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(tx.Extractions), tx)
+	vu.markTransactionIdleWait(tx)
 	tx.Interrupted = !tx.Success && vu.interruptedFailure()
 	tx.EndsIteration = vu.endingIteration && !tx.Interrupted
 	if vu.Metrics != nil {

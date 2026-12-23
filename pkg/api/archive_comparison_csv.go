@@ -147,7 +147,7 @@ func archiveComparisonActionCSVRow(run archiveComparisonRun, action string) []st
 		"",
 		formatCSVInt(stats.Transactions),
 		formatCSVFloat(stats.ErrorPct),
-		formatCSVFloat(stats.AvgResponseMs),
+		csvResponseTime(stats, stats.AvgResponseMs),
 		formatCSVFloat(archiveComparisonActionPeakTPS(run.ActionSummaries)),
 		"",
 		"",

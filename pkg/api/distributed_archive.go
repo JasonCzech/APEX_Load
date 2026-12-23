@@ -2990,11 +2990,15 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			// refuse those runs (verifyArchiveHoldsIntervalRows compares probe
 			// counts with the database rows).
 			rowAttempts := record.TotalTx + record.TotalErrors
-			if rowAttempts > 0 {
-				durations.Add(rowAttempts, record.DurationDigest, record.DurationSketch)
+			rowTimed := engine.TimedCount(rowAttempts, record.NotTimed)
+			if rowTimed > 0 {
+				durations.Add(rowTimed, record.DurationDigest, record.DurationSketch)
 			}
 			attempts += rowAttempts
-			weightedResponse += record.AvgResponseMs * float64(rowAttempts)
+			aggregate.NotTimed += record.NotTimed
+			aggregate.NotTimedErrors += record.NotTimedErrors
+			timed := engine.TimedCount(attempts, aggregate.NotTimed)
+			weightedResponse += record.AvgResponseMs * float64(rowTimed)
 			phases.add(record, rowAttempts)
 			bucketTx += record.TotalTx
 			bucketErrors += record.TotalErrors
@@ -3005,8 +3009,8 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 				aggregate.P90Ms = record.P90Ms
 				aggregate.P95Ms = record.P95Ms
 				aggregate.P99Ms = record.P99Ms
-				aggregate.PercentileQuality = archivePercentileQualitySourceGenerator
-			} else if kind := durations.Kind(); kind != "" && durations.Count() == attempts {
+				aggregate.PercentileQuality = notTimedQuality(archivePercentileQualitySourceGenerator, attempts, aggregate.NotTimed)
+			} else if kind := durations.Kind(); kind != "" && durations.Count() == timed {
 				aggregate.P50Ms = durations.Quantile(0.50) / float64(time.Millisecond)
 				aggregate.P90Ms = durations.Quantile(0.90) / float64(time.Millisecond)
 				aggregate.P95Ms = durations.Quantile(0.95) / float64(time.Millisecond)
@@ -3092,10 +3096,13 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 		intervalAttempts := attempts
 		aggregate.IntervalAttempts = &intervalAttempts
 		if attempts > 0 {
-			aggregate.AvgResponseMs = weightedResponse / float64(attempts)
 			aggregate.ErrorPct = float64(bucketErrors) / float64(bucketTx+bucketErrors) * 100
 		}
-		phases.apply(&aggregate, attempts)
+		timed := engine.TimedCount(attempts, aggregate.NotTimed)
+		if timed > 0 {
+			aggregate.AvgResponseMs = weightedResponse / float64(timed)
+		}
+		phases.apply(&aggregate, timed)
 		aggregate.AttemptedTPS = sourceAttemptedTPS
 		if aggregate.TargetTPS > 0 {
 			aggregate.ThroughputGapPct, aggregate.ThroughputTargetMissed = throughputGap(aggregate.TPS, aggregate.TargetTPS)
@@ -3246,14 +3253,15 @@ func mergeRemoteArchiveSummaryGroups(destination, source map[string]*GroupLiveMe
 			continue
 		}
 
-		currentAttempts := current.Transactions + current.Errors
-		incomingAttempts := incoming.Transactions + incoming.Errors
-		combinedAttempts := currentAttempts + incomingAttempts
-		if combinedAttempts > 0 {
+		currentTimed := engine.TimedCount(current.Transactions+current.Errors, current.NotTimed)
+		incomingTimed := engine.TimedCount(incoming.Transactions+incoming.Errors, incoming.NotTimed)
+		if currentTimed+incomingTimed > 0 {
 			current.AvgResponseMs = mergeRemoteArchiveWeightedAverage(
-				current.AvgResponseMs, currentAttempts, incoming.AvgResponseMs, incomingAttempts,
+				current.AvgResponseMs, currentTimed, incoming.AvgResponseMs, incomingTimed,
 			)
 		}
+		current.NotTimed += incoming.NotTimed
+		current.NotTimedErrors += incoming.NotTimedErrors
 		// A quantile cannot be combined by weighting generator quantile scalars.
 		// The exact raw-event pass below replaces these values when group labels
 		// are available; otherwise make the missing fleet distribution explicit.
@@ -3624,6 +3632,8 @@ type remoteArchiveFleetIntervalMetric struct {
 	slaEligible       int64
 	slaMissed         int64
 	hasTransactionSLA bool
+	notTimed          int64 // in the counts, in none of the times
+	notTimedErrors    int64
 	totalDurationMs   float64
 	p50               float64
 	p90               float64
@@ -3641,6 +3651,8 @@ type remoteArchiveFleetIntervalMetric struct {
 type remoteArchiveFleetGroupMetric struct {
 	successes       int64
 	errors          int64
+	notTimed        int64
+	notTimedErrors  int64
 	totalDurationMs float64
 	durations       []float64
 	p50             float64
@@ -3656,6 +3668,8 @@ type remoteArchiveFleetRawMetric struct {
 	slaEligible     int64
 	slaMissed       int64
 	slaJudged       bool
+	notTimed        int64
+	notTimedErrors  int64
 	totalDurationMs float64
 	durations       []float64
 	groups          map[string]*remoteArchiveFleetGroupMetric
@@ -3675,9 +3689,14 @@ func addRemoteArchiveFleetRawMetricWithJudge(metric *remoteArchiveFleetRawMetric
 	} else {
 		metric.errors++
 	}
-	metric.totalDurationMs += transaction.DurationMs
-	if !protocol.DeviceRowNotTimed(transaction.PropertyDimensions) {
-		// The window's percentiles are what its P95 goal is checked against.
+	notTimed := protocol.DeviceRowNotTimed(transaction.PropertyDimensions)
+	if notTimed {
+		metric.notTimed++
+		if !transaction.Success {
+			metric.notTimedErrors++
+		}
+	} else {
+		metric.totalDurationMs += transaction.DurationMs
 		metric.durations = append(metric.durations, transaction.DurationMs)
 	}
 	metric.phases.observe(transaction)
@@ -3712,6 +3731,13 @@ func addRemoteArchiveFleetRawMetricWithJudge(metric *remoteArchiveFleetRawMetric
 	} else {
 		group.errors++
 	}
+	if notTimed {
+		group.notTimed++
+		if !transaction.Success {
+			group.notTimedErrors++
+		}
+		return
+	}
 	group.totalDurationMs += transaction.DurationMs
 	group.durations = append(group.durations, transaction.DurationMs)
 }
@@ -3725,6 +3751,8 @@ func mergeRemoteArchiveFleetRawMetric(interval *remoteArchiveFleetIntervalMetric
 	interval.slaEligible += incoming.slaEligible
 	interval.slaMissed += incoming.slaMissed
 	interval.slaJudged = interval.slaJudged || incoming.slaJudged
+	interval.notTimed += incoming.notTimed
+	interval.notTimedErrors += incoming.notTimedErrors
 	interval.totalDurationMs += incoming.totalDurationMs
 	interval.phases.add(incoming.phases)
 	*durations = append(*durations, incoming.durations...)
@@ -3745,6 +3773,8 @@ func mergeRemoteArchiveFleetRawMetric(interval *remoteArchiveFleetIntervalMetric
 		}
 		group.successes += source.successes
 		group.errors += source.errors
+		group.notTimed += source.notTimed
+		group.notTimedErrors += source.notTimedErrors
 		group.totalDurationMs += source.totalDurationMs
 		group.durations = append(group.durations, source.durations...)
 	}
@@ -3857,7 +3887,11 @@ func remoteArchiveFleetIntervalMetricsWithManifest(bundles []remoteArchiveBundle
 				} else if windows[sourceIndex].seconds > 0 {
 					transactionMetric.sourceTPS += 1 / windows[sourceIndex].seconds
 				}
-				transactionMetric.totalDurationMs += transaction.DurationMs
+				if protocol.DeviceRowNotTimed(transaction.PropertyDimensions) {
+					transactionMetric.notTimed++
+				} else {
+					transactionMetric.totalDurationMs += transaction.DurationMs
+				}
 				if transaction.BusinessTransaction && txJudge != nil && txJudge.HasTargetForSample(transaction.ActionName, transaction.PropertyDimensions) {
 					transactionMetric.slaActive = true
 					decision := txJudge.JudgeSample(transaction.BusinessTransaction, transaction.ActionName, transaction.Success, transaction.DurationMs, transaction.PropertyDimensions)
@@ -3915,6 +3949,7 @@ func remoteArchiveFleetIntervalMetricsWithManifest(bundles []remoteArchiveBundle
 				}
 				current.count += incoming.count
 				current.errors += incoming.errors
+				current.notTimed += incoming.notTimed
 				current.totalDurationMs += incoming.totalDurationMs
 				current.sourceTPS += incoming.sourceTPS
 				current.sourceWindows += incoming.sourceWindows
@@ -4048,14 +4083,19 @@ func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPa
 			attempts := interval.successes + interval.errors
 			intervalAttempts := attempts
 			record.IntervalAttempts = &intervalAttempts
+			record.NotTimed, record.NotTimedErrors = interval.notTimed, interval.notTimedErrors
+			timed := engine.TimedCount(attempts, interval.notTimed)
 			if attempts > 0 {
-				record.AvgResponseMs = interval.totalDurationMs / float64(attempts)
 				record.ErrorPct = float64(interval.errors) / float64(attempts) * 100
 			} else {
-				record.AvgResponseMs = 0
 				record.ErrorPct = 0
 			}
-			interval.phases.applyExact(&record, attempts, phaseCoverage)
+			if timed > 0 {
+				record.AvgResponseMs = interval.totalDurationMs / float64(timed)
+			} else {
+				record.AvgResponseMs = 0
+			}
+			interval.phases.applyExact(&record, timed, phaseCoverage)
 			if interval.hasPercentiles {
 				record.P50Ms = interval.p50
 				record.P90Ms = interval.p90
@@ -4220,9 +4260,9 @@ func recomputeRemoteArchiveSummaryGroups(
 		} else {
 			group.TPS = 0
 		}
-		attempts := interval.successes + interval.errors
-		if attempts > 0 {
-			group.AvgResponseMs = interval.totalDurationMs / float64(attempts)
+		group.NotTimed, group.NotTimedErrors = interval.notTimed, interval.notTimedErrors
+		if timed := engine.TimedCount(interval.successes+interval.errors, interval.notTimed); timed > 0 {
+			group.AvgResponseMs = interval.totalDurationMs / float64(timed)
 		} else {
 			group.AvgResponseMs = 0
 		}

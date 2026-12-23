@@ -339,6 +339,7 @@ type IntervalTransactionRecord struct {
 	Count       int64   `json:"count"`
 	Errors      int64   `json:"errors"`
 	AvgMs       float64 `json:"avg_ms"`
+	NotTimed    int64   `json:"not_timed,omitempty"` // in Count, not in AvgMs
 	SLAEligible *int64  `json:"sla_eligible,omitempty"`
 	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 }

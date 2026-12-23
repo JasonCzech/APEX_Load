@@ -600,6 +600,7 @@ func (run *vuserRun) runIterationActions() bool {
 	// Track iteration-level transaction
 	run.iterTxStart = time.Now()
 	run.iterTxDuration = time.Duration(0)
+	run.vu.iterationIdleWait = false
 	run.vu.iterationThinkTime = 0
 	run.iterationStarted = true
 	if run.vu.iterationSink != nil {

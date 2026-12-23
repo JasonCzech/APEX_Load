@@ -18591,6 +18591,9 @@ paths:
                             type: string
                           name:
                             type: string
+                          not_timed:
+                            type: integer
+                            format: int64
                           observed_duration_seconds:
                             type: number
                             format: double
@@ -22362,6 +22365,9 @@ paths:
                         min_response_ms:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
                         p50_ms:
                           type: number
                           format: double
@@ -23220,6 +23226,8 @@ paths:
                           items:
                             type: object
                             properties:
+                              not_timed:
+                                type: boolean
                               p95_group:
                                 type: string
                               p95_ms:
@@ -23576,6 +23584,9 @@ paths:
                           error_pct:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
                           p95_ms:
                             type: number
                             format: double
@@ -45377,6 +45388,9 @@ paths:
                                 type: string
                               load_level_id:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
                               observed_seconds:
                                 type: number
                                 format: double
@@ -45472,6 +45486,9 @@ paths:
                                 type: string
                               load_level_id:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
                               observed_seconds:
                                 type: number
                                 format: double
@@ -117954,6 +117971,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -118090,6 +118113,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -120780,6 +120809,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -122057,6 +122092,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -122232,6 +122273,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -122660,6 +122707,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -123722,6 +123775,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -123814,6 +123873,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -123933,6 +123998,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -124254,6 +124325,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -125016,6 +125093,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -127547,6 +127630,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -127683,6 +127772,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -130373,6 +130468,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -131650,6 +131751,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -131825,6 +131932,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -132253,6 +132366,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -133315,6 +133434,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -133407,6 +133532,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -133526,6 +133657,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -133847,6 +133984,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -134609,6 +134752,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -137135,6 +137284,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -137271,6 +137426,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -139961,6 +140122,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -141238,6 +141405,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -141413,6 +141586,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -141841,6 +142020,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -142903,6 +143088,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -142995,6 +143186,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -143114,6 +143311,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -143435,6 +143638,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -144197,6 +144406,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -146735,6 +146950,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -146871,6 +147092,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -149561,6 +149788,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -150838,6 +151071,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -151013,6 +151252,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -151441,6 +151686,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -152503,6 +152754,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -152595,6 +152852,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -152714,6 +152977,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -153035,6 +153304,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -153797,6 +154072,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -156335,6 +156616,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -156471,6 +156758,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -159161,6 +159454,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -160438,6 +160737,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -160613,6 +160918,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -161041,6 +161352,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -162103,6 +162420,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -162195,6 +162518,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -162314,6 +162643,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -162635,6 +162970,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -163397,6 +163738,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -165935,6 +166282,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -166071,6 +166424,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -168761,6 +169120,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -170038,6 +170403,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -170213,6 +170584,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -170641,6 +171018,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -171703,6 +172086,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -171795,6 +172184,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -171914,6 +172309,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -172235,6 +172636,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -172997,6 +173404,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -175535,6 +175948,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -175671,6 +176090,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -178361,6 +178786,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -179638,6 +180069,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -179813,6 +180250,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -180241,6 +180684,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -181303,6 +181752,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -181395,6 +181850,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -181514,6 +181975,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -181835,6 +182302,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -182597,6 +183070,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -492601,6 +493080,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -492633,6 +493118,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -493956,6 +494447,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -493988,6 +494485,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -497836,6 +498339,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -498008,6 +498517,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -498427,6 +498942,12 @@ paths:
                                 format: double
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -499988,6 +500509,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -500079,6 +500606,12 @@ paths:
                             no_ttfb_setup_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             tls:
                               type: integer
                               format: int64
@@ -500303,6 +500836,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -500623,6 +501162,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -501459,6 +502004,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -501959,6 +502510,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -501991,6 +502548,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -503369,6 +503932,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -503401,6 +503970,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -505349,6 +505924,12 @@ paths:
                               format: double
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -507317,6 +507898,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -507349,6 +507936,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -508629,6 +509222,12 @@ paths:
                           no_ttfb_setup_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           tls:
                             type: integer
                             format: int64
@@ -508852,6 +509451,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -508884,6 +509489,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -510392,6 +511003,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -510424,6 +511041,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -512644,6 +513267,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -512676,6 +513305,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -517107,6 +517742,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -517139,6 +517780,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -518462,6 +519109,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -518494,6 +519147,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -522342,6 +523001,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -522514,6 +523179,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -522933,6 +523604,12 @@ paths:
                                 format: double
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -524494,6 +525171,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -524585,6 +525268,12 @@ paths:
                             no_ttfb_setup_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             tls:
                               type: integer
                               format: int64
@@ -524809,6 +525498,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -525129,6 +525824,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -525965,6 +526666,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -526465,6 +527172,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -526497,6 +527210,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -527875,6 +528594,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -527907,6 +528632,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -529855,6 +530586,12 @@ paths:
                               format: double
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -531823,6 +532560,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -531855,6 +532598,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -533135,6 +533884,12 @@ paths:
                           no_ttfb_setup_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           tls:
                             type: integer
                             format: int64
@@ -533358,6 +534113,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -533390,6 +534151,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -534898,6 +535665,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -534930,6 +535703,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -537150,6 +537929,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -537182,6 +537967,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -547111,6 +547902,9 @@ paths:
                               type: boolean
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
                             over_sla_count:
                               type: integer
                               format: int64
@@ -547142,6 +547936,9 @@ paths:
                     format: int64
                   name:
                     type: string
+                  not_timed:
+                    type: integer
+                    format: int64
                   over_sla_count:
                     type: integer
                     format: int64
@@ -577876,6 +578673,9 @@ paths:
                           type: string
                         name:
                           type: string
+                        not_timed:
+                          type: integer
+                          format: int64
                         observed_duration_seconds:
                           type: number
                           format: double
@@ -586368,6 +587168,9 @@ paths:
                       min_response_ms:
                         type: number
                         format: double
+                      not_timed:
+                        type: integer
+                        format: int64
                       p50_ms:
                         type: number
                         format: double
@@ -587718,6 +588521,8 @@ paths:
                         items:
                           type: object
                           properties:
+                            not_timed:
+                              type: boolean
                             p95_group:
                               type: string
                             p95_ms:
@@ -588155,6 +588960,9 @@ paths:
                         error_pct:
                           type: number
                           format: double
+                        not_timed:
+                          type: integer
+                          format: int64
                         p95_ms:
                           type: number
                           format: double
@@ -609527,6 +610335,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -609559,6 +610373,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -610882,6 +611702,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -610914,6 +611740,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -614762,6 +615594,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -614934,6 +615772,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -615353,6 +616197,12 @@ paths:
                                 format: double
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -616914,6 +617764,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -617005,6 +617861,12 @@ paths:
                             no_ttfb_setup_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             tls:
                               type: integer
                               format: int64
@@ -617229,6 +618091,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -617549,6 +618417,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -618385,6 +619259,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -618885,6 +619765,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -618917,6 +619803,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -620295,6 +621187,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -620327,6 +621225,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -622275,6 +623179,12 @@ paths:
                               format: double
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -624243,6 +625153,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -624275,6 +625191,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -625555,6 +626477,12 @@ paths:
                           no_ttfb_setup_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           tls:
                             type: integer
                             format: int64
@@ -625778,6 +626706,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -625810,6 +626744,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -627318,6 +628258,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -627350,6 +628296,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -629570,6 +630522,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -629602,6 +630560,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -633872,6 +634836,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -633904,6 +634874,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -635227,6 +636203,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -635259,6 +636241,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -639107,6 +640095,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -639279,6 +640273,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -639698,6 +640698,12 @@ paths:
                                 format: double
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -641259,6 +642265,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -641350,6 +642362,12 @@ paths:
                             no_ttfb_setup_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             tls:
                               type: integer
                               format: int64
@@ -641574,6 +642592,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -641894,6 +642918,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -642730,6 +643760,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -643230,6 +644266,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -643262,6 +644304,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -644640,6 +645688,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -644672,6 +645726,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -646620,6 +647680,12 @@ paths:
                               format: double
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -648588,6 +649654,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -648620,6 +649692,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -649900,6 +650978,12 @@ paths:
                           no_ttfb_setup_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           tls:
                             type: integer
                             format: int64
@@ -650123,6 +651207,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -650155,6 +651245,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -651663,6 +652759,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -651695,6 +652797,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -653915,6 +655023,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -653947,6 +655061,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -668056,6 +669176,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -668088,6 +669214,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -669411,6 +670543,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -669443,6 +670581,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -673291,6 +674435,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -673463,6 +674613,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -673882,6 +675038,12 @@ paths:
                                 format: double
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -675443,6 +676605,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -675534,6 +676702,12 @@ paths:
                             no_ttfb_setup_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             tls:
                               type: integer
                               format: int64
@@ -675758,6 +676932,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -676078,6 +677258,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -676914,6 +678100,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -677414,6 +678606,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -677446,6 +678644,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -678824,6 +680028,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -678856,6 +680066,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -680804,6 +682020,12 @@ paths:
                               format: double
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -682772,6 +683994,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -682804,6 +684032,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -684084,6 +685318,12 @@ paths:
                           no_ttfb_setup_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           tls:
                             type: integer
                             format: int64
@@ -684307,6 +685547,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -684339,6 +685585,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -685847,6 +687099,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -685879,6 +687137,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -688099,6 +689363,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -688131,6 +689401,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -700488,6 +701764,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -700660,6 +701942,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -701079,6 +702367,12 @@ paths:
                                 format: double
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -702640,6 +703934,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -702731,6 +704031,12 @@ paths:
                             no_ttfb_setup_ms:
                               type: number
                               format: double
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             tls:
                               type: integer
                               format: int64
@@ -702955,6 +704261,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -703275,6 +704587,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -704111,6 +705429,12 @@ paths:
                                 format: int64
                               name:
                                 type: string
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               p50_ms:
                                 type: number
                                 format: double
@@ -704559,6 +705883,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -704591,6 +705921,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -705969,6 +707305,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -706001,6 +707343,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -707949,6 +709297,12 @@ paths:
                               format: double
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -709917,6 +711271,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -709949,6 +711309,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -711229,6 +712595,12 @@ paths:
                           no_ttfb_setup_ms:
                             type: number
                             format: double
+                          not_timed:
+                            type: integer
+                            format: int64
+                          not_timed_errors:
+                            type: integer
+                            format: int64
                           tls:
                             type: integer
                             format: int64
@@ -711452,6 +712824,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -711484,6 +712862,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -712992,6 +714376,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -713024,6 +714414,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -715244,6 +716640,12 @@ paths:
                               format: int64
                             name:
                               type: string
+                            not_timed:
+                              type: integer
+                              format: int64
+                            not_timed_errors:
+                              type: integer
+                              format: int64
                             p50_ms:
                               type: number
                               format: double
@@ -715276,6 +716678,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -732384,6 +733792,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -732520,6 +733934,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -735210,6 +736630,12 @@ paths:
                                 no_ttfb_setup_ms:
                                   type: number
                                   format: double
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 tls:
                                   type: integer
                                   format: int64
@@ -736487,6 +737913,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -736662,6 +738094,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -737090,6 +738528,12 @@ paths:
                                   format: double
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -738152,6 +739596,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -738244,6 +739694,12 @@ paths:
                               no_ttfb_setup_ms:
                                 type: number
                                 format: double
+                              not_timed:
+                                type: integer
+                                format: int64
+                              not_timed_errors:
+                                type: integer
+                                format: int64
                               tls:
                                 type: integer
                                 format: int64
@@ -738363,6 +739819,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -738684,6 +740146,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double
@@ -739446,6 +740914,12 @@ paths:
                                   format: int64
                                 name:
                                   type: string
+                                not_timed:
+                                  type: integer
+                                  format: int64
+                                not_timed_errors:
+                                  type: integer
+                                  format: int64
                                 p50_ms:
                                   type: number
                                   format: double

@@ -362,8 +362,9 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 // chart points' ui_max_ms and their millisecond stretches; MP7.2: the
 // timing rows' launch; MP1.3: device_selector and availability_notes; IOS1:
 // the timing rows' ready_before_tap and the section's timing_notes, and again
-// for response times over the timed rows only and the not_timed SLA status;
-// IOS2: the device rows' not_responding_unavailable).
+// for response times over the timed rows only and the not_timed SLA status, and
+// again for no response time at all where no row was timed; IOS2: the device
+// rows' not_responding_unavailable and crash reasons, and launches not counted).
 const runArchiveReportComputationRevision = "report-compute.ios2"
 
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {

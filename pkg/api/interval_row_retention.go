@@ -504,6 +504,9 @@ type archiveHistoryRow struct {
 	TotalErrors         int64                                  `json:"total_errors"`
 	SLAEligible         *int64                                 `json:"sla_eligible,omitempty"`
 	SLAMissed           *int64                                 `json:"sla_missed,omitempty"`
+	NotTimed            int64                                  `json:"not_timed,omitempty"`
+	NotTimedErrors      int64                                  `json:"not_timed_errors,omitempty"`
+	PercentileQuality   string                                 `json:"percentile_quality,omitempty"`
 	P50Ms               float64                                `json:"p50_ms"`
 	P90Ms               float64                                `json:"p90_ms"`
 	P95Ms               float64                                `json:"p95_ms"`
@@ -620,6 +623,8 @@ func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
 		TotalErrors:         row.TotalErrors,
 		SLAEligible:         cloneInt64Ptr(row.SLAEligible),
 		SLAMissed:           cloneInt64Ptr(row.SLAMissed),
+		NotTimed:            row.NotTimed,
+		NotTimedErrors:      row.NotTimedErrors,
 		P50Ms:               row.P50Ms,
 		P90Ms:               row.P90Ms,
 		P95Ms:               row.P95Ms,
@@ -640,6 +645,9 @@ func archiveHistoryRowToLiveMetrics(row *archiveHistoryRow) *LiveMetrics {
 		BrowserByDevice:     row.BrowserByDevice,
 		Device:              row.Device.Sanitized(),
 		Latency:             row.Latency,
+	}
+	if row.NotTimed > 0 && !archivePercentileAvailable(row.PercentileQuality) {
+		live.PercentileQuality = archivePercentileQualityUnavailable
 	}
 	if telemetry := row.Telemetry; telemetry != nil {
 		live.Telemetry = &TelemetryHealth{
@@ -679,6 +687,9 @@ func archiveIntervalTransactionsToLive(records map[string]*IntervalTransactionMe
 			SLAEligible: cloneInt64Ptr(record.SLAEligible),
 			SLAMissed:   cloneInt64Ptr(record.SLAMissed),
 			AvgMs:       record.AvgMs,
+			NotTimed:    record.NotTimed,
+
+			PercentileQuality: notTimedQuality("", record.Count, record.NotTimed),
 		}
 	}
 	if len(transactions) == 0 {

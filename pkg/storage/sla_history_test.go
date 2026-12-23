@@ -134,3 +134,19 @@ func TestSQLiteSLAHistoryRoundTripAndCompaction(t *testing.T) {
 		t.Fatalf("colliding known+absent SLA merge must become nil, got %+v", shared)
 	}
 }
+
+// Attempts that were not timed are counted and are in no average.
+func TestMergedIntervalTransactionsWeighTimedAttempts(t *testing.T) {
+	merged := map[string]*IntervalTransactionRecord{}
+	mergeIntervalSummaryTransaction(merged, "Open", &IntervalTransactionRecord{Count: 10, NotTimed: 10})
+	mergeIntervalSummaryTransaction(merged, "Open", &IntervalTransactionRecord{Count: 10, AvgMs: 2000})
+	mergeIntervalSummaryTransaction(merged, "Open", &IntervalTransactionRecord{Count: 4, NotTimed: 4})
+	if got := merged["Open"]; got.Count != 24 || got.NotTimed != 14 || got.AvgMs != 2000 {
+		t.Fatalf("merged = %+v, want 24 attempts, 14 not timed, 2000 ms", got)
+	}
+	mergeIntervalSummaryTransaction(merged, "Never", &IntervalTransactionRecord{Count: 1, NotTimed: 1})
+	mergeIntervalSummaryTransaction(merged, "Never", &IntervalTransactionRecord{Count: 1, NotTimed: 1})
+	if got := merged["Never"]; got.NotTimed != 2 || got.AvgMs != 0 {
+		t.Fatalf("merged without a timed attempt = %+v", got)
+	}
+}

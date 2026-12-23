@@ -1614,9 +1614,9 @@ type LiveMetrics struct {
 	PercentileQuality  string   `json:"percentile_quality,omitempty"`
 	// NotTimed counts the window's transactions holding a device step whose
 	// screen was already there before its command (NotTimedErrors the failed
-	// ones). P50Ms to P99Ms leave them out and are zero when no transaction
-	// was timed. A run on generators does not report them: its percentiles
-	// include such transactions.
+	// ones). They are in the counts and in none of the times. When no
+	// transaction was timed the times are zero and PercentileQuality is
+	// "unavailable". Generators that predate the counts send none.
 	NotTimed       int64   `json:"not_timed,omitempty"`
 	NotTimedErrors int64   `json:"not_timed_errors,omitempty"`
 	AvgDNSMs       float64 `json:"avg_dns_ms,omitempty"`
@@ -2033,6 +2033,8 @@ type DiagnosticSample struct {
 
 type goalControllerState struct {
 	breachStartedAt         *time.Time
+	latencyBreach           bool       // the breach is, or was last seen as, one of the P95 goal
+	latencyHeldAt           *time.Time // the last window that only held that breach
 	lastScaleAt             *time.Time
 	lastScaleDirection      string
 	lastScaleReason         string
@@ -2130,18 +2132,21 @@ type TxMetrics struct {
 	CorrelationCount   int64                   `json:"correlation_count,omitempty"`
 	Count              int64                   `json:"count"`
 	Errors             int64                   `json:"errors"`
-	SLAEligible        *int64                  `json:"sla_eligible,omitempty"`
-	SLAMissed          *int64                  `json:"sla_missed,omitempty"`
-	BytesSent          int64                   `json:"bytes_sent,omitempty"`
-	BytesReceived      int64                   `json:"bytes_received,omitempty"`
-	ByteEvidence       string                  `json:"byte_evidence,omitempty"`
-	ByteSamples        int64                   `json:"byte_samples,omitempty"`
-	AvgMs              float64                 `json:"avg_ms"`
-	P50Ms              float64                 `json:"p50_ms"`
-	P90Ms              float64                 `json:"p90_ms"`
-	P95Ms              float64                 `json:"p95_ms,omitempty"`
-	P99Ms              float64                 `json:"p99_ms"`
-	PercentileQuality  string                  `json:"percentile_quality,omitempty"`
+	// NotTimed and NotTimedErrors are as on LiveMetrics, for this name.
+	NotTimed          int64   `json:"not_timed,omitempty"`
+	NotTimedErrors    int64   `json:"not_timed_errors,omitempty"`
+	SLAEligible       *int64  `json:"sla_eligible,omitempty"`
+	SLAMissed         *int64  `json:"sla_missed,omitempty"`
+	BytesSent         int64   `json:"bytes_sent,omitempty"`
+	BytesReceived     int64   `json:"bytes_received,omitempty"`
+	ByteEvidence      string  `json:"byte_evidence,omitempty"`
+	ByteSamples       int64   `json:"byte_samples,omitempty"`
+	AvgMs             float64 `json:"avg_ms"`
+	P50Ms             float64 `json:"p50_ms"`
+	P90Ms             float64 `json:"p90_ms"`
+	P95Ms             float64 `json:"p95_ms,omitempty"`
+	P99Ms             float64 `json:"p99_ms"`
+	PercentileQuality string  `json:"percentile_quality,omitempty"`
 	// DurationSketch is the mergeable distribution behind the percentiles;
 	// DurationDigest is kept for consumers that predate it.
 	DurationSketch *engine.DurationSketchSnapshot `json:"-"`
@@ -2172,6 +2177,7 @@ type TransactionGroupShare struct {
 	TPS         float64 `json:"tps"`
 	Count       int64   `json:"count"`
 	Errors      int64   `json:"errors"`
+	NotTimed    int64   `json:"not_timed,omitempty"` // in Count, not in the times
 	SLAEligible *int64  `json:"sla_eligible,omitempty"`
 	SLAMissed   *int64  `json:"sla_missed,omitempty"`
 	AvgMs       float64 `json:"avg_ms"`
@@ -2286,11 +2292,14 @@ type GroupLiveMetrics struct {
 	GoalWindowTPS       float64  `json:"goal_window_tps,omitempty"`        // goal run: TPS over goalThroughputWindow
 	GoalWindowTargetTPS float64  `json:"goal_window_target_tps,omitempty"` // the targets in force over that window, averaged
 	GoalGapPct          *float64 `json:"goal_gap_pct,omitempty"`           // signed: + under target, - over
-	AvgResponseMs       float64  `json:"avg_response_ms"`
-	P50Ms               float64  `json:"p50_ms"`
-	P90Ms               float64  `json:"p90_ms"`
-	P95Ms               float64  `json:"p95_ms,omitempty"`
-	P99Ms               float64  `json:"p99_ms"`
+	// NotTimed and NotTimedErrors are as on LiveMetrics, for this group.
+	NotTimed       int64   `json:"not_timed,omitempty"`
+	NotTimedErrors int64   `json:"not_timed_errors,omitempty"`
+	AvgResponseMs  float64 `json:"avg_response_ms"`
+	P50Ms          float64 `json:"p50_ms"`
+	P90Ms          float64 `json:"p90_ms"`
+	P95Ms          float64 `json:"p95_ms,omitempty"`
+	P99Ms          float64 `json:"p99_ms"`
 	// PercentileQuality has the same provenance vocabulary as an archived
 	// interval summary. It is normally omitted from live metrics and populated
 	// when distributed archive finalization must distinguish a source-generator

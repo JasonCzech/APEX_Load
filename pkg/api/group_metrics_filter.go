@@ -496,7 +496,7 @@ func clearLivePerformanceMetrics(live *LiveMetrics) {
 	live.P90Ms = 0
 	live.P95Ms = 0
 	live.P99Ms = 0
-	live.NotTimed, live.NotTimedErrors = 0, 0 // the groups' percentiles below include them
+	live.NotTimed, live.NotTimedErrors = 0, 0
 	live.PercentileQuality = ""
 	// Network phases have no group dimension: fleet-wide averages beside a
 	// group's own average response time would not add up to it.
@@ -549,15 +549,17 @@ func applySelectedGroupAggregate(live *LiveMetrics, selected []*GroupLiveMetrics
 		live.Requests += group.Requests
 		live.RequestErrors += group.RequestErrors
 		live.RequestRate += group.RequestRate
-		if groupAttempts > 0 {
-			attempts += groupAttempts
-			weightedDuration += group.AvgResponseMs * float64(groupAttempts)
-			weightedPercentiles["p50"] += group.P50Ms * float64(groupAttempts)
-			weightedPercentiles["p90"] += group.P90Ms * float64(groupAttempts)
-			weightedPercentiles["p95"] += group.P95Ms * float64(groupAttempts)
-			weightedPercentiles["p99"] += group.P99Ms * float64(groupAttempts)
-			percentileWeight += groupAttempts
-			if part := engine.DurationSketchForCount(group.DurationSketch, groupAttempts); part != nil {
+		live.NotTimed += group.NotTimed
+		live.NotTimedErrors += group.NotTimedErrors
+		attempts += groupAttempts
+		if timed := engine.TimedCount(groupAttempts, group.NotTimed); timed > 0 {
+			weightedDuration += group.AvgResponseMs * float64(timed)
+			weightedPercentiles["p50"] += group.P50Ms * float64(timed)
+			weightedPercentiles["p90"] += group.P90Ms * float64(timed)
+			weightedPercentiles["p95"] += group.P95Ms * float64(timed)
+			weightedPercentiles["p99"] += group.P99Ms * float64(timed)
+			percentileWeight += timed
+			if part := engine.DurationSketchForCount(group.DurationSketch, timed); part != nil {
 				mergedSketch.Merge(part)
 			} else {
 				sketched = false
@@ -572,12 +574,16 @@ func applySelectedGroupAggregate(live *LiveMetrics, selected []*GroupLiveMetrics
 		}
 	}
 
+	if percentileWeight > 0 {
+		live.AvgResponseMs = weightedDuration / float64(percentileWeight)
+	}
 	if attempts > 0 {
-		live.AvgResponseMs = weightedDuration / float64(attempts)
 		live.ErrorPct = float64(live.TotalErrors) / float64(attempts) * 100
 	}
 	applySelectedGroupRunTotals(live, selected)
 	switch {
+	case noResponseTime(attempts, live.NotTimed):
+		live.PercentileQuality = archivePercentileQualityUnavailable
 	case sketched && mergedSketch.Count() > 0:
 		live.P50Ms = mergedSketch.Quantile(0.50) / 1_000_000
 		live.P90Ms = mergedSketch.Quantile(0.90) / 1_000_000

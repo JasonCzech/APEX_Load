@@ -558,7 +558,7 @@ func TestIOSSlowStateDoesNotFailAWait(t *testing.T) {
 // The first second after a tap belongs to the looks for its screen: the
 // state would still say "in front".
 func TestIOSStateIsNotAskedRightAfterATap(t *testing.T) {
-	fake := &fakeAppium{looks: 2, readyAfter: 1_000_000}
+	fake := &fakeAppium{looks: 2, readyAfter: 1_000_000, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 	device := startShop(t, fake, nil)
 	device.ios.due = time.Time{}
 	started := time.Now()

@@ -257,7 +257,7 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 				a.errors++
 				continue
 			}
-			if protocolmetrics.DeviceStepMark(tx.ProtocolEvidence, protocolmetrics.DeviceStepIdleWaitIncludedKey) {
+			if protocolmetrics.DeviceIdleWaitIncluded(tx.ProtocolEvidence) {
 				a.idleWait++
 			}
 			a.total += tx.DurationMs

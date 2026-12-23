@@ -984,6 +984,12 @@ message MetricAggregate {
   PhaseSketches phase_sketches = 28;
   optional int64 sla_eligible = 29;
   optional int64 sla_missed = 30;
+  // Samples holding a device step that was not timed, and the failed ones.
+  // They are in count and errors only: the averages, percentiles, phases and
+  // distributions above cover count - not_timed samples. A generator that
+  // predates them sends none.
+  int64 not_timed = 31;
+  int64 not_timed_errors = 32;
 }
 
 // Version 1 network-phase sketches. An unset phase had no sample in it.
@@ -1321,6 +1327,8 @@ message TransactionMetric {
   string hierarchy = 22;
   string phase = 23;
   string page_name = 24;
+  // The row holds a device step that was not timed: it has no response time.
+  bool not_timed = 26;
 }
 
 message GeneratorStats {

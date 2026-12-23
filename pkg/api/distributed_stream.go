@@ -16,6 +16,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/api/testexec"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 	grpcCodes "google.golang.org/grpc/codes"
 	grpcStatus "google.golang.org/grpc/status"
@@ -2077,7 +2078,11 @@ func accumulateRemoteTransactionResponseTimeSLALegacy(test *ManagedTest, target 
 			continue
 		}
 		judge := dsl.NewTransactionSLAJudgeFromResolved(policy, 0)
-		decision := judge.JudgeSample(true, transaction.Name, transaction.Success, transaction.DurationMs, nil)
+		var dimensions map[string]string
+		if transaction.NotTimed {
+			dimensions = map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionNotTimed}
+		}
+		decision := judge.JudgeSample(true, transaction.Name, transaction.Success, transaction.DurationMs, dimensions)
 		if decision.Judgement != dsl.TransactionSLAExcludedError &&
 			decision.Judgement != dsl.TransactionSLAMet &&
 			decision.Judgement != dsl.TransactionSLAMissed {

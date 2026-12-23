@@ -67,9 +67,9 @@ func baselineIdleWaitWarning(current, baseline *baselineComparisonRun) string {
 	case current.idleWaitSteps > 0 && baseline.idleWaitSteps > 0:
 		return fmt.Sprintf("%s: device step times of both runs may include the driver's wait for the app to be still (warning %s: %s of the current run, %s of this baseline), so a change can come from the wait and not from the app", baseline.identity.Name, protocol.WarningIdleWaitIncluded, runs(current.idleWaitSteps), runs(baseline.idleWaitSteps))
 	case current.idleWaitSteps > 0:
-		return fmt.Sprintf("%s: device step times of the current run may include the driver's wait for the app to be still (warning %s: %s) and this baseline's do not, so the times of those steps are not judged; a transaction that holds such a step includes the wait too", baseline.identity.Name, protocol.WarningIdleWaitIncluded, runs(current.idleWaitSteps))
+		return fmt.Sprintf("%s: device step times of the current run may include the driver's wait for the app to be still (warning %s: %s) and this baseline's do not, so the times of those steps, and of the transactions holding one, are not judged", baseline.identity.Name, protocol.WarningIdleWaitIncluded, runs(current.idleWaitSteps))
 	case baseline.idleWaitSteps > 0:
-		return fmt.Sprintf("%s: device step times of this baseline may include the driver's wait for the app to be still (warning %s: %s) and the current run's do not, so the times of those steps are not judged; a transaction that holds such a step includes the wait too", baseline.identity.Name, protocol.WarningIdleWaitIncluded, runs(baseline.idleWaitSteps))
+		return fmt.Sprintf("%s: device step times of this baseline may include the driver's wait for the app to be still (warning %s: %s) and the current run's do not, so the times of those steps, and of the transactions holding one, are not judged", baseline.identity.Name, protocol.WarningIdleWaitIncluded, runs(baseline.idleWaitSteps))
 	}
 	return ""
 }

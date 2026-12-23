@@ -374,7 +374,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		report.Overview.P90Ms = times.P90Ms
 		report.Overview.P95Ms = times.P95Ms
 		report.Overview.P99Ms = times.P99Ms
-		report.Overview.PercentileQuality = times.PercentileQuality
+		report.Overview.PercentileQuality, report.Overview.NotTimed = times.PercentileQuality, times.NotTimed
 	}
 	if len(errorPatterns) > 0 {
 		report.ErrorPatterns = make([]RunArchiveErrorPattern, 0, len(errorPatterns))
@@ -631,6 +631,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 			PercentileQuality:      summary.PercentileQuality,
 			TotalTx:                summary.TotalTx,
 			TotalErrors:            summary.TotalErrors,
+			NotTimed:               summary.NotTimed,
 			SLAEligible:            summarySLAEligible,
 			SLAMissed:              summarySLAMissed,
 			Transactions:           txSLAPoints,
@@ -756,6 +757,7 @@ type archiveLoadLevelAccumulator struct {
 	duration    float64
 	requests    int64
 	errors      int64
+	notTimed    int64
 	tps         float64
 	durations   *engine.DurationDistributionMerge
 	sampleCount int
@@ -775,24 +777,24 @@ func buildRunArchiveLoadLevelSummaries(summaries []IntervalSummaryRecord) []RunA
 				accumulator = &archiveLoadLevelAccumulator{level: level, durations: engine.NewDurationDistributionMerge()}
 				accumulators[key] = accumulator
 			}
-			var requests, errors int64
+			var requests, errors, notTimed int64
 			var throughput float64
 			if level.Group == "__total__" {
-				requests, errors = summary.TotalTx, summary.TotalErrors
+				requests, errors, notTimed = summary.TotalTx, summary.TotalErrors, summary.NotTimed
 				throughput = summary.TPS
 			} else if metrics := summary.Groups[level.Group]; metrics != nil {
-				requests, errors = metrics.Transactions, metrics.Errors
+				requests, errors, notTimed = metrics.Transactions, metrics.Errors, metrics.NotTimed
 				throughput = metrics.TPS
 			} else {
 				continue
 			}
-			attempts := requests + errors
-			if attempts > 0 {
-				accumulator.durations.Add(attempts, summary.LoadLevelDurationDigests[level.Group], summary.LoadLevelDurationSketches[level.Group])
+			if timed := engine.TimedCount(requests+errors, notTimed); timed > 0 {
+				accumulator.durations.Add(timed, summary.LoadLevelDurationDigests[level.Group], summary.LoadLevelDurationSketches[level.Group])
 			}
 			accumulator.duration += seconds
 			accumulator.requests += requests
 			accumulator.errors += errors
+			accumulator.notTimed += notTimed
 			if seconds > 0 {
 				accumulator.tps += throughput * seconds
 			}
@@ -817,7 +819,9 @@ func buildRunArchiveLoadLevelSummaries(summaries []IntervalSummaryRecord) []RunA
 		}
 		var p50, p90, p95, p99 float64
 		quality := ""
-		if accumulator.durations.Kind() != "" && accumulator.durations.Count() == attempts {
+		if noResponseTime(attempts, accumulator.notTimed) {
+			quality = archivePercentileQualityUnavailable
+		} else if accumulator.durations.Kind() != "" && accumulator.durations.Count() == engine.TimedCount(attempts, accumulator.notTimed) {
 			p50 = accumulator.durations.Quantile(0.50) / float64(time.Millisecond)
 			p90 = accumulator.durations.Quantile(0.90) / float64(time.Millisecond)
 			p95 = accumulator.durations.Quantile(0.95) / float64(time.Millisecond)
@@ -828,7 +832,7 @@ func buildRunArchiveLoadLevelSummaries(summaries []IntervalSummaryRecord) []RunA
 			Group: accumulator.level.Group, StageIndex: accumulator.level.StageIndex, Name: accumulator.level.Name,
 			TargetVUsers: accumulator.level.TargetVUsers, TargetTPS: accumulator.level.TargetTPS, Kind: accumulator.level.Kind,
 			ConfiguredDuration:      accumulator.level.Duration,
-			ObservedDurationSeconds: observedDuration, Requests: accumulator.requests, Errors: accumulator.errors,
+			ObservedDurationSeconds: observedDuration, Requests: accumulator.requests, Errors: accumulator.errors, NotTimed: accumulator.notTimed,
 			ErrorRatePct: errorPct, Throughput: accumulator.tps / weight, P50Ms: p50,
 			P90Ms: p90, P95Ms: p95, P99Ms: p99, PercentileQuality: quality,
 			Partial: configured > 0 && observedDuration+0.001 < configured.Seconds(),

@@ -124,6 +124,10 @@ func shiftGoalControllerForPause(state *goalControllerState, pauseDelta time.Dur
 		shifted := state.breachStartedAt.Add(pauseDelta)
 		state.breachStartedAt = &shifted
 	}
+	if state.latencyHeldAt != nil {
+		shifted := state.latencyHeldAt.Add(pauseDelta)
+		state.latencyHeldAt = &shifted
+	}
 	if state.lastScaleAt != nil {
 		shifted := state.lastScaleAt.Add(pauseDelta)
 		state.lastScaleAt = &shifted

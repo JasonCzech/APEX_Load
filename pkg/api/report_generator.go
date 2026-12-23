@@ -210,6 +210,15 @@ var profileHTMLFuncMap = template.FuncMap{
 	"msValue": func(value float64) string {
 		return strings.TrimSuffix(formatReportMs(value), " ms")
 	},
+	// notTimed marks a row that has no response time; f0Time and msTime are
+	// f0 and msValue for a response time of the row.
+	"notTimed": func(of responseTimed) bool { return of.noResponseTime() },
+	"f0Time": func(of responseTimed, value float64) string {
+		return reportResponseTime(of, value, func(value float64) string { return groupThousands(fmt.Sprintf("%.0f", value)) })
+	},
+	"msTime": func(of responseTimed, value float64) string {
+		return strings.TrimSuffix(reportResponseTime(of, value, formatReportMs), " ms")
+	},
 	"join": func(values []string) string {
 		return strings.Join(values, ", ")
 	},

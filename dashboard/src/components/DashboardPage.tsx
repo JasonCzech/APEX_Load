@@ -46,6 +46,7 @@ import './DashboardPage.css'
 import { aggregateDashboardTpsHistory } from './dashboardAggregateHistory'
 import { RECENT_AVERAGE_LABEL, RECENT_AVERAGE_WINDOW, recentMetricAverages, type RecentMetricAverages } from './testExecutionMetricsModel'
 import { formatFixed } from '../utils/numberFormat'
+import { hasNoResponseTime } from '../utils/responseTime'
 import { metricHeader } from '../metricLabels'
 import { formatDateTime as formatSharedDateTime } from '../utils/dateTime'
 import { insideRowDisclosure } from './rowDisclosure'
@@ -1067,8 +1068,9 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
       return { population, rate: test.live_metrics ? liveRate(test.live_metrics, population) : undefined }
     })
     const activeThroughput = rates.length > 0 && rates.every(item => Number.isFinite(item.rate)) ? formatActiveThroughput(rates as Array<{ population: LivePopulation; rate: number }>) : undefined
-    const avgLatency = activeLiveMetrics.length
-      ? activeLiveMetrics.reduce((sum, metrics) => sum + (metrics?.avg_response_ms || 0), 0) / activeLiveMetrics.length
+    const timedLiveMetrics = activeLiveMetrics.filter(metrics => !hasNoResponseTime(metrics))
+    const avgLatency = timedLiveMetrics.length
+      ? timedLiveMetrics.reduce((sum, metrics) => sum + (metrics?.avg_response_ms || 0), 0) / timedLiveMetrics.length
       : 0
     const errorRates = activeTests.map(test => liveRunErrorPercent(test.live_metrics))
     const avgError = errorRates.length > 0 && errorRates.every(rate => Number.isFinite(rate))
@@ -1399,7 +1401,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                           </td>
                           <td>{formatDateTime(test.ended_at || test.start_time || test.created_at)}</td>
                           <td className="num strong">{formatNumber(report.overview.peak_tps, 1)}</td>
-                          <td className="num">{formatNumber(report.overview.avg_response_ms)}</td>
+                          <td className="num">{hasNoResponseTime(report.overview) ? MISSING_VALUE : formatNumber(report.overview.avg_response_ms)}</td>
                           <td className={`num ${report.overview.error_pct > 0 ? 'text-danger strong' : ''}`}>
                             {formatReportPercent(report.overview.error_pct)}
                           </td>
@@ -1504,7 +1506,7 @@ export default function DashboardPage({ testStatuses, metricsHistory, connection
                           <span className="dac-metric-label">{throughputLabel(throughputPopulation)} ({rateWindow})</span>
                         </div>
                         <div className="dac-metric">
-                          <span className="dac-metric-value">{cardArt === undefined ? MISSING_VALUE : formatFixed(cardArt, 0)}</span>
+                          <span className="dac-metric-value">{cardArt === undefined || Number.isNaN(cardArt) ? MISSING_VALUE : formatFixed(cardArt, 0)}</span>
                           <span className="dac-metric-label">{recent.art !== undefined ? `ART ms (${RECENT_AVERAGE_LABEL})` : 'ART ms'}</span>
                         </div>
                         <div className="dac-metric">

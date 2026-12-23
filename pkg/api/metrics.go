@@ -60,7 +60,7 @@ func applyTxPhaseSplit(metrics *TxMetrics) {
 	if metrics == nil {
 		return
 	}
-	metrics.AvgServerMs, metrics.AvgNoResponseMs, _, _ = phaseSplitFields(metrics.PhaseObserved, metrics.Count, metrics.AvgMs, metrics.AvgDNSMs, metrics.AvgConnectMs, metrics.AvgTLSMs, metrics.AvgTTFBMs)
+	metrics.AvgServerMs, metrics.AvgNoResponseMs, _, _ = phaseSplitFields(metrics.PhaseObserved, engine.TimedCount(metrics.Count, metrics.NotTimed), metrics.AvgMs, metrics.AvgDNSMs, metrics.AvgConnectMs, metrics.AvgTLSMs, metrics.AvgTTFBMs)
 }
 
 func phaseSplitFields(observed *engine.PhaseObservations, count int64, avgMs, dnsMs, connectMs, tlsMs, ttfbMs float64) (serverMs, noResponseMs *float64, downloadMs float64, ok bool) {
@@ -94,6 +94,7 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 		P99Ms:                      float64(snap.P99.Microseconds()) / 1000.0,
 		NotTimed:                   snap.NotTimed,
 		NotTimedErrors:             snap.NotTimedErrors,
+		PercentileQuality:          notTimedQuality("", snap.Transactions+snap.Errors, snap.NotTimed),
 		AvgDNSMs:                   snap.AvgDNSMs,
 		AvgConnectMs:               snap.AvgConnectMs,
 		AvgTLSMs:                   snap.AvgTLSMs,
@@ -116,7 +117,7 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 		HTTPVersions:               buildRunArchiveHTTPVersionMix(snap.HTTPVersions, nil),
 		SampleWindowSeconds:        snap.Window.Seconds(),
 	}
-	applyLivePhaseSplit(live, snap.Transactions+snap.Errors)
+	applyLivePhaseSplit(live, engine.TimedCount(snap.Transactions+snap.Errors, snap.NotTimed))
 	live.Device = snap.Device.Clone()
 	if snap.Browser != nil {
 		live.Browser = &BrowserLiveMetrics{
@@ -232,6 +233,9 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 			P90Ms:                  float64(gm.P90.Microseconds()) / 1000.0,
 			P95Ms:                  float64(gm.P95.Microseconds()) / 1000.0,
 			P99Ms:                  float64(gm.P99.Microseconds()) / 1000.0,
+			NotTimed:               gm.NotTimed,
+			NotTimedErrors:         gm.NotTimedErrors,
+			PercentileQuality:      notTimedQuality("", gm.Transactions+gm.Errors, gm.NotTimed),
 			DurationDigest:         gm.DurationDigest,
 			DurationSketch:         gm.DurationSketch,
 		}
@@ -451,6 +455,10 @@ func buildTxMetricsFromAction(name string, am *engine.ActionMetrics, window time
 		P90Ms:            float64(am.P90.Microseconds()) / 1000.0,
 		P95Ms:            float64(am.P95.Microseconds()) / 1000.0,
 		P99Ms:            float64(am.P99.Microseconds()) / 1000.0,
+
+		NotTimed:          am.NotTimed,
+		NotTimedErrors:    am.NotTimedErrors,
+		PercentileQuality: notTimedQuality("", am.Count, am.NotTimed),
 	}
 	applyTxPhaseSplit(metrics)
 	return metrics

@@ -5815,8 +5815,14 @@ type MetricAggregate struct {
 	PhaseSketches *PhaseSketches `protobuf:"bytes,28,opt,name=phase_sketches,json=phaseSketches,proto3" json:"phase_sketches,omitempty"`
 	SlaEligible   *int64         `protobuf:"varint,29,opt,name=sla_eligible,json=slaEligible,proto3,oneof" json:"sla_eligible,omitempty"`
 	SlaMissed     *int64         `protobuf:"varint,30,opt,name=sla_missed,json=slaMissed,proto3,oneof" json:"sla_missed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Samples holding a device step that was not timed, and the failed ones.
+	// They are in count and errors only: the averages, percentiles, phases and
+	// distributions above cover count - not_timed samples. A generator that
+	// predates them sends none.
+	NotTimed       int64 `protobuf:"varint,31,opt,name=not_timed,json=notTimed,proto3" json:"not_timed,omitempty"`
+	NotTimedErrors int64 `protobuf:"varint,32,opt,name=not_timed_errors,json=notTimedErrors,proto3" json:"not_timed_errors,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MetricAggregate) Reset() {
@@ -6055,6 +6061,20 @@ func (x *MetricAggregate) GetSlaEligible() int64 {
 func (x *MetricAggregate) GetSlaMissed() int64 {
 	if x != nil && x.SlaMissed != nil {
 		return *x.SlaMissed
+	}
+	return 0
+}
+
+func (x *MetricAggregate) GetNotTimed() int64 {
+	if x != nil {
+		return x.NotTimed
+	}
+	return 0
+}
+
+func (x *MetricAggregate) GetNotTimedErrors() int64 {
+	if x != nil {
+		return x.NotTimedErrors
 	}
 	return 0
 }
@@ -8631,8 +8651,10 @@ type TransactionMetric struct {
 	Hierarchy        string                 `protobuf:"bytes,22,opt,name=hierarchy,proto3" json:"hierarchy,omitempty"`
 	Phase            string                 `protobuf:"bytes,23,opt,name=phase,proto3" json:"phase,omitempty"`
 	PageName         string                 `protobuf:"bytes,24,opt,name=page_name,json=pageName,proto3" json:"page_name,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The row holds a device step that was not timed: it has no response time.
+	NotTimed      bool `protobuf:"varint,26,opt,name=not_timed,json=notTimed,proto3" json:"not_timed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TransactionMetric) Reset() {
@@ -8838,6 +8860,13 @@ func (x *TransactionMetric) GetPageName() string {
 		return x.PageName
 	}
 	return ""
+}
+
+func (x *TransactionMetric) GetNotTimed() bool {
+	if x != nil {
+		return x.NotTimed
+	}
+	return false
 }
 
 type GeneratorStats struct {
@@ -11531,7 +11560,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\n" +
 	"zero_count\x18\a \x01(\x04R\tzeroCount\x12\x1c\n" +
 	"\tcollapsed\x18\b \x01(\bR\tcollapsed\x122\n" +
-	"\x04bins\x18\t \x03(\v2\x1e.apexload.v1.DurationSketchBinR\x04bins\"\xcc\t\n" +
+	"\x04bins\x18\t \x03(\v2\x1e.apexload.v1.DurationSketchBinR\x04bins\"\x93\n" +
+	"\n" +
 	"\x0fMetricAggregate\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fdependency_type\x18\x02 \x01(\tR\x0edependencyType\x12+\n" +
@@ -11567,7 +11597,9 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0ephase_sketches\x18\x1c \x01(\v2\x1a.apexload.v1.PhaseSketchesR\rphaseSketches\x12&\n" +
 	"\fsla_eligible\x18\x1d \x01(\x03H\x00R\vslaEligible\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"sla_missed\x18\x1e \x01(\x03H\x01R\tslaMissed\x88\x01\x01B\x0f\n" +
+	"sla_missed\x18\x1e \x01(\x03H\x01R\tslaMissed\x88\x01\x01\x12\x1b\n" +
+	"\tnot_timed\x18\x1f \x01(\x03R\bnotTimed\x12(\n" +
+	"\x10not_timed_errors\x18  \x01(\x03R\x0enotTimedErrorsB\x0f\n" +
 	"\r_sla_eligibleB\r\n" +
 	"\v_sla_missed\"\xd4\x02\n" +
 	"\rPhaseSketches\x12\x18\n" +
@@ -11914,7 +11946,7 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\n" +
 	"_encode_msB\f\n" +
 	"\n" +
-	"_decode_ms\"\xe9\x06\n" +
+	"_decode_ms\"\x86\a\n" +
 	"\x11TransactionMetric\x12,\n" +
 	"\x12worker_duration_ms\x18\x19 \x01(\x01R\x10workerDurationMs\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
@@ -11945,7 +11977,8 @@ const file_api_proto_generator_proto_rawDesc = "" +
 	"\x0fnetwork_profile\x18\x15 \x01(\tR\x0enetworkProfile\x12\x1c\n" +
 	"\thierarchy\x18\x16 \x01(\tR\thierarchy\x12\x14\n" +
 	"\x05phase\x18\x17 \x01(\tR\x05phase\x12\x1b\n" +
-	"\tpage_name\x18\x18 \x01(\tR\bpageName\"\x8e\x10\n" +
+	"\tpage_name\x18\x18 \x01(\tR\bpageName\x12\x1b\n" +
+	"\tnot_timed\x18\x1a \x01(\bR\bnotTimed\"\x8e\x10\n" +
 	"\x0eGeneratorStats\x121\n" +
 	"\x14completed_iterations\x18& \x01(\x03R\x13completedIterations\x12#\n" +
 	"\ractive_vusers\x18\x01 \x01(\x05R\factiveVusers\x12\x1f\n" +

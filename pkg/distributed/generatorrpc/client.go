@@ -436,23 +436,29 @@ type MetricAggregate struct {
 	DependencyTarget string
 	Count            int64
 	Errors           int64
-	AvgMs            float64
-	P50Ms            float64
-	P90Ms            float64
-	P95Ms            float64
-	P99Ms            float64
-	AvgDNSMs         float64
-	AvgConnectMs     float64
-	AvgTLSMs         float64
-	AvgTTFBMs        float64
-	BytesSent        int64
-	BytesReceived    int64
-	ByteEvidence     string
-	ByteSamples      int64
-	TPS              float64
-	DurationDigest   *engine.TDigestSnapshot
-	DurationSketch   *engine.DurationSketchSnapshot
-	Exemplars        []engine.TraceExemplar
+	// NotTimed counts the rows holding a device step that was not timed and
+	// NotTimedErrors the failed ones: in Count and Errors, and in none of the
+	// times and distributions, which cover timed() rows. Zero from a
+	// generator that predates them.
+	NotTimed       int64
+	NotTimedErrors int64
+	AvgMs          float64
+	P50Ms          float64
+	P90Ms          float64
+	P95Ms          float64
+	P99Ms          float64
+	AvgDNSMs       float64
+	AvgConnectMs   float64
+	AvgTLSMs       float64
+	AvgTTFBMs      float64
+	BytesSent      int64
+	BytesReceived  int64
+	ByteEvidence   string
+	ByteSamples    int64
+	TPS            float64
+	DurationDigest *engine.TDigestSnapshot
+	DurationSketch *engine.DurationSketchSnapshot
+	Exemplars      []engine.TraceExemplar
 	// PhaseObserved counts samples that spent time in DNS, connect and TLS;
 	// nil when unknown (a generator that predates it).
 	PhaseObserved *engine.PhaseObservations
@@ -466,6 +472,11 @@ type MetricAggregate struct {
 	// their percentiles could not come from a merged sketch. It is never
 	// sent.
 	PercentileQuality string
+}
+
+// timed is how many of the aggregate's rows have a response time.
+func (a *MetricAggregate) timed() int64 {
+	return engine.TimedCount(a.Count, a.NotTimed)
 }
 
 type BrowserMetrics struct {
@@ -557,6 +568,9 @@ type TransactionMetric struct {
 	SOAPOperation    string
 	ServerTelemetry  *ServerTelemetry
 	Snapshot         *protocol.ErrorSnapshot
+	// NotTimed marks a row that holds a device step that was not timed
+	// (protocol.DeviceRowNotTimed): its DurationMs is no response time.
+	NotTimed bool
 }
 
 type StopResult struct {
@@ -2114,6 +2128,7 @@ func metricsBatchFromProto(batch *pb.MetricsBatch) MetricsBatch {
 			SOAPOperation:    tx.GetSoapOperation(),
 			ServerTelemetry:  serverTelemetry,
 			Snapshot:         snapshot,
+			NotTimed:         tx.GetNotTimed(),
 		})
 	}
 
@@ -2485,6 +2500,7 @@ func metricAggregateFromProto(value *pb.MetricAggregate) *MetricAggregate {
 		DependencyTarget: value.GetDependencyTarget(),
 		Count:            value.GetCount(),
 		Errors:           value.GetErrors(),
+		NotTimed:         min(max(value.GetNotTimed(), 0), value.GetCount()),
 		AvgMs:            value.GetAvgMs(),
 		P50Ms:            value.GetP50Ms(),
 		P90Ms:            value.GetP90Ms(),
@@ -2505,12 +2521,15 @@ func metricAggregateFromProto(value *pb.MetricAggregate) *MetricAggregate {
 		JavaHTTP:         javaHTTPSummaryForCount(javaHTTPSummaryFromProto(value.GetJavaHttp()), value.GetCount()),
 		Messaging:        messagingSummaryFromJSON(value.GetMessagingSummaryJson(), value.GetMessagingVersion()),
 		MessagingVersion: value.GetMessagingVersion(),
-		PhaseObserved:    phaseObservationsFromProto(value.GetPhaseObserved(), value.GetCount()),
 		Exemplars:        traceExemplarsFromProto(value.GetExemplars()),
 		SLAEligible:      cloneInt64Ptr(value.SlaEligible),
 		SLAMissed:        cloneInt64Ptr(value.SlaMissed),
 	}
-	out.PhaseSketches = phaseSketchesFromProto(value.GetPhaseSketches(), out.PhaseObserved, out.Count)
+	out.NotTimedErrors = min(max(value.GetNotTimedErrors(), 0), out.NotTimed)
+	if out.PhaseObserved = phaseObservationsFromProto(value.GetPhaseObserved(), out.timed()); out.PhaseObserved != nil {
+		out.PhaseObserved.NotTimed, out.PhaseObserved.NotTimedErrors = out.NotTimed, out.NotTimedErrors
+	}
+	out.PhaseSketches = phaseSketchesFromProto(value.GetPhaseSketches(), out.PhaseObserved, out.timed())
 	return out
 }
 
@@ -2712,6 +2731,8 @@ func metricAggregateToProto(value *MetricAggregate) *pb.MetricAggregate {
 		DependencyTarget:     value.DependencyTarget,
 		Count:                value.Count,
 		Errors:               value.Errors,
+		NotTimed:             value.NotTimed,
+		NotTimedErrors:       value.NotTimedErrors,
 		AvgMs:                value.AvgMs,
 		P50Ms:                value.P50Ms,
 		P90Ms:                value.P90Ms,

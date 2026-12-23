@@ -673,6 +673,8 @@ export interface LoadComparisonPoint {
   error_pct: number
   run_count: number
   sample_count: number
+  /** Attempts without a response time: in sample_count, in none of the times. */
+  not_timed?: number
 }
 
 export interface LoadComparisonReleaseSeries {
@@ -1441,6 +1443,8 @@ export interface TransactionEvent {
   test_id: string
   test_name: string
   group?: string
+  /** Approved categories of the row; device_transition 'not_timed' marks a device step without a response time. */
+  property_dimensions?: Record<string, string>
 	region?: string
 	network_profile?: string
 	source_transaction?: string
@@ -1936,6 +1940,8 @@ export interface IntervalSummaryRecord {
   interval_attempts?: number
   /** How this interval's percentiles were obtained (set on distributed/filtered rows). */
   percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
   /** How many seconds the interval's counts cover, ending at `timestamp` (absent on older archives). */
   sample_window_seconds?: number
   sla_eligible?: number
@@ -1973,6 +1979,8 @@ export interface IntervalTransactionMetrics {
   count: number
   errors: number
   avg_ms: number
+  /** In count, not in avg_ms. */
+  not_timed?: number
   sla_eligible?: number
   sla_missed?: number
 }
@@ -2132,6 +2140,8 @@ export interface RunArchiveActionStats {
   p99_ms?: number
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
   /**
    * by_transaction rows only: 'script' for a transaction the script names,
    * 'auto_request' for an automatic per-request row (named after a request of
@@ -2232,6 +2242,8 @@ export interface RunArchiveOverview {
   p99_ms?: number
   /** 'approximate' when the percentiles came from the duration sketch. */
   percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
   resource_samples: number
   interval_summaries: number
   peak_tps: number
@@ -2376,6 +2388,9 @@ export interface RunArchiveSummaryPoint {
   throughput_target_missed?: boolean
   error_pct: number
   p95_ms: number
+  percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
   total_transactions: number
   total_errors: number
   sla_eligible?: number
@@ -2657,6 +2672,8 @@ export interface RunArchiveLoadLevelSummary {
 	partial?: boolean
 	/** 'approximate' (duration sketch) or 'approximate_tdigest' (an archive older than the sketch). */
 	percentile_quality?: string
+	/** Attempts without a response time: counted, in none of the percentiles. */
+	not_timed?: number
 }
 
 export interface RunArchiveNetworkPhaseSummary {
@@ -3832,6 +3849,8 @@ export interface LiveMetrics {
   p99_ms: number
   /** Set when a distributed window fell back from the merged duration sketch: 'approximate_tdigest' or 'averaged'. */
   percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
   avg_dns_ms?: number
   avg_connect_ms?: number
   avg_tls_ms?: number
@@ -4257,6 +4276,8 @@ export interface TxMetrics {
   p99_ms: number
   /** Set when a distributed window fell back from the merged duration sketch: 'approximate_tdigest' or 'averaged'. */
   percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
   /** This window's requests that sent trace context (at most one per reason); absent when none did. */
   exemplars?: TraceExemplar[]
   /** The groups whose VUsers ran it in the window, sorted; absent when the source does not attribute transactions. */
@@ -4289,6 +4310,8 @@ export interface TransactionGroupShare {
   p90_ms: number
   p95_ms?: number
   p99_ms: number
+  /** In count, in none of the times. */
+  not_timed?: number
 }
 
 export interface LiveErrorPattern {
@@ -4386,6 +4409,10 @@ export interface GroupLiveMetrics {
   p90_ms: number
   p95_ms?: number
   p99_ms: number
+  /** How the group's percentiles were obtained: 'unavailable' when no attempt was timed. */
+  percentile_quality?: string
+  /** Attempts without a response time (an iPad step whose screen was already there): counted, in none of the times. */
+  not_timed?: number
 }
 
 export interface AuthoringTemplate {
@@ -4543,6 +4570,8 @@ export interface MetricsHistoryPoint {
   p90: number | null
   p95?: number | null
   p99: number | null
+  /** 1 when the interval had attempts and none of them was timed: its response times are null. */
+  responseNotTimed?: number
   resourceSampleOnly?: number
   // System Resources
   cpuProcess?: number

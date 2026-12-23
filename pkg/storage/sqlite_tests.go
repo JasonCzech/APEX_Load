@@ -4381,12 +4381,14 @@ func mergeIntervalSummaryTransaction(destination map[string]*IntervalTransaction
 		destination[name] = &copy
 		return
 	}
-	combinedCount := current.Count + incoming.Count
-	if combinedCount > 0 {
-		current.AvgMs = (current.AvgMs*float64(current.Count) + incoming.AvgMs*float64(incoming.Count)) / float64(combinedCount)
+	// AvgMs is over the attempts that were timed.
+	timed, incomingTimed := max(0, current.Count-current.NotTimed), max(0, incoming.Count-incoming.NotTimed)
+	if timed+incomingTimed > 0 {
+		current.AvgMs = (current.AvgMs*float64(timed) + incoming.AvgMs*float64(incomingTimed)) / float64(timed+incomingTimed)
 	}
 	current.TPS += incoming.TPS
-	current.Count = combinedCount
+	current.Count += incoming.Count
+	current.NotTimed += incoming.NotTimed
 	current.Errors += incoming.Errors
 	if name != intervalSummaryTransactionOverflow &&
 		current.SLAEligible != nil && current.SLAMissed != nil &&

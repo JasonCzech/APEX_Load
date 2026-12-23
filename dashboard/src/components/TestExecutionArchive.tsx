@@ -76,6 +76,7 @@ import { formatFixed, formatPercentValue } from '../utils/numberFormat'
 import { MISSING_VALUE } from './runReport/reportPresentation'
 import { formatMsValue } from './runReport/runReportModel'
 import { formatDateTime } from '../utils/dateTime'
+import { hasNoResponseTime } from '../utils/responseTime'
 import PercentileQualityMark from './PercentileQualityMark'
 
 type ArchiveView =
@@ -1487,7 +1488,7 @@ export default function TestExecutionArchive({
 							<div><h3 className="chart-title">Performance by load level</h3><p className="archive-section-copy">Retained interval evidence for each stepped-ramp group and aggregate load level.</p></div>
 						</div>
 						<div className="scenario-table-scroll"><table className="tx-table"><thead><tr><th>Group</th><th>Level</th><th>VUsers</th><th>Observed</th><th>Requests</th><th>Errors</th><th>Error rate</th><th>TPS</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th></tr></thead><tbody>
-							{archiveReport.load_level_summaries.map(level => <tr key={`${level.group}-${level.stage_index}-${level.target_vusers}`}><td>{level.group === '__total__' ? 'Total' : level.group}</td><td>{level.name}{level.partial ? ' (partial)' : ''}</td><td>{level.target_vusers}</td><td>{formatTimeCompact(level.observed_duration_seconds)}</td><td>{level.requests.toLocaleString()}</td><td>{level.errors.toLocaleString()}</td><td>{formatFixed(level.error_rate_pct, 2)}%</td><td>{formatFixed(level.throughput, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p50_ms, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p90_ms, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p95_ms, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatFixed(level.p99_ms, 1)}</td></tr>)}
+							{archiveReport.load_level_summaries.map(level => <tr key={`${level.group}-${level.stage_index}-${level.target_vusers}`}><td>{level.group === '__total__' ? 'Total' : level.group}</td><td>{level.name}{level.partial ? ' (partial)' : ''}</td><td>{level.target_vusers}</td><td>{formatTimeCompact(level.observed_duration_seconds)}</td><td>{level.requests.toLocaleString()}</td><td>{level.errors.toLocaleString()}</td><td>{formatFixed(level.error_rate_pct, 2)}%</td><td>{formatFixed(level.throughput, 1)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatArchiveNumber(level.p50_ms)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatArchiveNumber(level.p90_ms)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatArchiveNumber(level.p95_ms)}</td><td><PercentileQualityMark quality={level.percentile_quality} />{formatArchiveNumber(level.p99_ms)}</td></tr>)}
 						</tbody></table></div>
 					</div>
 				)}
@@ -1803,7 +1804,7 @@ export default function TestExecutionArchive({
                             <td className="tx-name">{formatArchiveBucketTimestamp(point.timestamp)}</td>
                             <td>{point.active_vusers}</td>
                             <td>{point.tps.toFixed(1)}</td>
-                            <td>{point.p95_ms.toFixed(1)} ms</td>
+                            <td>{hasNoResponseTime(point) ? 'Not timed' : `${point.p95_ms.toFixed(1)} ms`}</td>
                             <td className={point.error_pct > 0 ? 'error-cell' : ''}>{formatFixed(point.error_pct, 2)}%</td>
                             <td>{point.total_transactions}</td>
                             <td className={point.total_errors > 0 ? 'error-cell' : ''}>{point.total_errors}</td>

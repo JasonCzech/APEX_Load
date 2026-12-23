@@ -281,7 +281,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{define "verdict"}}
 <h2>{{sectionTitle "verdict"}}</h2>
 {{if .Report.MetricPopulations}}<table><thead><tr><th>Population</th><th class="num">Count</th><th class="num">Errors</th><th class="num">P95 (ms)</th><th class="num">Average attempts/s (elapsed run)</th></tr></thead><tbody>
-{{range $kind, $metrics := .Report.MetricPopulations}}<tr><td>{{if eq $kind "action"}}Requests / actions{{else if eq $kind "transaction"}}Named transactions{{else}}Unclassified legacy records{{end}}</td><td class="num">{{hint $metrics.Transactions}}</td><td class="num">{{hint $metrics.Errors}}</td><td class="num">{{if gt $metrics.Transactions 0}}{{approx $metrics.PercentileQuality}}{{f0 $metrics.P95Ms}}{{else}}No samples{{end}}</td><td class="num">{{populationRate $metrics.AverageRate}}</td></tr>{{end}}
+{{range $kind, $metrics := .Report.MetricPopulations}}<tr><td>{{if eq $kind "action"}}Requests / actions{{else if eq $kind "transaction"}}Named transactions{{else}}Unclassified legacy records{{end}}</td><td class="num">{{hint $metrics.Transactions}}</td><td class="num">{{hint $metrics.Errors}}</td><td class="num">{{if gt $metrics.Transactions 0}}{{approx $metrics.PercentileQuality}}{{f0Time $metrics $metrics.P95Ms}}{{else}}No samples{{end}}</td><td class="num">{{populationRate $metrics.AverageRate}}</td></tr>{{end}}
 </tbody></table>{{end}}
 <p>Execution: {{executionLabel .Report.Manifest.TerminationReason}}. Planned duration: {{.Report.Manifest.Provenance.Duration}}. Elapsed: {{elapsedDuration .Report.Manifest}}. Planned load: {{.Report.Manifest.Provenance.TotalVUsers}} VUsers; observed peak: {{.Report.Overview.PeakActiveVUsers}}. Archive coverage applies to the captured period, not completion of the planned workload.</p>
 <div class="verdict">
@@ -310,7 +310,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{with kpiBreakdown .}}{{$bd := .}}{{if .Rows}}<table>
 <caption>{{.Caption}}</caption>
 <thead><tr><th>{{.EntityLabel}}</th><th class="num">Count</th><th class="num">Avg (ms)</th><th class="num">P95 (ms)</th><th class="num">P99 (ms)</th><th class="num">Error rate</th><th class="num">{{.ThroughputLabel}}</th>{{if .HasPeakVUsers}}<th class="num">Peak VUsers</th>{{end}}</tr></thead>
-<tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{hint .Count}}</td><td class="num">{{msValue .AvgMs}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P95Ms}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P99Ms}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{optRate .Throughput}}</td>{{if $bd.HasPeakVUsers}}<td class="num">{{optInt .PeakVUsers}}</td>{{end}}</tr>{{end}}</tbody>
+<tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{hint .Count}}</td><td class="num">{{msTime . .AvgMs}}</td><td class="num">{{approx .PercentileQuality}}{{msTime . .P95Ms}}</td><td class="num">{{approx .PercentileQuality}}{{msTime . .P99Ms}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{optRate .Throughput}}</td>{{if $bd.HasPeakVUsers}}<td class="num">{{optInt .PeakVUsers}}</td>{{end}}</tr>{{end}}</tbody>
 </table>{{else if .UngroupedNote}}<p class="muted">{{.UngroupedNote}}</p>{{end}}{{end}}
 <div class="analyst">
   {{if .Annotations.ExecutiveNarrative}}<p>{{.Annotations.ExecutiveNarrative}}</p>{{end}}
@@ -335,15 +335,15 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <caption>Table — Run summary ({{$kpis.Label}} · whole run)</caption>
 <thead><tr><th>Metric</th><th class="num">Value</th><th>Metric</th><th class="num">Value</th></tr></thead>
 <tbody>
-<tr><td>P50 / P90 / P99 (ms)</td><td class="num">{{approx .PercentileQuality}}{{f0 .P50Ms}} / {{f0 .P90Ms}} / {{f0 .P99Ms}}</td><td>Count</td><td class="num">{{hint $kpis.Count}} ({{hint $kpis.Errors}} errors)</td></tr>
+<tr><td>P50 / P90 / P99 (ms)</td><td class="num">{{if notTimed .}}Not timed{{else}}{{approx .PercentileQuality}}{{f0 .P50Ms}} / {{f0 .P90Ms}} / {{f0 .P99Ms}}{{end}}</td><td>Count</td><td class="num">{{hint $kpis.Count}} ({{hint $kpis.Errors}} errors)</td></tr>
 <tr><td>{{$kpis.ThroughputTile.Label}}</td><td class="num">{{$kpis.ThroughputTile.Value}}</td><td>Load generators</td><td class="num">{{if gt $.GeneratorCount 0}}{{$.GeneratorCount}}{{else}}Not recorded{{end}}</td></tr>
-<tr><td>Response range (ms)</td><td class="num">{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}}</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
+<tr><td>Response range (ms)</td><td class="num">{{if notTimed .}}Not timed{{else}}{{f0 .MinResponseMs}}–{{f0 .MaxResponseMs}}{{end}}</td><td>Evidence coverage</td><td class="num">{{f0 $.Report.Completeness.ScorePct}}%</td></tr>
 <tr><td>Interval summaries</td><td class="num">{{hint $.Report.Overview.IntervalSummaries}}</td><td>Archive records</td><td class="num">{{hint $.Report.Overview.Transactions}}</td></tr>
 </tbody></table>{{end}}{{end}}
 {{with kpiBreakdown .}}{{$bd := .}}{{if .Rows}}<table>
 <caption>{{.Caption}}</caption>
 <thead><tr><th>{{.EntityLabel}}</th><th class="num">Count</th><th class="num">Avg (ms)</th><th class="num">P95 (ms)</th><th class="num">P99 (ms)</th><th class="num">Error rate</th><th class="num">{{.ThroughputLabel}}</th>{{if .HasPeakVUsers}}<th class="num">Peak VUsers</th>{{end}}</tr></thead>
-<tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{hint .Count}}</td><td class="num">{{msValue .AvgMs}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P95Ms}}</td><td class="num">{{approx .PercentileQuality}}{{msValue .P99Ms}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{optRate .Throughput}}</td>{{if $bd.HasPeakVUsers}}<td class="num">{{optInt .PeakVUsers}}</td>{{end}}</tr>{{end}}</tbody>
+<tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="num">{{hint .Count}}</td><td class="num">{{msTime . .AvgMs}}</td><td class="num">{{approx .PercentileQuality}}{{msTime . .P95Ms}}</td><td class="num">{{approx .PercentileQuality}}{{msTime . .P99Ms}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{optRate .Throughput}}</td>{{if $bd.HasPeakVUsers}}<td class="num">{{optInt .PeakVUsers}}</td>{{end}}</tr>{{end}}</tbody>
 </table>{{else if .UngroupedNote}}<p class="muted">{{.UngroupedNote}}</p>{{end}}{{end}}
 {{end}}
 
@@ -360,7 +360,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Transaction</th><th class="num">Volume</th><th class="num">P95 (ms)</th><th class="num">SLA (ms)</th><th>Result</th></tr></thead>
   <tbody>
   {{range .SLARows}}
-  <tr><td>{{.Name}}</td><td class="num">{{hint .Volume}}</td><td class="num">{{approx .PercentileQuality}}{{f0 .P95Ms}}</td><td class="num">{{if .HasSLA}}{{f0 .SLAMs}}{{else}}—{{end}}</td><td><span class="pill {{.ResultKind}}">{{.Result}}</span></td></tr>
+  <tr><td>{{.Name}}</td><td class="num">{{hint .Volume}}</td><td class="num">{{approx .PercentileQuality}}{{f0Time . .P95Ms}}</td><td class="num">{{if .HasSLA}}{{f0 .SLAMs}}{{else}}—{{end}}</td><td><span class="pill {{.ResultKind}}">{{.Result}}</span></td></tr>
   {{else}}<tr><td colspan="5" class="muted">No per-transaction SLA evidence was archived.</td></tr>{{end}}
   </tbody>
 </table>
@@ -395,7 +395,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 <thead><tr><th>Transaction</th><th class="num">Volume</th><th class="num">P95 (ms)</th><th class="num">SLA (ms)</th><th class="num">Error rate</th><th>Result</th></tr></thead>
 <tbody>
 {{range .SLARows}}
-<tr><td>{{.Name}}</td><td class="num">{{hint .Volume}}</td><td class="num">{{approx .PercentileQuality}}{{f0 .P95Ms}}</td><td class="num">{{if .HasSLA}}{{f0 .SLAMs}}{{else}}—{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td><span class="pill {{.ResultKind}}">{{.Result}}</span></td></tr>
+<tr><td>{{.Name}}</td><td class="num">{{hint .Volume}}</td><td class="num">{{approx .PercentileQuality}}{{f0Time . .P95Ms}}</td><td class="num">{{if .HasSLA}}{{f0 .SLAMs}}{{else}}—{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td><span class="pill {{.ResultKind}}">{{.Result}}</span></td></tr>
 {{else}}
 <tr><td colspan="6" class="muted">No per-transaction archive data was recorded.</td></tr>
 {{end}}
@@ -525,7 +525,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
     <thead><tr><th>Metric</th><th class="num">Prior run</th><th class="num">This run</th><th class="num">Change</th></tr></thead>
     <tbody>
       <tr><td>Error rate</td><td class="num">{{formatPercent .Baseline.ErrorPct}}</td><td class="num">{{formatPercent .Current.ErrorPct}}</td><td class="num">{{signed .Deltas.ErrorPctDelta}} pts</td></tr>
-      <tr><td>Avg latency</td><td class="num">{{f0 .Baseline.AvgResponseMs}} ms</td><td class="num">{{f0 .Current.AvgResponseMs}} ms</td><td class="num">{{signed .Deltas.AvgResponseMsDelta}} ms ({{signedPct .Deltas.AvgResponsePctDelta}})</td></tr>
+      <tr><td>Avg latency</td><td class="num">{{if notTimed .Baseline}}Not timed{{else}}{{f0 .Baseline.AvgResponseMs}} ms{{end}}</td><td class="num">{{if notTimed .Current}}Not timed{{else}}{{f0 .Current.AvgResponseMs}} ms{{end}}</td><td class="num">{{if or (notTimed .Baseline) (notTimed .Current)}}—{{else}}{{signed .Deltas.AvgResponseMsDelta}} ms ({{signedPct .Deltas.AvgResponsePctDelta}}){{end}}</td></tr>
       <tr><td>Peak TPS</td><td class="num">{{formatFloat .Baseline.PeakTPS}}</td><td class="num">{{formatFloat .Current.PeakTPS}}</td><td class="num">{{signed .Deltas.PeakTPSDelta}}</td></tr>
       <tr><td>Evidence coverage</td><td class="num">{{f0 .Baseline.CompletenessPct}}%</td><td class="num">{{f0 .Current.CompletenessPct}}%</td><td class="num">{{signed .Deltas.CompletenessDelta}} pts</td></tr>
     </tbody>
@@ -717,7 +717,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th class="nowrap">Time ({{$.TimeZoneLabel}})</th><th class="num">Active VUsers</th><th class="num">TPS</th><th class="num">Target TPS</th><th class="num">Gap</th><th class="num">P95 (ms)</th><th class="num">Error rate</th><th class="num">Transactions</th><th class="num">Errors</th></tr></thead>
   <tbody>
     {{range .Report.SummaryTimeline}}
-    <tr><td class="nowrap">{{$.Clock .Timestamp}}</td><td class="num">{{.ActiveVUsers}}</td><td class="num">{{formatFloat .TPS}}</td><td class="num">{{formatFloat .TargetTPS}}</td><td class="num"><span class="pill {{if .ThroughputTargetMissed}}fail{{else}}pass{{end}}">{{formatPercent .ThroughputGapPct}}</span></td><td class="num">{{if .HasP95}}{{f0 .P95Ms}}{{else}}Not recorded{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{hint .TotalTx}}</td><td class="num">{{hint .TotalErrors}}</td></tr>
+    <tr><td class="nowrap">{{$.Clock .Timestamp}}</td><td class="num">{{.ActiveVUsers}}</td><td class="num">{{formatFloat .TPS}}</td><td class="num">{{formatFloat .TargetTPS}}</td><td class="num"><span class="pill {{if .ThroughputTargetMissed}}fail{{else}}pass{{end}}">{{formatPercent .ThroughputGapPct}}</span></td><td class="num">{{if .HasP95}}{{f0 .P95Ms}}{{else if .NotTimed}}Not timed{{else}}Not recorded{{end}}</td><td class="num">{{formatPercent .ErrorPct}}</td><td class="num">{{hint .TotalTx}}</td><td class="num">{{hint .TotalErrors}}</td></tr>
     {{end}}
   </tbody>
 </table>
@@ -730,7 +730,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
   <thead><tr><th>Action</th><th class="num">Records</th><th class="num">Errors</th><th class="num">Error rate</th><th class="num">Avg (ms)</th><th class="num">Max (ms)</th></tr></thead>
   <tbody>
     {{range .ActionRows}}
-    <tr><td>{{.Name}}</td><td class="num">{{hint .Stats.Transactions}}</td><td class="num">{{hint .Stats.Errors}}</td><td class="num">{{formatPercent .Stats.ErrorPct}}</td><td class="num">{{msValue .Stats.AvgResponseMs}}</td><td class="num">{{msValue .Stats.MaxResponseMs}}</td></tr>
+    <tr><td>{{.Name}}</td><td class="num">{{hint .Stats.Transactions}}</td><td class="num">{{hint .Stats.Errors}}</td><td class="num">{{formatPercent .Stats.ErrorPct}}</td><td class="num">{{msTime .Stats .Stats.AvgResponseMs}}</td><td class="num">{{msTime .Stats .Stats.MaxResponseMs}}</td></tr>
     {{else}}
     <tr><td colspan="6" class="muted">No action-level archive data was recorded.</td></tr>
     {{end}}

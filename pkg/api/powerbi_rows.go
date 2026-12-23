@@ -61,6 +61,9 @@ func buildPowerBIRunRow(report *RunArchiveReport, publishID string, publishedAt 
 		"apexload_url":       apexloadURL,
 		"published_at":       publishedAt.UTC().Format(time.RFC3339),
 	}
+	if report.Overview.noResponseTime() {
+		clearPowerBITimes(row)
+	}
 	addPowerBIRunVersionMix(row, report.NetworkPhases.VersionMix)
 	if report.SLARollup != nil {
 		row["sla_evaluated"] = report.SLARollup.Evaluated
@@ -81,6 +84,14 @@ func buildPowerBIRunRow(report *RunArchiveReport, publishID string, publishedAt 
 		row["metric_sla_failed"] = int64(rollup.Failed)
 	}
 	return row
+}
+
+// clearPowerBITimes blanks the response times of a row nothing of which was
+// timed.
+func clearPowerBITimes(row map[string]any) {
+	for _, column := range []string{"avg_ms", "min_ms", "max_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms"} {
+		row[column] = nil
+	}
 }
 
 // powerBIRunWindow resolves the run's wall-clock bounds. StartedAt is the
@@ -126,6 +137,9 @@ func buildPowerBITransactionRows(report *RunArchiveReport, publishID string, pub
 			"has_sla":      false,
 			"sla_ms":       0.0,
 			"sla_result":   "",
+		}
+		if stats.noResponseTime() {
+			clearPowerBITimes(row)
 		}
 		var mix *protocol.HTTPVersionMix
 		if kind == "action" {

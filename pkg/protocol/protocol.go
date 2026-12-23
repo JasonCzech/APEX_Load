@@ -1079,6 +1079,10 @@ type Result struct {
 	// transaction holding one: its time says nothing about the screen. Set
 	// by the engine, which tags the row DeviceTransitionNotTimed.
 	DeviceNotTimed bool `json:"-"`
+	// DeviceIdleWait marks a device step whose time may include the driver's
+	// idle wait (DeviceStepIdleWaitIncludedKey), and a transaction holding
+	// one, whose row the engine gives DeviceIdleWaitEvidence.
+	DeviceIdleWait bool `json:"-"`
 	// DeviceLaunch marks a device app launch step (appium_launch_app) with
 	// the launch it was counted as: DeviceLaunchCold or DeviceLaunchWarm.
 	// The engine tags it, and a transaction holding it, with

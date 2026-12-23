@@ -12,7 +12,7 @@ export interface ScoreboardMarginRow {
   status: SlaStatusKind
   volume: number
   p95_ms: number
-  /** No success was timed: p95_ms is the commands' own time, not judged. */
+  /** No success was timed: there is no P95 to judge. */
   latency_not_timed?: boolean
   has_sla?: boolean
   sla_ms?: number

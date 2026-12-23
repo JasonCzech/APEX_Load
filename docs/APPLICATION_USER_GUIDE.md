@@ -1551,14 +1551,18 @@ built-in 2-second target below also needs generators that advertise
 - **A screen that was already there is not timed.** APEX looks for the `params.ready`
   element before the command, outside the step's time. If it is there, APEX looks again
   half a second later, since a screen that is just sliding away still has its elements.
+  A look that got no answer is repeated once. If that fails too, the step is timed only
+  when a look after the command finds the element missing, and otherwise counts as
+  already there.
   If both looks find it, the step passes but has no UI time: its detail says "Not timed:
   its screen was already there", and the run report counts it in the **Already there**
   column of **Step timings**. No response-time target judges it, not the built-in one and not one of your
   own, nor does a transaction rule on the duration, and a baseline comparison leaves its
   time out. The same goes for a transaction block that contains such a step, since its
-  time leaves that screen out. Both carry `device_transition: not_timed`. The tables of
-  all transactions still count such a run, but leave its time out; only a step none of
-  whose runs was timed shows the time its command took. A
+  time leaves that screen out. Both carry `device_transition: not_timed`. Tables,
+  charts and exports count such a run as an attempt, but leave its time out of every
+  average and percentile. A step, or an interval of a chart, without a timed run has no
+  response time: it shows a gap or **Not timed**, never the time its command took. A
   launch measured with **appium_launch_app** is always timed. **appium_activate_app**
   with `params.ready` follows the rule above: when the app is already in front and shows
   that element, the step is not timed. Use **appium_launch_app** to measure launches.
@@ -1574,7 +1578,7 @@ built-in 2-second target below also needs generators that advertise
   says so, and the run report's **Device experience** section names the warning
   `appium_idle_wait_included`. Do not compare those times with runs without it. When
   the setting could not be changed and the command used up the step's wait, the step
-  still has a few seconds after the command to show its next screen. Ask the
+  still has at least 4 seconds after the command to show its next screen. Ask the
   provider of the Appium server or device cloud to allow the `waitForIdleTimeout` and
   `animationCoolOffTimeout` settings, and give a step that changes the screen a
   `params.ready`.
@@ -1631,10 +1635,11 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   evaluated is enough for a CI run with **require SLA** to end `MISSING_SLA`; disable the
   target of a step whose screen is always there already.
   In the counts of a target, the samples that were not timed are the total less the
-  eligible and the excluded ones. While a run on load generators is under way, its live
-  P95, the P95 goal check and the P99 auto-stop still include the command times of such
-  samples, because the generators send one combined distribution; the finished run's
-  report leaves them out.
+  eligible and the excluded ones. While a run is under way, its live P95, the P95 goal
+  check and the P99 auto-stop leave such samples out too, on one machine and on load
+  generators: a window in which steps finished but none was timed neither breaches a
+  response-time limit nor ends a breach. A window in which no step finished does end one,
+  so with a single slow device the live stop may not fire.
 - **Short observer runs.** A one-device observer run gives each step few samples, so a
   single slow screen can drop a step below 95%. Set a lower required share for such runs
   (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
@@ -2452,7 +2457,7 @@ wait for a still app (`appium_idle_wait_included`, see **Timing on an iPad**), t
 comparison says in which run. If only one of the two runs has such times, the row is
 marked and its time gets no verdict, because the difference can be the wait and not the
 app. If both have them, the time is judged. The same applies to a transaction row that is
-such a step, and to the average response time in the release trend. On an iPad, a
+or contains such a step, and to the average response time in the release trend. On an iPad, a
 transaction row's samples leave out the runs whose screen was already there. Its
 throughput and error rate count every attempt and need 100 attempts on each side; its
 response times need 100 timed ones. The comparison's CSV and the report's

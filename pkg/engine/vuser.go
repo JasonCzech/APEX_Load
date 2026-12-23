@@ -235,6 +235,9 @@ type VUser struct {
 	// endingIteration marks the transactions recorded because the iteration
 	// ended on its own (Result.EndsIteration).
 	endingIteration bool
+	// iterationIdleWait says that a device step of the current iteration may
+	// include the driver's idle wait (protocol.Result.DeviceIdleWait).
+	iterationIdleWait bool
 	// iterationTemperature is the running iteration's browser temperature
 	// (protocol.IterationTemperatureReporter), "" outside iterations.
 	iterationTemperature string
