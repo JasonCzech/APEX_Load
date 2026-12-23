@@ -93,6 +93,22 @@ func callProtocolTeardownWithSlots(ctx context.Context, p interface {
 	return callProtocolTeardownWithMode(ctx, p, config, slots, strictProtocolTeardown.Load())
 }
 
+// abandonDeviceArtifacts makes a protocol whose teardown could not start
+// give up the device artifacts it still holds: the files are removed, the
+// scratch they reserved is released, and each is counted run_stopped.
+func abandonDeviceArtifacts(p any) {
+	abandoner, ok := p.(protocol.DeviceArtifactAbandoner)
+	if !ok {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Warn("device evidence could not be abandoned", "panic", recovered)
+		}
+	}()
+	abandoner.AbandonDeviceArtifacts()
+}
+
 func callProtocolTeardownWithMode(ctx context.Context, p interface {
 	Teardown(context.Context) error
 }, config *RedactionConfig, slots chan struct{}, strict bool) (resultErr error) {
@@ -118,6 +134,7 @@ func callProtocolTeardownWithMode(ctx context.Context, p interface {
 	select {
 	case slots <- struct{}{}:
 	case <-ctx.Done():
+		abandonDeviceArtifacts(p)
 		return scrubSensitiveError(fmt.Errorf("protocol teardown could not start before deadline: %w", ctx.Err()), config)
 	}
 	if strict {

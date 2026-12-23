@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -86,6 +87,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 		}
 		return fmt.Sprintf("mean %v · P50 %v · P90 %v · P95 %v · P99 %v · min/max %v/%v · n=%d (%d successful) · %v/s (%v successful/s) · errors %.2f%%", comparisonNumber(m.Mean), comparisonNumber(m.P50), comparisonNumber(m.P90), comparisonNumber(m.P95), comparisonNumber(m.P99), comparisonNumber(m.Min), comparisonNumber(m.Max), m.Samples, m.Successes, comparisonNumber(m.Throughput), comparisonNumber(m.SuccessfulThroughput), m.ErrorPct)
 	},
+	"device":    baselineDeviceSideText,
 	"join":      strings.Join,
 	"cell":      func(row BaselineComparisonRow, id string) BaselineComparisonCell { return row.Baselines[id] },
 	"documents": baselineBrowserDocumentRows,
@@ -111,10 +113,11 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 <p>Minimum evidence: 100 successful samples for mean/P95; 1,000 for P99. Resources: 10 samples and 80% window coverage. Baseline zero: percentage unavailable. Stable windows exclude pauses and the first 30 seconds, with at least 60 seconds remaining.</p>
 {{range $key, $value := $c.Policy.GroupMappings}}<p>Group mapping: {{$key}} → {{$value}}</p>{{end}}
 {{range $c.Policy.ResourceMappings}}<p>Resource mapping: {{.Identity}} · run {{.RunID}} · {{.Kind}} / {{.Unit}} · {{.Aggregation}} over {{len .Keys}} sources · absolute threshold {{.AbsoluteThreshold}}.</p>{{end}}
-{{range $c.Baselines}}{{$id := .ID}}<div style="break-before:page"><h3 class="baseline-reference">Reference: {{.Name}} · {{.ReleaseName}}</h3><p>{{.ID}} · {{.Status}}</p>
+{{range $c.Baselines}}{{$id := .ID}}{{$ref := .}}<div style="break-before:page"><h3 class="baseline-reference">Reference: {{.Name}} · {{.ReleaseName}}</h3><p>{{.ID}} · {{.Status}}</p>
 <h4>Transactions — successful latency in milliseconds</h4><table><thead><tr><th>Transaction / group / load window</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>
 {{range $c.Transactions}}{{$b := cell . $id}}<tr><td>{{.Name}} / {{.Group}}{{with .Window}} / {{printf "%.0f" .Load}} VUsers, {{printf "%.0f–%.0f s" .StartSeconds .EndSeconds}}{{end}}</td><td>{{transaction .Current}}</td><td>{{transaction $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
 <h4>Resources — recorded means</h4><p>Prometheus means describe settled evaluations on the saved grid. Missing cells reduce coverage; evaluation levels do not reconstruct rates, totals or request percentiles.</p><table><thead><tr><th>Resource</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Resources}}{{$b := cell . $id}}<tr><td>{{.Name}} ({{.Source}}), {{.Unit}}{{with .Provider}} · query {{.QueryID}} · {{.BackendProfile}} · {{.Statistic}} · {{.EvaluationStepSeconds}}s grid · {{.Dimensions}}{{end}}</td><td>{{measurement .Current}}</td><td>{{measurement $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
+{{if $c.Devices}}<h4>Devices — device observer steps and whole runs</h4><p>Each whole run, not the load windows. Step rows show the UI time P90 (the launch time P90 on an app launch step); whole-run rows show memory maximum and crashes. Rows pair by device label and step.</p><table><thead><tr><th>Device / step</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Devices}}{{$b := cell . $id}}<tr><td>{{.Device}} / {{.Name}} ({{.Group}})</td><td>{{device .Current $c.Current}}</td><td>{{device $b.Measurement $ref}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>{{end}}
 {{with documents $c $id}}<h4>Browser documents — p75 of qualified final document measurements</h4><p>Compared only when algorithm, unit, lifecycle phase, frame scope, engine, device profile and runtime cohort all match; otherwise the first difference is named. Soft navigations: {{$c.BrowserSoftNavigation}} (not measured as navigations). Legacy action summaries are not compared here.</p><table><thead><tr><th>Metric tuple</th><th>Current p75</th><th>Baseline p75</th><th>Comparison</th></tr></thead><tbody>{{range .}}<tr><td>{{tuple .}}</td><td>{{observed .CurrentP75}} · n={{.CurrentFinal}}</td><td>{{observed .BaselineP75}} · n={{.BaselineFinal}}</td><td>{{documentChange .}}</td></tr>{{end}}</tbody></table>{{end}}
 <h4>Setup differences</h4>{{range $c.Setup}}{{if eq .BaselineID $id}}<p><strong>{{.Field}}: {{tokenLabel .Status}}</strong> · current {{.Current}} · baseline {{.Baseline}}</p>{{end}}{{end}}</div>{{end}}
 {{end}}{{else}}<p>No saved baseline comparison selected.</p>{{end}}`))
@@ -147,6 +150,19 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			}
 			for _, f := range c.Findings {
 				*lines = append(*lines, f.Status+": "+f.Message)
+			}
+			for _, row := range c.Devices {
+				for _, b := range c.Baselines {
+					cell := row.Baselines[b.ID]
+					line := "Device " + row.Device + " / " + row.Name + " · baseline " + b.ID + " · current " + baselineDeviceSideText(row.Current, c.Current) + " · baseline " + baselineDeviceSideText(cell.Measurement, b)
+					if cell.Delta != nil {
+						line += fmt.Sprintf(" · change %+v ms", comparisonNumber(*cell.Delta))
+					}
+					if len(cell.Qualification) > 0 {
+						line += " · " + strings.Join(cell.Qualification, "; ")
+					}
+					*lines = append(*lines, line)
+				}
 			}
 			if len(c.BrowserDocuments) > 0 {
 				*lines = append(*lines, "Browser documents (p75 of qualified final document measurements; soft navigations "+c.BrowserSoftNavigation+")")
@@ -197,7 +213,7 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 					return err
 				}
 			}
-			for _, rows := range [][]BaselineComparisonRow{c.Transactions, c.Resources} {
+			for _, rows := range [][]BaselineComparisonRow{c.Transactions, c.Resources, c.Devices} {
 				for _, row := range rows {
 					payload, _ := json.Marshal(row)
 					if err := write("baseline_comparison", row.ID, "evidence", string(payload)); err != nil {
@@ -245,4 +261,59 @@ func baselineBrowserDocumentTuple(row protocol.BrowserDocumentComparison) string
 		parts = append(parts, "cohort "+row.Cohort)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// baselineDeviceSideText is baselineDeviceMeasurementText for a run whose
+// device rows may not have been readable.
+func baselineDeviceSideText(m *BaselineMeasurement, run BaselineRunIdentity) string {
+	if m == nil && run.DevicesUnavailable != "" {
+		return "Not available"
+	}
+	return baselineDeviceMeasurementText(m)
+}
+
+// baselineDeviceMeasurementText is a device row's figures in a report: the
+// step's UI time P90 (launch time on a launch step) or the whole run's
+// memory maximum and crashes, with why the crashes are missing; never the
+// generic latency statistics, which a device row does not have.
+func baselineDeviceMeasurementText(m *BaselineMeasurement) string {
+	if m == nil || m.Device == nil {
+		return "Not in this run"
+	}
+	d := m.Device
+	if d.Step == "" {
+		var parts []string
+		if d.MemoryMaxMB != nil {
+			text := fmt.Sprintf("memory max %.1f MiB", *d.MemoryMaxMB)
+			if d.MemoryLabelShared {
+				text += " (over every VUser on this device label)"
+			}
+			parts = append(parts, text)
+		}
+		if d.Crashes != nil {
+			parts = append(parts, fmt.Sprintf("%d crashes", *d.Crashes))
+		}
+		if d.NotResponding != nil {
+			parts = append(parts, fmt.Sprintf("%d not responding", *d.NotResponding))
+		}
+		if len(parts) == 0 {
+			return cmp.Or(d.Unavailable, "No figures")
+		}
+		if d.Crashes == nil && d.Unavailable != "" {
+			parts = append(parts, "crashes not available: "+d.Unavailable)
+		}
+		return strings.Join(parts, " · ")
+	}
+	kind, p90 := "UI", d.UIP90Ms
+	if d.Launch {
+		kind, p90 = "launch", d.LaunchP90Ms
+	}
+	if p90 == nil {
+		return cmp.Or(d.Unavailable, "No UI time")
+	}
+	text := fmt.Sprintf("%s P90 %v ms · %d samples", kind, comparisonNumber(*p90), d.UISamples)
+	if d.Launch && d.LaunchCold+d.LaunchWarm > 0 {
+		text += fmt.Sprintf(" (%d cold, %d warm)", d.LaunchCold, d.LaunchWarm)
+	}
+	return text
 }

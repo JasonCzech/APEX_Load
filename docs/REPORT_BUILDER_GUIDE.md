@@ -73,7 +73,10 @@ the page showed them. A server section carries no such line: it is the archive.
 
 ## Building a report
 
-**Add to report** sits on every card that has data in the run. Clicking it
+**Add to report** sits on every card that has data in the run, except the
+Device experience card, which the Device area does not frame (it draws the
+device lanes): add it with **+ Add block**, or with **Exactly what I see**
+while on the Device area. Clicking **Add to report**
 freezes the card's current view (time window, selected transactions, graphs,
 sort, filter, mode) and opens the **Add to report** dialog so you can see and
 configure the destination before saving:
@@ -345,6 +348,7 @@ Without a browser there are no captures. A report rendered from a definition by
 | Root-cause analysis | `rca` |
 | SOAP breakdown, Payload | `soap` |
 | LLM inference performance | `llm_performance` |
+| Device experience | `device_experience` |
 | Browser metrics, Browser findings, Interaction patterns, Journey risk | the server section of the same name |
 | Imported dashboards | `dashboard_panels` |
 | System under test | `dashboard_panels`, or a sentence saying the system under test was not observed |

@@ -301,6 +301,11 @@ message WorkAssignment {
   // throughput_cap_v1 peers with throughput_cap_enabled; zero or omission
   // assumes one transaction per iteration.
   double throughput_cap_initial_cost = 55;
+  // The controller's stored response-time SLA policy for the group has the
+  // Appium device-transition built-in (2 s per transition). A generator
+  // derives the built-in only when this is set; an older controller never
+  // sets it and archives no built-in, so its runs are not judged by it live.
+  bool device_transition_sla_builtin = 56;
 }
 
 message BrowserAuthoredDefinition {
@@ -757,6 +762,12 @@ message MetricsBatch {
   optional int64 sla_eligible = 47;
   optional int64 sla_missed = 48;
   uint32 transaction_sla_counts_version = 49;
+  // The window's device observer samples per device label
+  // (protocol.DeviceSummary JSON) and its version
+  // (protocol.DeviceSummaryVersion). Older generators send neither; an
+  // older controller ignores both. A summary of another version is unknown.
+  string device_summary_json = 50;
+  uint32 device_summary_version = 51;
 }
 
 message BrowserAuthoredStep {

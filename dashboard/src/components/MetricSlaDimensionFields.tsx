@@ -10,6 +10,8 @@ interface Props {
   /** Names the SLA in each control's accessible name ("Metric SLA 2"). */
   name: string
   disabled?: boolean
+  /** The longest value of a filter by its name; 128 when not given. */
+  valueLimit?: (key: string) => number
 }
 
 /**
@@ -21,7 +23,7 @@ interface Props {
 const completePairs = (rows: ReadonlyArray<readonly [string, string]>, stored: Record<string, string> | undefined) => rows.filter(([key, text]) => key.trim() !== '' && (text !== '' || stored?.[key] === ''))
 const serialize = (value: Record<string, string> | undefined) => JSON.stringify(Object.entries(value ?? {}))
 
-export default function MetricSlaDimensionFields({ value, onChange, knownKeys = [], name, disabled = false }: Props) {
+export default function MetricSlaDimensionFields({ value, onChange, knownKeys = [], name, disabled = false, valueLimit = () => 128 }: Props) {
   const listId = useId()
   // Rows being typed (a name without a value yet) live here; only complete pairs are written to the SLA.
   const [pairs, setPairs] = useState<Array<[string, string]>>(() => Object.entries(value ?? {}))
@@ -69,7 +71,7 @@ export default function MetricSlaDimensionFields({ value, onChange, knownKeys = 
             aria-label={`${name} filter ${index + 1} value`}
             value={text}
             disabled={disabled}
-            maxLength={128}
+            maxLength={valueLimit(key)}
             onChange={event => update(index, key, event.target.value)}
           />
           <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} aria-label={`Remove ${name.toLowerCase()} filter ${index + 1}`} onClick={() => commit(pairs.filter((_, i) => i !== index))}>Remove</button>

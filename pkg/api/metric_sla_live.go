@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/runcontract"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -102,6 +104,8 @@ type metricSLALiveMonitorStore interface {
 // Any of them may be nil: the evidence is then unavailable on this replica.
 type metricSLALiveSources struct {
 	latency storage.RunLatencyReader
+	// device reads the run's interval rows with their device summaries.
+	device storage.RunDeviceReader
 	// retainedFrom returns the oldest interval row the store retains for the
 	// run, and true once older rows may have been trimmed.
 	retainedFrom    func(ctx context.Context, testID string) (time.Time, bool, error)
@@ -116,6 +120,8 @@ type metricSLALiveRun struct {
 	start           time.Time
 	metricsInterval int
 	slas            []analysis.ResolvedMetricSLA
+	// deviceObservers is set when the run has a device observer group.
+	deviceObservers bool
 }
 
 func (r metricSLALiveRun) key() string {
@@ -243,8 +249,8 @@ func (c *metricSLALiveCache) len() int {
 // metricSLALiveState is one run's incremental evidence: accumulators and the
 // cursors that say how far each evidence stream has been read.
 type metricSLALiveState struct {
-	run                    metricSLALiveRun
-	latencyIdx, monitorIdx []int
+	run                               metricSLALiveRun
+	latencyIdx, monitorIdx, deviceIdx []int
 
 	latency *metricSLALatencyEvidence
 	spacing *metricSLAProbeSpacing
@@ -293,6 +299,17 @@ type metricSLALiveState struct {
 	// been read, nothing is known about route latency: every latency SLA is
 	// held back rather than called not applicable.
 	latencyUnread bool
+
+	device *metricSLADeviceEvidence
+	// deviceCursor is where the next device row read resumes, and
+	// deviceLastAt the newest row judged (a row read twice is skipped).
+	deviceCursor  storage.RunLatencyCursor
+	deviceLastAt  time.Time
+	deviceStarted bool
+	// deviceHole is set once a retained row's device summary could not be
+	// decoded; deviceUnread when this refresh could not read device rows.
+	deviceHole   bool
+	deviceUnread bool
 }
 
 // metricSLALiveSetAside is a provider source set aside for the rest of the
@@ -305,12 +322,16 @@ type metricSLALiveSetAside struct {
 
 func newMetricSLALiveState(run metricSLALiveRun) *metricSLALiveState {
 	st := &metricSLALiveState{run: run, receiptCursor: map[string]int64{}, sampleWatermark: map[string]time.Time{}, caughtUp: map[string]bool{}, overBudget: map[string]metricSLALiveSetAside{}, providerTimeouts: map[string]int{}}
-	var latencySLAs, monitorSLAs []analysis.ResolvedMetricSLA
+	var latencySLAs, monitorSLAs, deviceSLAs []analysis.ResolvedMetricSLA
 	for i, sla := range run.slas {
-		if sla.Family == analysis.MetricSLAFamilyNetworkLatency {
+		switch sla.Family {
+		case analysis.MetricSLAFamilyNetworkLatency:
 			st.latencyIdx = append(st.latencyIdx, i)
 			latencySLAs = append(latencySLAs, sla)
-		} else {
+		case analysis.MetricSLAFamilyDevice:
+			st.deviceIdx = append(st.deviceIdx, i)
+			deviceSLAs = append(deviceSLAs, sla)
+		default:
 			st.monitorIdx = append(st.monitorIdx, i)
 			monitorSLAs = append(monitorSLAs, sla)
 		}
@@ -322,6 +343,9 @@ func newMetricSLALiveState(run metricSLALiveRun) *metricSLALiveState {
 		st.spacing = newMetricSLAProbeSpacing()
 		st.spacing.settled = map[string]bool{}
 		st.spacing.first = map[string]time.Time{}
+	}
+	if len(deviceSLAs) > 0 {
+		st.device = newMetricSLADeviceEvidence(deviceSLAs, run.deviceObservers, run.start, horizon, metricSLADeviceBucket(run.metricsInterval))
 	}
 	if len(monitorSLAs) > 0 {
 		st.monitor = newMetricSLAMonitorEvidence(monitorSLAs, &RunArchiveManifest{}, run.start, horizon)
@@ -350,6 +374,9 @@ func (st *metricSLALiveState) refresh(ctx context.Context, sources metricSLALive
 		complete = false
 	}
 	if st.monitor != nil && !st.refreshMonitors(ctx, sources, limits, work, now) {
+		complete = false
+	}
+	if st.device != nil && st.run.deviceObservers && !st.refreshDevice(ctx, sources, limits) {
 		complete = false
 	}
 
@@ -427,6 +454,34 @@ func (st *metricSLALiveState) refresh(ctx context.Context, sources metricSLALive
 		// refreshes.
 		st.monitor.points = nil
 	}
+	if st.device != nil {
+		if !st.deviceHole && len(st.device.labels) > 0 {
+			contributes(st.device.liveUntil)
+		}
+		for j, result := range st.device.results(budget) {
+			i := st.deviceIdx[j]
+			results[i] = result
+			switch {
+			case !st.run.deviceObservers:
+				// No device observer: decided as at run end.
+			case st.deviceHole:
+				notEvaluated(i, metricSLALiveDeviceRowUnreadMessage)
+			case st.deviceUnread && st.device.liveUntil.IsZero():
+				notEvaluated(i, metricSLALiveDeviceUnreadMessage)
+			case st.partial && st.device.until[j].Before(st.evidenceFrom):
+				notEvaluated(i, metricSLALiveWindowLostMessage)
+			case len(st.device.labels) == 0 && !st.device.labelsOverflow:
+				// A device session can take minutes to open: until one
+				// reports, a default is not called not applicable, nor a
+				// session called unopened.
+				if st.partial {
+					notEvaluated(i, metricSLALiveDeviceRowsLostMessage)
+				} else {
+					notEvaluated(i, metricSLALiveAwaitingDeviceMessage)
+				}
+			}
+		}
+	}
 	// An SLA whose window opens later has judged nothing yet. Applicability
 	// comes first, as at run end: a default that nothing in the run can
 	// report stays not applicable.
@@ -445,6 +500,9 @@ func (st *metricSLALiveState) refresh(ctx context.Context, sources metricSLALive
 	}
 	for j, i := range st.monitorIdx {
 		pending(i, st.monitor.matched[j])
+	}
+	for j, i := range st.deviceIdx {
+		pending(i, st.run.deviceObservers && len(st.device.labelsMatching(st.device.slas[j].MetricSLA)) > 0)
 	}
 	results = boundMetricSLAResultsSize(results, maxMetricSLAResultsBytes)
 	provisional := runcontract.MetricSLAProvisional{PartialWindow: st.partial, Complete: complete, ComputedAt: now}
@@ -508,6 +566,76 @@ func (st *metricSLALiveState) refreshLatency(ctx context.Context, sources metric
 	st.latencyPending = append(st.latencyPending, decoded...)
 	st.settleProbeSpacing()
 	return complete && !st.latencyHole
+}
+
+// refreshDevice reads the interval rows persisted since the last refresh
+// and feeds their device summaries (every row, with or without one: a crash
+// total carries through rows that report nothing). It reports false when
+// the read failed, more rows remain, or a row could not be decoded.
+func (st *metricSLALiveState) refreshDevice(ctx context.Context, sources metricSLALiveSources, limits metricSLALiveLimits) bool {
+	st.deviceUnread = true
+	if sources.device == nil {
+		return false
+	}
+	fromStart := st.deviceCursor.IsZero() && limits.latencyRows >= storage.MaxRunLatencyPage
+	rows, err := sources.device.ListRunDeviceAfter(ctx, st.run.id, st.deviceCursor, limits.latencyRows)
+	if err != nil {
+		return false
+	}
+	st.deviceUnread = false
+	complete := fromStart || len(rows) < limits.latencyRows
+	if len(rows) > 0 {
+		st.deviceCursor = rows[len(rows)-1].Cursor
+	}
+	if !st.deviceStarted && len(rows) > 0 {
+		st.deviceStarted = true
+		st.markPartialDeviceWindow(ctx, sources)
+	}
+	for _, row := range rows {
+		// A PostgreSQL read resumed at a shared timestamp can return a row
+		// again; a crash count must never be added twice.
+		if !st.deviceLastAt.IsZero() && !row.Timestamp.After(st.deviceLastAt) {
+			continue
+		}
+		st.deviceLastAt = row.Timestamp
+		decoded := metricSLADeviceRow{Timestamp: row.Timestamp}
+		if strings.TrimSpace(row.DeviceJSON) != "" {
+			var summary protocol.DeviceSummary
+			if err := json.Unmarshal([]byte(row.DeviceJSON), &summary); err != nil {
+				st.deviceHole = true
+				continue
+			}
+			decoded.Device = summary.Sanitized()
+		}
+		st.device.addRow(decoded)
+		if row.Timestamp.After(st.device.liveUntil) {
+			st.device.liveUntil = row.Timestamp
+		}
+	}
+	return complete && !st.deviceHole
+}
+
+// markPartialDeviceWindow notes, on the first read, that the retained rows
+// no longer reach the run's start (as markPartialLatencyWindow does): device
+// SLAs are then judged, and crash totals counted, from the oldest row kept.
+func (st *metricSLALiveState) markPartialDeviceWindow(ctx context.Context, sources metricSLALiveSources) {
+	if sources.device == nil {
+		return
+	}
+	cutoff, windowed, err := sources.device.RunIntervalRowsRetainedFrom(ctx, st.run.id)
+	if err != nil || !windowed || !cutoff.After(st.run.start.Add(st.device.bucket)) {
+		return
+	}
+	st.partial = true
+	if st.evidenceFrom.IsZero() || cutoff.Before(st.evidenceFrom) {
+		st.evidenceFrom = cutoff
+	}
+	for i := range st.device.from {
+		if st.device.from[i].Before(cutoff) {
+			st.device.from[i] = cutoff
+			st.device.rows[i] = analysis.NewMetricSLASampleAccumulator(cutoff, st.device.until[i], st.device.bucket)
+		}
+	}
 }
 
 // settleProbeSpacing sizes the coverage bucket of each target whose probe
@@ -950,6 +1078,7 @@ func (tr *TestRunner) metricSLALive() *metricSLALiveCache {
 func (tr *TestRunner) metricSLALiveSources() metricSLALiveSources {
 	var sources metricSLALiveSources
 	sources.latency, _ = tr.testStore.(storage.RunLatencyReader)
+	sources.device, _ = tr.testStore.(storage.RunDeviceReader)
 	if sources.latency != nil {
 		sources.retainedFrom = sources.latency.RunIntervalRowsRetainedFrom
 	}
@@ -975,7 +1104,7 @@ func (tr *TestRunner) provisionalMetricSLAs(ctx context.Context, test *ManagedTe
 		// and the status reports the frozen set alone, as before the start.
 		return nil, nil, false
 	}
-	run := metricSLALiveRun{project: test.ProjectID, id: test.ID, start: test.StartedAt.UTC(), slas: slas}
+	run := metricSLALiveRun{project: test.ProjectID, id: test.ID, start: test.StartedAt.UTC(), slas: slas, deviceObservers: runHasDeviceObserver(test.Groups)}
 	if test.initialArchiveProvenance != nil {
 		run.metricsInterval = test.initialArchiveProvenance.ExecutionSettings.General.MetricsIntervalSeconds
 	}

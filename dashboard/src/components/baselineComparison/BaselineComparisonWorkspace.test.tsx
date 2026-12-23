@@ -76,6 +76,65 @@ describe('BaselineComparisonWorkspace saved assessments', () => {
     expect(card.querySelector('.bc-baseline-tag')?.getAttribute('title')).toBe('R2026.10 (Peak readiness) · Peak Hour — Baseline rerun (R2026.10-rc1)')
   })
 
+  it('opens a device finding on its row, whatever view is selected, and says why no device check ran', async () => {
+    const run = (id: string, name: string) => ({ id, name, release_id: id, release_name: 'R1', scenario_id: 's', status: 'COMPLETE', vusers: 1, peak_vusers: 1, pinned: true, archive_available: true })
+    const step = (p90: number) => ({ samples: 40, successes: 40, p90, available_statistics: ['p90'], device: { device: 'pixel-7', step: 'Login', ui_p90_ms: p90, ui_samples: 40 } })
+    api.snapshot.mockResolvedValue({
+      id: 'cmp-1', project_id: 'p', created_at: '2026-10-08T10:00:00Z', rule_version: 'v1', current: run('run-b', 'Candidate'), baselines: [run('run-a', 'Baseline'), run('run-c', 'No devices')],
+      request: { baseline_ids: ['run-a', 'run-c'], regression_metrics: ['device_ui_p90'] }, policy: {}, resources: [], warnings: [], setup: [],
+      transactions: [{ id: 'tx/0', name: 'Checkout', group: 'web', source: 'transaction', unit: 'ms', baselines: { 'run-a': { qualification: ['No matching stable observed load'], approximate: false } } }],
+      devices: [{ id: 'device/1', name: 'Login', group: 'devices', device: 'pixel-7', source: 'device', unit: 'ms', current: step(800), baselines: { 'run-a': { measurement: step(600), delta: 200, qualification: ['Fewer than 100 device UI samples'], approximate: false } } }],
+      findings: [{ baseline_id: 'run-a', row_id: 'device/1', category: 'device', metric: 'device UI P90', message: 'pixel-7 / Login: device UI P90 +200 ms', status: 'unverified' }],
+      verdict: { status: 'not_evaluated', evaluated: 0, unavailable: 2, metrics: ['device_ui_p90'], evidence: [
+        { row_id: 'device/1', baseline_id: 'run-a', metric: 'device_ui_p90', status: 'not_evaluated', reason: 'Too few samples: 40 and 40 device UI times (100 needed on each side)' },
+        { row_id: '', baseline_id: 'run-c', metric: 'device_ui_p90', status: 'not_evaluated', reason: 'No selected device step is in both runs with a UI time to compare: the baseline has no device observer rows' },
+      ] },
+    })
+    const test = { id: 'run-b', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} comparisonId="cmp-1" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+    // Only a device metric was asked for: the reasons and the advice are about device steps, not transactions.
+    const why = container.querySelector('.bc-verdict-blockers')!.textContent!
+    expect(why).toContain('Device steps: Fewer than 100 device UI samples (1 row).')
+    expect(why).toContain('device ui p90 against No devices: No selected device step is in both runs')
+    expect(why).toContain('100 UI times')
+    expect(why).not.toContain('No matching stable observed load')
+    expect(why).not.toContain('100 successful samples')
+
+    const scrolled = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrolled })
+    const setup = [...container.querySelectorAll('[aria-label="Comparison views"] button, [aria-label="Comparison views"] [role="radio"]')].find(item => item.textContent?.includes('Setup differences')) as HTMLElement
+    await act(async () => setup.click())
+    expect(container.querySelector('[aria-label="transactions comparison table"]')).toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('.bc-finding')!.click())
+    expect(document.activeElement?.id).toBe('bc-device-row-device-1')
+    expect(document.activeElement?.textContent).toContain('pixel-7')
+    expect(scrolled).toHaveBeenCalled()
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  it('explains a verdict that some checks hold back', async () => {
+    const run = (id: string, name: string) => ({ id, name, release_id: id, release_name: 'R1', scenario_id: 's', status: 'COMPLETE', vusers: 1, peak_vusers: 1, pinned: true, archive_available: true })
+    const step = (p90: number) => ({ samples: 40, successes: 40, p90, available_statistics: ['p90'], device: { device: 'pixel-7', step: 'Login', ui_p90_ms: p90, ui_samples: 40 } })
+    api.snapshot.mockResolvedValue({
+      id: 'cmp-1', project_id: 'p', created_at: '2026-10-08T10:00:00Z', rule_version: 'v1', current: run('run-b', 'Candidate'), baselines: [run('run-a', 'Baseline'), run('run-c', 'No devices')],
+      request: { baseline_ids: ['run-a', 'run-c'], regression_metrics: ['successful_p95', 'device_ui_p90'] }, policy: {}, resources: [], warnings: [], setup: [],
+      transactions: [{ id: 'tx/0', name: 'Checkout', group: 'web', source: 'transaction', unit: 'ms', baselines: { 'run-a': { qualification: ['No matching stable observed load'], approximate: false } } }],
+      devices: [{ id: 'device/1', name: 'Login', group: 'devices', device: 'pixel-7', source: 'device', unit: 'ms', current: step(800), baselines: { 'run-a': { measurement: step(600), delta: 200, qualification: ['Fewer than 100 device UI samples'], approximate: false } } }],
+      findings: [{ baseline_id: 'run-a', row_id: 'device/1', category: 'device', metric: 'device UI P90', message: 'pixel-7 / Login: device UI P90 +200 ms', status: 'unverified' }],
+      verdict: { status: 'not_evaluated', evaluated: 3, unavailable: 2, metrics: ['successful_p95', 'device_ui_p90'], evidence: [
+        { row_id: 'device/1', baseline_id: 'run-a', metric: 'device_ui_p90', status: 'not_evaluated', reason: 'Too few samples: 40 and 40 device UI times (100 needed on each side)' },
+        { row_id: '', baseline_id: 'run-c', metric: 'device_ui_p90', status: 'not_evaluated', reason: 'No selected device step is in both runs with a UI time to compare: the baseline has no device observer rows' },
+      ] },
+    })
+    const test = { id: 'run-b', name: 'Candidate', status: 'COMPLETE', created_at: '2026-10-08T09:00:00Z', groups: [] } as unknown as TestSummary
+    await act(async () => root.render(<BaselineComparisonWorkspace test={test} comparisonId="cmp-1" onSnapshot={vi.fn()} />))
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve() })
+    const why = container.querySelector('.bc-verdict-blockers')!.textContent!
+    expect(why).toContain('Some acceptance checks could not be evaluated')
+    expect(why).toContain('device ui p90 against No devices')
+  })
+
   it('saves a frozen query_version 5 comparison panel with selection receipt and policy pins', async () => {
     const run = (id: string, release: string, name: string) => ({ id, name, release_id: id, release_name: release, scenario_id: 's', status: 'COMPLETE', vusers: 4, peak_vusers: 4, pinned: true, archive_available: true })
     api.snapshot.mockResolvedValue({

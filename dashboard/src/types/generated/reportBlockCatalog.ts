@@ -25,7 +25,7 @@ export interface ReportBlockCatalogEntry {
   accepts: readonly ReportSnapshotPart[]
 }
 
-export const REPORT_BLOCK_CATALOG_VERSION = "4bd4905f3bec"
+export const REPORT_BLOCK_CATALOG_VERSION = "1f24fc396493"
 
 export const REPORT_BLOCK_CATALOG = [
   {"id":"section.actions","label":"Action summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -39,6 +39,7 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"section.completeness","label":"Evidence coverage","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.controller_failover","label":"Controller failover","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.dashboard_panels","label":"Imported dashboard panels","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
+  {"id":"section.device_experience","label":"Device experience","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.errors","label":"Error patterns","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.evidence_tiers","label":"Evidence tiers","kind":"section","serverOnly":true,"sectionFallback":[],"viewKeys":[],"accepts":[]},
   {"id":"section.executive_overview","label":"Executive summary","kind":"section","serverOnly":false,"sectionFallback":[],"viewKeys":[],"accepts":[]},
@@ -97,6 +98,7 @@ export const REPORT_BLOCK_CATALOG = [
   {"id":"card.browser_findings","label":"Browser findings","kind":"card","serverOnly":false,"sectionFallback":["browser_findings"],"viewKeys":[],"accepts":["facts","tables"]},
   {"id":"card.interaction_map","label":"Interaction patterns","kind":"card","serverOnly":false,"sectionFallback":["interaction_map"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.journey_risk","label":"Journey risk","kind":"card","serverOnly":false,"sectionFallback":["journey_risk"],"viewKeys":[],"accepts":["facts","tables"]},
+  {"id":"card.device_experience","label":"Device experience","kind":"card","serverOnly":false,"sectionFallback":["device_experience"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.imported_dashboards","label":"Imported dashboards","kind":"card","serverOnly":false,"sectionFallback":["dashboard_panels"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.planned_observed_load","label":"Planned and observed load","kind":"card","serverOnly":false,"sectionFallback":["test_setup"],"viewKeys":[],"accepts":["facts","tables","figures"]},
   {"id":"card.setup","label":"Test setup","kind":"card","serverOnly":false,"sectionFallback":["test_setup"],"viewKeys":[],"accepts":["facts","tables"]},

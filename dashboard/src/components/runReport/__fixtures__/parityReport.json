@@ -1,4 +1,246 @@
 {
+  "device_experience": {
+    "devices": [
+      {
+        "name": "Pixel 8 · Android 15",
+        "session_key": "Mobile#0",
+        "group": "Mobile",
+        "vuser_id": 0,
+        "started": true,
+        "provider": "local",
+        "dashboard_url": "https://provider.example/session/1",
+        "device_label": "Pixel 8 · Android 15",
+        "model": "Google Pixel 8",
+        "os": "Android 15",
+        "app_package": "com.example.app",
+        "app_build_unavailable": "app build not recorded",
+        "networks": [
+          "4G (good)"
+        ],
+        "steps": 1234,
+        "failed_steps": 3,
+        "first_step_at": "2026-12-22T10:00:00Z",
+        "last_step_at": "2026-12-22T10:20:05Z",
+        "crashes": 1,
+        "not_responding": 0,
+        "evidence": {
+          "videos": 2,
+          "screenshots": 6,
+          "logs": 1,
+          "omitted": [
+            {
+              "kind": "device_screenshot",
+              "reason": "screenshot_limit",
+              "count": 3
+            }
+          ],
+          "files": [
+            {
+              "name": "device_video_a_00001.mp4",
+              "kind": "device_video"
+            },
+            {
+              "name": "device_log_a_00001.txt",
+              "kind": "device_log"
+            }
+          ]
+        }
+      },
+      {
+        "name": "Pixel 7 · Android 14",
+        "session_key": "Mobile#1",
+        "group": "Mobile",
+        "vuser_id": 1,
+        "started": true,
+        "provider": "local",
+        "device_label": "Pixel 7 · Android 14",
+        "model": "Pixel 7",
+        "os": "Android 14",
+        "app_build_unavailable": "app build not recorded",
+        "network_unavailable": "no network shaping was recorded for the device's steps",
+        "other_labels": [
+          "Pixel 6 · Android 13"
+        ],
+        "steps": 40,
+        "failed_steps": 0,
+        "first_step_at": "2026-12-22T10:01:00Z",
+        "last_step_at": "2026-12-22T10:19:00Z",
+        "crashes_unavailable": "crash detection was off",
+        "evidence": {
+          "videos": 0,
+          "screenshots": 0,
+          "logs": 0,
+          "unavailable": "the evidence index lists no session of this device"
+        }
+      },
+      {
+        "name": "Mobile, VUser 2",
+        "session_key": "Mobile#2",
+        "group": "Mobile",
+        "vuser_id": 2,
+        "started": false,
+        "failure_reason": "could not create the appium session",
+        "app_build_unavailable": "app build not recorded",
+        "network_unavailable": "the session never started",
+        "steps": 1,
+        "failed_steps": 1,
+        "first_step_at": "2026-12-22T10:00:01Z",
+        "last_step_at": "2026-12-22T10:00:01Z",
+        "crashes_unavailable": "the session never started",
+        "evidence": {
+          "videos": 0,
+          "screenshots": 0,
+          "logs": 0,
+          "unavailable": "the session never started"
+        }
+      }
+    ],
+    "timings": [
+      {
+        "device": "Pixel 8 · Android 15",
+        "session_key": "Mobile#0",
+        "step": "Open settings",
+        "count": 1200,
+        "failed": 3,
+        "ui_p50_ms": 123.456,
+        "ui_p90_ms": 1834.2,
+        "ui_p95_ms": 2210.75,
+        "percentile_quality": "approximate",
+        "within_target_pct": 66.6666,
+        "judged": 1200,
+        "target_ms": 2000
+      },
+      {
+        "device": "Pixel 8 · Android 15",
+        "session_key": "Mobile#0",
+        "step": "Type user",
+        "count": 30,
+        "failed": 0,
+        "no_ui_time": 30,
+        "ui_unavailable": "no run settled on a screen (a command-only step)",
+        "target_unavailable": "no run was judged (the target judges successful single screen transitions)"
+      },
+      {
+        "device": "Pixel 7 · Android 14",
+        "session_key": "Mobile#1",
+        "step": "Launch",
+        "count": 4,
+        "failed": 0,
+        "ui_p50_ms": 845.5,
+        "ui_p90_ms": 912,
+        "ui_p95_ms": 930.25,
+        "target_unavailable": "no response-time target applies",
+        "launch_cold": 3,
+        "launch_warm": 1
+      }
+    ],
+    "resources": [
+      {
+        "device": "Pixel 8 · Android 15",
+        "device_label": "Pixel 8 · Android 15",
+        "app_package": "com.example.app",
+        "samples": 1210,
+        "cpu_avg": {
+          "value": 21.54
+        },
+        "cpu_max": {
+          "value": 64
+        },
+        "memory_max": {
+          "value": 190.25
+        },
+        "memory_growth": {
+          "value": -12.4
+        },
+        "battery_drop": {
+          "value": 5
+        },
+        "janky_pct": {
+          "unavailable": "gfxinfo did not answer within 5000 ms"
+        },
+        "sources": [
+          {
+            "metric": "cpu_pct",
+            "source": "top",
+            "scope": "app"
+          },
+          {
+            "metric": "mem_pss_mb",
+            "source": "dumpsys meminfo",
+            "scope": "app"
+          },
+          {
+            "metric": "battery_pct",
+            "source": "dumpsys battery",
+            "scope": "device"
+          },
+          {
+            "metric": "janky_frames_pct",
+            "unavailable": "gfxinfo did not answer within 5000 ms"
+          }
+        ]
+      }
+    ],
+    "charts": [
+      {
+        "device": "Pixel 8 · Android 15",
+        "session_key": "Mobile#0",
+        "points": [
+          {
+            "at": "2026-12-22T10:00:00Z",
+            "ui_max_ms": 410.5,
+            "steps": 300,
+            "active_vusers": 10
+          },
+          {
+            "at": "2026-12-22T10:10:00Z",
+            "ui_max_ms": 620.25,
+            "steps": 500,
+            "active_vusers": 50
+          },
+          {
+            "at": "2026-12-22T10:20:00Z",
+            "ui_max_ms": 480,
+            "steps": 434,
+            "active_vusers": 25
+          }
+        ]
+      }
+    ]
+  },
+  "device_sessions": [
+    {
+      "group": "Mobile",
+      "vuser_id": 0,
+      "session_key": "Mobile#0",
+      "provider": "local",
+      "device_label": "Pixel 8 · Android 15",
+      "model": "Pixel 8",
+      "manufacturer": "Google",
+      "platform": "Android",
+      "platform_version": "15"
+    },
+    {
+      "group": "Mobile",
+      "vuser_id": 1,
+      "session_key": "Mobile#1",
+      "provider": "local",
+      "device_label": "Pixel 7 · Android 14",
+      "model": "Pixel 7",
+      "platform": "Android",
+      "platform_version": "14"
+    }
+  ],
+  "device_sessions_unopened": [
+    {
+      "group": "Mobile",
+      "vuser_id": 2,
+      "session_key": "Mobile#2",
+      "failure_reason": "could not create the appium session",
+      "steps": 1,
+      "failed_steps": 1
+    }
+  ],
   "by_action": {},
   "by_request": {
     "Login_POST_auth": {

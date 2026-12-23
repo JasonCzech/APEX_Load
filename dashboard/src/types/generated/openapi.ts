@@ -788,8 +788,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -1712,8 +1716,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -2595,6 +2603,7 @@ export interface operations {
               "baselines"?: Array<{
                 "archive_available"?: boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id"?: string;
                 "name"?: string;
                 "peak_vusers"?: number;
@@ -2629,6 +2638,7 @@ export interface operations {
               "current"?: {
                 "archive_available"?: boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id"?: string;
                 "name"?: string;
                 "peak_vusers"?: number;
@@ -2639,6 +2649,19 @@ export interface operations {
                 "status"?: string;
                 "vusers"?: number;
               };
+              "devices"?: Array<{
+                "baselines"?: Record<string, Record<string, unknown>>;
+                "current"?: (Record<string, unknown>) | null;
+                "device"?: string;
+                "group"?: string;
+                "id"?: string;
+                "name"?: string;
+                "protocol"?: string;
+                "provider"?: (Record<string, unknown>) | null;
+                "source"?: string;
+                "unit"?: string;
+                "window"?: (Record<string, unknown>) | null;
+              }>;
               "findings"?: Array<{
                 "baseline_id"?: string;
                 "category"?: string;
@@ -2683,6 +2706,7 @@ export interface operations {
               "resources"?: Array<{
                 "baselines"?: Record<string, Record<string, unknown>>;
                 "current"?: (Record<string, unknown>) | null;
+                "device"?: string;
                 "group"?: string;
                 "id"?: string;
                 "name"?: string;
@@ -2727,6 +2751,7 @@ export interface operations {
               "transactions"?: Array<{
                 "baselines"?: Record<string, Record<string, unknown>>;
                 "current"?: (Record<string, unknown>) | null;
+                "device"?: string;
                 "group"?: string;
                 "id"?: string;
                 "name"?: string;
@@ -6050,6 +6075,142 @@ export interface operations {
                 "title"?: string;
               }>;
             }) | null;
+            "device_experience"?: ({
+              "charts"?: Array<{
+                "device"?: string;
+                "points"?: Array<Record<string, unknown>>;
+                "session_key"?: string;
+              }>;
+              "charts_omitted"?: number;
+              "devices"?: Array<{
+                "app_build_unavailable"?: string;
+                "app_package"?: string;
+                "crashes"?: (number) | null;
+                "crashes_from_metrics"?: number;
+                "crashes_unavailable"?: string;
+                "dashboard_url"?: string;
+                "device_label"?: string;
+                "evidence"?: Record<string, unknown>;
+                "failed_steps"?: number;
+                "failure_reason"?: string;
+                "first_step_at"?: string;
+                "group"?: string;
+                "last_step_at"?: string;
+                "model"?: string;
+                "name"?: string;
+                "network_unavailable"?: string;
+                "networks"?: Array<string>;
+                "not_responding"?: (number) | null;
+                "not_responding_from_metrics"?: number;
+                "os"?: string;
+                "other_labels"?: Array<string>;
+                "parallel_labels"?: Array<string>;
+                "provider"?: string;
+                "session_key"?: string;
+                "started"?: boolean;
+                "steps"?: number;
+                "vuser_id"?: number;
+              }>;
+              "devices_omitted"?: number;
+              "resources"?: Array<{
+                "app_package"?: string;
+                "battery_drop"?: Record<string, unknown>;
+                "cpu_avg"?: Record<string, unknown>;
+                "cpu_max"?: Record<string, unknown>;
+                "device"?: string;
+                "device_label"?: string;
+                "janky_pct"?: Record<string, unknown>;
+                "memory_growth"?: Record<string, unknown>;
+                "memory_max"?: Record<string, unknown>;
+                "samples"?: number;
+                "sources"?: Array<Record<string, unknown>>;
+              }>;
+              "resources_unavailable"?: string;
+              "timings"?: Array<{
+                "count"?: number;
+                "device"?: string;
+                "failed"?: number;
+                "judged"?: number;
+                "launch"?: boolean;
+                "launch_cold"?: number;
+                "launch_cold_timed"?: number;
+                "launch_warm"?: number;
+                "launch_warm_timed"?: number;
+                "no_ui_time"?: number;
+                "percentile_quality"?: string;
+                "session_key"?: string;
+                "step"?: string;
+                "target_ms"?: (number) | null;
+                "target_unavailable"?: string;
+                "ui_p50_ms"?: (number) | null;
+                "ui_p90_ms"?: (number) | null;
+                "ui_p95_ms"?: (number) | null;
+                "ui_unavailable"?: string;
+                "within_target_pct"?: (number) | null;
+              }>;
+              "timings_omitted_runs"?: number;
+              "unattributed_crashes"?: Array<{
+                "crashes"?: number;
+                "device_label"?: string;
+                "not_responding"?: number;
+                "with_unlisted"?: boolean;
+              }>;
+            }) | null;
+            "device_metrics"?: ({
+              "app_crashes"?: number;
+              "app_not_responding"?: number;
+              "devices"?: Record<string, ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "app_package"?: string;
+                "crash_watch"?: boolean;
+                "device_label"?: string;
+                "dropped_samples"?: number;
+                "last_at"?: string;
+                "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "sample_count"?: number;
+                "skipped_ticks"?: number;
+              }) | null>;
+              "dropped_samples"?: number;
+              "sample_count"?: number;
+              "sessions"?: Array<{
+                "at"?: string;
+                "group"?: string;
+                "record"?: unknown;
+                "vuser_id"?: number;
+              }>;
+              "sessions_dropped"?: number;
+              "skipped_ticks"?: number;
+            }) | null;
+            "device_sessions"?: Array<{
+              "app_package"?: string;
+              "app_package_from"?: string;
+              "dashboard_url"?: string;
+              "device_label"?: string;
+              "device_tag"?: string;
+              "group"?: string;
+              "manufacturer"?: string;
+              "metric_sources"?: Record<string, Record<string, unknown>>;
+              "model"?: string;
+              "platform"?: string;
+              "platform_version"?: string;
+              "provider"?: string;
+              "provider_ref"?: string;
+              "screen"?: string;
+              "session_key"?: string;
+              "vuser_id"?: number;
+            }>;
+            "device_sessions_omitted"?: number;
+            "device_sessions_stale"?: number;
+            "device_sessions_unopened"?: Array<{
+              "failed_steps"?: number;
+              "failure_reason"?: string;
+              "group"?: string;
+              "session_key"?: string;
+              "steps"?: number;
+              "vuser_id"?: number;
+            }>;
+            "device_sessions_unopened_omitted"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -6613,6 +6774,33 @@ export interface operations {
                 "rows"?: number;
                 "status"?: string;
               }>;
+              "device_artifacts"?: Array<{
+                "bytes"?: number;
+                "evidence_generation"?: string;
+                "fidelity"?: string;
+                "kind"?: string;
+                "name"?: string;
+                "sequence"?: number;
+                "sha256"?: string;
+                "source_generation"?: string;
+                "source_identity"?: string;
+              }>;
+              "device_evidence_artifact"?: ({
+                "bytes"?: number;
+                "evidence_generation"?: string;
+                "fidelity"?: string;
+                "kind"?: string;
+                "name"?: string;
+                "sequence"?: number;
+                "sha256"?: string;
+                "source_generation"?: string;
+                "source_identity"?: string;
+              }) | null;
+              "device_evidence_file"?: string;
+              "device_evidence_incomplete"?: boolean;
+              "device_evidence_omitted"?: Record<string, number>;
+              "device_evidence_session_count"?: number;
+              "device_pixels_opt_in_used"?: boolean;
               "dynatrace_evidence_count"?: number;
               "dynatrace_evidence_file"?: string;
               "elk_evidence_count"?: number;
@@ -8655,8 +8843,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -9376,8 +9584,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -9872,8 +10084,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -10767,8 +10983,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -11564,8 +11784,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -12454,6 +12678,7 @@ export interface operations {
               }) | null;
             }) | null;
             "check_url"?: string;
+            "device_evidence_not_checked"?: number;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -18088,8 +18313,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -19046,8 +19275,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -19820,8 +20053,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -20560,8 +20797,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -21179,8 +21420,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -21860,8 +22105,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -22573,8 +22822,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -23253,8 +23506,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -24352,8 +24609,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -25123,8 +25384,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -25895,8 +26160,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -27188,8 +27457,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -29056,8 +29329,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -29712,8 +30005,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -30633,8 +30930,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -31289,8 +31606,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -32217,8 +32538,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -33366,8 +33691,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -34261,8 +34590,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -35901,6 +36234,7 @@ export interface operations {
                   "cusum_h": number;
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
+                  "event_floor": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -36823,8 +37157,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -37815,8 +38153,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -39289,8 +39631,28 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url": string;
               "browser"?: {
@@ -40595,8 +40957,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -41381,8 +41747,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -42150,6 +42520,7 @@ export interface operations {
             "baselines": Array<{
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -42184,6 +42555,7 @@ export interface operations {
             "current": {
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -42194,97 +42566,7 @@ export interface operations {
               "status": string;
               "vusers": number;
             };
-            "findings": Array<{
-              "baseline_id": string;
-              "category": string;
-              "message": string;
-              "metric": string;
-              "row_id": string;
-              "status": string;
-            }>;
-            "id": string;
-            "metric_slas"?: Array<{
-              "baselines": Record<string, {
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }>;
-              "current"?: ({
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }) | null;
-              "description": string;
-              "key": string;
-              "legacy"?: boolean;
-            }>;
-            "policy": {
-              "error_points": number;
-              "group_mappings"?: Record<string, string>;
-              "latency_ms": number;
-              "latency_pct": number;
-              "load_tolerance_pct": number;
-              "resource_mappings"?: Array<{
-                "absolute_threshold"?: number;
-                "aggregation": string;
-                "confirmed": boolean;
-                "group"?: string;
-                "identity": string;
-                "keys": Array<string>;
-                "kind": string;
-                "run_id": string;
-                "unit": string;
-              }>;
-              "resource_pct": number;
-              "revision": number;
-              "throughput_pct": number;
-            };
-            "project_id": string;
-            "request": {
-              "allow_other_scenarios": boolean;
-              "baseline_ids": Array<string>;
-              "maximum_load"?: number;
-              "minimum_load"?: number;
-              "policy"?: ({
-                "error_points": number;
-                "group_mappings"?: Record<string, string>;
-                "latency_ms": number;
-                "latency_pct": number;
-                "load_tolerance_pct": number;
-                "resource_mappings"?: Array<{
-                  "absolute_threshold"?: number;
-                  "aggregation": string;
-                  "confirmed": boolean;
-                  "group"?: string;
-                  "identity": string;
-                  "keys": Array<string>;
-                  "kind": string;
-                  "run_id": string;
-                  "unit": string;
-                }>;
-                "resource_pct": number;
-                "revision": number;
-                "throughput_pct": number;
-              }) | null;
-              "population": string;
-              "regression_groups"?: Array<string>;
-              "regression_identities"?: Array<string>;
-              "regression_metrics"?: Array<string>;
-              "regression_protocols"?: Array<string>;
-              "windows"?: Record<string, {
-                "end_seconds": number;
-                "start_seconds": number;
-              }>;
-            };
-            "resources": Array<{
+            "devices"?: Array<{
               "baselines": Record<string, {
                 "approximate": boolean;
                 "delta"?: (number) | null;
@@ -42296,6 +42578,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -42668,6 +42970,529 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
+              "group": string;
+              "id": string;
+              "name": string;
+              "protocol"?: string;
+              "provider"?: ({
+                "backend_profile": string;
+                "definition_hash": string;
+                "dimensions": Record<string, string>;
+                "display_labels"?: Record<string, string>;
+                "entity_ids": Record<string, string>;
+                "evaluation_step_seconds": number;
+                "name": string;
+                "query_id": string;
+                "statistic": string;
+              }) | null;
+              "source": string;
+              "unit": string;
+              "window"?: ({
+                "direction": string;
+                "end_seconds": number;
+                "group": string;
+                "load": number;
+                "mix": Record<string, number>;
+                "start_seconds": number;
+                "total_load": number;
+              }) | null;
+            }>;
+            "findings": Array<{
+              "baseline_id": string;
+              "category": string;
+              "message": string;
+              "metric": string;
+              "row_id": string;
+              "status": string;
+            }>;
+            "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
+            "policy": {
+              "error_points": number;
+              "group_mappings"?: Record<string, string>;
+              "latency_ms": number;
+              "latency_pct": number;
+              "load_tolerance_pct": number;
+              "resource_mappings"?: Array<{
+                "absolute_threshold"?: number;
+                "aggregation": string;
+                "confirmed": boolean;
+                "group"?: string;
+                "identity": string;
+                "keys": Array<string>;
+                "kind": string;
+                "run_id": string;
+                "unit": string;
+              }>;
+              "resource_pct": number;
+              "revision": number;
+              "throughput_pct": number;
+            };
+            "project_id": string;
+            "request": {
+              "allow_other_scenarios": boolean;
+              "baseline_ids": Array<string>;
+              "maximum_load"?: number;
+              "minimum_load"?: number;
+              "policy"?: ({
+                "error_points": number;
+                "group_mappings"?: Record<string, string>;
+                "latency_ms": number;
+                "latency_pct": number;
+                "load_tolerance_pct": number;
+                "resource_mappings"?: Array<{
+                  "absolute_threshold"?: number;
+                  "aggregation": string;
+                  "confirmed": boolean;
+                  "group"?: string;
+                  "identity": string;
+                  "keys": Array<string>;
+                  "kind": string;
+                  "run_id": string;
+                  "unit": string;
+                }>;
+                "resource_pct": number;
+                "revision": number;
+                "throughput_pct": number;
+              }) | null;
+              "population": string;
+              "regression_groups"?: Array<string>;
+              "regression_identities"?: Array<string>;
+              "regression_metrics"?: Array<string>;
+              "regression_protocols"?: Array<string>;
+              "windows"?: Record<string, {
+                "end_seconds": number;
+                "start_seconds": number;
+              }>;
+            };
+            "resources": Array<{
+              "baselines": Record<string, {
+                "approximate": boolean;
+                "delta"?: (number) | null;
+                "delta_pct"?: (number) | null;
+                "measurement"?: (Record<string, unknown>) | null;
+                "qualification": Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }>;
+              "current"?: ({
+                "available_statistics"?: Array<string>;
+                "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
+                "error_pct": number;
+                "errors": number;
+                "grpc"?: ({
+                  "call_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_budget_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_observed"?: number;
+                  "decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "first_message_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "method"?: string;
+                  "mixed_methods"?: boolean;
+                  "mode"?: string;
+                  "near_deadline"?: number;
+                  "receive_limit_reached": number;
+                  "request_bytes": number;
+                  "response_bytes": number;
+                  "samples": number;
+                  "status_counts": Array<number>;
+                  "unavailable_status": number;
+                }) | null;
+                "instances": number;
+                "java_http"?: ({
+                  "base64_decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_per_retained": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "base64_work": {
+                    "base64_ms": number;
+                    "enclosing_ms": number;
+                    "samples": number;
+                  };
+                  "contained_object_footprint"?: ({
+                    "codec_samples": number;
+                    "java_deserialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_reachable_graph_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "java_serialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_shallow_object_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "jvm_version"?: string;
+                    "max_depth": number;
+                    "max_nodes": number;
+                    "reachable_graph_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "reachable_graph_method": string;
+                    "retained_heap_note": string;
+                    "samples": number;
+                    "serialized_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_available_samples": number;
+                    "shallow_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_method": string;
+                    "traversal_exhausted_samples": number;
+                    "unavailable_reason"?: string;
+                    "unavailable_samples": number;
+                    "unique_objects": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                  }) | null;
+                  "decoded_per_encoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "enclosing_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "incomplete"?: boolean;
+                  "invalid_samples": number;
+                  "mode": string;
+                  "object_footprint": string;
+                  "population"?: number;
+                  "prepared_per_decoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "prepared_request_body": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_compression_deflate": number;
+                  "request_compression_gzip": number;
+                  "request_compression_none": number;
+                  "request_decoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_encoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_base64": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_discarded": number;
+                  "response_retained": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_unavailable": number;
+                  "response_window": number;
+                  "sample_limit_reached"?: boolean;
+                  "samples": number;
+                  "version": number;
+                }) | null;
+                "llm"?: ({
+                  "avg_e2e_ms"?: number;
+                  "avg_first_visible_token_ms"?: number;
+                  "avg_itl_ms"?: number;
+                  "avg_server_decode_ms"?: number;
+                  "avg_server_prefill_ms"?: number;
+                  "avg_server_queue_ms"?: number;
+                  "avg_tpot_ms"?: number;
+                  "avg_ttft_ms"?: number;
+                  "by_input_band"?: Record<string, (Record<string, unknown>) | null>;
+                  "cached_tokens"?: number;
+                  "completion_tokens"?: number;
+                  "content_filter_requests"?: number;
+                  "dialects"?: Record<string, number>;
+                  "e2e_sketch"?: (Record<string, unknown>) | null;
+                  "empty_output_requests"?: number;
+                  "failed_requests"?: number;
+                  "finish_reasons"?: Record<string, number>;
+                  "first_visible_token_sketch"?: (Record<string, unknown>) | null;
+                  "http_200_error_requests"?: number;
+                  "incomplete"?: boolean;
+                  "itl_ms"?: (Record<string, unknown>) | null;
+                  "min_ratelimit_remaining_requests"?: (number) | null;
+                  "min_ratelimit_remaining_tokens"?: (number) | null;
+                  "models"?: Record<string, number>;
+                  "p50_e2e_ms"?: number;
+                  "p50_first_visible_token_ms"?: number;
+                  "p50_itl_ms"?: number;
+                  "p50_tpot_ms"?: number;
+                  "p50_ttft_ms"?: number;
+                  "p90_e2e_ms"?: number;
+                  "p90_itl_ms"?: number;
+                  "p90_tpot_ms"?: number;
+                  "p90_ttft_ms"?: number;
+                  "p95_e2e_ms"?: number;
+                  "p95_first_visible_token_ms"?: number;
+                  "p95_itl_ms"?: number;
+                  "p95_tpot_ms"?: number;
+                  "p95_ttft_ms"?: number;
+                  "p99_e2e_ms"?: number;
+                  "p99_first_visible_token_ms"?: number;
+                  "p99_itl_ms"?: number;
+                  "p99_tpot_ms"?: number;
+                  "p99_ttft_ms"?: number;
+                  "prompt_tokens"?: number;
+                  "reasoning_tokens"?: number;
+                  "requests": number;
+                  "schema_failed_requests"?: number;
+                  "server_decode_samples"?: number;
+                  "server_decode_sum_ms"?: number;
+                  "server_prefill_samples"?: number;
+                  "server_prefill_sum_ms"?: number;
+                  "server_queue_samples"?: number;
+                  "server_queue_sum_ms"?: number;
+                  "streamed_requests"?: number;
+                  "successful_requests"?: number;
+                  "throttled_attempts"?: number;
+                  "throttled_requests"?: number;
+                  "tokens_estimated_requests"?: number;
+                  "tool_calls_count"?: number;
+                  "total_retry_wait_ms"?: number;
+                  "total_tokens"?: number;
+                  "tpot_sketch"?: (Record<string, unknown>) | null;
+                  "truncated_requests"?: number;
+                  "ttft_sketch"?: (Record<string, unknown>) | null;
+                }) | null;
+                "max": number;
+                "mean": number;
+                "mean_statistic"?: string;
+                "messaging"?: ({
+                  "dimensions": Array<Record<string, unknown>>;
+                  "incomplete"?: boolean;
+                }) | null;
+                "min": number;
+                "p50": number;
+                "p90": number;
+                "p95": number;
+                "p99": number;
+                "points"?: Array<Record<string, unknown>>;
+                "samples": number;
+                "sla"?: Array<Record<string, unknown>>;
+                "successes": number;
+                "successful_throughput": number;
+                "throughput": number;
+                "websocket"?: ({
+                  "abnormal_closes": number;
+                  "binary_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "bytes_received": number;
+                  "bytes_sent": number;
+                  "cancellations": number;
+                  "handshake_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "max_pending_writes": number;
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "normal_closes": number;
+                  "ping_rtt_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnect_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnects": number;
+                  "samples": number;
+                  "send_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "text_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "timeouts": number;
+                  "write_wait_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                }) | null;
+              }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -42930,6 +43755,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -43302,6 +44147,7 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -43559,6 +44405,7 @@ export interface operations {
               }) | null;
             }) | null;
             "check_url"?: string;
+            "device_evidence_not_checked"?: number;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -47718,8 +48565,12 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: Record<string, unknown>;
+              "metrics"?: Record<string, unknown>;
+              "provider"?: Record<string, unknown>;
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: Record<string, unknown>;
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -48317,8 +49168,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -49389,6 +50244,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -49401,6 +50257,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -49541,6 +50398,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -50335,6 +51202,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -51185,8 +52062,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -52682,8 +53563,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -53042,8 +53927,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -54077,8 +54982,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -54733,8 +55658,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -55622,8 +56551,28 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -56903,8 +57852,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -58099,8 +59052,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -58468,8 +59425,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -60420,6 +61397,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -60432,6 +61410,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -60442,8 +61421,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -60976,6 +61959,16 @@ export interface operations {
               "dependency_map"?: ({
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
@@ -62927,6 +63920,32 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "app_package"?: string;
+                  "crash_watch"?: boolean;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -65637,8 +66656,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -69467,8 +70506,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -70365,8 +71408,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -71167,8 +72214,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -72065,8 +73116,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -73651,6 +74706,52 @@ export interface operations {
       };
     };
   };
+  "handleDownloadRunArchiveDeviceArtifact": {
+    parameters: {
+      "path": {
+        "artifact": string;
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "2XX": {
+        content: {
+          "image/png": string;
+          "text/plain": string;
+          "video/mp4": string;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "410": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleDownloadScript": {
     parameters: {
       "path": {
@@ -74829,8 +75930,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -75198,8 +76303,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -75996,6 +77121,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -76008,6 +77134,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -76018,8 +77145,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -77106,8 +78237,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -77913,8 +79048,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -79050,8 +80189,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -82131,8 +83274,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -82850,6 +83997,7 @@ export interface operations {
             "baselines": Array<{
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -82884,6 +84032,7 @@ export interface operations {
             "current": {
               "archive_available": boolean;
               "completed_at"?: (string) | null;
+              "devices_unavailable"?: string;
               "id": string;
               "name": string;
               "peak_vusers": number;
@@ -82894,97 +84043,7 @@ export interface operations {
               "status": string;
               "vusers": number;
             };
-            "findings": Array<{
-              "baseline_id": string;
-              "category": string;
-              "message": string;
-              "metric": string;
-              "row_id": string;
-              "status": string;
-            }>;
-            "id": string;
-            "metric_slas"?: Array<{
-              "baselines": Record<string, {
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }>;
-              "current"?: ({
-                "comparator": string;
-                "observed"?: (number) | null;
-                "severity": string;
-                "statistic": string;
-                "status": string;
-                "threshold": number;
-                "unit": string;
-              }) | null;
-              "description": string;
-              "key": string;
-              "legacy"?: boolean;
-            }>;
-            "policy": {
-              "error_points": number;
-              "group_mappings"?: Record<string, string>;
-              "latency_ms": number;
-              "latency_pct": number;
-              "load_tolerance_pct": number;
-              "resource_mappings"?: Array<{
-                "absolute_threshold"?: number;
-                "aggregation": string;
-                "confirmed": boolean;
-                "group"?: string;
-                "identity": string;
-                "keys": Array<string>;
-                "kind": string;
-                "run_id": string;
-                "unit": string;
-              }>;
-              "resource_pct": number;
-              "revision": number;
-              "throughput_pct": number;
-            };
-            "project_id": string;
-            "request": {
-              "allow_other_scenarios": boolean;
-              "baseline_ids": Array<string>;
-              "maximum_load"?: number;
-              "minimum_load"?: number;
-              "policy"?: ({
-                "error_points": number;
-                "group_mappings"?: Record<string, string>;
-                "latency_ms": number;
-                "latency_pct": number;
-                "load_tolerance_pct": number;
-                "resource_mappings"?: Array<{
-                  "absolute_threshold"?: number;
-                  "aggregation": string;
-                  "confirmed": boolean;
-                  "group"?: string;
-                  "identity": string;
-                  "keys": Array<string>;
-                  "kind": string;
-                  "run_id": string;
-                  "unit": string;
-                }>;
-                "resource_pct": number;
-                "revision": number;
-                "throughput_pct": number;
-              }) | null;
-              "population": string;
-              "regression_groups"?: Array<string>;
-              "regression_identities"?: Array<string>;
-              "regression_metrics"?: Array<string>;
-              "regression_protocols"?: Array<string>;
-              "windows"?: Record<string, {
-                "end_seconds": number;
-                "start_seconds": number;
-              }>;
-            };
-            "resources": Array<{
+            "devices"?: Array<{
               "baselines": Record<string, {
                 "approximate": boolean;
                 "delta"?: (number) | null;
@@ -82996,6 +84055,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -83368,6 +84447,529 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
+              "group": string;
+              "id": string;
+              "name": string;
+              "protocol"?: string;
+              "provider"?: ({
+                "backend_profile": string;
+                "definition_hash": string;
+                "dimensions": Record<string, string>;
+                "display_labels"?: Record<string, string>;
+                "entity_ids": Record<string, string>;
+                "evaluation_step_seconds": number;
+                "name": string;
+                "query_id": string;
+                "statistic": string;
+              }) | null;
+              "source": string;
+              "unit": string;
+              "window"?: ({
+                "direction": string;
+                "end_seconds": number;
+                "group": string;
+                "load": number;
+                "mix": Record<string, number>;
+                "start_seconds": number;
+                "total_load": number;
+              }) | null;
+            }>;
+            "findings": Array<{
+              "baseline_id": string;
+              "category": string;
+              "message": string;
+              "metric": string;
+              "row_id": string;
+              "status": string;
+            }>;
+            "id": string;
+            "metric_slas"?: Array<{
+              "baselines": Record<string, {
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }>;
+              "current"?: ({
+                "comparator": string;
+                "observed"?: (number) | null;
+                "severity": string;
+                "statistic": string;
+                "status": string;
+                "threshold": number;
+                "unit": string;
+              }) | null;
+              "description": string;
+              "key": string;
+              "legacy"?: boolean;
+            }>;
+            "policy": {
+              "error_points": number;
+              "group_mappings"?: Record<string, string>;
+              "latency_ms": number;
+              "latency_pct": number;
+              "load_tolerance_pct": number;
+              "resource_mappings"?: Array<{
+                "absolute_threshold"?: number;
+                "aggregation": string;
+                "confirmed": boolean;
+                "group"?: string;
+                "identity": string;
+                "keys": Array<string>;
+                "kind": string;
+                "run_id": string;
+                "unit": string;
+              }>;
+              "resource_pct": number;
+              "revision": number;
+              "throughput_pct": number;
+            };
+            "project_id": string;
+            "request": {
+              "allow_other_scenarios": boolean;
+              "baseline_ids": Array<string>;
+              "maximum_load"?: number;
+              "minimum_load"?: number;
+              "policy"?: ({
+                "error_points": number;
+                "group_mappings"?: Record<string, string>;
+                "latency_ms": number;
+                "latency_pct": number;
+                "load_tolerance_pct": number;
+                "resource_mappings"?: Array<{
+                  "absolute_threshold"?: number;
+                  "aggregation": string;
+                  "confirmed": boolean;
+                  "group"?: string;
+                  "identity": string;
+                  "keys": Array<string>;
+                  "kind": string;
+                  "run_id": string;
+                  "unit": string;
+                }>;
+                "resource_pct": number;
+                "revision": number;
+                "throughput_pct": number;
+              }) | null;
+              "population": string;
+              "regression_groups"?: Array<string>;
+              "regression_identities"?: Array<string>;
+              "regression_metrics"?: Array<string>;
+              "regression_protocols"?: Array<string>;
+              "windows"?: Record<string, {
+                "end_seconds": number;
+                "start_seconds": number;
+              }>;
+            };
+            "resources": Array<{
+              "baselines": Record<string, {
+                "approximate": boolean;
+                "delta"?: (number) | null;
+                "delta_pct"?: (number) | null;
+                "measurement"?: (Record<string, unknown>) | null;
+                "qualification": Array<string>;
+                "window"?: (Record<string, unknown>) | null;
+              }>;
+              "current"?: ({
+                "available_statistics"?: Array<string>;
+                "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
+                "error_pct": number;
+                "errors": number;
+                "grpc"?: ({
+                  "call_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_budget_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "deadline_observed"?: number;
+                  "decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "first_message_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "method"?: string;
+                  "mixed_methods"?: boolean;
+                  "mode"?: string;
+                  "near_deadline"?: number;
+                  "receive_limit_reached": number;
+                  "request_bytes": number;
+                  "response_bytes": number;
+                  "samples": number;
+                  "status_counts": Array<number>;
+                  "unavailable_status": number;
+                }) | null;
+                "instances": number;
+                "java_http"?: ({
+                  "base64_decode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_encode_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "base64_per_retained": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "base64_work": {
+                    "base64_ms": number;
+                    "enclosing_ms": number;
+                    "samples": number;
+                  };
+                  "contained_object_footprint"?: ({
+                    "codec_samples": number;
+                    "java_deserialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_reachable_graph_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "java_serialization_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "java_shallow_object_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "jvm_version"?: string;
+                    "max_depth": number;
+                    "max_nodes": number;
+                    "reachable_graph_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "reachable_graph_method": string;
+                    "retained_heap_note": string;
+                    "samples": number;
+                    "serialized_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_available_samples": number;
+                    "shallow_fallback_bytes": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "shallow_method": string;
+                    "traversal_exhausted_samples": number;
+                    "unavailable_reason"?: string;
+                    "unavailable_samples": number;
+                    "unique_objects": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                  }) | null;
+                  "decoded_per_encoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "enclosing_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "incomplete"?: boolean;
+                  "invalid_samples": number;
+                  "mode": string;
+                  "object_footprint": string;
+                  "population"?: number;
+                  "prepared_per_decoded": {
+                    "denominator_bytes": number;
+                    "numerator_bytes": number;
+                    "overflow"?: boolean;
+                    "samples": number;
+                  };
+                  "prepared_request_body": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_compression_deflate": number;
+                  "request_compression_gzip": number;
+                  "request_compression_none": number;
+                  "request_decoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "request_encoded": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_base64": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_discarded": number;
+                  "response_retained": {
+                    "count": number;
+                    "max_bytes": number;
+                    "min_bytes": number;
+                    "overflow"?: boolean;
+                    "sum_bytes": number;
+                  };
+                  "response_unavailable": number;
+                  "response_window": number;
+                  "sample_limit_reached"?: boolean;
+                  "samples": number;
+                  "version": number;
+                }) | null;
+                "llm"?: ({
+                  "avg_e2e_ms"?: number;
+                  "avg_first_visible_token_ms"?: number;
+                  "avg_itl_ms"?: number;
+                  "avg_server_decode_ms"?: number;
+                  "avg_server_prefill_ms"?: number;
+                  "avg_server_queue_ms"?: number;
+                  "avg_tpot_ms"?: number;
+                  "avg_ttft_ms"?: number;
+                  "by_input_band"?: Record<string, (Record<string, unknown>) | null>;
+                  "cached_tokens"?: number;
+                  "completion_tokens"?: number;
+                  "content_filter_requests"?: number;
+                  "dialects"?: Record<string, number>;
+                  "e2e_sketch"?: (Record<string, unknown>) | null;
+                  "empty_output_requests"?: number;
+                  "failed_requests"?: number;
+                  "finish_reasons"?: Record<string, number>;
+                  "first_visible_token_sketch"?: (Record<string, unknown>) | null;
+                  "http_200_error_requests"?: number;
+                  "incomplete"?: boolean;
+                  "itl_ms"?: (Record<string, unknown>) | null;
+                  "min_ratelimit_remaining_requests"?: (number) | null;
+                  "min_ratelimit_remaining_tokens"?: (number) | null;
+                  "models"?: Record<string, number>;
+                  "p50_e2e_ms"?: number;
+                  "p50_first_visible_token_ms"?: number;
+                  "p50_itl_ms"?: number;
+                  "p50_tpot_ms"?: number;
+                  "p50_ttft_ms"?: number;
+                  "p90_e2e_ms"?: number;
+                  "p90_itl_ms"?: number;
+                  "p90_tpot_ms"?: number;
+                  "p90_ttft_ms"?: number;
+                  "p95_e2e_ms"?: number;
+                  "p95_first_visible_token_ms"?: number;
+                  "p95_itl_ms"?: number;
+                  "p95_tpot_ms"?: number;
+                  "p95_ttft_ms"?: number;
+                  "p99_e2e_ms"?: number;
+                  "p99_first_visible_token_ms"?: number;
+                  "p99_itl_ms"?: number;
+                  "p99_tpot_ms"?: number;
+                  "p99_ttft_ms"?: number;
+                  "prompt_tokens"?: number;
+                  "reasoning_tokens"?: number;
+                  "requests": number;
+                  "schema_failed_requests"?: number;
+                  "server_decode_samples"?: number;
+                  "server_decode_sum_ms"?: number;
+                  "server_prefill_samples"?: number;
+                  "server_prefill_sum_ms"?: number;
+                  "server_queue_samples"?: number;
+                  "server_queue_sum_ms"?: number;
+                  "streamed_requests"?: number;
+                  "successful_requests"?: number;
+                  "throttled_attempts"?: number;
+                  "throttled_requests"?: number;
+                  "tokens_estimated_requests"?: number;
+                  "tool_calls_count"?: number;
+                  "total_retry_wait_ms"?: number;
+                  "total_tokens"?: number;
+                  "tpot_sketch"?: (Record<string, unknown>) | null;
+                  "truncated_requests"?: number;
+                  "ttft_sketch"?: (Record<string, unknown>) | null;
+                }) | null;
+                "max": number;
+                "mean": number;
+                "mean_statistic"?: string;
+                "messaging"?: ({
+                  "dimensions": Array<Record<string, unknown>>;
+                  "incomplete"?: boolean;
+                }) | null;
+                "min": number;
+                "p50": number;
+                "p90": number;
+                "p95": number;
+                "p99": number;
+                "points"?: Array<Record<string, unknown>>;
+                "samples": number;
+                "sla"?: Array<Record<string, unknown>>;
+                "successes": number;
+                "successful_throughput": number;
+                "throughput": number;
+                "websocket"?: ({
+                  "abnormal_closes": number;
+                  "binary_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "bytes_received": number;
+                  "bytes_sent": number;
+                  "cancellations": number;
+                  "handshake_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "max_pending_writes": number;
+                  "messages_received": number;
+                  "messages_sent": number;
+                  "normal_closes": number;
+                  "ping_rtt_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnect_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "reconnects": number;
+                  "samples": number;
+                  "send_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "text_receive_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                  "timeouts": number;
+                  "write_wait_ms": {
+                    "buckets": Array<number>;
+                    "count": number;
+                    "max": number;
+                    "min": number;
+                    "sum": number;
+                  };
+                }) | null;
+              }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -83630,6 +85232,26 @@ export interface operations {
               "current"?: ({
                 "available_statistics"?: Array<string>;
                 "coverage_pct": number;
+                "device"?: ({
+                  "crashes"?: (number) | null;
+                  "device": string;
+                  "device_label"?: string;
+                  "failed"?: number;
+                  "group"?: string;
+                  "launch"?: boolean;
+                  "launch_cold"?: number;
+                  "launch_p90_ms"?: (number) | null;
+                  "launch_warm"?: number;
+                  "memory_label_shared"?: boolean;
+                  "memory_max_mb"?: (number) | null;
+                  "not_responding"?: (number) | null;
+                  "runs"?: number;
+                  "step"?: string;
+                  "ui_p90_ms"?: (number) | null;
+                  "ui_samples"?: number;
+                  "unavailable"?: string;
+                  "vuser_id"?: number;
+                }) | null;
                 "error_pct": number;
                 "errors": number;
                 "grpc"?: ({
@@ -84002,6 +85624,7 @@ export interface operations {
                   };
                 }) | null;
               }) | null;
+              "device"?: string;
               "group": string;
               "id": string;
               "name": string;
@@ -84321,6 +85944,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -84606,6 +86230,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -85042,6 +86667,7 @@ export interface operations {
               }) | null;
             }) | null;
             "check_url"?: string;
+            "device_evidence_not_checked"?: number;
             "duration_ms": number;
             "error"?: string;
             "errors": number;
@@ -88247,6 +89873,16 @@ export interface operations {
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
               }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
+              }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
                 "connection_id": string;
@@ -90177,6 +91813,32 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "app_package"?: string;
+                  "crash_watch"?: boolean;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -93894,6 +95556,7 @@ export interface operations {
                   "cusum_h": number;
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
+                  "event_floor": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -94365,6 +96028,7 @@ export interface operations {
                   "cusum_h": number;
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
+                  "event_floor": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -94848,6 +96512,7 @@ export interface operations {
                   "cusum_h": number;
                   "cusum_k": number;
                   "error_rate_floor_pct": number;
+                  "event_floor": number;
                   "latency_floor_ms": number;
                   "level_settle_ns": number;
                   "level_tolerance": number;
@@ -96077,6 +97742,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -96089,6 +97755,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -96229,6 +97896,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -97023,6 +98700,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -97873,8 +99560,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -99600,6 +101291,201 @@ export interface operations {
       };
     };
   };
+  "handleGetRunArchiveDeviceSessionLog": {
+    parameters: {
+      "path": {
+        "id": string;
+        "session": string;
+      };
+      "query"?: {
+        "app_only"?: string;
+        "cursor"?: string;
+        "from_at"?: string;
+        "from_ms"?: string;
+        "include_line"?: string;
+        "level"?: string;
+        "limit"?: number;
+        "log"?: string;
+        "q"?: string;
+        "to_at"?: string;
+        "to_ms"?: string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "410": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetRunArchiveDeviceSessionSteps": {
+    parameters: {
+      "path": {
+        "id": string;
+        "session": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": ({
+            "clock": string;
+            "failure_reason"?: string;
+            "group": string;
+            "session_key": string;
+            "steps": Array<{
+              "background_crash"?: string;
+              "command_ms"?: (number) | null;
+              "crash"?: ({
+                "app"?: string;
+                "detected_before_step"?: boolean;
+                "events"?: number;
+                "exception"?: string;
+                "frames"?: Array<string>;
+                "kind"?: string;
+                "lines"?: Array<string>;
+                "message"?: string;
+                "note"?: string;
+                "process"?: string;
+                "reason"?: string;
+                "source"?: string;
+                "timestamp"?: string;
+              }) | null;
+              "duration_ms": number;
+              "error"?: string;
+              "event_id": string;
+              "has_crash"?: boolean;
+              "hub_rtt_ms"?: (number) | null;
+              "iteration"?: number;
+              "launch"?: ({
+                "counted_as"?: string;
+                "launch_ms"?: (number) | null;
+                "mode"?: string;
+                "os_state"?: string;
+              }) | null;
+              "name": string;
+              "network_profile"?: string;
+              "recording"?: string;
+              "resolution_ms"?: (number) | null;
+              "screenshot"?: string;
+              "sent_offset_ms"?: (number) | null;
+              "settle"?: string;
+              "started_at"?: string;
+              "step"?: number;
+              "success": boolean;
+              "transition"?: string;
+              "ui_ms"?: (number) | null;
+            }>;
+            "test_id": string;
+            "total": number;
+            "truncated"?: boolean;
+            "unreadable_rows"?: number;
+            "version": number;
+            "vuser_id": number;
+          }) | null;
+        };
+      };
+      "400": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "429": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleGetRunArchiveExemplars": {
     parameters: {
       "path": {
@@ -100180,6 +102066,33 @@ export interface operations {
               "rows": number;
               "status": string;
             }>;
+            "device_artifacts"?: Array<{
+              "bytes": number;
+              "evidence_generation"?: string;
+              "fidelity": string;
+              "kind": string;
+              "name": string;
+              "sequence": number;
+              "sha256": string;
+              "source_generation": string;
+              "source_identity"?: string;
+            }>;
+            "device_evidence_artifact"?: ({
+              "bytes": number;
+              "evidence_generation"?: string;
+              "fidelity": string;
+              "kind": string;
+              "name": string;
+              "sequence": number;
+              "sha256": string;
+              "source_generation": string;
+              "source_identity"?: string;
+            }) | null;
+            "device_evidence_file"?: string;
+            "device_evidence_incomplete"?: boolean;
+            "device_evidence_omitted"?: Record<string, number>;
+            "device_evidence_session_count"?: number;
+            "device_pixels_opt_in_used"?: boolean;
             "dynatrace_evidence_count"?: number;
             "dynatrace_evidence_file"?: string;
             "elk_evidence_count"?: number;
@@ -100640,6 +102553,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -100652,6 +102566,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -100847,8 +102762,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -101962,6 +103881,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -101974,6 +103894,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -102169,8 +104090,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -103043,6 +104968,7 @@ export interface operations {
               "baselines": Array<{
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id": string;
                 "name": string;
                 "peak_vusers": number;
@@ -103077,6 +105003,7 @@ export interface operations {
               "current": {
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id": string;
                 "name": string;
                 "peak_vusers": number;
@@ -103087,83 +105014,12 @@ export interface operations {
                 "status": string;
                 "vusers": number;
               };
-              "findings": Array<{
-                "baseline_id": string;
-                "category": string;
-                "message": string;
-                "metric": string;
-                "row_id": string;
-                "status": string;
-              }>;
-              "id": string;
-              "metric_slas"?: Array<{
-                "baselines": Record<string, Record<string, unknown>>;
-                "current"?: ({
-                  "comparator": string;
-                  "observed"?: (number) | null;
-                  "severity": string;
-                  "statistic": string;
-                  "status": string;
-                  "threshold": number;
-                  "unit": string;
-                }) | null;
-                "description": string;
-                "key": string;
-                "legacy"?: boolean;
-              }>;
-              "policy": {
-                "error_points": number;
-                "group_mappings"?: Record<string, string>;
-                "latency_ms": number;
-                "latency_pct": number;
-                "load_tolerance_pct": number;
-                "resource_mappings"?: Array<{
-                  "absolute_threshold"?: number;
-                  "aggregation": string;
-                  "confirmed": boolean;
-                  "group"?: string;
-                  "identity": string;
-                  "keys": Array<string>;
-                  "kind": string;
-                  "run_id": string;
-                  "unit": string;
-                }>;
-                "resource_pct": number;
-                "revision": number;
-                "throughput_pct": number;
-              };
-              "project_id": string;
-              "request": {
-                "allow_other_scenarios": boolean;
-                "baseline_ids": Array<string>;
-                "maximum_load"?: number;
-                "minimum_load"?: number;
-                "policy"?: ({
-                  "error_points": number;
-                  "group_mappings"?: Record<string, string>;
-                  "latency_ms": number;
-                  "latency_pct": number;
-                  "load_tolerance_pct": number;
-                  "resource_mappings"?: Array<Record<string, unknown>>;
-                  "resource_pct": number;
-                  "revision": number;
-                  "throughput_pct": number;
-                }) | null;
-                "population": string;
-                "regression_groups"?: Array<string>;
-                "regression_identities"?: Array<string>;
-                "regression_metrics"?: Array<string>;
-                "regression_protocols"?: Array<string>;
-                "windows"?: Record<string, {
-                  "end_seconds": number;
-                  "start_seconds": number;
-                }>;
-              };
-              "resources": Array<{
+              "devices"?: Array<{
                 "baselines": Record<string, Record<string, unknown>>;
                 "current"?: ({
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
+                  "device"?: (Record<string, unknown>) | null;
                   "error_pct": number;
                   "errors": number;
                   "grpc"?: ({
@@ -103468,6 +105324,415 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "device"?: string;
+                "group": string;
+                "id": string;
+                "name": string;
+                "protocol"?: string;
+                "provider"?: ({
+                  "backend_profile": string;
+                  "definition_hash": string;
+                  "dimensions": Record<string, string>;
+                  "display_labels"?: Record<string, string>;
+                  "entity_ids": Record<string, string>;
+                  "evaluation_step_seconds": number;
+                  "name": string;
+                  "query_id": string;
+                  "statistic": string;
+                }) | null;
+                "source": string;
+                "unit": string;
+                "window"?: ({
+                  "direction": string;
+                  "group": string;
+                  "load": number;
+                  "mix": Record<string, number>;
+                  "total_load": number;
+                }) | null;
+              }>;
+              "findings": Array<{
+                "baseline_id": string;
+                "category": string;
+                "message": string;
+                "metric": string;
+                "row_id": string;
+                "status": string;
+              }>;
+              "id": string;
+              "metric_slas"?: Array<{
+                "baselines": Record<string, Record<string, unknown>>;
+                "current"?: ({
+                  "comparator": string;
+                  "observed"?: (number) | null;
+                  "severity": string;
+                  "statistic": string;
+                  "status": string;
+                  "threshold": number;
+                  "unit": string;
+                }) | null;
+                "description": string;
+                "key": string;
+                "legacy"?: boolean;
+              }>;
+              "policy": {
+                "error_points": number;
+                "group_mappings"?: Record<string, string>;
+                "latency_ms": number;
+                "latency_pct": number;
+                "load_tolerance_pct": number;
+                "resource_mappings"?: Array<{
+                  "absolute_threshold"?: number;
+                  "aggregation": string;
+                  "confirmed": boolean;
+                  "group"?: string;
+                  "identity": string;
+                  "keys": Array<string>;
+                  "kind": string;
+                  "run_id": string;
+                  "unit": string;
+                }>;
+                "resource_pct": number;
+                "revision": number;
+                "throughput_pct": number;
+              };
+              "project_id": string;
+              "request": {
+                "allow_other_scenarios": boolean;
+                "baseline_ids": Array<string>;
+                "maximum_load"?: number;
+                "minimum_load"?: number;
+                "policy"?: ({
+                  "error_points": number;
+                  "group_mappings"?: Record<string, string>;
+                  "latency_ms": number;
+                  "latency_pct": number;
+                  "load_tolerance_pct": number;
+                  "resource_mappings"?: Array<Record<string, unknown>>;
+                  "resource_pct": number;
+                  "revision": number;
+                  "throughput_pct": number;
+                }) | null;
+                "population": string;
+                "regression_groups"?: Array<string>;
+                "regression_identities"?: Array<string>;
+                "regression_metrics"?: Array<string>;
+                "regression_protocols"?: Array<string>;
+                "windows"?: Record<string, {
+                  "end_seconds": number;
+                  "start_seconds": number;
+                }>;
+              };
+              "resources": Array<{
+                "baselines": Record<string, Record<string, unknown>>;
+                "current"?: ({
+                  "available_statistics"?: Array<string>;
+                  "coverage_pct": number;
+                  "device"?: (Record<string, unknown>) | null;
+                  "error_pct": number;
+                  "errors": number;
+                  "grpc"?: ({
+                    "call_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "deadline_budget_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "deadline_observed"?: number;
+                    "decode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "encode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "first_message_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "messages_received": number;
+                    "messages_sent": number;
+                    "method"?: string;
+                    "mixed_methods"?: boolean;
+                    "mode"?: string;
+                    "near_deadline"?: number;
+                    "receive_limit_reached": number;
+                    "request_bytes": number;
+                    "response_bytes": number;
+                    "samples": number;
+                    "status_counts": Array<number>;
+                    "unavailable_status": number;
+                  }) | null;
+                  "instances": number;
+                  "java_http"?: ({
+                    "base64_decode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "base64_encode_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "base64_per_retained": {
+                      "denominator_bytes": number;
+                      "numerator_bytes": number;
+                      "overflow"?: boolean;
+                      "samples": number;
+                    };
+                    "base64_work": {
+                      "base64_ms": number;
+                      "enclosing_ms": number;
+                      "samples": number;
+                    };
+                    "contained_object_footprint"?: ({
+                      "codec_samples": number;
+                      "java_deserialization_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "java_reachable_graph_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "java_serialization_ms": {
+                        "buckets": Array<number>;
+                        "count": number;
+                        "max": number;
+                        "min": number;
+                        "sum": number;
+                      };
+                      "java_shallow_object_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "jvm_version"?: string;
+                      "max_depth": number;
+                      "max_nodes": number;
+                      "reachable_graph_fallback_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "reachable_graph_method": string;
+                      "retained_heap_note": string;
+                      "samples": number;
+                      "serialized_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "shallow_available_samples": number;
+                      "shallow_fallback_bytes": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                      "shallow_method": string;
+                      "traversal_exhausted_samples": number;
+                      "unavailable_reason"?: string;
+                      "unavailable_samples": number;
+                      "unique_objects": {
+                        "count": number;
+                        "max_bytes": number;
+                        "min_bytes": number;
+                        "overflow"?: boolean;
+                        "sum_bytes": number;
+                      };
+                    }) | null;
+                    "decoded_per_encoded": {
+                      "denominator_bytes": number;
+                      "numerator_bytes": number;
+                      "overflow"?: boolean;
+                      "samples": number;
+                    };
+                    "enclosing_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "incomplete"?: boolean;
+                    "invalid_samples": number;
+                    "mode": string;
+                    "object_footprint": string;
+                    "population"?: number;
+                    "prepared_per_decoded": {
+                      "denominator_bytes": number;
+                      "numerator_bytes": number;
+                      "overflow"?: boolean;
+                      "samples": number;
+                    };
+                    "prepared_request_body": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "request_compression_deflate": number;
+                    "request_compression_gzip": number;
+                    "request_compression_none": number;
+                    "request_decoded": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "request_encoded": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "response_base64": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "response_discarded": number;
+                    "response_retained": {
+                      "count": number;
+                      "max_bytes": number;
+                      "min_bytes": number;
+                      "overflow"?: boolean;
+                      "sum_bytes": number;
+                    };
+                    "response_unavailable": number;
+                    "response_window": number;
+                    "sample_limit_reached"?: boolean;
+                    "samples": number;
+                    "version": number;
+                  }) | null;
+                  "llm"?: (Record<string, unknown>) | null;
+                  "max": number;
+                  "mean": number;
+                  "mean_statistic"?: string;
+                  "messaging"?: (Record<string, unknown>) | null;
+                  "min": number;
+                  "p50": number;
+                  "p90": number;
+                  "p95": number;
+                  "p99": number;
+                  "points"?: Array<Record<string, unknown>>;
+                  "samples": number;
+                  "sla"?: Array<Record<string, unknown>>;
+                  "successes": number;
+                  "successful_throughput": number;
+                  "throughput": number;
+                  "websocket"?: ({
+                    "abnormal_closes": number;
+                    "binary_receive_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "bytes_received": number;
+                    "bytes_sent": number;
+                    "cancellations": number;
+                    "handshake_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "max_pending_writes": number;
+                    "messages_received": number;
+                    "messages_sent": number;
+                    "normal_closes": number;
+                    "ping_rtt_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "receive_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "reconnect_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "reconnects": number;
+                    "samples": number;
+                    "send_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "text_receive_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                    "timeouts": number;
+                    "write_wait_ms": {
+                      "buckets": Array<number>;
+                      "count": number;
+                      "max": number;
+                      "min": number;
+                      "sum": number;
+                    };
+                  }) | null;
+                }) | null;
+                "device"?: string;
                 "group": string;
                 "id": string;
                 "name": string;
@@ -103721,6 +105986,7 @@ export interface operations {
                 "current"?: ({
                   "available_statistics"?: Array<string>;
                   "coverage_pct": number;
+                  "device"?: (Record<string, unknown>) | null;
                   "error_pct": number;
                   "errors": number;
                   "grpc"?: ({
@@ -104025,6 +106291,7 @@ export interface operations {
                     };
                   }) | null;
                 }) | null;
+                "device"?: string;
                 "group": string;
                 "id": string;
                 "name": string;
@@ -107839,6 +110106,168 @@ export interface operations {
                 "title": string;
               }>;
             }) | null;
+            "device_experience"?: ({
+              "charts"?: Array<{
+                "device": string;
+                "points": Array<Record<string, unknown>>;
+                "session_key": string;
+              }>;
+              "charts_omitted"?: number;
+              "devices": Array<{
+                "app_build_unavailable"?: string;
+                "app_package"?: string;
+                "crashes"?: (number) | null;
+                "crashes_from_metrics"?: number;
+                "crashes_unavailable"?: string;
+                "dashboard_url"?: string;
+                "device_label"?: string;
+                "evidence": {
+                  "files"?: Array<Record<string, unknown>>;
+                  "files_omitted"?: number;
+                  "logs": number;
+                  "omitted"?: Array<Record<string, unknown>>;
+                  "screenshots": number;
+                  "unavailable"?: string;
+                  "videos": number;
+                };
+                "failed_steps": number;
+                "failure_reason"?: string;
+                "first_step_at"?: string;
+                "group": string;
+                "last_step_at"?: string;
+                "model"?: string;
+                "name": string;
+                "network_unavailable"?: string;
+                "networks"?: Array<string>;
+                "not_responding"?: (number) | null;
+                "not_responding_from_metrics"?: number;
+                "os"?: string;
+                "other_labels"?: Array<string>;
+                "parallel_labels"?: Array<string>;
+                "provider"?: string;
+                "session_key": string;
+                "started": boolean;
+                "steps": number;
+                "vuser_id": number;
+              }>;
+              "devices_omitted"?: number;
+              "resources"?: Array<{
+                "app_package"?: string;
+                "battery_drop": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "cpu_avg": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "cpu_max": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "device": string;
+                "device_label": string;
+                "janky_pct": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "memory_growth": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "memory_max": {
+                  "unavailable"?: string;
+                  "value"?: (number) | null;
+                };
+                "samples": number;
+                "sources"?: Array<Record<string, unknown>>;
+              }>;
+              "resources_unavailable"?: string;
+              "timings"?: Array<{
+                "count": number;
+                "device": string;
+                "failed": number;
+                "judged"?: number;
+                "launch"?: boolean;
+                "launch_cold"?: number;
+                "launch_cold_timed"?: number;
+                "launch_warm"?: number;
+                "launch_warm_timed"?: number;
+                "no_ui_time"?: number;
+                "percentile_quality"?: string;
+                "session_key": string;
+                "step": string;
+                "target_ms"?: (number) | null;
+                "target_unavailable"?: string;
+                "ui_p50_ms"?: (number) | null;
+                "ui_p90_ms"?: (number) | null;
+                "ui_p95_ms"?: (number) | null;
+                "ui_unavailable"?: string;
+                "within_target_pct"?: (number) | null;
+              }>;
+              "timings_omitted_runs"?: number;
+              "unattributed_crashes"?: Array<{
+                "crashes"?: number;
+                "device_label": string;
+                "not_responding"?: number;
+                "with_unlisted"?: boolean;
+              }>;
+            }) | null;
+            "device_metrics"?: ({
+              "app_crashes"?: number;
+              "app_not_responding"?: number;
+              "devices"?: Record<string, ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "app_package"?: string;
+                "crash_watch"?: boolean;
+                "device_label": string;
+                "dropped_samples"?: number;
+                "last_at"?: string;
+                "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "sample_count": number;
+                "skipped_ticks"?: number;
+              }) | null>;
+              "dropped_samples"?: number;
+              "sample_count": number;
+              "sessions"?: Array<{
+                "at": string;
+                "group": string;
+                "record": unknown;
+                "vuser_id": number;
+              }>;
+              "sessions_dropped"?: number;
+              "skipped_ticks"?: number;
+            }) | null;
+            "device_sessions"?: Array<{
+              "app_package"?: string;
+              "app_package_from"?: string;
+              "dashboard_url"?: string;
+              "device_label"?: string;
+              "device_tag"?: string;
+              "group": string;
+              "manufacturer"?: string;
+              "metric_sources"?: Record<string, Record<string, unknown>>;
+              "model"?: string;
+              "platform"?: string;
+              "platform_version"?: string;
+              "provider": string;
+              "provider_ref"?: string;
+              "screen"?: string;
+              "session_key": string;
+              "vuser_id": number;
+            }>;
+            "device_sessions_omitted"?: number;
+            "device_sessions_stale"?: number;
+            "device_sessions_unopened"?: Array<{
+              "failed_steps": number;
+              "failure_reason"?: string;
+              "group": string;
+              "session_key": string;
+              "steps": number;
+              "vuser_id": number;
+            }>;
+            "device_sessions_unopened_omitted"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -108664,6 +111093,33 @@ export interface operations {
                 "rows": number;
                 "status": string;
               }>;
+              "device_artifacts"?: Array<{
+                "bytes": number;
+                "evidence_generation"?: string;
+                "fidelity": string;
+                "kind": string;
+                "name": string;
+                "sequence": number;
+                "sha256": string;
+                "source_generation": string;
+                "source_identity"?: string;
+              }>;
+              "device_evidence_artifact"?: ({
+                "bytes": number;
+                "evidence_generation"?: string;
+                "fidelity": string;
+                "kind": string;
+                "name": string;
+                "sequence": number;
+                "sha256": string;
+                "source_generation": string;
+                "source_identity"?: string;
+              }) | null;
+              "device_evidence_file"?: string;
+              "device_evidence_incomplete"?: boolean;
+              "device_evidence_omitted"?: Record<string, number>;
+              "device_evidence_session_count"?: number;
+              "device_pixels_opt_in_used"?: boolean;
               "dynatrace_evidence_count"?: number;
               "dynatrace_evidence_file"?: string;
               "elk_evidence_count"?: number;
@@ -108932,6 +111388,7 @@ export interface operations {
                   "iterations"?: (number) | null;
                   "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
+                  "no_device_transition_transactions"?: boolean;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
@@ -109544,6 +112001,7 @@ export interface operations {
                   "iterations"?: (number) | null;
                   "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
+                  "no_device_transition_transactions"?: boolean;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
@@ -113064,8 +115522,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -113720,8 +116198,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -114397,8 +116879,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -115361,8 +117847,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -116139,8 +118629,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -117207,6 +119701,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -117492,6 +119987,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -118217,6 +120713,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -118502,6 +120999,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -119438,6 +121936,7 @@ export interface operations {
             };
             "archive_retention": {
               "default_retention_days": number;
+              "device_evidence_retention_days"?: number;
               "enabled": boolean;
               "har_artifact_dir"?: string;
               "har_retention_days"?: number;
@@ -121016,6 +123515,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -121028,6 +123528,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -121038,8 +123539,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -121572,6 +124077,16 @@ export interface operations {
               "dependency_map"?: ({
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
@@ -123523,6 +126038,32 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "app_package"?: string;
+                  "crash_watch"?: boolean;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -126233,8 +128774,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -127178,8 +129739,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -127708,8 +130289,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -128223,8 +130824,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -128738,8 +131359,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -129650,6 +132291,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -129662,6 +132304,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -129728,8 +132371,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -130386,6 +133033,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -130398,6 +133046,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -130464,8 +133113,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -131173,8 +133826,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -131513,8 +134170,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -134700,6 +137361,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -134712,6 +137374,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -134852,6 +137515,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -135646,6 +138319,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -136496,8 +139179,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -137435,8 +140122,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -138216,8 +140907,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -140985,6 +143680,7 @@ export interface operations {
               "baselines": Array<{
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
+                "devices_unavailable"?: string;
                 "id": string;
                 "name": string;
                 "peak_vusers": number;
@@ -143542,6 +146238,84 @@ export interface operations {
       };
     };
   };
+  "handleListRunArchiveDeviceSessions": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "can_download": boolean;
+            "download_role": string;
+            "expired"?: boolean;
+            "expires_at"?: string;
+            "incomplete": boolean;
+            "omitted"?: Record<string, number>;
+            "pixels_opt_in_used"?: boolean;
+            "project_id"?: string;
+            "sessions": Array<{
+              "artifacts"?: Array<{
+                "bytes": number;
+                "ended_at"?: string;
+                "index"?: Array<Record<string, unknown>>;
+                "index_approximate"?: boolean;
+                "index_error_ms"?: number;
+                "index_truncated"?: boolean;
+                "kind": string;
+                "log"?: (Record<string, unknown>) | null;
+                "name": string;
+                "partial"?: boolean;
+                "partial_reason"?: string;
+                "sequence": number;
+                "started_at"?: string;
+                "step"?: number;
+              }>;
+              "group"?: string;
+              "omitted"?: Record<string, Record<string, number>>;
+              "record"?: Record<string, unknown>;
+              "recording": string;
+              "source_identity"?: string;
+              "vuser_id"?: number;
+            }>;
+            "test_id": string;
+            "version": number;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "404": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "409": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleListScenarioDataPools": {
     parameters: {
       "path": {
@@ -144325,8 +147099,12 @@ export interface operations {
                   "appium"?: {
                     "capabilities"?: Record<string, unknown>;
                     "element_timeout_ms"?: number;
+                    "evidence"?: Record<string, unknown>;
+                    "metrics"?: Record<string, unknown>;
+                    "provider"?: Record<string, unknown>;
                     "server_url"?: string;
                     "session_timeout_ms"?: number;
+                    "timing"?: Record<string, unknown>;
                   };
                   "base_url": string;
                   "browser"?: {
@@ -150384,6 +153162,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -150669,6 +153448,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -151441,6 +154221,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -151726,6 +154507,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -152447,6 +155229,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -152732,6 +155515,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -154573,6 +157357,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -154585,6 +157370,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -154595,8 +157381,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -155129,6 +157919,16 @@ export interface operations {
               "dependency_map"?: ({
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
@@ -157080,6 +159880,32 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "app_package"?: string;
+                  "crash_watch"?: boolean;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -159790,8 +162616,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -161193,8 +164039,12 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: Record<string, unknown>;
+              "metrics"?: Record<string, unknown>;
+              "provider"?: Record<string, unknown>;
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: Record<string, unknown>;
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -163374,8 +166224,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -164454,8 +167308,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -165241,8 +168099,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -166097,8 +168959,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -167203,8 +170069,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -167977,8 +170847,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -168717,8 +171591,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -169336,8 +172214,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -170593,8 +173475,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -171365,8 +174251,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -172816,6 +175706,11 @@ export interface operations {
         content: {
           "application/json": {
             "catalog": {
+              "device": Array<{
+                "display_name": string;
+                "metric": string;
+                "unit": string;
+              }>;
               "packs": Array<{
                 "dynamic": boolean;
                 "metrics": Array<Record<string, unknown>>;
@@ -172846,6 +175741,7 @@ export interface operations {
               "unit": string;
             }>;
             "limits": {
+              "default_device_min_coverage_pct": number;
               "default_min_coverage_pct": number;
               "max_additional": number;
               "max_defaults": number;
@@ -174268,8 +177164,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -175046,8 +177946,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -175817,8 +178721,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -177487,6 +180395,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -177499,6 +180408,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -177639,6 +180549,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -178433,6 +181353,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -179283,8 +182213,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -180491,6 +183425,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -180503,6 +183438,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -180643,6 +183579,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -181437,6 +184383,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -182287,8 +185243,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -183495,6 +186455,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -183507,6 +186468,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -183647,6 +186609,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -184441,6 +187413,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -185291,8 +188273,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -186499,6 +189485,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -186511,6 +189498,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -186651,6 +189639,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -187445,6 +190443,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -188295,8 +191303,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -189503,6 +192515,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -189515,6 +192528,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -189655,6 +192669,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -190449,6 +193473,16 @@ export interface operations {
                 "dependency_map"?: ({
                   "edges": Array<Record<string, unknown>>;
                   "nodes": Array<Record<string, unknown>>;
+                }) | null;
+                "device"?: ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "devices"?: Record<string, (Record<string, unknown>) | null>;
+                  "dropped_samples"?: number;
+                  "sample_count": number;
+                  "sessions"?: Array<Record<string, unknown>>;
+                  "sessions_dropped"?: number;
+                  "skipped_ticks"?: number;
                 }) | null;
                 "dynatrace"?: ({
                   "capabilities"?: Record<string, Record<string, unknown>>;
@@ -191299,8 +194333,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -192068,8 +195106,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -192671,8 +195729,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -193475,8 +196537,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -194078,8 +197160,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -196373,6 +199459,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -196385,6 +199472,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -196395,8 +199483,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -196929,6 +200021,16 @@ export interface operations {
               "dependency_map"?: ({
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
@@ -198880,6 +201982,32 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "app_package"?: string;
+                  "crash_watch"?: boolean;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -201590,8 +204718,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -202566,6 +205714,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -202851,6 +206000,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -203686,6 +206836,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -203971,6 +207122,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -204692,6 +207844,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -204977,6 +208130,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -205820,8 +208974,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -207664,8 +210822,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -208097,8 +211259,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -208927,8 +212093,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -209854,8 +213024,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -211858,8 +215032,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -212481,8 +215675,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -213395,8 +216593,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -214018,8 +217236,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -215719,8 +218941,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -216409,8 +219635,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -217012,8 +220258,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -217747,6 +220997,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -218032,6 +221283,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -218589,8 +221841,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -219192,8 +222464,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -219927,6 +223203,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -220212,6 +223489,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -220905,8 +224183,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -221528,8 +224826,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -222482,6 +225784,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -222767,6 +226070,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -223401,8 +226705,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -224024,8 +227348,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -224978,6 +228306,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -225263,6 +228592,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -225893,8 +229223,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -226516,8 +229866,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -227470,6 +230824,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -227755,6 +231110,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -228389,8 +231745,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -229012,8 +232388,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -229966,6 +233346,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -230251,6 +233632,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -231092,6 +234474,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -231377,6 +234760,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -232107,6 +235491,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -232392,6 +235777,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -232933,6 +236319,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -233218,6 +236605,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -234034,6 +237422,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -234319,6 +237708,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -235035,6 +238425,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -235320,6 +238711,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -238220,6 +241612,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -238232,6 +241625,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -238242,8 +241636,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -238776,6 +242174,16 @@ export interface operations {
               "dependency_map"?: ({
                 "edges": Array<Record<string, unknown>>;
                 "nodes": Array<Record<string, unknown>>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, (Record<string, unknown>) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<Record<string, unknown>>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, Record<string, unknown>>;
@@ -240727,6 +244135,32 @@ export interface operations {
                   "status"?: string;
                   "transactions"?: number;
                 }>;
+              }) | null;
+              "device"?: ({
+                "app_crashes"?: number;
+                "app_not_responding"?: number;
+                "devices"?: Record<string, ({
+                  "app_crashes"?: number;
+                  "app_not_responding"?: number;
+                  "app_package"?: string;
+                  "crash_watch"?: boolean;
+                  "device_label": string;
+                  "dropped_samples"?: number;
+                  "last_at"?: string;
+                  "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "sample_count": number;
+                  "skipped_ticks"?: number;
+                }) | null>;
+                "dropped_samples"?: number;
+                "sample_count": number;
+                "sessions"?: Array<{
+                  "at": string;
+                  "group": string;
+                  "record": unknown;
+                  "vuser_id": number;
+                }>;
+                "sessions_dropped"?: number;
+                "skipped_ticks"?: number;
               }) | null;
               "dynatrace"?: ({
                 "capabilities"?: Record<string, {
@@ -243437,8 +246871,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -244829,8 +248283,12 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -245614,8 +249072,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -250047,8 +253509,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -250407,8 +253873,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -251440,8 +254926,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -252096,8 +255602,12 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -253030,8 +256540,28 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -254308,8 +257838,12 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "evidence"?: Record<string, unknown>;
+                  "metrics"?: Record<string, unknown>;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -255299,6 +258833,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -255584,6 +259119,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -256319,6 +259855,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -256604,6 +260141,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -257339,6 +260877,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -257624,6 +261163,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -258359,6 +261899,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -258644,6 +262185,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -259268,6 +262810,7 @@ export interface operations {
           };
           "archive_retention"?: {
             "default_retention_days"?: number;
+            "device_evidence_retention_days"?: number;
             "enabled"?: boolean;
             "har_artifact_dir"?: string;
             "har_retention_days"?: number;
@@ -259553,6 +263096,7 @@ export interface operations {
             };
             "archive_retention": {
               "default_retention_days": number;
+              "device_evidence_retention_days"?: number;
               "enabled": boolean;
               "har_artifact_dir"?: string;
               "har_retention_days"?: number;
@@ -259980,8 +263524,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -260518,8 +264082,28 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -261547,8 +265131,28 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -262985,8 +266589,12 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: Record<string, unknown>;
+                "metrics"?: Record<string, unknown>;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -263345,8 +266953,28 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "evidence"?: {
+                "device_log"?: (boolean) | null;
+                "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                "relaunch_after_crash"?: (boolean) | null;
+                "video"?: (boolean) | null;
+                "video_segment_seconds"?: number;
+              };
+              "metrics"?: {
+                "enabled"?: (boolean) | null;
+                "interval_ms"?: number;
+              };
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -264382,8 +268010,28 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "evidence"?: {
+                  "device_log"?: (boolean) | null;
+                  "keep_pixels_after_sensitive_input"?: (boolean) | null;
+                  "relaunch_after_crash"?: (boolean) | null;
+                  "video"?: (boolean) | null;
+                  "video_segment_seconds"?: number;
+                };
+                "metrics"?: {
+                  "enabled"?: (boolean) | null;
+                  "interval_ms"?: number;
+                };
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -265369,6 +269017,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -265654,6 +269303,7 @@ export interface operations {
                   "browser_process_cpu_pct"?: number;
                   "browser_process_mem_mb"?: number;
                   "cls_score"?: number;
+                  "device"?: (Record<string, unknown>) | null;
                   "device_platform"?: string;
                   "device_profile"?: string;
                   "device_tier"?: string;
@@ -268204,6 +271854,18 @@ export interface paths {
   };
   "/api/v1/tests/{id}/archive/comparison": {
     "get": operations["handleGetRunArchiveComparison"];
+  };
+  "/api/v1/tests/{id}/archive/device/artifacts/{artifact}": {
+    "get": operations["handleDownloadRunArchiveDeviceArtifact"];
+  };
+  "/api/v1/tests/{id}/archive/device/sessions": {
+    "get": operations["handleListRunArchiveDeviceSessions"];
+  };
+  "/api/v1/tests/{id}/archive/device/sessions/{session}/log": {
+    "get": operations["handleGetRunArchiveDeviceSessionLog"];
+  };
+  "/api/v1/tests/{id}/archive/device/sessions/{session}/steps": {
+    "get": operations["handleGetRunArchiveDeviceSessionSteps"];
   };
   "/api/v1/tests/{id}/archive/exemplars": {
     "get": operations["handleGetRunArchiveExemplars"];

@@ -2399,6 +2399,15 @@ func inferredSuccessResponseContent(route discoveredRoute, analysis *handlerCont
 	if route.Method == http.MethodGet && route.Path == "/api/v1/system/database/tables/{table}/export.csv" && status == http.StatusOK {
 		return map[string]oasMediaType{"text/csv": {Schema: oasSchema{Type: "string"}}}
 	}
+	// A device artifact is a video segment, a screenshot or a device log,
+	// served whole or by range; its type comes from the artifact's kind.
+	if route.Method == http.MethodGet && route.Path == "/api/v1/tests/{id}/archive/device/artifacts/{artifact}" {
+		return map[string]oasMediaType{
+			"video/mp4":  {Schema: oasSchema{Type: "string", Format: "binary"}},
+			"image/png":  {Schema: oasSchema{Type: "string", Format: "binary"}},
+			"text/plain": {Schema: oasSchema{Type: "string"}},
+		}
+	}
 	content := map[string]oasMediaType{}
 	if analysis.jsonResponse {
 		schema, ok := analysis.responseSchemas[status]

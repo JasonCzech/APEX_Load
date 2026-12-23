@@ -68,6 +68,9 @@ type BaselineRunIdentity struct {
 	CompletedAt      *time.Time `json:"completed_at,omitempty"`
 	Pinned           bool       `json:"pinned"`
 	ArchiveAvailable bool       `json:"archive_available"`
+	// DevicesUnavailable says why a run with a device observer has no
+	// device rows in this comparison; empty when they were read.
+	DevicesUnavailable string `json:"devices_unavailable,omitempty"`
 }
 
 type BaselineComparisonSnapshot struct {
@@ -104,6 +107,18 @@ type BaselineComparisonSnapshot struct {
 	// MetricSLAs pairs each run's metric SLA outcomes by SLA: status and
 	// observed value per side. It is not part of the regression verdict.
 	MetricSLAs []BaselineMetricSLAComparison `json:"metric_slas,omitempty"`
+	// Devices compares the runs' device observers (MP7.2), read from each
+	// run report's device experience: one row per device and step (UI time
+	// and launch time P90 over the whole run) and one per device for the
+	// whole run (memory maximum, crashes). Rows pair by device label and
+	// step name; a label two devices share in the current run or a baseline
+	// (or a device without one) pairs with that baseline by label, group
+	// and VUser instead. A row only one run has is listed with its cells
+	// unmatched and is left out of the regression verdict. A row whose
+	// VUser also drove other devices is qualified and gets no verdict.
+	// device_ui_p90 and device_launch_p90 judge the step rows;
+	// regression_groups selects their device observer group.
+	Devices []BaselineComparisonRow `json:"devices,omitempty"`
 }
 
 // BaselineMetricSLAComparison is one metric SLA across the compared runs.
@@ -157,6 +172,52 @@ type BaselineMeasurement struct {
 	Instances            int                                `json:"instances"`
 	Points               []BaselineMetricPoint              `json:"points,omitempty"`
 	SLA                  []TransactionResponseTimeSLAResult `json:"sla,omitempty"`
+	// Device is a device observer row's measures (Devices rows only).
+	Device *BaselineDeviceMeasurement `json:"device,omitempty"`
+}
+
+// BaselineDeviceMeasurement is one device and step of a run (or, with no
+// step, the device's whole run), from the run report's device experience.
+// Samples on its measurement counts the UI times (launch times for a launch
+// step) behind the P90: a regression verdict needs 100 on each side.
+type BaselineDeviceMeasurement struct {
+	// Device is the run report's name for the device; Group and VUserID
+	// the device observer VUser that ran it (Group as the comparison's
+	// group mappings name it).
+	Device      string `json:"device"`
+	DeviceLabel string `json:"device_label,omitempty"`
+	Group       string `json:"group,omitempty"`
+	VUserID     int    `json:"vuser_id,omitempty"`
+	// Step is empty on the device's whole-run row.
+	Step   string `json:"step,omitempty"`
+	Runs   int64  `json:"runs,omitempty"`
+	Failed int64  `json:"failed,omitempty"`
+	// UISamples is how many successful runs had a UI time (a launch time on
+	// a launch step).
+	UISamples int64 `json:"ui_samples,omitempty"`
+	// Launch marks a launch step: its P90 is LaunchP90Ms, not UIP90Ms (none
+	// when every launch failed). A pair is a launch step when either run's
+	// row is.
+	Launch      bool     `json:"launch,omitempty"`
+	UIP90Ms     *float64 `json:"ui_p90_ms,omitempty"`
+	LaunchP90Ms *float64 `json:"launch_p90_ms,omitempty"`
+	// LaunchCold and LaunchWarm count the launches behind the P90 by the
+	// mode that happened. A pair whose sides are not mainly the same
+	// mode, or of which one mixes them, is listed but not judged.
+	LaunchCold int64 `json:"launch_cold,omitempty"`
+	LaunchWarm int64 `json:"launch_warm,omitempty"`
+	// MemoryMaxMB, Crashes and NotResponding are whole-run figures (the
+	// whole-run row only): memory in MiB, absent when not sampled; crash
+	// counts absent when crash detection was off.
+	MemoryMaxMB *float64 `json:"memory_max_mb,omitempty"`
+	// MemoryLabelShared is set when several device observer VUsers used the
+	// row's device label: MemoryMaxMB is then the maximum over all of them.
+	MemoryLabelShared bool   `json:"memory_label_shared,omitempty"`
+	Crashes           *int64 `json:"crashes,omitempty"`
+	NotResponding     *int64 `json:"not_responding,omitempty"`
+	// Unavailable says why a figure is missing (a step with no UI time, a
+	// device whose session never opened).
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 type BaselineMetricPoint struct {
@@ -194,6 +255,10 @@ type BaselineComparisonRow struct {
 	Current   *BaselineMeasurement              `json:"current,omitempty"`
 	Window    *BaselineLoadWindow               `json:"window,omitempty"`
 	Baselines map[string]BaselineComparisonCell `json:"baselines"`
+	// Device names a device row's device (Devices rows only): its label,
+	// with the group and VUser when a compared run shares the label or
+	// the device has none. Group is then the device observer group.
+	Device string `json:"device,omitempty"`
 }
 
 type BaselineSetupDifference struct {
