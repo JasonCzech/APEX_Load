@@ -49,6 +49,11 @@ const (
 	// surge that keeps coming back in the time those stretches cover is how
 	// the series usually is.
 	eventHabitSize = 0.5
+	// A surge also comes back on a schedule, however long its period: as long
+	// after an earlier one as that came after another, to within
+	// eventScheduleBuckets. The last eventScheduleBursts are looked through.
+	eventScheduleBuckets = 2
+	eventScheduleBursts  = 100
 	// maxEventCitations bounds the events one anomaly cites by themselves.
 	maxEventCitations = 3
 	// maxUnconnectedEvents bounds the unconnected series a limitation names.
@@ -183,21 +188,58 @@ func habitual(had []time.Time, at time.Time) bool {
 }
 
 // noisyBurst is a surge of noisy events: how many more than usual there were
-// in all and in its highest bucket.
+// in all and in its highest bucket, and what an anomaly says of it. One of a
+// baseline has no points, for it is no onset.
 type noisyBurst struct {
 	at           time.Time
 	excess, peak float64
+	points       []SeriesPoint
+	label        string
+	recovered    bool
+	z            float64
+}
+
+// usualBurst reports whether bursts as large as one kept coming before it, of
+// those before it in time order: in the time the habit stretches cover, or on
+// a schedule.
+func usualBurst(before []noisyBurst, b noisyBurst, bucket time.Duration) bool {
+	alike := make([]time.Time, 0, min(len(before), eventScheduleBursts))
+	recent, from := 0, b.at.Add(-eventHabitStretches*LeadMargin)
+	for i := len(before) - 1; i >= 0 && len(alike) < eventScheduleBursts; i-- {
+		earlier := before[i]
+		if earlier.excess < b.excess*eventHabitSize || earlier.peak < b.peak*eventHabitSize {
+			continue
+		}
+		if !earlier.at.Before(from) {
+			if recent++; recent >= eventHabitMin {
+				return true
+			}
+		}
+		alike = append(alike, earlier.at)
+	}
+	// alike is latest first.
+	within := eventScheduleBuckets * bucket
+	for i, last := range alike {
+		due := last.Add(-b.at.Sub(last))
+		next := i + 1 + sort.Search(len(alike)-i-1, func(j int) bool { return !alike[i+1+j].After(due.Add(within)) })
+		if next < len(alike) && !alike[next].Before(due.Add(-within)) {
+			return true
+		}
+	}
+	return false
 }
 
 // noisyEvents judges a series of events of which some are usual. Like inRun it
 // takes the usual count from the level's first buckets, and like it ends an
 // anomaly after RecoveryBuckets back in range. A surge like those that kept
-// coming before it (a batch that logs its errors every minute) is not news.
+// coming before it (a batch that logs its errors every minute, or every hour),
+// at whatever load, is not news.
 func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 	p := o.params
 	spans := segments(s, levels)
 	minimum := p.minBaseline(s)
 	short := false
+	var had []noisyBurst
 	for _, group := range levelGroups(levels, p.LevelTolerance) {
 		var baseline []SeriesPoint
 		usual, margin := 0.0, 0.0
@@ -209,19 +251,6 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 			margin = p.EventNoiseSigmas*math.Max(math.Sqrt(usual), spread) + p.EventNoiseMargin
 		}
 		judged := false
-		var had []noisyBurst
-		// again reports whether bursts as large kept coming before this one,
-		// and remembers it.
-		again := func(b noisyBurst) bool {
-			from, alike := b.at.Add(-eventHabitStretches*LeadMargin), 0
-			for _, earlier := range had {
-				if !earlier.at.Before(from) && earlier.excess >= b.excess*eventHabitSize && earlier.peak >= b.peak*eventHabitSize {
-					alike++
-				}
-			}
-			had = append(slices.DeleteFunc(had, func(earlier noisyBurst) bool { return earlier.at.Before(from) }), b)
-			return alike >= eventHabitMin
-		}
 		for _, index := range group {
 			// open is the anomaly, or the start of one, under way.
 			var open []SeriesPoint
@@ -233,9 +262,7 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 						excess += point.Value - usual
 						peak = math.Max(peak, point.Value-usual)
 					}
-					if !again(noisyBurst{at: open[0].At, excess: excess, peak: peak}) {
-						o.eventAnomaly(s, open[:last], levels[index].Label(), recovered, math.Round(excess), peak/math.Max(margin/p.EventNoiseSigmas, 1))
-					}
+					had = append(had, noisyBurst{at: open[0].At, excess: excess, peak: peak, points: open[:last], label: levels[index].Label(), recovered: recovered, z: peak / math.Max(margin/p.EventNoiseSigmas, 1)})
 				}
 				open, confirmed, quiet = nil, false, 0
 			}
@@ -251,7 +278,7 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 						var last time.Time
 						for _, point := range baseline {
 							if excess := point.Value - usual; excess > margin {
-								if n := len(had); n > 0 && point.At.Sub(last) <= s.Bucket {
+								if n := len(had); !last.IsZero() && point.At.Sub(last) <= s.Bucket {
 									had[n-1].excess, had[n-1].peak = had[n-1].excess+excess, math.Max(had[n-1].peak, excess)
 								} else {
 									had = append(had, noisyBurst{at: point.At, excess: excess, peak: excess})
@@ -287,6 +314,12 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 			emit(false)
 		}
 		short = short || !judged
+	}
+	slices.SortStableFunc(had, func(a, b noisyBurst) int { return a.at.Compare(b.at) })
+	for i, b := range had {
+		if len(b.points) > 0 && !usualBurst(had[:i], b, s.Bucket) {
+			o.eventAnomaly(s, b.points, b.label, b.recovered, math.Round(b.excess), b.z)
+		}
 	}
 	if short {
 		o.insufficient[s.ID] = true

@@ -100,6 +100,9 @@ type providerEvents struct {
 	cells int
 	refs  int
 	ids   map[uint64]bool
+	// alike counts the logs of the same content that are different ones, and
+	// alikeIn how many of a content one query returned.
+	alike, alikeIn map[uint64]int32
 
 	// entities are the series' entities by key.
 	entities map[string]*eventEntity
@@ -111,7 +114,7 @@ type providerEvents struct {
 
 func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) *providerEvents {
 	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, observe: observe,
-		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, entities: map[string]*eventEntity{}}
+		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64]int32{}, alikeIn: map[uint64]int32{}, entities: map[string]*eventEntity{}}
 	for _, c := range manifest.MonitorCoverage {
 		e.providers[c.SourceID] = coverageProvider(c)
 		if eventsSampled(c) {
@@ -412,6 +415,38 @@ func (e *providerEvents) boundRare() {
 	}
 }
 
+// redactedDocumentPrefix marks an Elastic document ID that was withheld; what
+// follows it differs between the queries that matched the document.
+const redactedDocumentPrefix = "redacted:"
+
+func eventHash(parts ...string) uint64 {
+	hash := fnv.New64a()
+	hash.Write([]byte(strings.Join(parts, "\x00")))
+	return hash.Sum64()
+}
+
+// repeatedContent reports whether a log no document ID identifies is one that
+// another query returned too: of what reads the same at the same instant there
+// are as many as the query that returned most of them has.
+func (e *providerEvents) repeatedContent(source, provider, label string, d monitorprovider.Diagnostic) bool {
+	message := d.Summary
+	if message == "" && d.Log != nil {
+		message = d.Log.Message
+	}
+	trace, span := firstNonEmpty(d.Properties["trace_id"], d.EntityIDs["trace_id"]), d.Properties["span_id"]
+	content := eventHash(provider, d.Index, label, d.TimestampUTC.UTC().Format(time.RFC3339Nano), trace, span, message)
+	query := eventHash(strconv.FormatUint(content, 16), source, firstNonEmpty(d.QueryID, d.Properties["query_name"]))
+	if e.alikeIn[query] == 0 && len(e.alikeIn) >= maxEventLogsSeen {
+		return false
+	}
+	e.alikeIn[query]++
+	if e.alikeIn[query] <= e.alike[content] {
+		return true
+	}
+	e.alike[content] = e.alikeIn[query]
+	return false
+}
+
 func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagnostic) {
 	if !e.inRange(d.TimestampUTC) {
 		e.outside++
@@ -422,9 +457,7 @@ func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagn
 	if d.DocumentID != "" {
 		identity = "document\x00" + d.DocumentID
 	}
-	hash := fnv.New64a()
-	hash.Write([]byte(provider + "\x00" + d.Index + "\x00" + identity))
-	if id := hash.Sum64(); e.ids[id] {
+	if id := eventHash(provider, d.Index, identity); e.ids[id] {
 		e.repeated++
 		return
 	} else if len(e.ids) < maxEventLogsSeen {
@@ -433,6 +466,10 @@ func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagn
 	entity := e.entity(source, provider, d, true)
 	if entity == nil {
 		e.cutLogs++
+		return
+	}
+	if (d.DocumentID == "" || strings.HasPrefix(d.DocumentID, redactedDocumentPrefix)) && e.repeatedContent(source, provider, entity.label, d) {
+		e.repeated++
 		return
 	}
 	key := entity.source + "\x00" + entity.label

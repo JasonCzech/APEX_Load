@@ -115,6 +115,20 @@ func TestRCATargetMatching(t *testing.T) {
 	}
 }
 
+// No series measures the time between two tokens: a request's mean may hold
+// while it stalls.
+func TestRCAInterTokenTargetsHaveNoSeriesOfTheirOwn(t *testing.T) {
+	names := newTargetNames()
+	names.add(&TransactionEvent{Population: "transaction", ActionName: "Chat"})
+	rule := func(metric string) TransactionSLARuleResult {
+		return TransactionSLARuleResult{Rule: TransactionSLARule{Transaction: "Chat", Metric: metric, Comparator: "lte"}, Status: "fail"}
+	}
+	targets, _ := archiveTargets(&RunArchiveManifest{TransactionRuleResults: []TransactionSLARuleResult{rule("p95_itl_ms"), rule("p95_tpot_ms")}}, names, []rca.Series{{ID: "transaction/Chat/tpot_p95_ms"}})
+	if len(targets) != 2 || !targets[0].Proxy || targets[1].Proxy || targets[0].SeriesID != "transaction/Chat/tpot_p95_ms" {
+		t.Fatalf("%+v", targets)
+	}
+}
+
 func TestRCATargetsInReportsAndTrim(t *testing.T) {
 	a := &rca.Assessment{Outcome: rca.OutcomeNoSupportedHypothesis}
 	for i := range 8 {

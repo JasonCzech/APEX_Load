@@ -472,7 +472,7 @@ func prepareBrowserIntelligence(ctx context.Context, s *Server, projectID string
 	}
 	inputs.preRCAFingerprint = computeBrowserIntelligenceFingerprint(projectID, test.ID, record.ManifestSHA256, inputs.ref, inputs.policyPins, "", 0, "", "", "", preRCAMismatch)
 
-	archiveDigest, archiveDigestErr := rcaEvidenceDigest(manifest)
+	archiveDigest, archiveDigestErr := rcaEvidenceDigestsOf(manifest)
 	if rcaStore, ok := s.store.(storage.RCAStore); ok && archiveDigestErr == nil {
 		var candidates []*storage.RCAAnalysis
 		if reader, ok := rcaStore.(completedRCAAnalysesReader); ok {
@@ -497,7 +497,7 @@ func prepareBrowserIntelligence(ctx context.Context, s *Server, projectID string
 					if mismatchReason == preRCAMismatch {
 						mismatchReason = preRCAMismatch
 					}
-				case payload.Inputs.Archive != archiveDigest:
+				case !archiveDigest.readBy(payload):
 					if mismatchReason == preRCAMismatch {
 						mismatchReason = "rca_archive_mismatch"
 					}

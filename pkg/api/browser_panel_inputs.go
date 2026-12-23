@@ -90,7 +90,7 @@ func (s *Server) verifyAndPopulateBrowserPanelV2(ctx context.Context, projectID 
 		}
 	}
 	if rcaStore, ok := s.store.(storage.RCAStore); ok && response.Current.manifest != nil {
-		if archiveDigest, err := rcaEvidenceDigest(response.Current.manifest); err == nil {
+		if archiveDigest, err := rcaEvidenceDigestsOf(response.Current.manifest); err == nil {
 			var candidates []*storage.RCAAnalysis
 			if reader, ok := rcaStore.(completedRCAAnalysesReader); ok {
 				candidates, _ = reader.CompletedRCAAnalyses(projectID, response.Current.RunID)
@@ -105,7 +105,7 @@ func (s *Server) verifyAndPopulateBrowserPanelV2(ctx context.Context, projectID 
 					continue
 				}
 				payload := rcaAnalysisPayloadOf(cand)
-				if payload.Assessment == nil || payload.Inputs.Archive != archiveDigest || validateRCABrowserSelection(payload) != nil {
+				if payload.Assessment == nil || !archiveDigest.readBy(payload) || validateRCABrowserSelection(payload) != nil {
 					continue
 				}
 				policyOK := true

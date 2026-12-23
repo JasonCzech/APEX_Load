@@ -597,4 +597,16 @@ func TestRCAEarlierEnginesDigestStaysCurrent(t *testing.T) {
 	if _, changed := digests(); changed == before {
 		t.Fatal("the rows are not covered")
 	}
+	digest, err := rcaEvidenceDigestsOf(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		archive, engine string
+		read            bool
+	}{{digest.current, rcaEngineVersion, true}, {digest.earlier, "apexload.rca.engine.v10", true}, {digest.earlier, rcaEngineVersion, false}, {before, "apexload.rca.engine.v10", false}, {"", "", false}} {
+		if digest.readBy(rcaAnalysisPayload{Inputs: rca.InputDigests{Archive: c.archive, Engine: c.engine}}) != c.read {
+			t.Errorf("%+v", c)
+		}
+	}
 }

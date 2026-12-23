@@ -153,8 +153,9 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 }
 
 // refusalFit is how far requests the generators refused, by the points their
-// share rose, explain a symptom. They are failures themselves, so failures are
-// compared with them; how they slow the others is not measured.
+// share of all the run's requests rose, explain a symptom. They are failures
+// themselves, so what is compared with a symptom of failures is how many of
+// its own they are; how they slow the others is not measured.
 func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
 	if kind != signatures.KindErrors {
 		fit := dependencyFit{ceiling: ConfidenceMedium, reason: "refused requests fail, and nothing measured shows that they slowed the others"}
@@ -163,14 +164,44 @@ func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
 		}
 		return fit
 	}
-	reason := fmt.Sprintf("the generators refused %.1f%% more of the requests when the symptom began, and its failures rose by %.1f points", rise, symptom.Effect)
-	switch share := rise / max(symptom.Effect, 1e-9); {
-	case share < DependencyMinShare:
+	refused, unnamed, known := refusedShare(symptom.Errors)
+	reason := fmt.Sprintf("%.0f%% of the symptom's added failures were requests the generators refused", refused*100)
+	switch most := refused + unnamed; {
+	case known && refused >= DependencyMaterialShare:
+		return dependencyFit{ceiling: ConfidenceHigh}
+	case known && most < DependencyMinShare:
 		return dependencyFit{slight: true, reason: reason}
-	case share < DependencyMaterialShare:
+	case known && most < DependencyMaterialShare:
 		return dependencyFit{ceiling: ConfidenceLow, reason: reason}
 	}
-	return dependencyFit{ceiling: ConfidenceHigh}
+	// The run's share says little of one transaction's: it may make many
+	// requests, or be the only one refused, or not be refused at all.
+	fit := dependencyFit{ceiling: ConfidenceMedium, reason: fmt.Sprintf("the generators refused %.1f%% more of all the run's requests when the symptom began and its failures rose by %.1f points, but what it failed with does not say whether that was why", rise, symptom.Effect)}
+	if rise*DependencyAssumedCalls < symptom.Effect*DependencyMaterialShare {
+		fit.ceiling = ConfidenceLow
+	}
+	return fit
+}
+
+// refusedShare is the part of a symptom's added failures that the generators'
+// own limits caused, and the part whose text names no kind and may be more of
+// them. It is not known where the failures were not told apart.
+func refusedShare(classes []ErrorClassShare) (refused, unnamed float64, known bool) {
+	total := 0.0
+	for _, c := range classes {
+		added := max(c.DeltaPts, 0)
+		total += added
+		switch c.Class {
+		case signatures.ErrorsResourceLimit:
+			refused += added
+		case signatures.ErrorsOther:
+			unnamed += added
+		}
+	}
+	if total <= 0 {
+		return 0, 0, false
+	}
+	return refused / total, unnamed / total, true
 }
 
 // useAround is the highest use a series held for DetectParams.ConfirmBuckets

@@ -390,7 +390,7 @@ func (s *Server) importRunDatasetZip(r *http.Request, upload *runDatasetUploadIn
 		return nil, http.StatusBadRequest, err
 	}
 
-	originalEvidenceDigest, _ := rcaEvidenceDigest(manifest)
+	originalEvidenceDigest, _ := rcaEvidenceDigestsOf(manifest)
 	importedFrom := buildImportedFromProvenance(r, s, envelope, manifest, envelopeFormat)
 
 	newTestID := uuid.NewString()
@@ -1454,7 +1454,8 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 	ctx context.Context,
 	candidate *ManagedTest,
 	envelope *RunDatasetEnvelope,
-	origManifestSHA, origEvidenceDigest string,
+	origManifestSHA string,
+	origEvidenceDigest rcaEvidenceDigestPair,
 	newManifestSHA, newEvidenceDigest string,
 ) []string {
 	if s == nil || candidate == nil || s.store == nil || envelope == nil {
@@ -1599,7 +1600,8 @@ func rebaseImportedRCAPayload(
 	raw json.RawMessage,
 	origInputDigest string,
 	archiveCurrent bool,
-	origManifestSHA, origEvidenceDigest string,
+	origManifestSHA string,
+	origEvidenceDigest rcaEvidenceDigestPair,
 	newManifestSHA, newEvidenceDigest string,
 ) (json.RawMessage, string, bool) {
 	if newManifestSHA == "" || newEvidenceDigest == "" || len(raw) == 0 {
@@ -1613,7 +1615,7 @@ func rebaseImportedRCAPayload(
 	// the source run's archive (or matched the exported archive digest); stale
 	// assessments remain flagged for re-analysis.
 	matchedManifest := origManifestSHA != "" && strings.EqualFold(strings.TrimSpace(payload.ArchiveManifest), strings.TrimSpace(origManifestSHA))
-	matchedArchiveEvidence := origEvidenceDigest != "" && strings.EqualFold(strings.TrimSpace(payload.Inputs.Archive), strings.TrimSpace(origEvidenceDigest))
+	matchedArchiveEvidence := origEvidenceDigest.readBy(payload)
 	if !archiveCurrent && !matchedManifest && !matchedArchiveEvidence {
 		return nil, "", false
 	}

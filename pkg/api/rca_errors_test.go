@@ -174,7 +174,7 @@ func TestRCAErrorCollectorBounds(t *testing.T) {
 
 // The signatures name kinds of failure as the engine's taxonomy does.
 func TestRCASignatureErrorClassesAreTheEngines(t *testing.T) {
-	if signatures.ErrorsConnection != engine.ErrorClassConnection || signatures.ErrorsHTTP5xx != engine.ErrorClassHTTP5xx || signatures.ErrorsResourceLimit != engine.ErrorClassResourceLimit {
+	if signatures.ErrorsConnection != engine.ErrorClassConnection || signatures.ErrorsHTTP5xx != engine.ErrorClassHTTP5xx || signatures.ErrorsResourceLimit != engine.ErrorClassResourceLimit || signatures.ErrorsOther != engine.ErrorClassOther {
 		t.Fatal("the signatures' kinds of failure drifted from the engine's")
 	}
 }

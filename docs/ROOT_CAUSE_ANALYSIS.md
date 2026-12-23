@@ -501,7 +501,7 @@ evidence.
   configuration, scaling or restart), `event` (any other) and `error_log`
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
-  events. An event counts once (an error log by its document, when the source names it), where it began (a problem's start, an alert's
+  events. An event counts once (an error log by its document, when the source names it, and otherwise by its time, service, trace and text, of which there are as many as the query that returned most of them has), where it began (a problem's start, an alert's
   `active_at`), however often it was polled or by how many sources. The
   archive keeps only an alert's or target's last state, so each also carries
   `fault_starts_utc`, when it began to fire or was first seen down (the first
@@ -522,7 +522,10 @@ evidence.
   10, because over hours chance alone gives single buckets that exceed. Three
   buckets back in range end it. A burst that comes back is usual, not news: one
   that at least two others half its size or more preceded in the last fifteen
-  minutes is no onset (`event_habit_size`).
+  minutes is no onset (`event_habit_size`). So is one on a schedule of any
+  period, a batch every hour say: it came as long after an earlier burst of
+  such a size as that came after another, to within two buckets. Bursts at
+  other loads count, and the first two of a schedule are still onsets.
   Events are counted in buckets of the run's interval, at least 10 s, wider
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
@@ -951,9 +954,13 @@ errors, or falling throughput, on a transaction or action series.
   before the symptom began, is a reason against it. What counts is the use
   around the symptom's onset, not over the whole rise: a later saturation
   explains nothing, and a use that climbed for long counts from when it passed
-  that level, however early it began to climb. Refused requests are sized
-  against the symptom: an error symptom by its added failures, and for latency
-  or throughput they are at most `medium`, and less for a small share. Confidence is `high` only
+  that level, however early it began to climb. For an error symptom, refused
+  requests are sized by the part of its own added failures that they are: half
+  or more allows `high`, less is `low`, and under 5% no cause. Where those
+  failures were not told apart, or say only that the transaction failed, the
+  refused share of all the run's requests cannot tell, and gives at most
+  `medium`. For latency or throughput they are at most `medium`, and less for
+  a small share. Confidence is `high` only
   when the run had one generator; with several, the results do not say which of
   them a symptom came through, so it is at most `medium`, as it is for packet
   counts, which are of the whole host and which the network can cause. A
@@ -1054,7 +1061,8 @@ counts with throughput, and `tps`, which counts only what succeeded, with
 throughput and the error rate), a provider's by source, metric, unit
 and dimensions when exactly one series has them.
 
-A mean or maximum, or a p50 or p99 whose own series was not measured, is
+A mean or maximum, an inter-token latency (only its mean per request has a
+series), or a p50 or p99 whose own series was not measured, is
 matched with the nearest percentile: a change there is reported, but a quiet
 one does not say that the target held (`not_judged`). A rule on one phase of a
 request, such as connect, has no series and is `not_judged` too.

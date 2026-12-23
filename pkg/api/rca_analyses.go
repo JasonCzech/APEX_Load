@@ -834,12 +834,30 @@ func (s *Server) rcaArchiveChanged(ctx context.Context, testID string, payload r
 	if err != nil {
 		return true
 	}
-	return digest.current != payload.Inputs.Archive && (payload.Inputs.Engine == rcaEngineVersion || digest.earlier != payload.Inputs.Archive)
+	return !digest.readBy(payload)
 }
 
 // rcaEvidenceDigestPair is an archive's evidence digest, and what earlier
 // engines took it to be.
 type rcaEvidenceDigestPair struct{ current, earlier string }
+
+// rcaEvidenceDigestsOf are a manifest's evidence digests.
+func rcaEvidenceDigestsOf(manifest *RunArchiveManifest) (digest rcaEvidenceDigestPair, err error) {
+	if digest.current, err = rcaEvidenceDigest(manifest); err != nil {
+		return rcaEvidenceDigestPair{}, err
+	}
+	if digest.earlier, err = rcaEvidenceDigestOf(manifest, false); err != nil {
+		return rcaEvidenceDigestPair{}, err
+	}
+	return digest, nil
+}
+
+// readBy reports whether an analysis read this evidence: an earlier engine's
+// is not stale for evidence it did not read.
+func (d rcaEvidenceDigestPair) readBy(payload rcaAnalysisPayload) bool {
+	archive := strings.ToLower(strings.TrimSpace(payload.Inputs.Archive))
+	return archive != "" && (archive == d.current || payload.Inputs.Engine != rcaEngineVersion && archive == d.earlier)
+}
 
 // rcaEvidenceDigests caches each archive manifest's evidence digest by the
 // manifest's own digest, so a run's analyses are judged current without
@@ -869,10 +887,7 @@ func rcaCurrentEvidenceDigest(ctx context.Context, record *storage.RunArchiveRec
 	if err != nil {
 		return digest, err
 	}
-	if digest.current, err = rcaEvidenceDigest(manifest); err != nil {
-		return digest, err
-	}
-	if digest.earlier, err = rcaEvidenceDigestOf(manifest, false); err != nil {
+	if digest, err = rcaEvidenceDigestsOf(manifest); err != nil {
 		return digest, err
 	}
 	if key != "" {

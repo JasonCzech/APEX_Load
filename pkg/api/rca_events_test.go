@@ -244,3 +244,36 @@ func TestRCAErrorLogDocumentsCountOnce(t *testing.T) {
 		t.Fatalf("%+v", series)
 	}
 }
+
+// A log whose document no source names is one event however many queries
+// return it, and as many as one query returned when several read the same.
+func TestRCAErrorLogsWithoutADocumentCountOnce(t *testing.T) {
+	grail := func(query, id, service, message string, seconds float64) monitorprovider.Diagnostic {
+		return monitorprovider.Diagnostic{ID: query + id, Provider: monitorprovider.ProviderDynatrace, Backend: "grail", Kind: "log", Status: "ERROR", Summary: message, TimestampUTC: eventAt(seconds),
+			EntityIDs: map[string]string{"dt.entity.service": service}, Properties: map[string]string{"query_name": query}}
+	}
+	withheld := func(query, id string) monitorprovider.Diagnostic {
+		return monitorprovider.Diagnostic{ID: query + id, Provider: monitorprovider.ProviderElasticsearch, Kind: "log", Status: "error", Index: "logs-1", QueryID: query, DocumentID: "redacted:" + query + id, Summary: "declined", TimestampUTC: eventAt(1200), Service: "checkout"}
+	}
+	for name, c := range map[string]struct {
+		logs []monitorprovider.Diagnostic
+		want float64
+	}{
+		"overlapping queries": {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "declined", 1200), grail("all", "2", "S-1", "declined", 1200.5), grail("checkout", "1", "S-1", "declined", 1200), grail("checkout", "2", "S-1", "declined", 1200.5)}, 2},
+		"different logs":      {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "declined", 1200), grail("checkout", "2", "S-1", "timed out", 1200), grail("checkout", "3", "S-2", "declined", 1200)}, 3},
+		"withheld documents":  {[]monitorprovider.Diagnostic{withheld("a", "1"), withheld("a", "2"), withheld("b", "1"), withheld("b", "2"), withheld("b", "3")}, 3},
+	} {
+		e := eventCollector()
+		for _, d := range c.logs {
+			e.add("source", d)
+		}
+		series, _ := e.series(-1)
+		total := 0.0
+		for _, s := range series {
+			total += eventTotal(s)
+		}
+		if total != c.want || e.repeated != len(c.logs)-int(c.want) {
+			t.Errorf("%s: %v events, %d repeated", name, total, e.repeated)
+		}
+	}
+}

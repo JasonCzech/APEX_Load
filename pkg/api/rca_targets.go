@@ -78,8 +78,11 @@ func targetSeriesMetrics(rule TransactionSLARule) (metrics []string, exact bool)
 		return []string{"throughput"}, true
 	case strings.HasSuffix(metric, "_ttft_ms"):
 		return []string{"ttft_p95_ms"}, near
-	case strings.HasSuffix(metric, "_tpot_ms"), strings.HasSuffix(metric, "_itl_ms"):
+	case strings.HasSuffix(metric, "_tpot_ms"):
 		return []string{"tpot_p95_ms"}, near
+	case strings.HasSuffix(metric, "_itl_ms"):
+		// The time between two tokens stalls where a request's mean hides it.
+		return []string{"tpot_p95_ms"}, false
 	case metric == "output_tokens_per_sec":
 		return []string{"output_tokens_per_s"}, true
 	case metric == "throttle_rate_pct":

@@ -155,7 +155,7 @@ func TestProviderEventSupportsAMetricOnItsEntity(t *testing.T) {
 func TestPeriodicErrorLogsAreUsual(t *testing.T) {
 	const n = 720
 	rng := rand.New(rand.NewSource(9))
-	for _, every := range []int{5, 6, 12, 30} {
+	for _, every := range []int{5, 6, 12, 30, 60, 90, 180} {
 		counts := make([]float64, n)
 		for i := range counts {
 			counts[i] = poisson(rng, .1)
@@ -177,5 +177,40 @@ func TestPeriodicErrorLogsAreUsual(t *testing.T) {
 		if found := judge(); !slices.ContainsFunc(found, func(a Anomaly) bool { return bucketOf(a.Onset) >= 497 && bucketOf(a.Onset) <= 500 && a.Effect > 150 }) {
 			t.Errorf("every %d buckets: the flood is not among %d onsets", every, len(found))
 		}
+	}
+}
+
+// A batch comes back on its schedule also when the load steps up between, and
+// surges at no regular distance are each news.
+func TestScheduledErrorLogsAreUsualAtEveryLoad(t *testing.T) {
+	const n = 1440
+	var levels []LoadLevel
+	for i := range 8 {
+		levels = append(levels, LoadLevel{Start: detectStart.Add(time.Duration(i*180+3) * detectBucket), End: detectStart.Add(time.Duration(i*180+180) * detectBucket), VUsers: float64(10 * (i + 1))})
+	}
+	judge := func(rng *rand.Rand, at []int) []Anomaly {
+		counts := make([]float64, n)
+		for i := range counts {
+			counts[i] = poisson(rng, .1)
+		}
+		for _, i := range at {
+			counts[i] += 180 + poisson(rng, 20)
+		}
+		found, _, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
+		return found
+	}
+	rng := rand.New(rand.NewSource(4))
+	var scheduled []int
+	for i := 25; i < n; i += 60 {
+		scheduled = append(scheduled, i+rng.Intn(2))
+	}
+	if found := judge(rng, scheduled); len(found) > eventHabitMin || len(found) == 0 {
+		t.Errorf("%d onsets of a batch every ten minutes", len(found))
+	}
+	if found := judge(rng, []int{100, 330, 700, 1000, 1390}); len(found) != 5 {
+		t.Errorf("%d onsets of five surges apart", len(found))
+	}
+	if found := judge(rng, nil); len(found) != 0 {
+		t.Errorf("healthy: %+v", found)
 	}
 }

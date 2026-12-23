@@ -18,6 +18,7 @@ type generatorRun struct {
 	validity   ValidityInput
 	generators []string
 	slowedAt   int
+	errors     *ErrorEvidence
 }
 
 const generatorSeconds = 3600
@@ -73,7 +74,7 @@ func (r *generatorRun) cpu(at func(int) float64) {
 }
 
 func (r *generatorRun) analyze() Assessment {
-	return Analyze(AnalysisInput{Validity: r.validity, Detection: DetectionInput{Series: r.series, Levels: []LoadLevel{{Start: detectStart, End: r.at(generatorSeconds), VUsers: 5}}},
+	return Analyze(AnalysisInput{Validity: r.validity, Errors: r.errors, Detection: DetectionInput{Series: r.series, Levels: []LoadLevel{{Start: detectStart, End: r.at(generatorSeconds), VUsers: 5}}},
 		Graph: GraphInput{Calls: []GraphCall{{Transaction: "Checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}}, Generators: r.generators,
 			Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1", Name: "api.shop.local", Type: "SERVICE"}},
 			Mappings: []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}}, nil)
@@ -268,23 +269,46 @@ func TestGeneratorUseIsReadAtTheSymptomsOnset(t *testing.T) {
 	}
 }
 
-// Requests the generators refused explain failures as far as they are as many,
-// and a slowdown never with certainty.
+// Requests the generators refused explain failures as far as they are the
+// symptom's own, however few they are of the run's, and a slowdown never with
+// certainty.
 func TestRefusedRequestsAreSizedAgainstTheSymptom(t *testing.T) {
+	const refused, other, server = signatures.ErrorsResourceLimit, signatures.ErrorsOther, signatures.ErrorsHTTP5xx
 	for name, c := range map[string]struct {
 		refused, failures float64
-		confidence        string
+		// kinds are the percent of the checkouts that fail with each.
+		kinds      map[string]int
+		confidence string
 	}{
-		"a few, and a slowdown":      {2, 0, ConfidenceLow},
-		"many, and a slowdown":       {20, 0, ConfidenceMedium},
-		"all the failures":           {10, 10, ConfidenceHigh},
-		"a tenth of the failures":    {4, 40, ConfidenceLow},
-		"hardly any of the failures": {1, 60, ""},
+		"a few, and a slowdown":                    {2, 0, nil, ConfidenceLow},
+		"many, and a slowdown":                     {20, 0, nil, ConfidenceMedium},
+		"all the failures":                         {10, 10, map[string]int{refused: 10}, ConfidenceHigh},
+		"one request of many fails its checkout":   {2, 40, map[string]int{refused: 40}, ConfidenceHigh},
+		"only the quiet checkout is refused":       {1.2, 60, map[string]int{refused: 58, server: 2}, ConfidenceHigh},
+		"a tenth of the failures":                  {4, 40, map[string]int{refused: 4, server: 36}, ConfidenceLow},
+		"none of the failures, but many elsewhere": {30, 40, map[string]int{server: 40}, ""},
+		"hardly any of the failures":               {1, 60, map[string]int{refused: 1, server: 59}, ""},
+		"checkouts that only say they failed":      {10, 40, map[string]int{other: 40}, ConfidenceMedium},
+		"few, and checkouts that only say so":      {1, 60, map[string]int{other: 60}, ConfidenceLow},
+		"failures not told apart":                  {10, 10, nil, ConfidenceMedium},
 	} {
 		r := newGeneratorRun(31, 1200, "gen-1")
 		if c.failures > 0 {
 			r.series = nil
 			r.add("transaction/Checkout/error_rate", SeriesErrorRate, "%", step(0, c.failures, 1200), .3)
+		}
+		if c.kinds != nil {
+			r.errors = &ErrorEvidence{Series: []ErrorSeries{{ID: "transaction/Checkout"}}}
+			for i := range generatorSeconds {
+				r.errors.Windows = append(r.errors.Windows, StepWindow{Start: r.at(i), End: r.at(i + 1)})
+				cell := ErrorCell{Window: i, Count: 100}
+				if i >= 1200 {
+					for class, n := range c.kinds {
+						cell.Errors = append(cell.Errors, ErrorCount{Class: class, Count: n})
+					}
+				}
+				r.errors.Series[0].Cells = append(r.errors.Series[0].Cells, cell)
+			}
 		}
 		s := r.add("generator/"+AllGenerators+"/"+SeriesGeneratorRefusals, SeriesGenerator, "%", step(0, c.refused, 1190), .05)
 		s.Measures, s.Role, s.Nodes = signatures.KindGeneratorPressure, RoleCause, []string{GeneratorsNodeID}

@@ -87,6 +87,9 @@ const (
 	ErrorsRateLimited = "http_429"
 	// ErrorsResourceLimit are requests a load generator's own limits refused.
 	ErrorsResourceLimit = "resource_limit"
+	// ErrorsOther are failures whose text names no kind: a transaction that
+	// only says it failed is one, whatever its requests failed with.
+	ErrorsOther = "other"
 )
 
 var errorLabels = map[string]string{ErrorsConnection: "connection errors", ErrorsHTTP5xx: "HTTP 5xx responses", ErrorsRateLimited: "HTTP 429 responses", ErrorsResourceLimit: "requests the load generator's own limits refused"}
