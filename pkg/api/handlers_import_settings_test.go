@@ -926,6 +926,11 @@ func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *test
 		"config.appium.capabilities":            `{"platformName":"iOS"}`,
 		"config.appium.session_timeout_ms":      "120000",
 		"config.appium.element_timeout_ms":      "20000",
+		"config.appium.provider.name":           `"local"`,
+		"config.appium.timing.settle":           `"stable"`,
+		"config.appium.timing.stable_ms":        "800",
+		"config.appium.timing.probe":            `"screenshot"`,
+		"config.appium.timing.hub_correction":   "false",
 	}
 	readPath := func(t *testing.T, script *dsl.Script, path string) any {
 		t.Helper()

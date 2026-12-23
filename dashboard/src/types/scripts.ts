@@ -815,6 +815,27 @@ export interface AppiumConfig {
   capabilities?: Record<string, unknown>
   session_timeout_ms?: number
   element_timeout_ms?: number
+  // provider is where the device lives: generic (the default, absent) opens
+  // the session as written; local marks a lab device or emulator next to
+  // the generator. A script that sets it needs device_observer_v1.
+  provider?: AppiumProviderConfig
+  // timing is how device steps are timed (settle timing); a script that
+  // sets it needs device_timing_v1.
+  timing?: AppiumTimingConfig
+}
+
+export interface AppiumProviderConfig {
+  name?: string
+}
+
+export interface AppiumTimingConfig {
+  // settle: auto (default, absent), stable or none.
+  settle?: string
+  stable_ms?: number
+  // probe: source (default, absent) or screenshot.
+  probe?: string
+  // hub_correction: on unless false.
+  hub_correction?: boolean
 }
 
 export interface NetworkConfig {

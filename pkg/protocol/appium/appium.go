@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -67,6 +68,13 @@ type Appium struct {
 	// sessionCapabilities are the capabilities the server answered with: the
 	// device, OS and provider session it actually allocated.
 	sessionCapabilities map[string]any
+	// provider plans the session (pkg/deviceprovider); record is the device
+	// session record it read back, which the next step's result carries
+	// while recordPending (the first step of a session, and the first after
+	// a renewal that changed it).
+	provider      deviceprovider.Provider
+	record        deviceprovider.SessionRecord
+	recordPending bool
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
 	// said, which the steps that follow in the same iteration repeat.
@@ -82,14 +90,41 @@ type Appium struct {
 	// asked for a session in a tight loop.
 	renewFailures int
 	nextRenewal   time.Time
+	// timing is config.appium.timing; hubRTT the last measured server
+	// round trip (settle.go). step times the running step's own command.
+	// idleWait is the session's UiAutomator2 idle wait, switched off while a
+	// settle watches the screen (0: none to switch).
+	timing   timingConfig
+	hubRTT   time.Duration
+	step     *stepTiming
+	idleWait time.Duration
 }
 
 func (a *Appium) Name() string { return ProtocolName }
 
+// RuntimeCapabilities advertises the device observer program's keys;
+// discovery does no I/O.
+func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1}}
+}
+
 // Init opens the Appium session the script's capabilities describe; a device
 // cloud may take minutes to allocate a device and install the app.
 func (a *Appium) Init(ctx context.Context, config map[string]any) error {
-	serverURL := protocol.ConfigString(config, "appium_server_url")
+	provider, err := deviceprovider.Lookup(protocol.ConfigString(config, "appium_provider"))
+	if err != nil {
+		return err
+	}
+	capabilities, _ := config["appium_capabilities"].(map[string]any)
+	plan, err := provider.Plan(deviceprovider.SessionRequest{
+		ServerURL:    protocol.ConfigString(config, "appium_server_url"),
+		Capabilities: capabilities,
+	})
+	if err != nil {
+		return err
+	}
+	a.provider = provider
+	serverURL := plan.ServerURL
 	policyHosts := protocol.TargetPolicyHosts(config)
 	driver, err := newWebDriver(serverURL, policyHosts)
 	if err != nil {
@@ -100,13 +135,18 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 		return err
 	}
 	a.driver = driver
-	a.capabilities, _ = config["appium_capabilities"].(map[string]any)
+	a.capabilities = plan.Capabilities
 	if len(a.capabilities) == 0 {
 		return fmt.Errorf("appium capabilities are required (platformName and the app at least)")
 	}
 	a.sessionTimeout = configDuration(config, "appium_session_timeout_ms", defaultSessionTimeout)
 	a.elementTimeout = configDuration(config, "appium_element_timeout_ms", defaultElementTimeout)
-	return a.openSession(ctx)
+	a.timing = parseTimingConfig(config)
+	if err := a.openSession(ctx); err != nil {
+		return err
+	}
+	a.measureHubRTT(ctx)
+	return nil
 }
 
 // openSession starts the device session the script's capabilities describe.
@@ -121,7 +161,33 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.sessionCapabilities = capabilities
 	a.lost = false
 	a.lostReason = ""
+	a.readIdleWait(ctx)
+	if a.provider != nil {
+		record := a.provider.Describe(session, capabilities)
+		if a.record.Provider == "" || !record.Equal(a.record) {
+			a.recordPending = true
+		}
+		a.record = record
+	}
 	return nil
+}
+
+// SessionRecord returns the device session record of the current session.
+func (a *Appium) SessionRecord() deviceprovider.SessionRecord {
+	return a.record
+}
+
+// attachSessionRecord puts the device session record on a step's result
+// when it is new or changed since a step last carried it.
+func (a *Appium) attachSessionRecord(result *protocol.Result) {
+	if !a.recordPending || a.record.Provider == "" {
+		return
+	}
+	if result.ProtocolEvidence == nil {
+		result.ProtocolEvidence = map[string]any{}
+	}
+	result.ProtocolEvidence[deviceprovider.EvidenceKey] = a.record.Evidence()
+	a.recordPending = false
 }
 
 // SessionCapabilities returns the capabilities the server answered with when
@@ -192,8 +258,44 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 		DependencyTarget: a.dependencyTarget(),
 		Extractions:      make(map[string]string),
 	}
+	mode := a.settleMode(action)
+	timing := stepTiming{ctx: ctx, mode: mode}
+	a.step = &timing
 	err := a.execute(ctx, action, result)
+	a.step = nil
 	result.Duration = time.Since(start)
+	if err == nil && mode != SettleNone && !timing.sent.IsZero() {
+		var outcome settled
+		outcome, err = a.settle(ctx, action, mode, timing)
+		// Put the idle wait back before the step's wall time is taken, so
+		// that round trip is overhead like the rest.
+		timing.finish(err)
+		if err == nil {
+			a.applySettledTiming(result, mode, timing, outcome, time.Since(start))
+		} else {
+			result.Duration = time.Since(start)
+			// The command was carried out; only the screen did not settle.
+			// Sending it again would act on the screen it led to.
+			result.NotRetryable = true
+		}
+	} else if err == nil {
+		a.applyCommandTiming(result, timing)
+	} else if timing.reached {
+		// The command failed without an answer after it was sent (the
+		// connection dropped, or no answer came in time): the device may
+		// have carried it out, and a retry would tap or type again.
+		result.NotRetryable = true
+	}
+	timing.finish(err)
+	// A step meant to move to a new screen is a transition once its command
+	// reached the device, whether or not the screen came: a sent command
+	// whose screen never came is a missed transition. A step that failed
+	// before its command was sent (its element never found, or the
+	// connection never made) or whose command the server refused moved
+	// nothing, and is not one; nor is one the run stopped (its command or
+	// its settle cut short), which says nothing about the screen.
+	result.DeviceTransition = mode != SettleNone && timing.reached && (err == nil || ctx.Err() == nil)
+	a.attachSessionRecord(result)
 	if err != nil {
 		// A device step has no HTTP status: the error class comes from the
 		// message (timeout, connection, session_lost or other), not from a
@@ -244,7 +346,9 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 	switch strings.ToLower(strings.TrimSpace(action.Type)) {
 	case "appium_tap":
 		return a.onElement(commandCtx, action, func(element string) error {
-			return a.driver.elementCommand(commandCtx, a.session, element, "click", map[string]any{}, nil)
+			return a.command(func() error {
+				return a.driver.elementCommand(commandCtx, a.session, element, "click", map[string]any{}, nil)
+			})
 		})
 	case "appium_type":
 		return a.onElement(commandCtx, action, func(element string) error {
@@ -253,7 +357,9 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 					return err
 				}
 			}
-			return a.driver.elementCommand(commandCtx, a.session, element, "value", map[string]any{"text": action.Value}, nil)
+			return a.command(func() error {
+				return a.driver.elementCommand(commandCtx, a.session, element, "value", map[string]any{"text": action.Value}, nil)
+			})
 		})
 	case "appium_wait":
 		text, err := a.waitForText(commandCtx, action)
@@ -269,7 +375,9 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 			script = "mobile: terminateApp"
 		}
 		// iOS names the app bundleId, Android appId; each ignores the other.
-		return a.driver.execute(commandCtx, a.session, script, []any{map[string]any{"bundleId": bundle, "appId": bundle}}, nil)
+		return a.command(func() error {
+			return a.driver.execute(commandCtx, a.session, script, []any{map[string]any{"bundleId": bundle, "appId": bundle}}, nil)
+		})
 	case "appium_execute":
 		script, _ := action.Params["script"].(string)
 		if strings.TrimSpace(script) == "" {
@@ -280,7 +388,7 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 			args = []any{raw}
 		}
 		var out any
-		if err := a.driver.execute(commandCtx, a.session, script, args, &out); err != nil {
+		if err := a.command(func() error { return a.driver.execute(commandCtx, a.session, script, args, &out) }); err != nil {
 			return err
 		}
 		if text, ok := out.(string); ok {
@@ -297,6 +405,16 @@ func (a *Appium) execute(ctx context.Context, action *protocol.Action, result *p
 	default:
 		return fmt.Errorf("unsupported appium action type %q", action.Type)
 	}
+}
+
+// command runs the step's own command (the tap, the typing, the launch),
+// timing it for settle timing.
+func (a *Appium) command(run func() error) error {
+	if a.step == nil {
+		return run()
+	}
+	a.prepare(a.step)
+	return a.step.command(run)
 }
 
 // waitForText uses one deadline for the element and its expected text. A

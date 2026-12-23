@@ -1033,7 +1033,30 @@ type Result struct {
 	MessageDetailMaxItems        int    `json:"-"`
 	MessageDetailMaxItemBytes    int64  `json:"-"`
 	MessageDetailMaxTotalBytes   int64  `json:"-"`
+	// ExcludedTime is wall-clock time the protocol spent on the step that is
+	// not the system's response: a device observer's automation overhead
+	// (finding the element, the hub round trip, confirming the screen
+	// settled). The engine leaves it out of transaction and iteration spans
+	// as it does think time. Duration already excludes it.
+	ExcludedTime time.Duration `json:"-"`
+	// DeviceTransition marks a device step timed until the next screen was
+	// ready whose command reached the device: one that settled, or a missed
+	// transition (the command carried out, its screen never settled). A step
+	// that failed before its command was sent, whose command the server
+	// refused, or that the run stopped is not one. The engine tags it, and a transaction that
+	// contains it, with DeviceTransitionDimension.
+	DeviceTransition bool `json:"-"`
+	// NotRetryable marks a failure a step retry must not repeat: the step's
+	// action already took effect, or may have (a device tap carried out
+	// whose next screen never settled, or one sent that got no answer). The
+	// error class is unchanged.
+	NotRetryable bool `json:"-"`
 }
+
+// DeviceTransitionDimension is the result property the engine sets ("true")
+// on a device step timed until its screen was ready and on any transaction
+// containing one; transition SLAs judge only those rows.
+const DeviceTransitionDimension = "device_transition"
 
 const (
 	// CorrelationEvidenceCaptureConfigKey is an internal runtime capability flag.

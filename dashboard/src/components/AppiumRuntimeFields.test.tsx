@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppiumConfig } from '../types/scripts'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
-import { appiumDeviceSummary } from './appiumRuntimeModel'
+import { appiumDeviceSummary, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
 import { requiresScriptBaseURL } from './scriptAuthoringAssist'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -66,6 +66,88 @@ describe('AppiumRuntimeFields', () => {
     await act(async () => root.render(<AppiumRuntimeFields config={{ capabilities: { platformName: 'Android' } }} onChange={onChange} />))
     expect(JSON.parse((container.querySelector('textarea') as HTMLTextAreaElement).value)).toEqual({ platformName: 'Android' })
     expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('picks the device provider, leaving the default out of the script', async () => {
+    let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />)
+    await act(async () => render())
+    const select = container.querySelector('[data-catalog-path="config.appium.provider.name"] select') as HTMLSelectElement
+    expect(select.value).toBe('')
+    await act(async () => {
+      select.value = 'local'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.provider).toEqual({ name: 'local' })
+    await act(async () => render())
+    await act(async () => {
+      select.value = ''
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.provider).toBeUndefined()
+    expect(appiumProviderFor('local')).toEqual({ name: 'local' })
+  })
+
+  it('edits step timing, leaving every default out of the script', async () => {
+    let config: AppiumConfig = { server_url: 'http://127.0.0.1:4723', capabilities: { platformName: 'Android' } }
+    const onChange = vi.fn((next: AppiumConfig) => { config = next })
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={onChange} />)
+    await act(async () => render())
+    const settle = container.querySelector('[data-catalog-path="config.appium.timing.settle"] select') as HTMLSelectElement
+    expect(settle.value).toBe('')
+    await act(async () => {
+      settle.value = 'none'
+      settle.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.timing).toEqual({ settle: 'none' })
+    await act(async () => render())
+    const hub = container.querySelector('[data-catalog-path="config.appium.timing.hub_correction"] input') as HTMLInputElement
+    expect(hub.checked).toBe(true)
+    await act(async () => { hub.click() })
+    expect(config.timing).toEqual({ settle: 'none', hub_correction: false })
+    await act(async () => render())
+    const probe = container.querySelector('[data-catalog-path="config.appium.timing.probe"] select') as HTMLSelectElement
+    await act(async () => {
+      probe.value = 'screenshot'
+      probe.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.timing).toEqual({ settle: 'none', hub_correction: false, probe: 'screenshot' })
+    await act(async () => render())
+    // Back to every default: no timing block at all.
+    await act(async () => {
+      settle.value = ''
+      settle.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => render())
+    await act(async () => { hub.click() })
+    await act(async () => render())
+    await act(async () => {
+      probe.value = ''
+      probe.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(config.timing).toBeUndefined()
+    expect(appiumTimingWith({ settle: 'auto', probe: 'source', hub_correction: true, stable_ms: 500 }, {})).toBeUndefined()
+    expect(appiumTimingWith(undefined, { stable_ms: 800 })).toEqual({ stable_ms: 800 })
+  })
+
+  it('accepts a stable window as long as the element wait (a settle always has the window plus a second)', async () => {
+    await act(async () => root.render(<AppiumRuntimeFields config={{ element_timeout_ms: 2000, timing: { stable_ms: 2000 } }} onChange={() => {}} />))
+    expect(container.querySelector('[data-catalog-path="config.appium.timing.stable_ms"] [role="alert"]')).toBeNull()
+  })
+
+  it('reads a provider name in any case, as the server does', async () => {
+    await act(async () => root.render(<AppiumRuntimeFields config={{ provider: { name: ' Local ' } }} onChange={vi.fn()} />))
+    const select = container.querySelector('[data-catalog-path="config.appium.provider.name"] select') as HTMLSelectElement
+    expect(select.value).toBe('local')
+    expect(select.selectedOptions[0].textContent).toBe('Local lab device or emulator')
+  })
+
+  it('shows a provider this dashboard does not offer as unsupported', async () => {
+    await act(async () => root.render(<AppiumRuntimeFields config={{ provider: { name: 'devicefarm' } }} onChange={vi.fn()} />))
+    const select = container.querySelector('[data-catalog-path="config.appium.provider.name"] select') as HTMLSelectElement
+    expect(select.value).toBe('devicefarm')
+    expect(select.selectedOptions[0].textContent).toBe('devicefarm (not supported)')
   })
 
   it('does not need a base URL', () => {

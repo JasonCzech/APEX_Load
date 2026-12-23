@@ -4,6 +4,10 @@ import type { AppiumConfig } from '../types/scripts'
 import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
+import {
+  APPIUM_DEFAULT_STABLE_MS, APPIUM_MAX_STABLE_MS, appiumProviderFor, appiumTimingWith,
+} from './appiumRuntimeModel'
+import type { AppiumTimingConfig } from '../types/scripts'
 
 function formatCapabilities(capabilities?: Record<string, unknown>): string {
   return JSON.stringify(capabilities || {}, null, 2)
@@ -64,6 +68,12 @@ export default function AppiumRuntimeFields({
   // {{secret.NAME}} as written and name the project secrets they resolve.
   const serverReferences = secretReferenceNames(current.server_url)
   const capabilityReferences = [...new Set(secretReferenceNames(committed))]
+  // The server takes the name in any case and spacing.
+  const providerName = (current.provider?.name || '').trim().toLowerCase()
+  const timing = current.timing || {}
+  const settle = (timing.settle || '').trim().toLowerCase()
+  const probe = (timing.probe || '').trim().toLowerCase()
+  const setTiming = (change: Partial<AppiumTimingConfig>) => onChange({ ...current, timing: appiumTimingWith(current.timing, change) })
 
   // Laid out in the canonical groups the catalog assigns each field.
   return (
@@ -84,6 +94,23 @@ export default function AppiumRuntimeFields({
                 References project secret {serverReferences.join(', ')}, resolved at run time and never shown here.
               </span>
             )}
+          </label>
+          <label data-catalog-path="config.appium.provider.name">
+            <span>Device provider</span>
+            <select
+              value={providerName}
+              onChange={e => onChange({ ...current, provider: appiumProviderFor(e.target.value) })}
+            >
+              <option value="">Generic: the session as written (default)</option>
+              {providerName === 'generic' && <option value="generic">Generic</option>}
+              <option value="local">Local lab device or emulator</option>
+              {providerName && !['generic', 'local'].includes(providerName) && (
+                <option value={providerName}>{providerName} (not supported)</option>
+              )}
+            </select>
+            <span className="field-hint">
+              Local is a device or emulator the lab runs next to the generator; APEX does not start Appium or the emulator.
+            </span>
           </label>
         </div>
       </CanonicalSubGroup>
@@ -126,6 +153,47 @@ export default function AppiumRuntimeFields({
                 Capabilities reference project secret {capabilityReferences.join(', ')}, resolved at run time.
               </span>
             )}
+          </label>
+          <label data-catalog-path="config.appium.timing.settle">
+            <span>Step timing</span>
+            <select value={settle === 'auto' ? '' : settle} onChange={e => setTiming({ settle: e.target.value })}>
+              <option value="">Until the next screen is ready (default)</option>
+              <option value="stable">Same as default (stable screen)</option>
+              <option value="none">The whole step, as before</option>
+              {settle && !['auto', 'stable', 'none'].includes(settle) && (
+                <option value={settle}>{settle} (not supported)</option>
+              )}
+            </select>
+            <span className="field-hint">
+              Taps end when the step&apos;s ready element shows, or else when the screen has changed and holds; app launches only with a ready element. Finding the element and the server round trip are left out.
+            </span>
+          </label>
+          <label data-catalog-path="config.appium.timing.stable_ms">
+            <span>Stable screen window (ms)</span>
+            <MillisecondsInput
+              valueMs={timing.stable_ms}
+              fallbackMs={APPIUM_DEFAULT_STABLE_MS}
+              max={APPIUM_MAX_STABLE_MS}
+              onChangeMs={value => setTiming({ stable_ms: value || undefined })}
+            />
+          </label>
+          <label data-catalog-path="config.appium.timing.probe">
+            <span>Stable screen probe</span>
+            <select value={probe === 'source' ? '' : probe} onChange={e => setTiming({ probe: e.target.value })}>
+              <option value="">Page source (default)</option>
+              <option value="screenshot">Screenshots</option>
+              {probe && !['source', 'screenshot'].includes(probe) && (
+                <option value={probe}>{probe} (not supported)</option>
+              )}
+            </select>
+          </label>
+          <label className="checkbox-label" data-catalog-path="config.appium.timing.hub_correction">
+            <input
+              type="checkbox"
+              checked={timing.hub_correction !== false}
+              onChange={e => setTiming({ hub_correction: e.target.checked ? undefined : false })}
+            />
+            <span>Subtract the Appium server round trip</span>
           </label>
         </div>
       </CanonicalSubGroup>

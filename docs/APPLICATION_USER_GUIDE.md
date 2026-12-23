@@ -1411,6 +1411,73 @@ A step that finds its element waits for it to be ready too: an element that is o
 screen but still opening, covered, or redrawn is tried again until the step's element
 timeout runs out.
 
+**How device steps are timed.** A step's time is what the person sees: a tap ends when
+the next screen is ready, not when the Appium server answers. An app launch is timed
+that way when it names its ready element (`params.ready`); otherwise it is timed as
+before, since launching an app already in front changes nothing on screen. Name
+the element that shows the next screen in the step's `params.ready` (with
+`params.ready_using` for its locator) and the step ends when it appears;
+otherwise it ends when the screen has changed from the one before the step and then
+stops changing for the stable window (500 ms by default; the time counted runs to the
+first moment the final screen showed, not to the end of the window). A tap that leaves the
+screen exactly as it was while it waits on a slow backend is not counted as settled: if
+the screen has not changed when the step's element wait runs out, the step fails as a
+timeout. Any visible change counts as the next screen, though: a button the tap
+disables, an inline "Signing in…" label, a field gaining focus or a box being ticked.
+So for any tap that waits on a backend, name the element of the screen after it in
+`params.ready`. Set `params.settle: none` on a tap that leaves the screen as it is (a tap on
+the selected tab), or it fails after its whole wait. A loading spinner is not the next screen
+when APEX can recognize it: an Android `ProgressBar` reporting 0 (or an empty level), or
+an iOS activity indicator that has not stopped (checked on the English "Progress halted"
+value). Other loading animations (a pull-to-refresh circle, a Lottie animation, a
+skeleton shimmer, a Flutter indicator) look like a still screen in the page source and
+settle the step; use `params.ready` on those screens. With a recognized spinner, the step
+runs until the screen after it. That may be the same screen again, and is timed as a successful step whether it was a
+refresh, a failed request shown only in a message, or a background indicator; name an
+element only the expected screen has in `params.ready` to tell them apart. A progress
+bar showing a level, such as a storage bar, is part of the screen like any other
+content, so a page-load bar that pauses for the stable window settles the step there;
+use `params.ready` for such screens too. A
+screen that never stops changing (a carousel, an animation) fails the step as a
+timeout, which a step retry does not repeat, since the tap was carried out; nor does
+it repeat a tap that was sent but got no answer, which the device may have carried
+out. A step
+with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
+second for its screen. With `params.ready`, name an element only the next screen has:
+one already on the old screen is found at once. The Appium server's round trip, measured at the start of each
+iteration, is subtracted, so a distant device cloud does not make the app look slower.
+Finding the element and confirming the screen is overhead and is left out of the step
+and of any transaction around it, in load runs and debug runs alike. Typing and mobile
+commands are timed as before unless they set `params.settle` or name a ready element
+(`params.ready`, which times them until it is found); waits,
+screenshots and closing the app always time the whole step. Choosing the Appium
+protocol for a script in the script editor makes each step its own transaction
+(**Auto transactions: per action**), so each step's time is reported on its own. A
+script created any other way (through the API, an import, AI authoring or `apexctl`)
+does not get this: set `config.run_logic.auto_transactions` to `"per_action"` in it
+yourself; otherwise its only transactions are the iteration and any you mark, so no
+step's perceived time is judged on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
+the default: **The whole step, as before** restores the earlier timing. Each settled
+step's evidence (`device_step`) shows the perceived time, the server's command time,
+the round trip subtracted and the timing's resolution. A stable step whose screen could
+not be read before its tap, even on a second try, is marked `baseline_unavailable`: the
+check that the screen changed was skipped, so the step may have settled on the old
+screen, and its time is unverified. Steps timed to their next screen, and the
+transactions that contain one, carry the dimension `device_transition: true`, including
+a step whose tap was carried out but whose screen never came; a step that failed
+before its tap was sent (its element never found) or whose tap the server refused is
+not marked. On Android, the driver's
+wait for the app to go idle is switched off while the screen is watched (it would add
+its quiet time to every step) and put back afterwards. iOS has not been checked yet;
+its driver also waits for the app to be idle and may add the same delay. With the
+**Screenshots** probe, anything that moves on its own (a blinking cursor in a focused
+field, the status-bar clock) counts as a change and can keep the screen from ever
+settling: prefer the page source, or name the ready element. Device steps inside a
+parallel block keep their overhead in the transaction around the block, and that
+transaction is not marked a transition. Every Appium
+script with a tap, or any timing setting, needs generators that advertise
+`device_timing_v1`, so one run never mixes the two timings.
+
 When a step fails, its error class says why:
 
 - **timeout**: the element did not appear, show the expected text, or become ready in
