@@ -109,6 +109,7 @@ const DYNAMIC_INLINE_CSS_VARS = new Set([
   'lr-review-navigation-height',
   'outline-level',
   'phase-color',
+  'rail-footer-height',
   'rail-w',
   'room-to-pane-bottom',
   'rr-inspector-header-h',
