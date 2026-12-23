@@ -1066,6 +1066,8 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 		if a.checksAppState() {
 			a.expectedApp().opened()
 		}
+	}
+	if commandReached(relaunchCtx, err) {
 		a.awaitAppOpening(ctx, time.Now())
 	}
 	return time.Since(started), evidence

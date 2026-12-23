@@ -1065,6 +1065,7 @@ func TestIOSNextStepWaitsForAnOpenedApp(t *testing.T) {
 		"deep link":        {action: execute("mobile: deepLink", map[string]any{"url": "shop://cart"}), waits: true},
 		"simctl openurl":   {action: execute("mobile: simctl", map[string]any{"command": "openurl", "args": []any{"shop://cart"}}), waits: true},
 		"back in 5 s":      {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(5)}), waits: true},
+		"back at once":     {action: execute("mobile: backgroundApp", map[string]any{"seconds": map[string]any{"timeout": float64(0)}}), waits: true},
 		"background":       {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(-1)})},
 		"background bare":  {action: execute("mobile: backgroundApp", nil)},
 	} {
@@ -1081,6 +1082,12 @@ func TestIOSNextStepWaitsForAnOpenedApp(t *testing.T) {
 				t.Fatalf("waited %v: %s and excluded %s of %s", waited, result.Duration, result.ExcludedTime, wall)
 			}
 		})
+	}
+	// An answer that was lost: the app may be opening all the same.
+	lost := &fakeAppium{launch: &fakeLaunch{state: appStateBackground}, dropActivate: true}
+	result := run(t, startShop(t, lost, nil), protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp}})
+	if result.Success || result.ExcludedTime < appOpeningPause-300*time.Millisecond {
+		t.Fatalf("answer lost: %q, excluded %s", result.ErrorMessage, result.ExcludedTime)
 	}
 	// A run that stops ends the wait, and Android has none.
 	device := startShop(t, &fakeAppium{}, nil)
@@ -1105,5 +1112,65 @@ func TestIOSStepWaitsForTheRelaunchedApp(t *testing.T) {
 	result, wall := timedRun(t, device, snap())
 	if !result.Success || activated(fake) != 1 || result.ExcludedTime < appOpeningPause || result.Duration > appOpeningPause/2 || result.Duration+result.ExcludedTime > wall {
 		t.Fatalf("%q after %d activations: %s and excluded %s of %s", result.ErrorMessage, activated(fake), result.Duration, result.ExcludedTime, wall)
+	}
+}
+
+// An app that stops while it opens stopped in front, whichever command
+// brought it back, and is a crash; one that never came back is not.
+func TestIOSCrashWhileTheAppOpens(t *testing.T) {
+	execute := func(script string, args map[string]any) protocol.Action {
+		return protocol.Action{Type: "appium_execute", Params: map[string]any{"script": script, "args": args}}
+	}
+	away := execute("mobile: backgroundApp", map[string]any{"seconds": float64(-1)})
+	link := execute("mobile: deepLink", map[string]any{"url": "shop://cart"})
+	for name, test := range map[string]struct {
+		before *protocol.Action
+		action protocol.Action
+		states []int
+		crash  bool
+	}{
+		"back after 5 s": {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(5)}), states: []int{appStateNotRunning}, crash: true},
+		"opened by link": {before: &away, action: link, states: []int{appStateForeground, appStateNotRunning}, crash: true},
+		"never back":     {before: &away, action: link, states: []int{appStateBackground, appStateNotRunning}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			if test.before != nil {
+				setStates(fake, appStateBackground)
+				run(t, device, *test.before)
+			}
+			setStates(fake, test.states...)
+			result := run(t, device, test.action)
+			if crashed := strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix); crashed != test.crash || result.Success == test.crash || (device.crash.crashes == 1) != test.crash {
+				t.Fatalf("%q with %d crashes", result.ErrorMessage, device.crash.crashes)
+			}
+		})
+	}
+}
+
+// The driver's own reading of backgroundApp's seconds.
+func TestIOSBackgroundAppComesBack(t *testing.T) {
+	for name, test := range map[string]struct {
+		seconds any
+		want    bool
+	}{
+		"number":            {float64(5), true},
+		"whole number":      {5, true},
+		"0":                 {float64(0), true},
+		"negative":          {float64(-1), false},
+		"text":              {"5", false},
+		"none":              {nil, false},
+		"true":              {true, false},
+		"timeout":           {map[string]any{"timeout": float64(5000)}, true},
+		"timeout as text":   {map[string]any{"timeout": "5000"}, true},
+		"no timeout":        {map[string]any{"timeout": nil}, false},
+		"negative timeout":  {map[string]any{"timeout": float64(-1)}, false},
+		"timeout not a no.": {map[string]any{"timeout": "soon"}, false},
+	} {
+		if got := comesBack(test.seconds); got != test.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

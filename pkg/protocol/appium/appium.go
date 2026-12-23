@@ -604,9 +604,9 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
-	if commandErr == nil && opensApp(action) && !errors.Is(err, errAppStopped) && !isSessionGone(err) {
-		// Also after a wait for its screen that failed: the next step may
-		// run all the same.
+	if (commandErr == nil || timing.reached) && opensApp(action) && !errors.Is(err, errAppStopped) && !isSessionGone(err) {
+		// Also when the answer was lost or the wait for its screen failed:
+		// the next step may run all the same.
 		result.ExcludedTime += a.awaitAppOpening(ctx, timing.answered)
 	}
 	// Where the step's measured time starts: its command went out after the

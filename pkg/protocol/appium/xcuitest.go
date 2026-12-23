@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -247,42 +246,35 @@ func (a *Appium) lookBefore(ctx context.Context, using, target string) (there, a
 
 // awaitAppOpening waits, after a command on XCUITest that brought an app to
 // the front, until its opening animation is over, and returns how long that
-// took. answered is when the command was answered.
+// took. answered is when the command was answered. The app's state is asked
+// first where the command did not say which app it opened: an app that stops
+// during the wait counts as one that stopped in front.
 func (a *Appium) awaitAppOpening(ctx context.Context, answered time.Time) time.Duration {
 	if answered.IsZero() || !a.xcuitest() {
 		return 0
 	}
 	started := time.Now()
-	left := answered.Add(appOpeningPause).Sub(started)
-	if left <= 0 {
-		return 0
+	if a.checksAppState() && a.expectedApp().name != "" && a.expectedApp().state != appStateForeground {
+		if _, err := a.askAppState(ctx, hubProbeTimeout); err != nil {
+			// The check after the step finds the same.
+			return time.Since(started)
+		}
 	}
 	// A run that stops cuts it short.
-	_ = pause(ctx, left)
+	if left := time.Until(answered.Add(appOpeningPause)); left > 0 {
+		_ = pause(ctx, left)
+	}
 	return time.Since(started)
 }
 
-// opensApp reports a step whose command leaves an app opening in front, one
-// it only sent to the background for some seconds included.
+// opensApp reports a step whose command leaves an app opening in front.
 func opensApp(action *protocol.Action) bool {
 	switch strings.ToLower(strings.TrimSpace(action.Type)) {
 	case launchStep, "appium_activate_app":
 		return true
 	}
-	switch control, _ := executedAppControl(action); control {
-	case appOpens:
-		return true
-	case appHides:
-		args, _ := action.Params["args"].(map[string]any)
-		return mobileCommand(stringParam(action, "script")) == "mobile: backgroundApp" && positiveNumber(args["seconds"])
-	}
-	return false
-}
-
-// positiveNumber reports a number above 0, as a script or its data gives it.
-func positiveNumber(value any) bool {
-	number, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(value)), 64)
-	return err == nil && number > 0
+	control, _ := executedAppControl(action)
+	return control == appOpens
 }
 
 // readXCUIScreen reads the screen a stable settle compares: lean, or whole
