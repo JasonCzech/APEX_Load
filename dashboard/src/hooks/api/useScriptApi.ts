@@ -1350,10 +1350,12 @@ export function useScriptApi() {
   // script that names it is prepared.
   const uploadDeviceApp = useCallback(
     async (file: File, options: { project_id: string }): Promise<JavaClasspathAssetUploadResponse> => {
+      // An app belongs to no import, so the route's import id is a fixed word.
+      const importId = 'device-app'
       const formData = new FormData()
       formData.append('file', file)
       const query = `?project_id=${encodeURIComponent(options.project_id)}`
-      const res = await apiFetch(`/scripts/import/device-app/device-app/upload${query}`, { method: 'POST', body: formData })
+      const res = await apiFetch(`/scripts/import/${encodeURIComponent(importId)}/device-app/upload${query}`, { method: 'POST', body: formData })
       if (!res.ok) {
         throw new Error(await errorMessageFromResponse(res))
       }
