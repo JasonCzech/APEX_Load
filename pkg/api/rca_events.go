@@ -109,6 +109,8 @@ type providerEvents struct {
 
 	// entities are the series' entities by key.
 	entities map[string]*eventEntity
+	// bindings are the dependencies the sources were bound to.
+	bindings map[string]string
 
 	read, used, outside, undated, repeated int
 	cutRare, cutLogs                       int
@@ -285,6 +287,9 @@ func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagn
 	for key, value := range ids {
 		attribute(key, value)
 	}
+	if d.Service != "" {
+		attribute("service.name", d.Service)
+	}
 	if d.Log != nil {
 		for key, value := range d.Log.Attributes {
 			if value.Kind == "string" {
@@ -310,7 +315,9 @@ func (e *providerEvents) entity(source, provider string, d monitorprovider.Diagn
 	}
 	if len(names) == 0 {
 		for _, key := range slices.Sorted(maps.Keys(dimensions)) {
-			names = append(names, dimensions[key])
+			if infrastructureDimensions[strings.ToLower(key)] != infraNamespace {
+				names = append(names, dimensions[key])
+			}
 		}
 	}
 	key := strings.Join(names, "\x00")
@@ -619,6 +626,9 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 			s.ClockUncertainty = rca.EventPollUncertainty
 		case eventAlertPending:
 			s.Role = rca.RoleDetail
+		}
+		if e.bindings[x.entity.source] != "" {
+			s.Nodes = append(s.Nodes, rca.SourceNodeID(x.entity.source))
 		}
 		slices.SortFunc(s.Records, func(a, b rca.SeriesEventRecord) int {
 			return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Ref.ID, b.Ref.ID))

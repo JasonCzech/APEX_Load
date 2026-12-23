@@ -3,7 +3,6 @@ package api
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/rca"
@@ -19,24 +18,17 @@ func pointNodes(point analysis.MetricPoint) []string {
 	var nodes []string
 	if point.Provider != nil {
 		for _, key := range slices.Sorted(maps.Keys(point.Provider.EntityIDs)) {
+			if key == providerSeriesEntityKey {
+				continue
+			}
 			if id := monitorEntityKey(point.Provider.Name, key, point.Provider.EntityIDs[key]); id != "" {
 				nodes = append(nodes, rca.EntityNodeID(point.Provider.Name, id))
 			}
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(point.Dimensions)) {
-		kind, ok := infrastructureDimensions[strings.ToLower(key)]
-		if !ok {
-			continue
-		}
-		value := strings.TrimSpace(point.Dimensions[key])
-		if kind == "host" {
-			value = rca.DependencyHost(value)
-		}
-		if value != "" {
-			nodes = append(nodes, rca.InfrastructureNodeID(kind, value))
-		}
-	}
+	placesOf(point.Dimensions).each(func(kind, value string) {
+		nodes = append(nodes, rca.InfrastructureNodeID(kind, value))
+	})
 	if len(nodes) > maxProviderSeriesNodes {
 		nodes = nodes[:maxProviderSeriesNodes]
 	}

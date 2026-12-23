@@ -38,7 +38,10 @@ type rcaMappingDefinition struct {
 	Provider   string `json:"provider"`
 	EntityID   string `json:"entity_id"`
 	EntityName string `json:"entity_name,omitempty"`
-	Decision   string `json:"decision"`
+	// NodeID names, in place of a provider's entity, something the run's graph
+	// shows from monitor points' labels (rca.MappableNodeID).
+	NodeID   string `json:"node_id,omitempty"`
+	Decision string `json:"decision"`
 }
 
 func plainText(value string, limit int) bool {
@@ -46,7 +49,8 @@ func plainText(value string, limit int) bool {
 }
 
 // validateRCAMappingDefinition checks a mapping decision: a dependency label
-// as the graph names it, a governed provider, an entity ID and a decision.
+// as the graph names it, a governed provider and an entity ID, or else a graph
+// node's ID, and a decision.
 func validateRCAMappingDefinition(raw json.RawMessage) error {
 	var m rcaMappingDefinition
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
@@ -57,9 +61,13 @@ func validateRCAMappingDefinition(raw json.RawMessage) error {
 	switch {
 	case !plainText(m.Dependency, maxRCAMappingFieldBytes):
 		return errors.New("dependency must be a dependency label of at most 512 bytes")
-	case !monitorprovider.KnownProviderName(m.Provider):
+	case m.NodeID != "" && (m.Provider != "" || m.EntityID != ""):
+		return errors.New("node_id replaces provider and entity_id; give one or the other")
+	case m.NodeID != "" && (!plainText(m.NodeID, maxRCAMappingFieldBytes) || !rca.MappableNodeID(m.NodeID)):
+		return errors.New("node_id must be a workload:<namespace>/<name>, service:<name>, node:<name> or infrastructure:host:<name> node of the graph; map a pod's workload rather than the pod")
+	case m.NodeID == "" && !monitorprovider.KnownProviderName(m.Provider):
 		return errors.New("provider must be a governed monitoring provider")
-	case !plainText(m.EntityID, maxRCAMappingEntityIDBytes):
+	case m.NodeID == "" && !plainText(m.EntityID, maxRCAMappingEntityIDBytes):
 		return errors.New("entity_id must be at most 256 bytes")
 	case m.EntityName != "" && !plainText(m.EntityName, maxRCAMappingEntityIDBytes):
 		return errors.New("entity_name must be at most 256 bytes")
@@ -77,7 +85,7 @@ func loadRCAMappings(store any, project string) ([]rca.GraphMapping, string, err
 		if json.Unmarshal(d.Definition, &m) != nil {
 			return rca.GraphMapping{}, false
 		}
-		return rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: m.Dependency, Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, Decision: m.Decision}, true
+		return rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: m.Dependency, Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, NodeID: m.NodeID, Decision: m.Decision}, true
 	}, func(a, b rca.GraphMapping) int { return strings.Compare(a.ID, b.ID) })
 }
 
@@ -300,21 +308,15 @@ func (c *graphCallCollector) nestings() []rca.GraphNesting {
 // graphObservationCollector records what each monitor source's points name:
 // provider entities and infrastructure.
 type graphObservationCollector struct {
-	sources   map[string]*rca.GraphObservation
-	seen      map[string]bool
-	truncated bool
+	sources map[string]*rca.GraphObservation
+	seen    map[string]bool
+	// workloads and hosts count what each source covers.
+	workloads, hosts map[string]map[string]bool
+	truncated        bool
 }
 
 func newGraphObservationCollector() *graphObservationCollector {
-	return &graphObservationCollector{sources: map[string]*rca.GraphObservation{}, seen: map[string]bool{}}
-}
-
-// infrastructureDimensions maps point dimensions to infrastructure types.
-var infrastructureDimensions = map[string]string{
-	"pod": "pod", "pod_name": "pod", "kubernetes_pod_name": "pod", "k8s_pod_name": "pod", "k8s.pod.name": "pod",
-	"instance": "host", "host": "host", "hostname": "host", "host_name": "host", "host.name": "host",
-	"node": "node", "kubernetes_node": "node", "k8s_node_name": "node", "k8s.node.name": "node",
-	"queue": "queue", "queue_name": "queue", "topic": "queue", "destination": "queue",
+	return &graphObservationCollector{sources: map[string]*rca.GraphObservation{}, seen: map[string]bool{}, workloads: map[string]map[string]bool{}, hosts: map[string]map[string]bool{}}
 }
 
 func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
@@ -336,7 +338,7 @@ func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
 		if c.seen[point.Source+"\x00"+key] {
 			return
 		}
-		if len(o.Entities)+infrastructureCount(o) >= maxGraphObservedPerSource {
+		if len(o.Entities)+len(o.Placements)+infrastructureCount(o) >= maxGraphObservedPerSource {
 			c.truncated = true
 			return
 		}
@@ -344,24 +346,45 @@ func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
 		record()
 	}
 	for _, key := range slices.Sorted(maps.Keys(provider.EntityIDs)) {
+		if key == providerSeriesEntityKey {
+			// A hash of one series' labels is no entity.
+			continue
+		}
 		id := monitorEntityKey(provider.Name, key, provider.EntityIDs[key])
 		if id != "" {
 			add("entity\x00"+id, func() { o.Entities = append(o.Entities, id) })
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(point.Dimensions)) {
-		kind, ok := infrastructureDimensions[strings.ToLower(key)]
-		if !ok {
-			continue
-		}
-		value := strings.TrimSpace(point.Dimensions[key])
-		if kind == "host" {
-			value = rca.DependencyHost(value)
-		}
-		if value != "" {
-			add("infra\x00"+kind+"\x00"+value, func() { o.Infrastructure[kind] = append(o.Infrastructure[kind], value) })
-		}
+	places := placesOf(point.Dimensions)
+	places.each(func(kind, value string) {
+		add("infra\x00"+kind+"\x00"+value, func() { o.Infrastructure[kind] = append(o.Infrastructure[kind], value) })
+	})
+	if places.pod != "" && places.node != "" {
+		add("infra\x00"+rca.InfraNode+"\x00"+places.node, func() {
+			o.Infrastructure[rca.InfraNode] = append(o.Infrastructure[rca.InfraNode], places.node)
+		})
 	}
+	if places.pod != "" && (places.workload != "" || places.node != "") {
+		placement := rca.GraphPlacement{Pod: places.pod, Workload: places.workload, Node: places.node}
+		add("place\x00"+strings.Join([]string{placement.Pod, placement.Workload, placement.Node}, "\x00"), func() { o.Placements = append(o.Placements, placement) })
+	}
+	workload, host := places.covered(provider)
+	c.workloads[point.Source] = countPlace(c.workloads[point.Source], workload)
+	c.hosts[point.Source] = countPlace(c.hosts[point.Source], host)
+	o.Covers = max(len(c.workloads[point.Source]), len(c.hosts[point.Source]))
+}
+
+// countPlace adds a name to a set that stays within the bound of what a source
+// is observed to name.
+func countPlace(names map[string]bool, name string) map[string]bool {
+	if name == "" || len(names) >= maxGraphObservedPerSource {
+		return names
+	}
+	if names == nil {
+		names = map[string]bool{}
+	}
+	names[name] = true
+	return names
 }
 
 func infrastructureCount(o *rca.GraphObservation) int {
@@ -473,7 +496,7 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 	for _, coverage := range manifest.MonitorCoverage {
 		provider := coverageProvider(coverage)
 		if coverage.SourceID != "" {
-			sources = append(sources, rca.GraphSource{ID: coverage.SourceID, Provider: provider})
+			sources = append(sources, rca.GraphSource{ID: coverage.SourceID, Provider: provider, Label: coverage.SourceName})
 		}
 		if provider == "" {
 			continue
@@ -532,11 +555,19 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 	return sources, entities, relations
 }
 
-// archiveGraphInput gathers a run's frozen graph evidence.
-func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping) rca.GraphInput {
+// archiveGraphInput gathers a run's frozen graph evidence. bindings are the
+// dependencies its monitor sources were bound to.
+func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping, bindings map[string]string) rca.GraphInput {
 	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list()}
 	input.Mappings = aliasDatabaseMappings(mappings, input.Calls)
 	input.Sources, input.Entities, input.Relations = archiveGraphTopology(manifest)
+	for i := range input.Sources {
+		if service := bindings[input.Sources[i].ID]; service != "" {
+			// A binding to a database's driver is one to its host, as a decision is.
+			alias := aliasDatabaseMappings([]rca.GraphMapping{{Dependency: service}}, input.Calls)
+			input.Sources[i].Service = alias[len(alias)-1].Dependency
+		}
+	}
 	if calls.incomplete() {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCallMembershipIncomplete, Detail: "some rows name no VUser, or were too many to follow, so which transaction made every call is not known and no dependency was ruled out for one"})
 	}

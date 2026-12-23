@@ -19074,6 +19074,8 @@ paths:
                                 type: string
                               required:
                                 type: boolean
+                              service:
+                                type: string
                               source_id:
                                 type: string
                               source_name:
@@ -548799,6 +548801,8 @@ paths:
                           type: string
                         required:
                           type: boolean
+                        service:
+                          type: string
                         source_id:
                           type: string
                         source_name:
@@ -575270,6 +575274,8 @@ paths:
                               type: string
                             required:
                               type: boolean
+                            service:
+                              type: string
                             source_id:
                               type: string
                             source_name:

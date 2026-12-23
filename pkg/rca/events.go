@@ -454,7 +454,10 @@ func (c corroboration) cite(h *Hypothesis, r signatures.Result) {
 func (e entities) all(s Series) []string {
 	var names []string
 	for _, n := range seriesNodes(s) {
-		n = e.graph.Resolve(n)
+		if n = e.graph.Resolve(n); isSourceNode(n) {
+			// Two things one source measured have only that in common.
+			continue
+		}
 		names = append(append(names, n), e.mapped[n]...)
 	}
 	for _, n := range names {

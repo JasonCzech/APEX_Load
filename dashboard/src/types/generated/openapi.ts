@@ -6919,6 +6919,7 @@ export interface operations {
                 "query_watermark"?: string;
                 "reason"?: string;
                 "required"?: boolean;
+                "service"?: string;
                 "source_id"?: string;
                 "source_name"?: string;
                 "source_revision"?: number;
@@ -102737,6 +102738,7 @@ export interface operations {
               "query_watermark"?: string;
               "reason"?: string;
               "required": boolean;
+              "service"?: string;
               "source_id": string;
               "source_name"?: string;
               "source_revision": number;
@@ -110570,6 +110572,7 @@ export interface operations {
                 "query_watermark"?: string;
                 "reason"?: string;
                 "required": boolean;
+                "service"?: string;
                 "source_id": string;
                 "source_name"?: string;
                 "source_revision": number;

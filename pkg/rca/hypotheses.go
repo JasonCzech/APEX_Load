@@ -167,12 +167,17 @@ func symptomKind(a Anomaly, s Series) string {
 // graphWalker walks the graph's used edges: calls and maps_to forward;
 // contains forward, and back between provider nodes so an entity reaches its
 // instances and parents; shares_infrastructure both ways so co-located
-// entities meet.
+// entities meet, except back from a cluster node to the pods whose labels
+// placed them there: with a few replicas each, every workload would reach
+// every other. measured_by leads forward to a source and ends there, for
+// monitors is not walked.
 type graphWalker struct {
 	graph Graph
 	next  map[string][]string
 	// generators is how many load generators drove the run.
 	generators int
+	// broad are the bound sources that cover many workloads or hosts.
+	broad map[string]int
 }
 
 func newGraphWalker(g Graph) graphWalker {
@@ -193,7 +198,7 @@ func newGraphWalker(g Graph) graphWalker {
 			continue
 		}
 		switch e.Kind {
-		case EdgeCalls, EdgeMapsTo:
+		case EdgeCalls, EdgeMapsTo, EdgeMeasuredBy:
 			next[e.From] = append(next[e.From], e.To)
 		case EdgeContains:
 			next[e.From] = append(next[e.From], e.To)
@@ -202,10 +207,12 @@ func newGraphWalker(g Graph) graphWalker {
 			}
 		case EdgeSharesInfrastructure:
 			next[e.From] = append(next[e.From], e.To)
-			next[e.To] = append(next[e.To], e.From)
+			if !strings.HasPrefix(e.To, InfraNode+":") {
+				next[e.To] = append(next[e.To], e.From)
+			}
 		}
 	}
-	return graphWalker{graph: g, next: next, generators: generators}
+	return graphWalker{graph: g, next: next, generators: generators, broad: walk.broad}
 }
 
 // reach returns the nodes within MaxGraphHops of the start nodes.
@@ -304,8 +311,9 @@ func (w graphWalker) connected(nodes []string, reached map[string]bool) bool {
 
 // entities names what each series measures, for grouping replicas: its
 // graph node, rolled up to the node that contains it when that is a provider
-// entity or infrastructure; a series on no node is named by its ID without
-// the last segment (the source and metric of a provider series).
+// entity or infrastructure; a series on no node but its monitor source is named
+// by its ID without the last segment (the source and metric of a provider
+// series).
 type entities struct {
 	graph  Graph
 	parent map[string]string
@@ -342,7 +350,9 @@ func newEntities(g Graph) entities {
 func (e entities) of(s Series) string {
 	var names []string
 	for _, n := range seriesNodes(s) {
-		n = e.graph.Resolve(n)
+		if n = e.graph.Resolve(n); isSourceNode(n) {
+			continue
+		}
 		if up, has := e.parent[n]; has {
 			n = up
 		}
@@ -689,12 +699,17 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				a, fits[a.ID] = dated, fit
 			}
+			if ceiling := fits[a.ID].ceiling; connected && (ceiling == "" || ceiling == ConfidenceHigh) {
+				if reason, only := walker.throughBroadSource(s, reached); only {
+					fits[a.ID] = dependencyFit{ceiling: ConfidenceMedium, reason: reason}
+				}
+			}
 			if a.Recurring {
 				fits[a.ID] = dependencyFit{ceiling: ConfidenceLow, reason: "surges like that of " + a.Series + " kept coming back before it, so it may have nothing to do with the symptom"}
 			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {
-				if n = graph.Resolve(n); len(causeNodes[a.ID]) == 0 || !strings.HasPrefix(n, NodeInfrastructure+":") || named.known[n] {
+				if n = graph.Resolve(n); len(causeNodes[a.ID]) == 0 || named.known[n] || !observedInfrastructure(n) {
 					causeNodes[a.ID] = append(causeNodes[a.ID], n)
 				}
 			}

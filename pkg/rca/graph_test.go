@@ -134,13 +134,13 @@ func TestGraphAmbiguousCandidatesAreKeptAndFlagged(t *testing.T) {
 			candidates = append(candidates, e)
 		}
 	}
-	// The Dynatrace service and the AppDynamics tier are candidates; the host
-	// seen only in point dimensions is not, because no decision can name it.
-	if len(candidates) != 2 || !hasLimitation(limitations, LimitationGraphAmbiguous) {
+	// The Dynatrace service, the AppDynamics tier and the host seen only in
+	// point dimensions, which a decision names by its node, are candidates.
+	if len(candidates) != 3 || !hasLimitation(limitations, LimitationGraphAmbiguous) {
 		t.Fatalf("%+v %+v", candidates, limitations)
 	}
 	for _, e := range candidates {
-		if !e.Ambiguous || e.Used || e.To == InfrastructureNodeID("host", "api.shop.local") {
+		if !e.Ambiguous || e.Used {
 			t.Fatalf("%+v", e)
 		}
 	}

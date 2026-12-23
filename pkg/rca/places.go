@@ -1,0 +1,372 @@
+package rca
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Infrastructure types a monitor point's labels name. A workload, a pod, a
+// node and a service are nodes under their own prefix; hosts and queues under
+// infrastructure.
+const (
+	InfraWorkload = "workload"
+	InfraPod      = "pod"
+	InfraNode     = "node"
+	InfraService  = "service"
+	InfraHost     = "host"
+	InfraQueue    = "queue"
+)
+
+// EdgeMeasuredBy links a dependency to a monitor source an operator bound to
+// it: whatever that source measured is of the dependency. The walk ends at the
+// source. What else it monitors is not followed, or a source that watches a
+// whole cluster would connect everything in it.
+const EdgeMeasuredBy = "measured_by"
+
+// Provenance of edges made without a provider's topology.
+const (
+	ProvenanceSourceBinding = "source_binding"
+	// ProvenancePodName: the workload was read from the pod's name, and was
+	// measured under that name itself.
+	ProvenancePodName = "pod_name"
+)
+
+// Source binding limitations.
+const (
+	LimitationSourceBindingUnmatched = "source_binding_unmatched"
+	LimitationSourceBindingBroad     = "source_binding_broad"
+)
+
+const (
+	// MaxBoundSourcePlaces is how many workloads or hosts a bound source may
+	// cover and still be taken to measure one dependency closely enough for
+	// high confidence.
+	MaxBoundSourcePlaces = 8
+	// maxNamedBindings bounds the sources a limitation names.
+	maxNamedBindings = 5
+)
+
+// GraphPlacement is where one pod belongs, as the labels of one point said:
+// the workload it is part of and the node it runs on, "" when not labelled.
+// All are the values their nodes are named by.
+type GraphPlacement struct{ Pod, Workload, Node string }
+
+// labelled reports whether an infrastructure type has its own ID prefix.
+func labelled(kind string) bool {
+	return kind == InfraWorkload || kind == InfraPod || kind == InfraNode || kind == InfraService
+}
+
+// InfrastructureNodeID names something a monitor point's labels name. A
+// workload's and a pod's value is <namespace>/<name>.
+func InfrastructureNodeID(kind, value string) string {
+	if labelled(kind) {
+		return kind + ":" + value
+	}
+	return NodeInfrastructure + ":" + kind + ":" + value
+}
+
+// SourceNodeID is the graph node of a monitor source.
+func SourceNodeID(id string) string { return sourceNodePrefix + id }
+
+const sourceNodePrefix = "source:"
+
+func isSourceNode(id string) bool { return strings.HasPrefix(id, sourceNodePrefix) }
+
+// infrastructureNode reads an ID InfrastructureNodeID gave.
+func infrastructureNode(id string) (kind, value string, ok bool) {
+	kind, value, _ = strings.Cut(id, ":")
+	if kind == NodeInfrastructure {
+		kind, value, _ = strings.Cut(value, ":")
+		return kind, value, kind != "" && value != "" && !labelled(kind)
+	}
+	return kind, value, labelled(kind) && value != ""
+}
+
+func observedInfrastructure(id string) bool {
+	_, _, ok := infrastructureNode(id)
+	return ok
+}
+
+// MappableNodeID reports whether an operator can decide that a dependency is a
+// node: a workload, a service, a cluster node or a host. A pod is replaced by
+// the next rollout, so its workload is decided on instead.
+func MappableNodeID(id string) bool {
+	kind, value, ok := infrastructureNode(id)
+	if !ok || strings.TrimSpace(value) != value {
+		return false
+	}
+	switch kind {
+	case InfraWorkload:
+		namespace, name, both := strings.Cut(value, "/")
+		return both && namespace != "" && name != "" && !strings.Contains(name, "/")
+	case InfraService, InfraNode, InfraHost:
+		return true
+	}
+	return false
+}
+
+// observedNode adds a node a point's labels name.
+func (b *graphBuilder) observedNode(kind, value string) string {
+	return b.node(GraphNode{ID: InfrastructureNodeID(kind, value), Kind: NodeInfrastructure, Label: value, Type: kind}).ID
+}
+
+// bindSources links each dependency to the monitor sources bound to it. A
+// binding names a dependency's label, else its target, else its host; the first
+// that any dependency answers to counts. It says which bindings named no
+// dependency of the run, and which sources cover too much to be of one.
+func (b *graphBuilder) bindSources(sources []GraphSource, observations []GraphObservation) []Limitation {
+	covers := map[string]int{}
+	for _, o := range observations {
+		covers[o.SourceID] = max(covers[o.SourceID], o.Covers)
+	}
+	dependencies := sortedNodeIDs(b.nodes, NodeDependency)
+	var unmatched, broad []string
+	for _, source := range sources {
+		service := strings.TrimSpace(source.Service)
+		if source.ID == "" || service == "" {
+			continue
+		}
+		node := b.nodes[SourceNodeID(source.ID)]
+		if node.Attributes == nil {
+			node.Attributes = map[string]string{}
+		}
+		node.Attributes["service"] = service
+		matched := false
+		for _, answers := range []func(*GraphNode) bool{
+			func(d *GraphNode) bool { return d.Label == service },
+			func(d *GraphNode) bool { return d.Attributes["target"] == service },
+			func(d *GraphNode) bool { return bindsHost(service, d) },
+		} {
+			for _, id := range dependencies {
+				if answers(b.nodes[id]) {
+					matched = true
+					b.edge(GraphEdge{Kind: EdgeMeasuredBy, From: id, To: node.ID, Confidence: ConfidenceExplicit, Provenance: ProvenanceSourceBinding, Used: true})
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			unmatched = append(unmatched, fmt.Sprintf("%s (%s)", node.Label, service))
+			continue
+		}
+		if n := covers[source.ID]; n > MaxBoundSourcePlaces {
+			b.broad[node.ID] = n
+			broad = append(broad, fmt.Sprintf("%s (%s, %d)", node.Label, service, n))
+		}
+	}
+	var out []Limitation
+	if unmatched = uniqueSorted(unmatched); len(unmatched) > 0 {
+		out = append(out, Limitation{Code: LimitationSourceBindingUnmatched, Detail: fmt.Sprintf("%d monitor sources are bound to a dependency the run did not record, so what they measured is not connected through the binding: %s", len(unmatched), nameBindings(unmatched))})
+	}
+	if broad = uniqueSorted(broad); len(broad) > 0 {
+		out = append(out, Limitation{Code: LimitationSourceBindingBroad, Detail: fmt.Sprintf("%d monitor sources bound to one dependency cover more than %d workloads or hosts, so the binding alone allows at most medium confidence: %s", len(broad), MaxBoundSourcePlaces, nameBindings(broad))})
+	}
+	return out
+}
+
+func nameBindings(names []string) string {
+	if len(names) <= maxNamedBindings {
+		return strings.Join(names, "; ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNamedBindings], "; "), len(names)-maxNamedBindings)
+}
+
+// bindsHost reports whether a binding names a dependency's host. One that
+// names a port, or a dependency type, names only what is on that port or of
+// that type.
+func bindsHost(service string, d *GraphNode) bool {
+	host := d.Attributes["host"]
+	if host == "" {
+		return false
+	}
+	if d.Type != "" {
+		service = strings.TrimPrefix(service, d.Type+":")
+	}
+	if DependencyHost(service) != host {
+		return false
+	}
+	bound, target := targetPort(service), targetPort(d.Attributes["target"])
+	return bound == "" || target == "" || bound == target
+}
+
+// targetPort is the port a target names, or "".
+func targetPort(target string) string {
+	if i := strings.Index(target, "://"); i >= 0 {
+		target = target[i+3:]
+	}
+	if i := strings.IndexAny(target, "/?#"); i >= 0 {
+		target = target[:i]
+	}
+	if i := strings.LastIndex(target, "@"); i >= 0 {
+		target = target[i+1:]
+	}
+	i := strings.LastIndex(target, ":")
+	if i < 0 || strings.Count(target, ":") > 1 && !strings.HasSuffix(target[:i], "]") {
+		return ""
+	}
+	return target[i+1:]
+}
+
+// placePods links pods to the workload they are part of and the node they run
+// on. A pod whose points name no workload is placed by its name, only in a
+// workload that was measured, or that an operator mapped, under that name.
+func (b *graphBuilder) placePods(observations []GraphObservation) {
+	placed := map[string]bool{}
+	for _, o := range observations {
+		for _, p := range o.Placements {
+			pod := InfrastructureNodeID(InfraPod, p.Pod)
+			if p.Pod == "" || b.nodes[pod] == nil {
+				continue
+			}
+			if workload := InfrastructureNodeID(InfraWorkload, p.Workload); p.Workload != "" && b.nodes[workload] != nil {
+				placed[pod] = true
+				b.edge(GraphEdge{Kind: EdgeContains, From: workload, To: pod, Confidence: ConfidenceProvider, Provenance: ProvenanceMonitorPoints, Used: true})
+			}
+			if node := InfrastructureNodeID(InfraNode, p.Node); p.Node != "" && b.nodes[node] != nil {
+				b.edge(GraphEdge{Kind: EdgeSharesInfrastructure, From: pod, To: node, Confidence: ConfidenceProvider, Provenance: ProvenanceMonitorPoints, Used: true})
+			}
+		}
+	}
+	for _, id := range sortedNodeIDs(b.nodes, NodeInfrastructure) {
+		kind, value, _ := infrastructureNode(id)
+		namespace, pod, both := strings.Cut(value, "/")
+		if kind != InfraPod || !both || placed[id] {
+			continue
+		}
+		for _, name := range PodWorkloads(pod) {
+			if workload := InfrastructureNodeID(InfraWorkload, namespace+"/"+name); b.nodes[workload] != nil {
+				b.edge(GraphEdge{Kind: EdgeContains, From: workload, To: id, Confidence: ConfidenceProvider, Provenance: ProvenancePodName, Used: true})
+				break
+			}
+		}
+	}
+}
+
+// PodWorkloads are the workloads a pod's name may be of, the likeliest first:
+// a Deployment's pods end in its ReplicaSet's hash and five characters, a
+// DaemonSet's in five characters, a StatefulSet's in an ordinal.
+func PodWorkloads(pod string) []string {
+	var out []string
+	rest, last, ok := cutLast(pod)
+	if !ok {
+		return nil
+	}
+	if len(last) == 5 && generated(last) {
+		if deployment, hash, ok := cutLast(rest); ok && len(hash) >= 6 && len(hash) <= 10 && generated(hash) {
+			out = append(out, deployment)
+		}
+		out = append(out, rest)
+	}
+	if strings.Trim(last, "0123456789") == "" && len(last) <= 5 && !slices.Contains(out, rest) {
+		out = append(out, rest)
+	}
+	return out
+}
+
+func cutLast(name string) (before, after string, ok bool) {
+	i := strings.LastIndex(name, "-")
+	if i <= 0 || i == len(name)-1 {
+		return "", "", false
+	}
+	return name[:i], name[i+1:], true
+}
+
+// generated reports whether Kubernetes could have generated a suffix: it uses
+// no vowels and none of 0, 1 and 3.
+func generated(suffix string) bool {
+	return strings.Trim(suffix, "bcdfghjklmnpqrstvwxz2456789") == ""
+}
+
+// clusterService reads a host as an in-cluster DNS name: <service>,
+// <service>.<namespace> or <service>.<namespace>.svc and what follows it,
+// with a StatefulSet pod's name perhaps in front. namespace is "" when the
+// host does not say.
+func clusterService(host string) (name, namespace string) {
+	parts := strings.Split(strings.TrimSuffix(host, "."), ".")
+	if i := slices.Index(parts, "svc"); i >= 2 {
+		return parts[i-2], parts[i-1]
+	}
+	switch len(parts) {
+	case 1:
+		return parts[0], ""
+	case 2:
+		return parts[0], parts[1]
+	}
+	return "", ""
+}
+
+// placeCandidates index what monitor points' labels named, by the names a
+// dependency's host may use for it.
+type placeCandidates struct {
+	// hosts are hosts, cluster nodes and services by name; workloads are by
+	// <namespace>/<name> and by name.
+	hosts, workloads map[string][]string
+}
+
+func (b *graphBuilder) placeCandidates() placeCandidates {
+	c := placeCandidates{hosts: map[string][]string{}, workloads: map[string][]string{}}
+	for id, n := range b.nodes {
+		kind, value, ok := infrastructureNode(id)
+		if n.Kind != NodeInfrastructure || !ok || !MappableNodeID(id) {
+			continue
+		}
+		value = strings.ToLower(value)
+		if kind == InfraWorkload {
+			_, name, _ := strings.Cut(value, "/")
+			c.workloads[value] = append(c.workloads[value], id)
+			c.workloads[name] = append(c.workloads[name], id)
+			continue
+		}
+		c.hosts[value] = append(c.hosts[value], id)
+	}
+	return c
+}
+
+// of are the nodes a dependency's host may be. A topic or a queue has a name,
+// not a host, and is no workload.
+func (c placeCandidates) of(host, dependencyType string) []string {
+	for _, word := range []string{"kafka", "topic", "queue", "consumer_group", "hub"} {
+		if strings.Contains(strings.ToLower(dependencyType), word) {
+			return nil
+		}
+	}
+	out := slices.Clone(c.hosts[host])
+	name, namespace := clusterService(host)
+	if name == "" {
+		return out
+	}
+	if namespace == "" {
+		return append(out, c.workloads[name]...)
+	}
+	out = append(out, c.workloads[namespace+"/"+name]...)
+	// A service name comes without its namespace.
+	for _, id := range c.hosts[name] {
+		if strings.HasPrefix(id, InfraService+":") && strings.Contains(host, ".svc") {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// throughBroadSource reports whether only a source that covers many workloads
+// or hosts connects a series to the symptom, and why that limits it.
+func (w graphWalker) throughBroadSource(s Series, reached map[string]bool) (string, bool) {
+	covers := 0
+	for _, n := range seriesNodes(s) {
+		n = w.graph.Resolve(n)
+		if !reached[n] {
+			continue
+		}
+		if w.broad[n] == 0 {
+			return "", false
+		}
+		covers = w.broad[n]
+	}
+	if covers == 0 {
+		return "", false
+	}
+	return fmt.Sprintf("only its monitor source's binding connects %s, and that source covers %d workloads or hosts, not just this dependency's", s.ID, covers), true
+}

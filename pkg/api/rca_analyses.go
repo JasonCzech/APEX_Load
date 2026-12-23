@@ -96,7 +96,9 @@ const (
 // archive.15: monitored and imported metrics are read by their declared
 // meaning, or an operator's decision, before their names. Points of a
 // collector's packs are judged too, by what the archive says of their source,
-// and so are the target's measures the resource samples carry.
+// and so are the target's measures the resource samples carry. A monitor source
+// bound to a dependency connects its series to it, and points' labels name
+// workloads, pods, cluster nodes and services.
 const rcaArchiveAdapterVersion = "archive.15"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -178,6 +180,8 @@ type rcaEvidenceSource struct {
 	State          string `json:"state"`
 	CoverageReason string `json:"coverage_reason,omitempty"`
 	Required       bool   `json:"required"`
+	// Service is the dependency the source was bound to when the run started.
+	Service string `json:"service,omitempty"`
 }
 
 // rcaAnalysisPayload is what an analysis row holds.
@@ -423,7 +427,7 @@ func captureRCAEvidenceForAdmission(ctx context.Context, store any, project, tes
 			return nil, err
 		}
 		for _, job := range jobs {
-			evidence.MonitorSources = append(evidence.MonitorSources, rcaEvidenceSource{SourceID: job.Source.ID, Pack: job.Source.Pack, State: job.State, CoverageReason: job.CoverageReason, Required: job.Required})
+			evidence.MonitorSources = append(evidence.MonitorSources, rcaEvidenceSource{SourceID: job.Source.ID, Pack: job.Source.Pack, State: job.State, CoverageReason: job.CoverageReason, Required: job.Required, Service: job.Source.Service})
 		}
 		sort.Slice(evidence.MonitorSources, func(i, j int) bool { return evidence.MonitorSources[i].SourceID < evidence.MonitorSources[j].SourceID })
 	}
@@ -458,12 +462,12 @@ func captureRCAEvidenceForAdmission(ctx context.Context, store any, project, tes
 }
 
 // sameEvidence reuses a revision captured from the same archive evidence
-// under the same mapping and metric decisions and associated dataset
-// revisions. The sidecar inventory is not compared: a sidecar the assessment reads is in
+// and monitor sources, whose bindings connect what they measured, under the
+// same mapping and metric decisions and associated dataset revisions. The sidecar inventory is not compared: a sidecar the assessment reads is in
 // the evidence digest, and one it does not read (exemplars, phase events)
 // must not make identical requests two analyses.
 func sameEvidence(latest, current rcaEvidence) bool {
-	return latest.ArchiveDigest == current.ArchiveDigest && latest.MappingDigest == current.MappingDigest && latest.MetricKindsDigest == current.MetricKindsDigest &&
+	return latest.ArchiveDigest == current.ArchiveDigest && latest.MappingDigest == current.MappingDigest && latest.MetricKindsDigest == current.MetricKindsDigest && rcaSourcesDigest(latest.MonitorSources) == rcaSourcesDigest(current.MonitorSources) &&
 		rcaDatasetsDigest(latest.Datasets) == rcaDatasetsDigest(current.Datasets) && latest.DatasetsTruncated == current.DatasetsTruncated
 }
 
@@ -1305,9 +1309,11 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	generators := generatorSeries(manifest, summaries, resources, generatorEvidence{})
 	whole := slices.Concat(rows.errors.refusals(), continuitySeries(manifest, summaries, levels))
 	reserved := len(generators.series) + len(whole)
+	bindings := rcaSourceBindings(manifest, evidence.MonitorSources)
 	var eventSeries []rca.Series
 	var cutEvents []rca.Limitation
 	if events != nil {
+		events.bindings = bindings
 		eventSeries, cutEvents = events.series(-1)
 		reserved += len(eventSeries)
 	}
@@ -1385,7 +1391,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationImportedDatasetsCut, Detail: fmt.Sprintf("more than %d analysis datasets are associated with the run; the first %d by ID were judged", rcaMaxImportedDatasets, rcaMaxImportedDatasets)})
 	}
 	calls.keepPageHosts(rows.protocols.judgedHosts())
-	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings)
+	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings, bindings)
 	input.Graph.Generators = generators.names
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
@@ -1401,6 +1407,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	var targetLimitations []rca.Limitation
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, input.Detection.Series)
+	attachBoundSources(input.Detection.Series, bindings)
 	assessment := rca.Analyze(input, budgeter)
 	assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations)
 	assessment.BrowserSelection = payload.BrowserSelection
@@ -1519,13 +1526,19 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "detection_series", Status: seriesStatus, Detail: seriesDetail})
 	topology := rca.CoverageComplete
+	bound := 0
+	for _, source := range graph.Sources {
+		if source.Service != "" {
+			bound++
+		}
+	}
 	switch {
-	case len(graph.Entities)+len(graph.Relations) == 0:
+	case len(graph.Entities)+len(graph.Relations)+bound == 0:
 		topology = rca.CoverageMissing
 	case len(graph.Limitations) > 0:
 		topology = rca.CoveragePartial
 	}
-	coverage = append(coverage, rca.Coverage{Evidence: "topology", Status: topology, Detail: fmt.Sprintf("%d calls, %d provider entities, %d provider relations, %d mapping decisions", len(graph.Calls), len(graph.Entities), len(graph.Relations), len(graph.Mappings))})
+	coverage = append(coverage, rca.Coverage{Evidence: "topology", Status: topology, Detail: fmt.Sprintf("%d calls, %d provider entities, %d provider relations, %d mapping decisions, %d bound monitor sources", len(graph.Calls), len(graph.Entities), len(graph.Relations), len(graph.Mappings), bound)})
 	if frozen {
 		names := make([]string, 0, len(evidence.Sidecars))
 		for name := range evidence.Sidecars {

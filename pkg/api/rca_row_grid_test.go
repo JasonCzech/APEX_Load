@@ -349,7 +349,7 @@ func TestRCACallsArePlacedByTime(t *testing.T) {
 		t.Fatal("incomplete without a transaction")
 	}
 	c.add(&TransactionEvent{Timestamp: exemplarFixtureStart, ActionName: "outer", Population: "transaction", BusinessTransaction: true})
-	input := archiveGraphInput(&RunArchiveManifest{}, c, newGraphObservationCollector(), nil)
+	input := archiveGraphInput(&RunArchiveManifest{}, c, newGraphObservationCollector(), nil, nil)
 	if !input.CallsIncomplete || limitationCodes(input.Limitations) != limitationCallMembershipIncomplete {
 		t.Fatalf("%+v", input.Limitations)
 	}

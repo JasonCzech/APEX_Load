@@ -65,9 +65,12 @@ type RunMonitorCoverage struct {
 	SourceID                      string               `json:"source_id"`
 	// SourceName, Pack and IntervalSeconds are the frozen job's source facts,
 	// used to judge metric SLAs and to label their series.
-	SourceName                string                                `json:"source_name,omitempty"`
-	Pack                      string                                `json:"pack,omitempty"`
-	IntervalSeconds           int                                   `json:"interval_seconds,omitempty"`
+	SourceName      string `json:"source_name,omitempty"`
+	Pack            string `json:"pack,omitempty"`
+	IntervalSeconds int    `json:"interval_seconds,omitempty"`
+	// Service is the dependency the source was bound to, by the label, target
+	// or host the run's requests reached it under.
+	Service                   string                                `json:"service,omitempty"`
 	SourceRevision            int64                                 `json:"source_revision"`
 	BindingRevision           int64                                 `json:"binding_revision"`
 	ConnectionID              string                                `json:"connection_id,omitempty"`
@@ -93,7 +96,7 @@ func runMonitorCoverageForJob(job storage.RunMonitorJob) RunMonitorCoverage {
 	if reason == "" && job.NextSequence == 0 {
 		reason = "no_accepted_samples"
 	}
-	coverage := RunMonitorCoverage{JobID: job.ID, SourceID: job.Source.ID, SourceName: job.Source.Name, Pack: job.Source.Pack, IntervalSeconds: job.Source.IntervalSeconds, SourceRevision: job.Source.Revision, BindingRevision: job.BindingRevision, Required: job.Required, State: job.State, Reason: reason, Batches: job.NextSequence, ExecutorMode: job.Source.ExecutorMode, ConnectionID: job.Source.ConnectionID, ProviderCoverage: job.Coverage, Topology: job.Topology}
+	coverage := RunMonitorCoverage{JobID: job.ID, SourceID: job.Source.ID, SourceName: job.Source.Name, Pack: job.Source.Pack, IntervalSeconds: job.Source.IntervalSeconds, Service: job.Source.Service, SourceRevision: job.Source.Revision, BindingRevision: job.BindingRevision, Required: job.Required, State: job.State, Reason: reason, Batches: job.NextSequence, ExecutorMode: job.Source.ExecutorMode, ConnectionID: job.Source.ConnectionID, ProviderCoverage: job.Coverage, Topology: job.Topology}
 	coverage.QueryWatermark = job.QueryWatermark
 	coverage.ElasticIngestionWatermark = job.ElasticIngestionWatermark
 	if job.ElasticConnectionSnapshot != nil && job.Source.Elastic != nil {

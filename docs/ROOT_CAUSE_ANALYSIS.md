@@ -776,9 +776,10 @@ store that cannot read it fails the analysis, which can be retried.
 ## Root-cause graph
 
 Each assessment carries the run's typed graph (`graph`, schema
-`apexload.rca_graph.v1`, built by `pkg/rca/graph.go`) from frozen evidence:
+`apexload.rca_graph.v2`, built by `pkg/rca/graph.go`) from frozen evidence:
 the archived rows, the monitor jobs' archived topology, the archived monitor
-points and the mapping decisions frozen into the evidence revision.
+points, the dependencies its monitor sources were bound to and the mapping
+decisions frozen into the evidence revision.
 
 | Node | From |
 | --- | --- |
@@ -787,29 +788,61 @@ points and the mapping decisions frozen into the evidence revision.
 | `generator` | The load generators as a whole, and each of them |
 | `monitor_source` | Each monitor job bound to the run |
 | `provider_entity` | Dynatrace entities (classic and Smartscape) and retained historical AppDynamics tiers, nodes and business transactions in older archives |
-| `infrastructure` | Hosts, processes, containers, pods, nodes and queues, from provider entities or monitor point dimensions |
+| `infrastructure` | Hosts, processes, containers, pods, nodes and queues, from provider entities; and what monitor points' labels name: `workload:<namespace>/<name>`, `pod:<namespace>/<pod>`, `node:<name>`, `service:<name>`, `infrastructure:host:<name>` and `infrastructure:queue:<name>` |
 
 | Edge | Meaning | Confidence |
 | --- | --- | --- |
 | `calls` | An action reached a dependency; a provider entity calls another (Smartscape, classic `calls`) | explicit (rows) or provider |
-| `contains` | A transaction encloses an action or another transaction; a tier its nodes; an entity its instances | explicit or provider |
-| `shares_infrastructure` | An entity runs on an infrastructure node; entities on the same node share it | provider |
+| `contains` | A transaction encloses an action or another transaction; a tier its nodes; an entity its instances; a workload its pods | explicit or provider |
+| `shares_infrastructure` | An entity runs on an infrastructure node; entities on the same node share it; a pod runs on a cluster node | provider |
 | `driven_by` | The load generators that ran a transaction (an action, when none was recorded): one `generators` node, which contains each | explicit |
 | `monitors` | A monitor source measured an entity or infrastructure node | provider |
-| `maps_to` | A dependency is a provider entity | explicit (approved) or inferred |
+| `measured_by` | A dependency is what a monitor source bound to it measures | explicit |
+| `maps_to` | A dependency is a provider entity, or a workload, service, cluster node or host that points' labels name | explicit (approved) or inferred |
+
+- **Source bindings.** A monitor source's `service` (**Dependency identity** in
+  the monitoring form) says which dependency it measures, so a run whose only
+  monitoring is Prometheus can reach medium or high confidence. The binding is
+  matched against the dependencies' labels (`http:payments.shop.local`), else
+  their targets, else their hosts (one that names a port matches only that
+  port), and the first of these any dependency answers to gives it a
+  `measured_by` edge. Every series and event of the source is then of that
+  dependency too. By itself that allows medium confidence, and high when the
+  same series also began before the symptom. The walk ends at the source: its
+  `monitors` edges are never followed, so two dependencies are not connected by
+  having one source in common. A source whose points are of more than 8
+  workloads or hosts allows at most medium through its binding
+  (`source_binding_broad`); replicas count once, by the workload their pod's
+  name is of. A binding that names no dependency of the run connects nothing
+  (`source_binding_unmatched`). The binding is the one the source had when the
+  run started; bind it before the run, or use a mapping afterwards.
+- **Labels.** A point that names a pod or a workload is of that alone: its
+  `instance` and `node` labels are then the exporter's or shared with other
+  pods. A workload counts only with a namespace. `exported_*` labels stand
+  before the plain ones, which are the exporter's. A pod is part of the workload
+  its points name, else of one its name fits that was measured, or mapped,
+  itself. Prometheus' `service` label names what was scraped and is not read;
+  `service.name` (Elastic, OpenTelemetry) is. The hash that tells Prometheus'
+  series apart is not a node. Pods lead to their cluster node, but the node does
+  not lead back to other pods.
 
 - **Approval.** A dependency whose host is a provider entity's name (including
   provider-reported hosts and processes) gets an inferred `maps_to` edge with
   `used: false`: listed, never walked, and counted in
-  `graph_unapproved_mappings`. Hosts and pods seen only in point dimensions
-  are not candidates, since no decision can name them. Several candidates are
+  `graph_unapproved_mappings`. So do hosts, cluster nodes, services and
+  workloads that points' labels name: by the dependency's host, or by its
+  in-cluster DNS name (`payments`, `payments.shop`,
+  `payments.shop.svc.cluster.local`). Pods are not offered, since the next
+  rollout replaces them; their workload is. Several candidates are
   all kept and marked `ambiguous` (`graph_ambiguous_mappings`). An operator
   records a decision as an `rca_mapping` definition at
   `/api/v1/analysis/rca-mappings?project_id=…` (GET, POST; GET, PUT and
   DELETE by ID; editor to write, viewer to read; available where the project
   computes root-cause analyses) with `{dependency, provider, entity_id,
   entity_name, decision}`, where `dependency` is the dependency label as the
-  graph shows it and `decision` is `approved` or `rejected`. Approved
+  graph shows it and `decision` is `approved` or `rejected`. For something
+  points' labels name, `node_id` (its ID in the graph, such as
+  `workload:shop/payments`) stands in place of `provider` and `entity_id`. Approved
   decisions become explicit edges carrying the definition's ID and
   revision; rejected ones remove the candidate. Decisions are revisioned,
   apply to every run of the project, and have their own allowance of 1,000
@@ -902,7 +935,7 @@ errors, or falling throughput, on a transaction or action series.
 - **Window and path.** For each symptom, the anomalies of the same scope that
   began within five minutes before its onset and before its end are
   candidates. The graph is walked from the symptom's transaction or action
-  through used `calls`, `contains`, `maps_to` and `shares_infrastructure`
+  through used `calls`, `contains`, `maps_to`, `measured_by` and `shares_infrastructure`
   edges (eight hops at most), and from every symptom to the load generators; evidence on a reached node, or on one of its
   aliases, is connected. The walk uses the whole graph, before its size
   limits. Once the run recorded which dependencies the
@@ -1259,7 +1292,7 @@ returning v1.
   p95 and adds p50 and p99, names databases by host, reads the other
   protocols' and the browser's dependencies, and matches the run's targets;
   `archive.15` reads metrics by their declaration or decision before their
-  names). Changing a value makes a new analysis; a change to
+  names, and connects the series of a source bound to a dependency). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
@@ -1275,7 +1308,7 @@ returning v1.
   digest. An analysis reads a dataset only while all three still match; one
   that changed or lost its association afterwards is
   `imported_dataset_changed` and is not read. A POST captures a revision when
-  the run has none, when the archive, the mapping or metric decisions or the associated
+  the run has none, when the archive, the monitor sources (their bindings included), the mapping or metric decisions or the associated
   datasets changed since the latest, or when `enrich` is true.
   A project that captures provider evidence at archive time (`auto_enrich`)
   gets an enriched revision at archive finalize. Provider evidence pulls (topology and diagnostics) arrive with the

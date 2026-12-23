@@ -229,7 +229,7 @@ const (
 	ReasonCauseBehind    = "a supported cause lies behind this dependency: "
 	ReasonNoCallRecorded = "the run recorded no call from the symptom to any dependency, so nothing connects this one to it"
 	ReasonCallsUnplaced  = "the archive does not say which transaction made every call, so nothing connects this dependency to the symptom"
-	ReasonNoGraphPath    = "no used graph path connects the evidence to the symptom; approve the dependency's mapping to connect it"
+	ReasonNoGraphPath    = "no used graph path connects the evidence to the symptom; approve the dependency's mapping to connect it, or bind the monitor source to the dependency"
 )
 
 // unmeasured names the symptom's dependencies without a judged series of an

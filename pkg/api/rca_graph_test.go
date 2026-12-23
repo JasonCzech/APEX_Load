@@ -131,10 +131,19 @@ func TestRCAMappingDefinitionsAreValidatedAndGated(t *testing.T) {
 		"unknown provider": {"dependency": "x", "provider": "not-a-provider", "entity_id": "E", "decision": rca.MappingApproved},
 		"bad decision":     {"dependency": "x", "provider": monitorprovider.ProviderDynatrace, "entity_id": "E", "decision": "maybe"},
 		"no entity":        {"dependency": "x", "provider": monitorprovider.ProviderDynatrace, "decision": rca.MappingApproved},
+		"node and entity":  {"dependency": "x", "provider": monitorprovider.ProviderDynatrace, "entity_id": "E", "node_id": "workload:shop/pay", "decision": rca.MappingApproved},
+		"a pod":            {"dependency": "x", "node_id": "pod:shop/pay-0", "decision": rca.MappingApproved},
+		"no namespace":     {"dependency": "x", "node_id": "workload:pay", "decision": rca.MappingApproved},
+		"an entity node":   {"dependency": "x", "node_id": "entity:dynatrace:E", "decision": rca.MappingApproved},
 		"unknown field":    {"dependency": "x", "provider": monitorprovider.ProviderDynatrace, "entity_id": "E", "decision": rca.MappingApproved, "extra": true},
 	} {
 		if reply := timeslotRequest(t, server, http.MethodPost, path, map[string]any{"name": name, "definition": definition}); reply.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", name, reply.Code, reply.Body.String())
+		}
+	}
+	for _, node := range []string{"workload:shop/pay", "service:pay", "node:node-a", "infrastructure:host:pay.shop.local"} {
+		if reply := timeslotRequest(t, server, http.MethodPost, path, map[string]any{"name": node, "definition": map[string]any{"dependency": "x", "node_id": node, "decision": rca.MappingApproved}}); reply.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", node, reply.Code, reply.Body.String())
 		}
 	}
 	if err := validateRCAMappingDefinition(json.RawMessage(`{"dependency":"x","provider":"dynatrace","entity_id":"E","decision":"approved"}{"decision":"rejected"}`)); err == nil {
@@ -203,13 +212,16 @@ func TestGraphObservationsFromMonitorPoints(t *testing.T) {
 	collector := newGraphObservationCollector()
 	value := 1.0
 	for _, pod := range []string{"web-1", "web-1", "web-2"} {
-		collector.observe(analysis.MetricPoint{Source: "prom", Value: &value, Dimensions: map[string]string{"pod": pod, "instance": "10.0.0.5:9100", "le": "0.5"},
-			Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus}})
+		collector.observe(analysis.MetricPoint{Source: "prom", Value: &value, Dimensions: map[string]string{"pod": pod, "namespace": "shop", "node": "node-a", "instance": "10.0.0.5:9100", "le": "0.5"},
+			Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, EntityIDs: map[string]string{"series": pod + "-hash"}}})
 	}
 	collector.observe(analysis.MetricPoint{Source: "appd", Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderAppDynamics, EntityIDs: map[string]string{"tier": "7"}}})
 	observations := collector.list()
-	if len(observations) != 2 || !reflect.DeepEqual(observations[0].Entities, []string{"tier:7"}) ||
-		!reflect.DeepEqual(observations[1].Infrastructure, map[string][]string{"host": {"10.0.0.5"}, "pod": {"web-1", "web-2"}}) {
+	// A pod's instance label is its exporter's, its node is where it runs, and
+	// the hash of a series' labels is no entity.
+	if len(observations) != 2 || len(observations[1].Entities) != 0 || observations[1].Covers != 1 ||
+		!reflect.DeepEqual(observations[1].Placements, []rca.GraphPlacement{{Pod: "shop/web-1", Node: "node-a"}, {Pod: "shop/web-2", Node: "node-a"}}) || !reflect.DeepEqual(observations[0].Entities, []string{"tier:7"}) ||
+		!reflect.DeepEqual(observations[1].Infrastructure, map[string][]string{"node": {"node-a"}, "pod": {"shop/web-1", "shop/web-2"}}) {
 		t.Fatalf("%+v", observations)
 	}
 }

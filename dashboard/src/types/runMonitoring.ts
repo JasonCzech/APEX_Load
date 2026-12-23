@@ -75,6 +75,8 @@ export interface RunMonitorJob {
 }
 export interface RunMonitorCoverage {
   job_id: string; source_id: string; source_revision: number; binding_revision: number
+  // service is the dependency the source was bound to.
+  service?: string
   connection_id?: string; connection_revision?: number; executor_mode?: string
   appdynamics?: AppDynamicsSelection; prometheus?: PrometheusSelection; dynatrace?: DynatraceSelection; elastic?: ElasticMonitoringMetadata; required: boolean; state: string; reason?: string; batches: number
   provider_coverage?: Record<string, RunMonitorCapability>; topology?: MonitorEntity[]
