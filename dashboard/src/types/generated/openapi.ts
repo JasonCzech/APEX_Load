@@ -39859,6 +39859,7 @@ export interface operations {
                 "write_timeout_ms"?: number;
               };
             };
+            "http_proxy_mode_default": string;
           };
         };
       };
@@ -92982,6 +92983,63 @@ export interface operations {
             "source"?: string;
             "updated_at": string;
           }) | null;
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
+  "handleGetOutboundConnectivity": {
+    parameters?: never;
+    requestBody?: never;
+    responses: {
+      "200": {
+        content: {
+          "application/json": {
+            "generated_at": string;
+            "notes": Array<{
+              "area": string;
+              "message": string;
+              "setting": string;
+            }>;
+            "outbound_proxy": {
+              "grpc_direct_dial_bypass": boolean;
+              "http_engine_default_mode": string;
+              "http_proxy"?: string;
+              "https_proxy"?: string;
+              "integration_proxy_mode": string;
+              "no_proxy"?: Array<string>;
+              "peer_transport_bypass": boolean;
+              "reverse_generator_proxy": string;
+              "status": string;
+            };
+            "problems": Array<{
+              "area": string;
+              "message": string;
+              "setting": string;
+            }>;
+            "status": string;
+            "tls_trust": {
+              "paths": Array<{
+                "error"?: string;
+                "path": string;
+                "setting": string;
+                "valid": boolean;
+              }>;
+              "status": string;
+            };
+          };
         };
       };
       "401": {
@@ -268069,6 +268127,9 @@ export interface paths {
   };
   "/api/v1/system/library/remotes/{id}/workspaces": {
     "get": operations["handleLibraryRemoteWorkspaces"];
+  };
+  "/api/v1/system/outbound-connectivity": {
+    "get": operations["handleGetOutboundConnectivity"];
   };
   "/api/v1/system/parity-status": {
     "get": operations["handleGetParityStatus"];

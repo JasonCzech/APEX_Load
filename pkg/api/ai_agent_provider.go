@@ -103,8 +103,8 @@ func aiAgentTLSConfig(settings AIAgentSettings) (*tls.Config, error) {
 }
 
 func newAIAgentHTTPClient(settings AIAgentSettings, timeout time.Duration) (*http.Client, error) {
-	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
-		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	if err := netpolicy.ValidateIntegrationProxyMode(); err != nil {
+		return nil, err
 	}
 	settings = normalizeAIAgentSettings(settings)
 	if err := validateAIAgentTransportURL(settings); err != nil {
@@ -159,6 +159,7 @@ func newAIAgentAllowlistedHTTPClient(allowedHosts []string, tlsConfig *tls.Confi
 		ExpectContinueTimeout: time.Second,
 	}
 	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		Integration: "ai_agent",
 		AllowTargetAddr: func(host string, addr netip.Addr) bool {
 			if isAIAgentBlockedMetadataIP(net.IP(addr.AsSlice())) {
 				return false
@@ -849,6 +850,9 @@ func sanitizeAIAgentTransportError(ctx context.Context, err error) error {
 	}
 	if ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("upstream AI provider timed out before completing the response")
+	}
+	if refused := netpolicy.UnresolvedIntegrationTarget(err); refused != nil {
+		return fmt.Errorf("upstream AI provider request was blocked by outbound security policy: %w", refused)
 	}
 	lower := strings.ToLower(err.Error())
 	if strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") {

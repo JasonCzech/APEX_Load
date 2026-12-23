@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScriptDefinition } from '../types/scripts'
+import { loadEngineConfigDefaults, resetEngineConfigDefaultsCache } from './debugEngineDefaults'
 import { HttpTransportRuntimeSection } from './ScriptRuntimeSettingsHttpSection'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -35,6 +36,76 @@ function mount(value: ScriptDefinition, tabs: Parameters<typeof HttpTransportRun
 }
 
 const headings = () => Array.from(container.querySelectorAll('.runtime-group-subsection-heading')).map(heading => heading.firstChild?.textContent?.trim())
+
+describe('HttpTransportRuntimeSection proxy mode', () => {
+  const select = () => container.querySelector<HTMLSelectElement>('select[aria-label="Proxy mode"]')!
+  const choose = (value: string) => act(() => {
+    // A browser fires no change event when the shown option is picked again.
+    expect(select().value).not.toBe(value)
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select(), value)
+    select().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const mountWithDefault = async (http: ScriptDefinition['config']['http'], fleetDefault?: string) => {
+    resetEngineConfigDefaultsCache()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ config: { base_url: '' }, ...(fleetDefault ? { http_proxy_mode_default: fleetDefault } : {}) }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )))
+    let handlers!: ReturnType<typeof mount>
+    await act(async () => {
+      handlers = mount(script('http', { http }), ['proxy'])
+      await loadEngineConfigDefaults()
+    })
+    return handlers
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    resetEngineConfigDefaultsCache()
+  })
+
+  it.each([
+    ['system', 'Default (system proxy)'],
+    ['none', 'Default (no proxy)'],
+    [undefined, 'Default'],
+  ])('shows an unset mode as its own option naming the fleet default %s', async (fleetDefault, label) => {
+    await mountWithDefault({ keep_alive: true }, fleetDefault)
+    expect(select().value).toBe('')
+    expect(select().selectedOptions[0].textContent).toBe(label)
+    expect(Array.from(select().options).map(option => option.value)).toEqual(['', 'none', 'system', 'pac', 'custom'])
+  })
+
+  it('saves an explicit none or system from the unset state in one step', async () => {
+    const handlers = await mountWithDefault({ keep_alive: true }, 'system')
+    choose('none')
+    expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.http', { keep_alive: true, proxy_mode: 'none' })
+    choose('system')
+    expect(handlers.onUpdateField).toHaveBeenLastCalledWith('config.http', { keep_alive: true, proxy_mode: 'system' })
+  })
+
+  it('shows a mode the engine does not know as its own option that Default clears', async () => {
+    const handlers = await mountWithDefault({ keep_alive: true, proxy_mode: 'wpad' }, 'system')
+    expect(select().value).toBe('wpad')
+    expect(select().selectedOptions[0].textContent).toBe('Unknown (wpad)')
+    expect(container.querySelector('[data-unknown-proxy-mode-note]')?.textContent).toContain('uses no proxy')
+    choose('')
+    expect(Object.keys(handlers.onUpdateField.mock.calls[0][1])).toEqual(['keep_alive'])
+  })
+
+  it.each([['NONE', 'none', 'No proxy'], [' System ', 'system', 'System / environment proxy']])('reads the mode %j without regard to case, as the engine does', async (stored, value, label) => {
+    await mountWithDefault({ proxy_mode: stored }, 'none')
+    expect(select().value).toBe(value)
+    expect(select().selectedOptions[0].textContent).toBe(label)
+    expect(container.querySelector('[data-unknown-proxy-mode-note]')).toBeNull()
+  })
+
+  it('removes the mode when Default is chosen, so the script stays unset', async () => {
+    const handlers = await mountWithDefault({ keep_alive: true, proxy_mode: 'none' }, 'system')
+    expect(select().value).toBe('none')
+    choose('')
+    expect(handlers.onUpdateField).toHaveBeenCalledTimes(1)
+    expect(Object.keys(handlers.onUpdateField.mock.calls[0][1])).toEqual(['keep_alive'])
+  })
+})
 
 describe('HttpTransportRuntimeSection', () => {
   it('shows the Playwright browser panel only to browser scripts', () => {

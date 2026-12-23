@@ -165,8 +165,8 @@ describe('scriptEditorRuntimeSettingsModel', () => {
 
   it('summarizes the proxy mode the engine applies when only a proxy URL is set', () => {
     expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy: { url: 'http://p:8080' } } } })).toMatchObject({ httpProxyMode: 'custom', httpProxySummary: 'Proxy configured' })
-    expect(buildScriptRuntimeSummary({ config: { base_url: '' } })).toMatchObject({ httpProxyMode: 'none', httpProxySummary: 'Default' })
-    expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p:8080' } } } }).httpProxyMode).toBe('none')
+    expect(buildScriptRuntimeSummary({ config: { base_url: '' } })).toMatchObject({ httpProxyMode: '', httpProxySummary: 'Default' })
+    expect(buildScriptRuntimeSummary({ config: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p:8080' } } } })).toMatchObject({ httpProxyMode: 'none', httpProxySummary: 'No proxy' })
   })
 
   it('summarizes recorded think time without a meaningless zero duration', () => {

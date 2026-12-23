@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
+	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
 )
 
 const (
@@ -66,6 +69,67 @@ type reverseConnectorConfig struct {
 	Lifecycle         string
 	LaunchNonce       string
 	Production        bool
+	// ProxyMode is a netpolicy.ReverseGeneratorProxyMode value; empty means "env".
+	ProxyMode string
+}
+
+type outboundProxySettings struct {
+	httpEngineDefault string
+	reverseGenerator  string
+}
+
+// loadOutboundProxySettings refuses an invalid proxy mode at startup, not when
+// the first run needs it. Only the controller reads the integration mode, but
+// deployments often share one environment, so an invalid value there is a warning.
+func loadOutboundProxySettings() (outboundProxySettings, error) {
+	if netpolicy.ValidateIntegrationProxyMode() != nil {
+		slog.Warn("a setting that only the controller reads has an invalid value; the controller will not start with it", "setting", netpolicy.IntegrationProxyEnv)
+	}
+	engineDefault, engineErr := httpprotocol.DefaultProxyModeFromEnv()
+	reverse, reverseErr := netpolicy.ReverseGeneratorProxyMode()
+	if err := errors.Join(engineErr, reverseErr); err != nil {
+		return outboundProxySettings{}, err
+	}
+	return outboundProxySettings{httpEngineDefault: engineDefault, reverseGenerator: reverse}, nil
+}
+
+// warnUnusableProxyEnvironment names each proxy variable that Go ignores or that
+// fails its requests. Generators have no detailed readiness report. HTTP load
+// traffic reads the lower-case names first and the other clients the upper-case
+// ones, so both are described.
+func warnUnusableProxyEnvironment() {
+	for _, scheme := range []string{"http", "https"} {
+		first, second := netpolicy.DescribeEnvironmentProxy(scheme), netpolicy.DescribeProxyFromEnvironment(scheme)
+		for i, state := range []netpolicy.EnvironmentProxyState{first, second} {
+			if state.Problem != "" && (i == 0 || state.Setting != first.Setting) {
+				slog.Warn("unusable proxy environment variable", "setting", state.Setting, "problem", state.Problem)
+			}
+		}
+	}
+}
+
+// proxyLogValue describes how the connector reaches its controller, after
+// NO_PROXY and without proxy credentials: generators have no detailed readiness
+// report, so the startup log is where an operator can see it.
+func (c reverseConnectorConfig) proxyLogValue() string {
+	proxyFunc := netpolicy.ReverseGeneratorProxyFunc(c.ProxyMode)
+	if proxyFunc == nil {
+		return "direct"
+	}
+	// The WebSocket dialer selects its proxy by the http(s) form of the URL.
+	target, err := url.Parse(c.websocketURL())
+	if err != nil {
+		return "invalid"
+	}
+	target.Scheme = map[string]string{"ws": "http", "wss": "https"}[target.Scheme]
+	proxyURL, err := proxyFunc(&http.Request{URL: target})
+	if err != nil {
+		return "invalid"
+	}
+	if proxyURL == nil {
+		return "direct"
+	}
+	return netpolicy.ProxyDisplayURL(proxyURL)
 }
 
 func (c reverseConnectorConfig) validate() error {
@@ -188,6 +252,11 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 	if err := config.validate(); err != nil {
 		return err
 	}
+	// websocket.DefaultDialer, with the proxy chosen by the operator setting.
+	dialer := &websocket.Dialer{
+		Proxy:            netpolicy.ReverseGeneratorProxyFunc(config.ProxyMode),
+		HandshakeTimeout: websocket.DefaultDialer.HandshakeTimeout,
+	}
 	backoff := reverseConnectInitialBackoff
 	slotOverride := config.ExecutionSlot
 	for {
@@ -206,7 +275,7 @@ func runReverseGeneratorConnector(ctx context.Context, listener *generatorrpc.Co
 			headers.Set("X-Apexload-Launch-Nonce", strings.TrimSpace(config.LaunchNonce))
 		}
 		dialURL := config.websocketURLForSlot(slotOverride)
-		ws, response, err := websocket.DefaultDialer.DialContext(ctx, dialURL, headers)
+		ws, response, err := dialer.DialContext(ctx, dialURL, headers)
 		sleepDelay := backoff
 		if err == nil {
 			backoff = reverseConnectInitialBackoff

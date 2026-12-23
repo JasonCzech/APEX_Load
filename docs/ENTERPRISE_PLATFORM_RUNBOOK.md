@@ -27,13 +27,34 @@ Use `GET /api/v1/system/readiness` before adding a controller pod to service. Th
 | `generator_rpc` | `ready`, or `degraded` only when a subset of configured load generators is temporarily unreachable |
 | `telemetry_fanout` | `ready`, WebSocket hub initialized and positive `metrics_interval_seconds` |
 | `auth_mode` | `ready` (`trusted_headers` or `oidc` in production; `dev` bypass or `local` test login reports `degraded`) |
-| `platform_integrations` | `ready`, reporting `grpc_transport`, `secret_resolver`, `object_archive`, `prometheus_scaling_source`, `azure_identity`, `aws_identity`, `wrapping_key` (`conflict=false`), and `dashboard_static_assets` (`status=ready`, `index_html=true`, `asset_count > 0`; missing static assets or conflicting KMS/Key Vault wrapping keys report `degraded`) |
+| `platform_integrations` | `ready`, reporting `grpc_transport`, `secret_resolver`, `object_archive`, `prometheus_scaling_source`, `azure_identity`, `aws_identity`, `wrapping_key` (`conflict=false`), and `dashboard_static_assets` (`status=ready`, `index_html=true`, `asset_count > 0`; missing static assets or conflicting KMS/Key Vault wrapping keys report `degraded`), plus `outbound_proxy` and `tls_trust` with a `status` only (`degraded` for an invalid proxy setting or CA file; see [Outbound Proxy And CA Trust](#outbound-proxy-and-ca-trust)) |
 | `github_enterprise` | `ready` when disabled or when enabled with configured authentication and token encryption (`not_ready` if enabled without auth or token encryption; `degraded` if Checks lack a GitHub App or a configured webhook secret env var is empty) |
 | `scheduler_state` | `ready`, or `degraded` when enabled schedules carry previous execution errors |
 
 A probe that has not finished by the response deadline reports `reason` `probe_timeout`. Without multi-controller scale-out each dependency call is limited to 2 seconds and an unfinished check fails as listed above. With `APEXLOAD_CONTROLLER_SCALE_OUT=true` a busy controller is not taken out of the Service for a slow dependency: each probe runs in the background and its dependency call (metadata store, Kubernetes API, cache) may take up to 12 seconds. Until a run finishes, the check answers with its last completed `ready` or `degraded` result, marked `cached_grace=true` with its age in `cached_age_ms`, for at most 15 seconds after that result; a run older than 7.5 seconds no longer holds back a fresh one. A probe that completes with a `degraded` result, or with a failure other than a timeout, answers with that result at once; one whose dependency call times out (`not_ready`, `probe_timeout`) answers like an unfinished probe, with the last completed result. A check whose last completed result is older than 15 seconds fails as usual.
 
 A Redis/Valkey that cannot be reached or answers too slowly (`reason` `probe_failed`, `probe_timeout`, or `probe_canceled`) makes `cache_backend` `degraded`, and readiness still answers 200. The HA manifests use this route as the Kubernetes readiness probe, and the execution lease and every durable record are in PostgreSQL, so a Redis outage alone must not take every controller out of the Service at once. A PostgreSQL failure still makes `metadata_store` `not_ready` and readiness 503, with or without Redis. A broken cache setup is `not_ready`, so a bad rollout stops at its first replica: an invalid configuration (`reason` `configuration_invalid`), and, on a controller that has not reached Redis/Valkey since it started (no successful readiness probe or fan-out subscription yet), a refusal of its credentials (`authentication_failed`: a wrong password, `NOAUTH`, `NOPERM`) or of its TLS settings (`tls_failed`: an untrusted or mismatched certificate, a client certificate the server requires, or TLS enabled on the controller against a server that does not speak TLS). A refusal that starts after the controller had reached the cache (a key regenerated or a certificate expired on the Redis side, which every replica sees at once) reads as `degraded` with the same reason, so it does not take every controller out of the Service; fix the setting and restart the controllers. A wrong host or port, and a Redis/Valkey that requires TLS while the controller sends plain text, usually cannot be told from an outage and read as `degraded` (`probe_failed` or `probe_timeout`), so after a rollout check that `cache_backend` is `ready`, not only that readiness answers 200. A rollout done while Redis/Valkey is unreachable is not gated by the cache at all: its controllers go ready while the cache reads `degraded`, and if Redis/Valkey then refuses their settings when it returns, they all go `not_ready` together. Do not roll out while `cache_backend` is `degraded`, and confirm it is `ready` before finishing a rollout. What a controller loses while Redis is down is listed in [Redis Or Valkey Loss](#redis-or-valkey-loss).
+
+### Outbound Proxy And CA Trust
+
+The readiness route is anonymous, so it reports only a `status` for `outbound_proxy` and `tls_trust`. A problem makes `platform_integrations` `degraded`, which still answers 200. A system administrator reads the detail, with proxy credentials removed, from `GET /api/v1/system/outbound-connectivity`: the effective modes, the proxy hosts, each configured CA path, a `problems` list that names the setting to fix, and a `notes` list of limits that do not change the status. CA files are checked again at most every 30 seconds. A CA path on a file system that does not respond is reported as a check that did not finish; the readiness route waits at most 1 second for it and stays at 200. The report describes the controller process that answered; load generators read their own environment.
+
+| Setting | Values | Read by | Effect |
+| --- | --- | --- | --- |
+| `APEXLOAD_HTTP_PROXY_MODE_DEFAULT` | `none` (default), `system` | controller, generator | Proxy mode of the HTTP engine for a script that sets neither a proxy mode nor a proxy URL. Set the same value on both |
+| `APEXLOAD_INTEGRATION_PROXY` | `off` (default), `env`, `env-strict` | controller | Whether integration clients use the environment proxy. `env` forwards a target whose name the controller cannot resolve, without an address check, and logs a warning (at most one per integration and host every 5 minutes; beyond 1,024 hosts, one shared summary line). If a name resolved in the last 10 minutes, its earlier addresses are still checked; this memory is best effort and per process. `env-strict` refuses a target whose current address it cannot resolve |
+| `APEXLOAD_REVERSE_GENERATOR_PROXY` | `env` (default), `off` | generator | Whether a reverse-connected generator dials the controller through the environment proxy. The generator logs the value in effect when it starts |
+
+Each process refuses to start when a setting it reads holds another value. It only logs a warning about an invalid value of a setting that the other process reads.
+
+The report takes the proxies from the same code that requests use. These are problems:
+
+- A proxy variable that Go ignores or cannot use. A trailing newline from a Secret makes Go ignore the variable and connect directly. An unescaped `#`, `/` or `?` in a proxy password makes the URL point to the wrong host, so requests are refused; percent-encode such characters. When `REQUEST_METHOD` is set, Go refuses `HTTP_PROXY`; unset `REQUEST_METHOD`.
+- `NO_PROXY` holding a URL or a user name. Its value is then withheld.
+- `APEXLOAD_INTEGRATION_PROXY` set to `env` or `env-strict` with no proxy in effect, or with a SOCKS5 proxy or a proxy without a host name (`http://:3128`), which integration clients refuse.
+- A CA path that is missing, unreadable, or holds no certificate that Go would load.
+
+These are notes: a SOCKS5 proxy used for load traffic only (gRPC cannot use one), `APEXLOAD_HTTP_PROXY_MODE_DEFAULT=system` with no proxy in effect, which means a direct connection, and upper-case and lower-case proxy variables with different values. Integration clients and the HTTP load engine read the lower-case variable first. WebSocket, gRPC, Appium and browser session load traffic, OAuth and SDK clients, telemetry export and reverse-connected generators read the upper-case one first. The same order applies to `NO_PROXY`.
 
 ### PostgreSQL Backup And Restore
 
@@ -1629,6 +1650,13 @@ instead of erasing its journal or inventing another acknowledgement.
 The dashboard renders this payload in **Monitoring** (`#/monitoring?category=overview`), including the aggregate state, per-check state, messages, and detail fields. Use this surface before release windows or controller maintenance to confirm the backend readiness probe matches what platform users will see.
 
 ### Upgrade And Migration Policy
+
+Script proxy modes stored in mixed case behave differently after an upgrade. Script validation accepts only the lower-case values of `config.http.proxy_mode`, so this affects only rows stored without validation:
+
+- `PAC` was recorded as the mode, but the PAC script was never fetched and requests connected directly. The script is now fetched and applied, and a run stops when the fetch fails.
+- `Custom` ignored the separate proxy user name and password. They are now sent, and a proxy secret that is not bound blocks the run.
+
+To keep a direct connection, set the script's proxy mode to `none`.
 
 SQLite remains suitable for local development and single-node evaluation. PostgreSQL is the production target for shared enterprise deployments because controller replicas and singleton leases need shared transactional coordination.
 

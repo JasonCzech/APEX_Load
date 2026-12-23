@@ -301,8 +301,8 @@ imagePullSecrets:
 {{- if not (has $engineMode (list "" "none" "system")) -}}
 {{- fail (printf "proxy.httpEngineDefaultMode must be empty, none, or system, got %q" $engineMode) -}}
 {{- end -}}
-{{- if not (has $integrationProxy (list "" "off" "env")) -}}
-{{- fail (printf "proxy.integrationProxy must be empty, off, or env, got %q" $integrationProxy) -}}
+{{- if not (has $integrationProxy (list "" "off" "env" "env-strict")) -}}
+{{- fail (printf "proxy.integrationProxy must be empty, off, env, or env-strict, got %q" $integrationProxy) -}}
 {{- end -}}
 {{- toJson (dict "httpProxy" $httpProxy "httpsProxy" $httpsProxy "noProxy" $noProxy "httpEngineDefaultMode" $engineMode "integrationProxy" $integrationProxy "controllerEnabled" $controllerEnabled "generatorEnabled" $generatorEnabled) -}}
 {{- end -}}

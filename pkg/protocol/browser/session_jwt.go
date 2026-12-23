@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/credential"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
 	playwright "github.com/mxschmitt/playwright-go"
@@ -65,9 +66,10 @@ type salesforceJWTSession struct {
 // salesforceBridgeHTTPClient asks for frontdoor URLs: no cookies, no
 // redirects (a redirect could carry the bearer token elsewhere), TLS 1.2+.
 var salesforceBridgeHTTPClient = func() *http.Client {
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	transport := &http.Transport{Proxy: netpolicy.ProxyFromEnvironment}
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
 		transport = base.Clone()
+		transport.Proxy = netpolicy.ProxyFromEnvironment
 	}
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	return &http.Client{

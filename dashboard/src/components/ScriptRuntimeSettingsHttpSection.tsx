@@ -25,7 +25,8 @@ import { HTTP_VERSION_OPTIONS, inheritedHTTPActionVersion, isHTTP3Policy, script
 import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { BrowserDiagnosticsFields, BrowserGeolocationFields, BrowserSessionSummary } from './ScriptBrowserRuntimeExtras'
 import { getTlsMaxVersionHttp3Warning } from './runtime-settings'
-import { AUTH_TYPE_OPTIONS, BROWSER_DOWNLOAD_RESOURCES_OPTIONS, BROWSER_QUIC_OPTIONS, MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, PROXY_MODE_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { useHttpProxyModeDefault } from './debugEngineDefaults'
+import { AUTH_TYPE_OPTIONS, BROWSER_DOWNLOAD_RESOURCES_OPTIONS, BROWSER_QUIC_OPTIONS, MAX_HTTP_CONNS_PER_HOST, MAX_HTTP_REDIRECTS, PROXY_MODE_OPTIONS, normalizedProxyMode, unknownProxyMode, unsetProxyModeLabel } from './runtime-settings/scenarioOverrideOptions'
 import { IntegerField, TriStateField } from './RuntimeConfigFieldControls'
 import { catalogDefaultPlaceholder } from './protocolRuntimeOptions'
 import MillisecondsInput from './MillisecondsInput'
@@ -106,6 +107,15 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
       ? WEBKIT_INSTALL_ADVISORY
       : ''
   const { httpProxyMode } = buildScriptRuntimeSummary(script)
+  const proxyModeFleetDefault = useHttpProxyModeDefault()
+  const storedUnknownProxyMode = unknownProxyMode(script.config.http?.proxy_mode)
+  // Unset is saved as an absent key, so the script keeps following the default.
+  const selectProxyMode = (mode: string) => {
+    const http = { ...script.config.http }
+    if (mode) http.proxy_mode = mode
+    else delete http.proxy_mode
+    updateField('config.http', http)
+  }
   // The 'browser' sub-tab edits config.browser.* (Playwright runtime) and is
   // shown only for browser-protocol scripts; HTTP scripts use the top-level
   // Browser Emulation section.
@@ -358,10 +368,13 @@ export function HttpTransportRuntimeSection({ script, sectionIsActive, onSelectS
               <div className="form-grid">
                 <label data-catalog-path="config.http.proxy_mode">
                   <span>Proxy mode</span>
-                  <select aria-label="Proxy mode" value={httpProxyMode}
-                    onChange={e => updateField('config.http', { ...script.config.http, proxy_mode: e.target.value })}>
+                  <select aria-label="Proxy mode" value={storedUnknownProxyMode || normalizedProxyMode(script.config.http?.proxy_mode)}
+                    onChange={e => selectProxyMode(e.target.value)}>
+                    <option value="">{unsetProxyModeLabel(Boolean(script.config.http?.proxy?.url?.trim()), proxyModeFleetDefault)}</option>
+                    {storedUnknownProxyMode && <option value={storedUnknownProxyMode}>Unknown ({storedUnknownProxyMode})</option>}
                     {PROXY_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
+                  {storedUnknownProxyMode && <small className="cell-muted" data-unknown-proxy-mode-note>The engine does not know this mode and uses no proxy. Choose another option to replace it.</small>}
                 </label>
                 {(httpProxyMode === 'pac' || Boolean(script.config.http?.proxy?.pac_url)) && (
                   <label className="full-width" data-catalog-path="config.http.proxy.pac_url"><span>{runtimeConfigFieldDisplayLabel('config.http.proxy.pac_url')}</span><input value={script.config.http?.proxy?.pac_url || ''} onChange={e => updateField('config.http', { ...script.config.http, proxy: { ...script.config.http?.proxy, pac_url: e.target.value } })} placeholder="https://proxy.example/config.pac" /></label>

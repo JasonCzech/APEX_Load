@@ -61,7 +61,7 @@ func newPromGraphDataSource(settings PrometheusSettings) *promGraphDataSource {
 	}
 	return &promGraphDataSource{
 		settings: settings,
-		client:   newHostAllowlistedHTTPClient(settings.allowlistHosts(), timeout),
+		client:   newHostAllowlistedHTTPClient("prometheus_graphs", settings.allowlistHosts(), timeout),
 		allow:    buildPrometheusAllowMap(settings),
 	}
 }

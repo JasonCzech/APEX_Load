@@ -16,7 +16,6 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/keywrap"
-	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
@@ -1860,8 +1859,7 @@ func (s *Server) platformIntegrationsReadinessWithSettings(settings readinessSet
 	prometheus := PrometheusSettings{Enabled: settings.prometheusEnabled, BaseURL: settings.prometheusBaseURL}
 	dashboard := dashboardStaticAssetsReadiness(s.dashboardStaticFS())
 	wrapping := wrappingKeyReadinessDetails()
-	outboundProxy, proxyInvalid := outboundProxyReadinessDetails()
-	tlsTrust := tlsTrustReadinessDetails()
+	connectivity := outboundConnectivityReport(caPathReadinessWait)
 	status := readinessStatusReady
 	message := "deployment integration surfaces are configured"
 	if dashboard["status"] != readinessStatusReady {
@@ -1877,13 +1875,15 @@ func (s *Server) platformIntegrationsReadinessWithSettings(settings readinessSet
 		message = "two wrapping keys are configured; set exactly one of " +
 			keywrap.KeyVaultKeyIDEnvVar + " or " + keywrap.KMSKeyIDEnvVar
 	}
-	if proxyInvalid {
-		status = readinessStatusDegraded
-		if message == "deployment integration surfaces are configured" {
-			message = "invalid outbound proxy mode configuration"
+	if connectivity.Status != readinessStatusReady {
+		// This response is anonymous: name the place to look, not the finding.
+		connectivityMessage := "outbound proxy or CA trust configuration has problems; a system administrator can read them at " + outboundConnectivityPath
+		if status == readinessStatusReady {
+			message = connectivityMessage
 		} else {
-			message += "; invalid outbound proxy mode configuration"
+			message += "; " + connectivityMessage
 		}
+		status = readinessStatusDegraded
 	}
 	return SystemReadinessCheck{
 		Name:    "platform_integrations",
@@ -1897,56 +1897,10 @@ func (s *Server) platformIntegrationsReadinessWithSettings(settings readinessSet
 			"azure_identity":            azureIdentityReadinessDetails(),
 			"aws_identity":              awsIdentityReadinessDetails(),
 			"wrapping_key":              wrapping,
-			"outbound_proxy":            outboundProxy,
-			"tls_trust":                 tlsTrust,
+			"outbound_proxy":            map[string]any{"status": connectivity.OutboundProxy.Status},
+			"tls_trust":                 map[string]any{"status": connectivity.TLSTrust.Status},
 			"dashboard_static_assets":   dashboard,
 		},
-	}
-}
-
-func outboundProxyReadinessDetails() (map[string]any, bool) {
-	integrationMode, integrationValid := netpolicy.IntegrationProxyMode()
-	if !integrationValid {
-		integrationMode = "invalid"
-	}
-	httpEngineRaw := strings.ToLower(strings.TrimSpace(os.Getenv("APEXLOAD_HTTP_PROXY_MODE_DEFAULT")))
-	var httpEngineMode string
-	httpEngineValid := true
-	switch httpEngineRaw {
-	case "", "none":
-		httpEngineMode = "none"
-	case "system":
-		httpEngineMode = "system"
-	default:
-		httpEngineMode = "invalid"
-		httpEngineValid = false
-	}
-	hasHTTP, hasHTTPS, hasNoProxy := netpolicy.HasEnvProxy()
-	return map[string]any{
-		"integration_proxy_mode":         integrationMode,
-		"integration_proxy_mode_valid":   integrationValid,
-		"http_engine_default_mode":       httpEngineMode,
-		"http_engine_default_mode_valid": httpEngineValid,
-		"http_proxy_configured":          hasHTTP,
-		"https_proxy_configured":         hasHTTPS,
-		"no_proxy_configured":            hasNoProxy,
-		"grpc_control_plane_bypass":      true,
-		"peer_transport_bypass":          true,
-	}, !integrationValid || !httpEngineValid
-}
-
-func tlsTrustReadinessDetails() map[string]any {
-	certDirCount := 0
-	for _, entry := range filepath.SplitList(os.Getenv("SSL_CERT_DIR")) {
-		if strings.TrimSpace(entry) != "" {
-			certDirCount++
-		}
-	}
-	return map[string]any{
-		"ssl_cert_file_configured":       strings.TrimSpace(os.Getenv("SSL_CERT_FILE")) != "",
-		"ssl_cert_dir_configured":        certDirCount > 0,
-		"ssl_cert_dir_count":             certDirCount,
-		"node_extra_ca_certs_configured": strings.TrimSpace(os.Getenv("NODE_EXTRA_CA_CERTS")) != "",
 	}
 }
 

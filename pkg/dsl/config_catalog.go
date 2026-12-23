@@ -1369,7 +1369,7 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Group:       ConfigGroupSecurityProxyAuth,
 		Subgroup:    "Proxy",
 		Label:       "Proxy mode",
-		Description: "Outbound HTTP proxy routing policy. Unset (\"\") uses the custom proxy URL when one is set; none bypasses it.",
+		Description: "Outbound HTTP proxy routing policy. Unset (\"\") uses the custom proxy URL when one is set, else the fleet default (APEXLOAD_HTTP_PROXY_MODE_DEFAULT, normally no proxy); none always connects directly.",
 		Type:        ConfigFieldTypeSelect,
 		Options:     []string{"", "none", "system", "custom", "pac"},
 		Protocols:   protoHTTPFamily,

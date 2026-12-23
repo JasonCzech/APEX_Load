@@ -46,14 +46,14 @@ func TestHostAllowlistedHTTPClientPermitsConfiguredHostOnly(t *testing.T) {
 	host := mustHost(t, server.URL)
 
 	// Without the allow-list, the loopback target is blocked at dial time.
-	blocked := newHostAllowlistedHTTPClient(nil, 2*time.Second)
+	blocked := newHostAllowlistedHTTPClient("test", nil, 2*time.Second)
 	if blockedResp, err := blocked.Get(server.URL); err == nil {
 		_ = blockedResp.Body.Close()
 		t.Fatal("expected loopback connection to be blocked by the SSRF dialer")
 	}
 
 	// With the host explicitly allow-listed, the same target connects.
-	allowed := newHostAllowlistedHTTPClient([]string{host}, 2*time.Second)
+	allowed := newHostAllowlistedHTTPClient("test", []string{host}, 2*time.Second)
 	resp, err := allowed.Get(server.URL)
 	if err != nil {
 		t.Fatalf("expected allow-listed host to connect, got: %v", err)
@@ -64,7 +64,7 @@ func TestHostAllowlistedHTTPClientPermitsConfiguredHostOnly(t *testing.T) {
 	}
 
 	// A *different* loopback host must still be blocked even with an allow-list set.
-	stillBlocked := newHostAllowlistedHTTPClient([]string{"some-other-host.example"}, 2*time.Second)
+	stillBlocked := newHostAllowlistedHTTPClient("test", []string{"some-other-host.example"}, 2*time.Second)
 	if _, err := stillBlocked.Get(server.URL); err == nil {
 		t.Fatal("expected non-allow-listed loopback target to remain blocked")
 	}

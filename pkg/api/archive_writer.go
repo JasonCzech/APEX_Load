@@ -23,6 +23,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	httpprotocol "github.com/jasonczech/apexload/pkg/protocol/http"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -318,15 +319,12 @@ func captureAPEXLoadEnv() map[string]string {
 			} else {
 				value = mode
 			}
-		} else if key == "APEXLOAD_HTTP_PROXY_MODE_DEFAULT" {
-			switch strings.ToLower(strings.TrimSpace(value)) {
-			case "", "none":
-				value = "none"
-			case "system":
-				value = "system"
-			default:
-				value = "invalid"
+		} else if key == httpprotocol.ProxyModeDefaultEnv {
+			mode, err := httpprotocol.DefaultProxyModeFromEnv()
+			if err != nil {
+				mode = "invalid"
 			}
+			value = mode
 		}
 		// Keep the manifest line-oriented and bounded even if a deployment
 		// descriptor was supplied from an untrusted environment source.

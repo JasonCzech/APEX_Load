@@ -1394,7 +1394,8 @@ describe('ScriptRuntimeSettingsView extracted protocol sections', () => {
     expect(sectionHeader('Web HTTP/HTML compatibility').querySelector('.section-summary')?.textContent).toBe('Proxy configured')
     const onUpdateField = renderView(script, 'http', vi.fn(), 'proxy')
     const mode = container.querySelector<HTMLSelectElement>('select[aria-label="Proxy mode"]')!
-    expect(mode.value).toBe('custom')
+    expect(mode.value).toBe('')
+    expect(mode.selectedOptions[0].textContent).toBe('Default (custom proxy URL)')
     expect(Array.from(container.querySelectorAll('label')).some(label => label.textContent?.startsWith('Proxy username'))).toBe(true)
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(mode, 'none')

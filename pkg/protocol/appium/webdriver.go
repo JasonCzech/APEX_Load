@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -83,7 +84,7 @@ func newWebDriver(serverURL string, policyHosts []string) (*webdriver, error) {
 	// The environment's proxy, when there is one, is held to the same target
 	// policy as the server, as for the other protocols.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = protocol.NewTargetPolicyProxy(http.ProxyFromEnvironment, policyHosts)
+	transport.Proxy = protocol.NewTargetPolicyProxy(netpolicy.ProxyFromEnvironment, policyHosts)
 	return &webdriver{base: parsed, client: &http.Client{Transport: transport, CheckRedirect: redirectPolicy(policyHosts)}}, nil
 }
 

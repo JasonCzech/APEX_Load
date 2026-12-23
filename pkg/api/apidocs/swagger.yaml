@@ -74764,8 +74764,11 @@ paths:
                             format: int64
                     required:
                       - base_url
+                  http_proxy_mode_default:
+                    type: string
                 required:
                   - config
+                  - http_proxy_mode_default
         "401":
           description: Authentication required or invalid.
           content:
@@ -477587,6 +477590,138 @@ paths:
       tags:
         - System
       x-handler: handleLibraryRemoteWorkspaces
+  /api/v1/system/outbound-connectivity:
+    get:
+      summary: Get Outbound Connectivity
+      description: '**Access Control:** Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      operationId: handleGetOutboundConnectivity
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at:
+                    type: string
+                    format: date-time
+                  notes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        area:
+                          type: string
+                        message:
+                          type: string
+                        setting:
+                          type: string
+                      required:
+                        - area
+                        - message
+                        - setting
+                  outbound_proxy:
+                    type: object
+                    properties:
+                      grpc_direct_dial_bypass:
+                        type: boolean
+                      http_engine_default_mode:
+                        type: string
+                      http_proxy:
+                        type: string
+                      https_proxy:
+                        type: string
+                      integration_proxy_mode:
+                        type: string
+                      no_proxy:
+                        type: array
+                        items:
+                          type: string
+                      peer_transport_bypass:
+                        type: boolean
+                      reverse_generator_proxy:
+                        type: string
+                      status:
+                        type: string
+                    required:
+                      - grpc_direct_dial_bypass
+                      - http_engine_default_mode
+                      - integration_proxy_mode
+                      - peer_transport_bypass
+                      - reverse_generator_proxy
+                      - status
+                  problems:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        area:
+                          type: string
+                        message:
+                          type: string
+                        setting:
+                          type: string
+                      required:
+                        - area
+                        - message
+                        - setting
+                  status:
+                    type: string
+                  tls_trust:
+                    type: object
+                    properties:
+                      paths:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            error:
+                              type: string
+                            path:
+                              type: string
+                            setting:
+                              type: string
+                            valid:
+                              type: boolean
+                          required:
+                            - path
+                            - setting
+                            - valid
+                      status:
+                        type: string
+                    required:
+                      - paths
+                      - status
+                required:
+                  - generated_at
+                  - notes
+                  - outbound_proxy
+                  - problems
+                  - status
+                  - tls_trust
+        "401":
+          description: Authentication required or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: SystemAdmin; service-account scope: system:read'
+      tags:
+        - System
+      x-handler: handleGetOutboundConnectivity
   /api/v1/system/parity-status:
     get:
       summary: Get Parity Status

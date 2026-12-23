@@ -226,7 +226,7 @@ func queryPrometheusGraphPack(ctx context.Context, settings PrometheusSettings, 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client := newHostAllowlistedHTTPClient(settings.allowlistHosts(), timeout)
+	client := newHostAllowlistedHTTPClient("prometheus_graphs", settings.allowlistHosts(), timeout)
 	// The allowlist (host/scheme posture) is invariant across the pack — it
 	// derives from settings.BaseURL, not the per-graph query — so build it once
 	// here instead of rebuilding it inside every queryPrometheusGraph call.

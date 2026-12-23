@@ -125,7 +125,7 @@ type notificationDispatcher struct {
 
 func newNotificationDispatcher(client *http.Client) *notificationDispatcher {
 	if client == nil {
-		client = newSSRFSafeHTTPClient(5 * time.Second)
+		client = newSSRFSafeHTTPClient("notifications", 5*time.Second)
 	}
 	destinationSlots := make([]chan struct{}, notificationDestinationStripes)
 	for i := range destinationSlots {

@@ -479,6 +479,16 @@ func TestHelmCustomerNetworkOptionsRender(t *testing.T) {
 		if _, leaked := genOnEnv["APEXLOAD_INTEGRATION_PROXY"]; leaked {
 			t.Fatalf("generator must not receive APEXLOAD_INTEGRATION_PROXY: %#v", genOnEnv)
 		}
+		for _, mode := range []string{"env", "env-strict"} {
+			out, err := exec.Command(helm, append(customerNetBaseHelmArgs(), "--set", "proxy.integrationProxy="+mode)...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("proxy.integrationProxy=%s must render with schema validation on: %v\n%s", mode, err, out)
+			}
+			ctrl := mustCustomerNetDoc(t, decodeCustomerNetDocs(t, out), "Deployment", "apexload-controller")
+			if got := mustDocEnvMap(t, ctrl, "controller")["APEXLOAD_INTEGRATION_PROXY"]; got != mode {
+				t.Fatalf("controller APEXLOAD_INTEGRATION_PROXY = %q, want %q", got, mode)
+			}
+		}
 		for _, tc := range []struct{ flag, want string }{
 			{`proxy.controllerEnabled="no"`, "proxy.controllerEnabled must be a boolean"},
 			{`proxy.generatorEnabled="no"`, "proxy.generatorEnabled must be a boolean"},

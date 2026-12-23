@@ -71,7 +71,7 @@ func newGitHubHTTPClient(settings GitHubSettings, timeout time.Duration) (*http.
 	if err != nil {
 		return nil, err
 	}
-	return newHostAllowlistedHTTPClientWithTLS(settings.allowlistHosts(), tlsCfg, timeout), nil
+	return newHostAllowlistedHTTPClientWithTLS("github", settings.allowlistHosts(), tlsCfg, timeout), nil
 }
 
 // githubClient is a thin REST client for the GitHub (Enterprise) API, scoped to a

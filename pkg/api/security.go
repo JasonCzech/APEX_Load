@@ -295,9 +295,9 @@ func ssrfSafeDialControl(network, address string, _ syscall.RawConn) error {
 }
 
 // newSSRFSafeHTTPClient builds an HTTP client whose dialer rejects connections
-// to disallowed IP ranges at connect time.
-func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
-	return newHostAllowlistedHTTPClient(nil, timeout)
+// to disallowed IP ranges at connect time. integration names it in proxy logs.
+func newSSRFSafeHTTPClient(integration string, timeout time.Duration) *http.Client {
+	return newHostAllowlistedHTTPClientWithTLS(integration, nil, nil, timeout)
 }
 
 // newHostAllowlistedHTTPClient builds an SSRF-safe HTTP client that additionally
@@ -307,13 +307,13 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 // host bypasses the non-public-address block; all other hosts keep
 // ssrfSafeDialControl.
 // Pass nil/empty allowedHosts for the standard locked-down client.
-func newHostAllowlistedHTTPClient(allowedHosts []string, timeout time.Duration) *http.Client {
-	return newHostAllowlistedHTTPClientWithTLS(allowedHosts, nil, timeout)
+func newHostAllowlistedHTTPClient(integration string, allowedHosts []string, timeout time.Duration) *http.Client {
+	return newHostAllowlistedHTTPClientWithTLS(integration, allowedHosts, nil, timeout)
 }
 
 // newHostAllowlistedHTTPClientWithTLS is newHostAllowlistedHTTPClient with an
 // optional custom TLS config (e.g. an internal CA bundle for a self-hosted GHES).
-func newHostAllowlistedHTTPClientWithTLS(allowedHosts []string, tlsConfig *tls.Config, timeout time.Duration) *http.Client {
+func newHostAllowlistedHTTPClientWithTLS(integration string, allowedHosts []string, tlsConfig *tls.Config, timeout time.Duration) *http.Client {
 	allow := make(map[string]struct{}, len(allowedHosts))
 	for _, h := range allowedHosts {
 		if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
@@ -341,6 +341,7 @@ func newHostAllowlistedHTTPClientWithTLS(allowedHosts []string, tlsConfig *tls.C
 		ExpectContinueTimeout: time.Second,
 	}
 	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		Integration: integration,
 		AllowTargetAddr: func(host string, addr netip.Addr) bool {
 			if allowPrivateOutbound() {
 				return true

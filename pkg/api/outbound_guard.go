@@ -19,6 +19,7 @@ import (
 const remoteOutboundAllowPrivateHostsEnv = "APEXLOAD_LIBRARY_REMOTE_ALLOW_PRIVATE_HOSTS"
 
 type guardedHTTPClientCacheKey struct {
+	integration      string
 	timeout          time.Duration
 	allowPrivate     bool
 	integrationProxy string
@@ -71,14 +72,16 @@ func validateOutboundRemoteHost(host string) error {
 // blocked addresses at every hop. Resolving and IP-checking inside DialContext (and
 // dialing the validated IP directly) defeats both redirect-based SSRF and DNS
 // rebinding, because the redirect target's address is re-validated on its own dial.
-// Redirects are additionally bounded as defense-in-depth.
-func newGuardedHTTPClient(timeout time.Duration) *http.Client {
+// Redirects are additionally bounded as defense-in-depth. integration names the
+// client in proxy logs.
+func newGuardedHTTPClient(integration string, timeout time.Duration) *http.Client {
 	allowPrivate := remoteOutboundAllowsPrivateHosts()
 	mode, valid := netpolicy.IntegrationProxyMode()
 	if !valid {
 		mode = "invalid"
 	}
 	key := guardedHTTPClientCacheKey{
+		integration:      integration,
 		timeout:          timeout,
 		allowPrivate:     allowPrivate,
 		integrationProxy: mode,
@@ -92,17 +95,17 @@ func newGuardedHTTPClient(timeout time.Duration) *http.Client {
 	if cached, ok := guardedHTTPClients.Load(key); ok {
 		return cached.(*http.Client)
 	}
-	client := buildGuardedHTTPClient(timeout, allowPrivate)
+	client := buildGuardedHTTPClient(integration, timeout, allowPrivate)
 	actual, _ := guardedHTTPClients.LoadOrStore(key, client)
 	return actual.(*http.Client)
 }
 
-func buildGuardedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+func buildGuardedHTTPClient(integration string, timeout time.Duration, allowPrivate bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		// Proxy stays nil by default ("off") so our IP-checking DialContext
 		// defeats DNS-rebinding SSRF. Operators explicitly behind an HTTP(S)
-		// proxy opt in via APEXLOAD_INTEGRATION_PROXY=env, which runs
+		// proxy opt in via APEXLOAD_INTEGRATION_PROXY=env (or env-strict), which runs
 		// netpolicy.WrapIntegrationTransport's pre-CONNECT validation before
 		// delegating DNS resolution and egress enforcement to the proxy.
 		Proxy: nil,
@@ -139,6 +142,7 @@ func buildGuardedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Clie
 		ExpectContinueTimeout: time.Second,
 	}
 	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		Integration: integration,
 		AllowTargetAddr: func(_ string, addr netip.Addr) bool {
 			return allowPrivate || netpolicy.IsPublicAddr(addr)
 		},

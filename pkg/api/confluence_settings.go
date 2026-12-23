@@ -467,8 +467,8 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		return nil, errors.New("Confluence connection is required")
 	}
 	deployment := c.DeploymentType
-	if _, valid := netpolicy.IntegrationProxyMode(); !valid {
-		return nil, fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", netpolicy.IntegrationProxyEnv)
+	if err := netpolicy.ValidateIntegrationProxyMode(); err != nil {
+		return nil, err
 	}
 	if deployment == "" {
 		deployment = storage.ConfluenceDeploymentCloud
@@ -626,6 +626,7 @@ func (s *Server) confluenceHTTPClient(c *storage.ConfluenceConnection) (*http.Cl
 		},
 	}
 	rt := netpolicy.WrapIntegrationTransport(transport, netpolicy.IntegrationProxyPolicy{
+		Integration: "confluence",
 		CheckTargetHost: func(dialHost string) error {
 			if !strings.EqualFold(dialHost, host) && !allowLoopbackForTest {
 				return errors.New("Confluence destination host mismatch")

@@ -126,7 +126,7 @@ func TestGuardedHTTPClientBlocksLoopbackByDefault(t *testing.T) {
 
 	// Guard ON (default): the loopback dial is refused.
 	t.Setenv(remoteOutboundAllowPrivateHostsEnv, "")
-	blocked := newGuardedHTTPClient(2 * time.Second)
+	blocked := newGuardedHTTPClient("test", 2*time.Second)
 	if resp, err := blocked.Get(srv.URL); err == nil {
 		resp.Body.Close()
 		t.Fatal("guarded client dialed a loopback server, want SSRF block")
@@ -136,7 +136,7 @@ func TestGuardedHTTPClientBlocksLoopbackByDefault(t *testing.T) {
 
 	// Opt-in: the same dial now succeeds.
 	t.Setenv(remoteOutboundAllowPrivateHostsEnv, "1")
-	allowed := newGuardedHTTPClient(2 * time.Second)
+	allowed := newGuardedHTTPClient("test", 2*time.Second)
 	resp, err := allowed.Get(srv.URL)
 	if err != nil {
 		t.Fatalf("allow-private guarded client failed: %v", err)
@@ -149,18 +149,18 @@ func TestGuardedHTTPClientBlocksLoopbackByDefault(t *testing.T) {
 
 func TestGuardedHTTPClientReusesOnlyMatchingPolicy(t *testing.T) {
 	t.Setenv(remoteOutboundAllowPrivateHostsEnv, "")
-	blockedA := newGuardedHTTPClient(3 * time.Second)
-	blockedB := newGuardedHTTPClient(3 * time.Second)
+	blockedA := newGuardedHTTPClient("test", 3*time.Second)
+	blockedB := newGuardedHTTPClient("test", 3*time.Second)
 	if blockedA != blockedB {
 		t.Fatal("matching guarded HTTP policy created duplicate connection pools")
 	}
 
 	t.Setenv(remoteOutboundAllowPrivateHostsEnv, "1")
-	allowed := newGuardedHTTPClient(3 * time.Second)
+	allowed := newGuardedHTTPClient("test", 3*time.Second)
 	if allowed == blockedA {
 		t.Fatal("allow-private and blocked policies shared one HTTP client")
 	}
-	if differentTimeout := newGuardedHTTPClient(4 * time.Second); differentTimeout == allowed {
+	if differentTimeout := newGuardedHTTPClient("test", 4*time.Second); differentTimeout == allowed {
 		t.Fatal("different client timeouts shared one HTTP client")
 	}
 }
@@ -176,7 +176,7 @@ func TestGuardedHTTPClientBoundsRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := newGuardedHTTPClient(2 * time.Second)
+	client := newGuardedHTTPClient("test", 2*time.Second)
 	resp, err := client.Get(srv.URL)
 	if err == nil {
 		resp.Body.Close()

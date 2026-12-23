@@ -141,7 +141,7 @@ func (c *clusterClientCache) tokenSourceFor(ctx context.Context, conn *storage.C
 			Authority:    conn.AzureAuthority,
 			// The AAD login endpoint is a public internet host, so it uses the
 			// general SSRF-guarded client rather than the cluster dial policy.
-			HTTPClient: newGuardedHTTPClient(15 * time.Second),
+			HTTPClient: newGuardedHTTPClient("cluster_connection", 15*time.Second),
 		})
 	case storage.ClusterAuthStaticToken:
 		token, err := c.resolveCredential(ctx, conn, clusterCredentialStaticToken,
@@ -172,7 +172,7 @@ func (c *clusterClientCache) awsTokenSourceFor(ctx context.Context, conn *storag
 		// client rather than the cluster dial policy — the same reasoning as
 		// the AAD login endpoint above. Presigning makes no request at all;
 		// this client covers the assume-role and GetCallerIdentity calls.
-		HTTPClient: newGuardedHTTPClient(15 * time.Second),
+		HTTPClient: newGuardedHTTPClient("cluster_connection", 15*time.Second),
 	}
 
 	if conn.AWSCredentialMode != storage.AWSCredentialModeAmbient && strings.TrimSpace(conn.AWSAccessKeyID) != "" {

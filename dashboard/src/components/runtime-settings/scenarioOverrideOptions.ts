@@ -7,6 +7,7 @@ import { PROTOCOL_RUNTIME_SELECT_OPTIONS } from '../protocolRuntimeOptions'
 import { ALT_SVC_CACHE_OPTIONS } from '../httpQUICModel'
 import { HTTP_VERSION_OPTIONS } from '../httpVersionModel'
 import { runtimeConfigField } from '../../types/generated/runtimeConfigCatalog'
+import { PROXY_MODE_OPTIONS, normalizedProxyMode, unknownProxyMode, unsetProxyModeLabel } from '../proxyModeModel'
 
 export interface OverrideOption {
   value: string
@@ -80,13 +81,10 @@ export const SOAP_PASSWORD_TYPE_OPTIONS: readonly OverrideOption[] = [
   { value: 'digest', label: 'Digest' },
 ]
 
-/** HTTP proxy modes, with one wording on the Author, scenario and debugger surfaces. */
-export const PROXY_MODE_OPTIONS: readonly OverrideOption[] = [
-  { value: 'none', label: 'No proxy' },
-  { value: 'system', label: 'System / environment proxy' },
-  { value: 'pac', label: 'PAC script' },
-  { value: 'custom', label: 'Custom proxy' },
-]
+// The proxy mode list and its helpers live in ../proxyModeModel, which imports
+// nothing, so modules on the Scripts library route can use them without
+// pulling this file's catalog imports into that route.
+export { PROXY_MODE_OPTIONS, normalizedProxyMode, unknownProxyMode, unsetProxyModeLabel }
 
 /** HTTP authentication schemes; "None" (the explicit empty value) is offered apart from these. */
 export const AUTH_TYPE_OPTIONS: readonly OverrideOption[] = [

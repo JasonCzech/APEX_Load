@@ -14,9 +14,10 @@ func TestHTTPProxyCredentialsActiveMatchesRuntimeProxyModes(t *testing.T) {
 		label  string
 	}{
 		{mode: "custom", url: "http://proxy.example.test:8080", active: true, label: "Custom"},
+		{mode: "CUSTOM", url: "http://proxy.example.test:8080", active: true, label: "Custom"},
 		{mode: " custom ", active: true, label: "Custom"},
 		{mode: "", url: "http://proxy.example.test:8080", active: true, label: "Custom"},
-		{mode: "", url: "  ", active: false, label: "No proxy"},
+		{mode: "", url: "  ", active: false, label: "Default"},
 		{mode: "none", url: "http://proxy.example.test:8080", active: false, label: "No proxy"},
 		{mode: "system", url: "http://proxy.example.test:8080", active: false, label: "System"},
 		{mode: "pac", active: false, label: "PAC"},

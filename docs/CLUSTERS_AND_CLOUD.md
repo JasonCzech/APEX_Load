@@ -678,6 +678,11 @@ origins, requires a target-scoped enrollment token, and additionally requires
 the persisted launch ID and nonce for burst workers. Production generators
 refuse plaintext or tokenless reverse connections.
 
+The generator dials the controller through its `HTTP_PROXY`/`HTTPS_PROXY`
+unless `NO_PROXY` matches the controller host. Set
+`APEXLOAD_REVERSE_GENERATOR_PROXY=off` on the generator to dial directly. The
+startup log line shows the value in effect as `reverse_generator_proxy_mode`.
+
 Reverse generator IDs are permanently bound to their execution target across
 reconnects and controller restarts. IDs must be 1–256 characters using ASCII
 letters, digits, dots, underscores, or hyphens; use a fresh ID when moving a

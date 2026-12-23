@@ -685,7 +685,7 @@ func dynatraceEnvironmentRequest(ctx context.Context, runner *TestRunner, cfg *D
 	}
 	req.Header.Set("Authorization", "Api-Token "+token)
 	if client == nil {
-		client = newHostAllowlistedHTTPClient([]string{parsed.Hostname()}, 8*time.Second)
+		client = newHostAllowlistedHTTPClient("dynatrace_monitoring", []string{parsed.Hostname()}, 8*time.Second)
 	}
 	return client.Do(req)
 }
@@ -939,7 +939,7 @@ func executeDynatraceDQL(ctx context.Context, runner *TestRunner, cfg *Dynatrace
 		return nil, err
 	}
 	if client == nil {
-		client = newHostAllowlistedHTTPClient([]string{parsed.Hostname()}, 8*time.Second)
+		client = newHostAllowlistedHTTPClient("dynatrace_monitoring", []string{parsed.Hostname()}, 8*time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1041,7 +1041,7 @@ func applyDynatracePlatformAuthentication(ctx context.Context, runner *TestRunne
 			tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			tokenClient := client
 			if tokenClient == nil {
-				tokenClient = newHostAllowlistedHTTPClient([]string{"sso.dynatrace.com"}, 8*time.Second)
+				tokenClient = newHostAllowlistedHTTPClient("dynatrace_monitoring", []string{"sso.dynatrace.com"}, 8*time.Second)
 			}
 			response, requestErr := tokenClient.Do(tokenReq)
 			if requestErr != nil {

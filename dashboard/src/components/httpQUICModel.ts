@@ -83,7 +83,7 @@ export function integratedHTTPAuth(type?: string): boolean {
 
 /** A custom proxy route: proxy mode unset or custom with a proxy URL. */
 export function customProxyRoute(http?: Pick<HTTPConfig, 'proxy_mode' | 'proxy'> | null): boolean {
-  const mode = (http?.proxy_mode ?? '').trim()
+  const mode = (http?.proxy_mode ?? '').trim().toLowerCase()
   return (mode === '' || mode === 'custom') && Boolean(http?.proxy?.url?.trim())
 }
 

@@ -448,7 +448,9 @@ Settings:
   all-digit value is read as a number) to roll the controller and generator
   pods, or restart them yourself.
 - `proxy.*`: pod-level `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (upper and lower
-  case), `APEXLOAD_INTEGRATION_PROXY` (`controller`), and
+  case), `APEXLOAD_INTEGRATION_PROXY` (`controller`; `off`, `env`, or
+  `env-strict`, which refuses integration targets the controller cannot
+  resolve and check instead of forwarding them to the proxy unchecked), and
   `APEXLOAD_HTTP_PROXY_MODE_DEFAULT` (`controller` and `generator`), with
   independent `controllerEnabled` / `generatorEnabled` toggles for
   `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (explicit `httpEngineDefaultMode` and

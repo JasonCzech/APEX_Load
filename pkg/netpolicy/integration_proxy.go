@@ -2,7 +2,6 @@ package netpolicy
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/idna"
 )
 
@@ -23,38 +21,51 @@ import (
 // Default ("off" or unset) preserves direct IP-pinned dialing.
 const IntegrationProxyEnv = "APEXLOAD_INTEGRATION_PROXY"
 
-// IntegrationProxyMode returns the normalized mode ("off" or "env") and
-// whether the configured environment value is valid.
+// Values of IntegrationProxyEnv. "env" forwards a target whose name cannot be
+// resolved locally, because the proxy may be the only resolver that knows it;
+// "env-strict" refuses it, because its address could not be checked.
+const (
+	IntegrationProxyModeOff       = "off"
+	IntegrationProxyModeEnv       = "env"
+	IntegrationProxyModeEnvStrict = "env-strict"
+)
+
+// ValidateIntegrationProxyMode reports an invalid IntegrationProxyEnv value
+// without echoing it, since a proxy URL with credentials may be there by mistake.
+func ValidateIntegrationProxyMode() error {
+	if _, valid := IntegrationProxyMode(); !valid {
+		return fmt.Errorf("invalid %s value: must be %q, %q, or %q", IntegrationProxyEnv,
+			IntegrationProxyModeOff, IntegrationProxyModeEnv, IntegrationProxyModeEnvStrict)
+	}
+	return nil
+}
+
+// IntegrationProxyMode returns the normalized mode ("off", "env" or
+// "env-strict") and whether the configured environment value is valid.
 func IntegrationProxyMode() (mode string, valid bool) {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv(IntegrationProxyEnv)))
 	switch raw {
-	case "", "off":
-		return "off", true
-	case "env":
-		return "env", true
+	case "", IntegrationProxyModeOff:
+		return IntegrationProxyModeOff, true
+	case IntegrationProxyModeEnv, IntegrationProxyModeEnvStrict:
+		return raw, true
 	default:
 		return "invalid", false
 	}
 }
 
-// HasEnvProxy reports whether any HTTP(S)_PROXY or NO_PROXY environment
-// variable is configured (non-empty after trimming). It never returns values.
-func HasEnvProxy() (hasHTTP, hasHTTPS, hasNoProxy bool) {
-	hasHTTP = strings.TrimSpace(os.Getenv("HTTP_PROXY")) != "" || strings.TrimSpace(os.Getenv("http_proxy")) != ""
-	hasHTTPS = strings.TrimSpace(os.Getenv("HTTPS_PROXY")) != "" || strings.TrimSpace(os.Getenv("https_proxy")) != ""
-	hasNoProxy = strings.TrimSpace(os.Getenv("NO_PROXY")) != "" || strings.TrimSpace(os.Getenv("no_proxy")) != ""
-	return hasHTTP, hasHTTPS, hasNoProxy
-}
-
 // IntegrationProxyPolicy defines the pre-CONNECT target check performed before
 // routing an outbound integration request through an environment HTTP(S) proxy.
 //
-// Trade-off: when APEXLOAD_INTEGRATION_PROXY=env, the proxy itself resolves
-// DNS and initiates the TCP connection to the target, so local DNS pinning is
-// advisory rather than TOCTOU-proof. Hostnames that fail local DNS lookup
-// (split-horizon corporate DNS) are permitted to proceed to the proxy; the
-// proxy's own egress allowlist is the authoritative enforcement point.
+// Trade-off: the proxy itself resolves DNS and initiates the TCP connection to
+// the target, so the local address check is advisory rather than TOCTOU-proof;
+// the proxy's own egress allowlist is the authoritative enforcement point. With
+// APEXLOAD_INTEGRATION_PROXY=env, hostnames that fail local DNS lookup
+// (split-horizon corporate DNS) proceed to the proxy with a logged warning;
+// env-strict refuses them.
 type IntegrationProxyPolicy struct {
+	// Integration names the client in logs, for example "confluence".
+	Integration string
 	// CheckTargetHost optionally validates the literal target hostname before
 	// DNS lookup (for example, Confluence's configured-host match).
 	CheckTargetHost func(host string) error
@@ -89,11 +100,14 @@ type integrationProxyRoundTripper struct {
 	base      *http.Transport
 	proxyFunc func(*url.URL) (*url.URL, error)
 	policy    IntegrationProxyPolicy
-	lookup    lookupNetIPFunc
+	strict    bool
+	targets   *integrationTargetResolver
+	skipLog   *unresolvedTargetLogger
 }
 
 // WrapIntegrationTransport wraps base so outbound integration requests honor
-// HTTP_PROXY / HTTPS_PROXY / NO_PROXY when APEXLOAD_INTEGRATION_PROXY=env.
+// HTTP_PROXY / HTTPS_PROXY / NO_PROXY when APEXLOAD_INTEGRATION_PROXY is env or
+// env-strict.
 //
 // When unset or "off", base.Proxy is forced to nil and base is returned
 // directly. Any other value fails closed on every request.
@@ -102,25 +116,38 @@ type integrationProxyRoundTripper struct {
 // for the proxy TLS handshake itself (so custom RootCAs, InsecureSkipVerify,
 // or mTLS client certs configured for the target also apply to the proxy hop).
 func WrapIntegrationTransport(base *http.Transport, policy IntegrationProxyPolicy) http.RoundTripper {
-	mode, valid := IntegrationProxyMode()
-	if !valid {
-		return errorRoundTripper{
-			err: fmt.Errorf("invalid %s value: must be \"off\" or \"env\"", IntegrationProxyEnv),
-		}
+	if err := ValidateIntegrationProxyMode(); err != nil {
+		return errorRoundTripper{err: err}
 	}
-	if mode == "off" {
+	mode, _ := IntegrationProxyMode()
+	if mode == IntegrationProxyModeOff {
 		base.Proxy = nil
 		return base
 	}
-	return wrapIntegrationTransportWithEnv(base, httpproxy.FromEnvironment().ProxyFunc(), policy, net.DefaultResolver.LookupNetIP)
+	rt := newIntegrationProxyRoundTripper(base, EnvironmentProxy(), policy, net.DefaultResolver.LookupNetIP)
+	rt.strict = mode == IntegrationProxyModeEnvStrict
+	rt.targets = defaultIntegrationTargets
+	rt.skipLog = defaultUnresolvedTargetLogger
+	return rt
 }
 
+// wrapIntegrationTransportWithEnv is the "env" mode transport with its own
+// resolver, for tests.
 func wrapIntegrationTransportWithEnv(
 	base *http.Transport,
 	proxyFunc func(*url.URL) (*url.URL, error),
 	policy IntegrationProxyPolicy,
 	lookup lookupNetIPFunc,
 ) http.RoundTripper {
+	return newIntegrationProxyRoundTripper(base, proxyFunc, policy, lookup)
+}
+
+func newIntegrationProxyRoundTripper(
+	base *http.Transport,
+	proxyFunc func(*url.URL) (*url.URL, error),
+	policy IntegrationProxyPolicy,
+	lookup lookupNetIPFunc,
+) *integrationProxyRoundTripper {
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupNetIP
 	}
@@ -159,7 +186,8 @@ func wrapIntegrationTransportWithEnv(
 		base:      base,
 		proxyFunc: proxyFunc,
 		policy:    policy,
-		lookup:    lookup,
+		targets:   newIntegrationTargetResolver(lookup),
+		skipLog:   newUnresolvedTargetLogger(),
 	}
 }
 
@@ -181,9 +209,8 @@ func (rt *integrationProxyRoundTripper) RoundTrip(req *http.Request) (*http.Resp
 	}()
 	proxyURL, err := rt.proxyFunc(req.URL)
 	if err != nil {
-		// Do not wrap the raw httpproxy error, which quotes the proxy URL and
-		// can expose embedded credentials.
-		return nil, errors.New("invalid integration proxy configuration")
+		// A raw httpproxy error quotes the proxy URL with its credentials.
+		return nil, fmt.Errorf("invalid integration proxy configuration: %w", fixedProxyError(err))
 	}
 	if proxyURL == nil {
 		// Direct (NO_PROXY or unproxied scheme): strip any inherited capability
@@ -270,27 +297,17 @@ func (rt *integrationProxyRoundTripper) validateTargetPreConnect(ctx context.Con
 		}
 		return nil
 	}
-	// Bound the advisory DNS lookup so proxy-only networks that blackhole
-	// external DNS do not exhaust the entire request timeout before reaching
-	// the proxy (including short 1-2s client timeouts). Only abort if the
-	// parent request context itself was canceled.
-	lookupTimeout := advisoryDNSLookupTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		if remaining := time.Until(deadline); remaining <= 0 {
-			return context.DeadlineExceeded
-		} else if half := remaining / 2; half < lookupTimeout {
-			lookupTimeout = half
-		}
+	ips, fresh, err := rt.targets.resolve(ctx, dnsLookupHost(asciiHost, cleanASCII))
+	if err != nil {
+		return err
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	ips, err := rt.lookup(lookupCtx, "ip", dnsLookupHost(asciiHost, cleanASCII))
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+	if !fresh && rt.strict {
+		return &UnresolvedIntegrationTargetError{Host: asciiHost}
 	}
-	if err != nil || len(ips) == 0 {
-		// Split-horizon corporate DNS or blackholed external DNS: allow
-		// unresolved non-IP, non-localhost hostnames to be resolved by the proxy.
+	if len(ips) == 0 {
+		// Split-horizon corporate DNS or blackholed external DNS: let the proxy
+		// resolve the name, and say that nothing checked its address.
+		rt.skipLog.skipped(rt.policy.Integration, asciiHost)
 		return nil
 	}
 	for _, ip := range ips {
@@ -298,6 +315,10 @@ func (rt *integrationProxyRoundTripper) validateTargetPreConnect(ctx context.Con
 		if !rt.policy.AllowTargetAddr(host, unmapped) {
 			return fmt.Errorf("outbound connection to %s (%s) blocked by network policy", host, unmapped)
 		}
+	}
+	if !fresh {
+		// Only an earlier answer passed; the current address is unknown.
+		rt.skipLog.skipped(rt.policy.Integration, asciiHost)
 	}
 	return nil
 }
@@ -349,8 +370,6 @@ func dialValidatedProxy(
 	}
 	return nil, lastErr
 }
-
-const advisoryDNSLookupTimeout = 2 * time.Second
 
 var (
 	thisNetworkPrefix    = netip.MustParsePrefix("0.0.0.0/8")

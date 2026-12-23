@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -18,9 +17,9 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/fileasset"
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/protocol/httpcontract"
-	"golang.org/x/net/http/httpproxy"
 )
 
 type transportConfig struct {
@@ -407,17 +406,21 @@ func applyHTTPVersion(transport *http.Transport, config map[string]any) (string,
 	return version, nil
 }
 
-const httpProxyModeDefaultEnv = "APEXLOAD_HTTP_PROXY_MODE_DEFAULT"
+// ProxyModeDefaultEnv sets the proxy mode of scripts that leave proxy_mode unset
+// and have no proxy_url.
+const ProxyModeDefaultEnv = "APEXLOAD_HTTP_PROXY_MODE_DEFAULT"
 
-func defaultHTTPProxyModeFromEnv() (string, error) {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv(httpProxyModeDefaultEnv)))
+// DefaultProxyModeFromEnv returns that mode, "none" or "system". The error does
+// not echo the configured value.
+func DefaultProxyModeFromEnv() (string, error) {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(ProxyModeDefaultEnv)))
 	switch raw {
 	case "", "none":
 		return "none", nil
 	case "system":
 		return "system", nil
 	default:
-		return "", fmt.Errorf("invalid %s value: must be \"none\" or \"system\"", httpProxyModeDefaultEnv)
+		return "", fmt.Errorf("invalid %s value: must be \"none\" or \"system\"", ProxyModeDefaultEnv)
 	}
 }
 
@@ -439,7 +442,7 @@ func applyProxy(transport *http.Transport, config map[string]any) (string, error
 		// Custom proxy stays URL-driven below.
 	case "":
 		if proxyURL == "" {
-			defaultMode, err := defaultHTTPProxyModeFromEnv()
+			defaultMode, err := DefaultProxyModeFromEnv()
 			if err != nil {
 				return "", err
 			}
@@ -465,10 +468,14 @@ func applyProxy(transport *http.Transport, config map[string]any) (string, error
 
 	parsedProxy, err := url.Parse(proxyURL)
 	if err != nil {
-		return "", fmt.Errorf("parse proxy URL: %w", err)
+		// A url.Error quotes the URL with its credentials.
+		return "", fmt.Errorf("proxy URL is not a valid URL")
 	}
 	if parsedProxy.Host == "" {
 		return "", fmt.Errorf("proxy URL must be absolute and include a host")
+	}
+	if err := netpolicy.CheckProxyURL(parsedProxy); err != nil {
+		return "", err
 	}
 	switch strings.ToLower(parsedProxy.Scheme) {
 	case "http", "https", "socks5", "socks5h":
@@ -492,15 +499,16 @@ func applyProxy(transport *http.Transport, config map[string]any) (string, error
 // later protocol instances depend on initialization order if an embedding host
 // updates its environment between runs.
 func systemProxyFromEnvironment() func(*http.Request) (*url.URL, error) {
-	proxyForURL := httpproxy.FromEnvironment().ProxyFunc()
+	proxyForURL := netpolicy.EnvironmentProxy()
 	return func(req *http.Request) (*url.URL, error) {
 		if req == nil || req.URL == nil {
 			return nil, nil
 		}
 		proxyURL, err := proxyForURL(req.URL)
 		if err != nil {
-			// Do not expose raw httpproxy errors, which can quote credentialed proxy URLs.
-			return nil, errors.New("invalid system proxy configuration")
+			// EnvironmentProxy's errors are fixed texts. A raw httpproxy error would
+			// quote the proxy URL with its credentials.
+			return nil, fmt.Errorf("invalid system proxy configuration: %w", err)
 		}
 		return proxyURL, nil
 	}

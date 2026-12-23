@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/netpolicy"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -130,6 +131,9 @@ func validateConfluenceAttachments(attachments []confluenceAttachment, maxAttach
 func classifyConfluenceTransportError(prefix string, err error) error {
 	if err == nil {
 		return nil
+	}
+	if refused := netpolicy.UnresolvedIntegrationTarget(err); refused != nil {
+		return fmt.Errorf("%s: %w", prefix, refused)
 	}
 	msg := err.Error()
 	if strings.Contains(msg, "outside approved network policy") || strings.Contains(msg, "blocked by network policy") || strings.Contains(msg, "destination host mismatch") {

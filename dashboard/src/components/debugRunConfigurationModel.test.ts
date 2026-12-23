@@ -86,8 +86,13 @@ describe('debug run configuration', () => {
 
   it('shows a proxy URL without a proxy mode as the custom proxy the engine uses', () => {
     expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('Custom proxy (http://p.test:8080)')
-    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE }).proxy).toBe('No proxy')
+    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE }).proxy).toBe('Default')
+    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE, httpProxyModeDefault: 'none' }).proxy).toBe('No proxy (fleet default)')
+    expect(debugHttpRunConfiguration({ script: { base_url: '' }, engine: ENGINE, httpProxyModeDefault: 'system' }).proxy).toBe('System / environment proxy (fleet default)')
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'none' } }, engine: ENGINE, httpProxyModeDefault: 'system' }).proxy).toBe('No proxy')
     expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'none', proxy: { url: 'http://p.test:8080' } } }, engine: ENGINE }).proxy).toBe('No proxy (http://p.test:8080)')
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'wpad' } }, engine: ENGINE, httpProxyModeDefault: 'system' }).proxy).toBe('Unknown (wpad), used as no proxy')
+    expect(debugHttpRunConfiguration({ script: { base_url: '', http: { proxy_mode: 'NONE' } }, engine: ENGINE, httpProxyModeDefault: 'system' }).proxy).toBe('No proxy')
     const session = setSessionOverride(undefined, 'http.proxy.url', 'http://session-proxy.test:3128')
     expect(debugHttpRunConfiguration({ session, script: { base_url: '' }, engine: ENGINE }).proxy).toBe('Custom proxy (http://session-proxy.test:3128 (session override))')
   })

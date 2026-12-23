@@ -248,7 +248,7 @@ var coreConfigRichHelpEntries = []ConfigFieldRichHelp{
 		WhatItDoes:   "Determines whether outbound HTTP requests connect directly or route through a corporate/forward proxy.",
 		Implications: "Proxy routing forces traffic onto TCP (`auto+h3` skips QUIC and exact HTTP/3 rejects custom proxy URLs).",
 		OptionNotes: map[string]string{
-			"":       "Default/auto: routes through `config.http.proxy.url` if set, otherwise connects directly.",
+			"":       "Default/auto: routes through `config.http.proxy.url` if set, otherwise follows the fleet default (`APEXLOAD_HTTP_PROXY_MODE_DEFAULT`: `none` connects directly, `system` uses the environment proxy).",
 			"none":   "Always connects directly to target hosts, ignoring any saved proxy URL or process proxy environment variables.",
 			"system": "Snapshots the controller/generator process `HTTP_PROXY`/`HTTPS_PROXY` and `NO_PROXY` environment settings when VUsers initialize.",
 			"custom": "Requires an explicit `config.http.proxy.url` (`http://`, `https://`, `socks5://`, or `socks5h://`) with optional bypass hosts.",

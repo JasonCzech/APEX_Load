@@ -4,7 +4,7 @@ import type { DebugRunRecord } from './debuggerExperience'
 import { formatOverrideValue } from './runtime-settings/scenarioOverrideValues'
 import { effectiveRuntimeSection, isFieldOverridden } from './runtimeSettingsModel'
 import { ENGINE_RETRY_DELAY_MS, formatMillisecondsWithHint, formatPacingTiming } from './runtimeTiming'
-import { PROXY_MODE_OPTIONS, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
+import { PROXY_MODE_OPTIONS, normalizedProxyMode, unknownProxyMode, RETRY_BACKOFF_OPTIONS } from './runtime-settings/scenarioOverrideOptions'
 import { runtimeConfigFieldLabel } from '../types/generated/runtimeConfigCatalog'
 import { effectiveThinkTimeLabel } from './runtimeWorkspaceModel'
 import { ENGINE_DEFAULTS_FALLBACK } from './debugEngineDefaults'
@@ -25,6 +25,8 @@ export interface DebugRunConfigurationLayers {
   session?: DebugSessionOverrideDraft
   script: ScriptConfig
   engine?: ScriptConfig
+  /** The fleet's proxy mode for a script that sets none; undefined while unknown. */
+  httpProxyModeDefault?: 'none' | 'system'
 }
 
 export const SESSION_OVERRIDE_MARK = ' (session override)'
@@ -140,11 +142,14 @@ export function debugHttpRunConfiguration(layers: DebugRunConfigurationLayers): 
 // (applyProxy in pkg/protocol/http/config.go, dsl.HTTPProxyModeLabel).
 function proxyModeLabel(layers: DebugRunConfigurationLayers, proxyURL: Resolved): string {
   const mode = resolveDebugRunValue('http.proxy_mode', layers)
-  const set = typeof mode.value === 'string' ? mode.value.trim() : ''
+  const set = normalizedProxyMode(mode.value)
+  const unknown = unknownProxyMode(mode.value)
   const label = (value: string) => PROXY_MODE_OPTIONS.find(option => option.value === value)?.label ?? value
+  if (unknown) return shown(mode, `Unknown (${unknown}), used as no proxy`)
   if (set) return shown(mode, label(set))
   const hasURL = typeof proxyURL.value === 'string' && proxyURL.value.trim() !== ''
-  return shown(mode, label(hasURL ? 'custom' : 'none'))
+  if (hasURL) return shown(mode, label('custom'))
+  return layers.httpProxyModeDefault ? `${label(layers.httpProxyModeDefault)} (fleet default)` : 'Default'
 }
 
 /** The base URL a run of the session targets, or undefined when the session does not override it. */

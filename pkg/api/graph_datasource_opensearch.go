@@ -31,7 +31,7 @@ func newOpenSearchTrafficProfileSource(settings OpenSearchSettings) *openSearchT
 	}
 	return &openSearchTrafficProfileSource{
 		settings: settings,
-		client:   newHostAllowlistedHTTPClient(settings.allowlistHosts(), time.Duration(settings.TimeoutSeconds)*time.Second),
+		client:   newHostAllowlistedHTTPClient("opensearch", settings.allowlistHosts(), time.Duration(settings.TimeoutSeconds)*time.Second),
 		allow:    allow,
 	}
 }
