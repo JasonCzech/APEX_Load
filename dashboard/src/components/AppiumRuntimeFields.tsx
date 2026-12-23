@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
 import MillisecondsInput from './MillisecondsInput'
@@ -19,7 +19,9 @@ function formatObject(value?: Record<string, unknown>): string {
  * A JSON object edited as text: a draft that does not parse stays here, with
  * the reason, until it does.
  */
-function JSONObjectField({ name, rows, value, hint, onChange }: {
+function JSONObjectField({ id, name, rows, value, hint, onChange }: {
+  /** Ties the field to a label that names it with htmlFor. */
+  id?: string
   name: string
   rows: number
   value?: Record<string, unknown>
@@ -64,7 +66,7 @@ function JSONObjectField({ name, rows, value, hint, onChange }: {
 
   return (
     <>
-      <textarea rows={rows} value={draft} onChange={e => edit(e.target.value)} aria-invalid={!!draftError} spellCheck={false} />
+      <textarea id={id} rows={rows} value={draft} onChange={e => edit(e.target.value)} aria-invalid={!!draftError} spellCheck={false} />
       {draftError
         ? <span className="field-error" role="alert">{draftError}</span>
         : <span className="field-hint">{hint}</span>}
@@ -93,6 +95,7 @@ export default function AppiumRuntimeFields({
   const providerName = (current.provider?.name || '').trim().toLowerCase()
   const cloud = appiumDeviceCloud(providerName)
   const providerOptions = current.provider?.options
+  const providerOptionsId = useId()
   // Options by cloud, so a change of provider and back loses nothing.
   const optionsByCloud = useRef<Record<string, Record<string, unknown>>>({})
   const lastCloud = useRef('')
@@ -155,10 +158,11 @@ export default function AppiumRuntimeFields({
             </span>
           </label>
           {(cloud || providerOptions) && (
-            <label className="full-width" data-catalog-path="config.appium.provider.options">
+            <label className="full-width" htmlFor={providerOptionsId} data-catalog-path="config.appium.provider.options">
               <span>Device cloud options (JSON)</span>
               <JSONObjectField
                 key={providerName}
+                id={providerOptionsId}
                 name="Device cloud options"
                 rows={4}
                 value={providerOptions}
