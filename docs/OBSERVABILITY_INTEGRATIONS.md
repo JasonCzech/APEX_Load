@@ -507,6 +507,29 @@ without links and with `links_unavailable`.
   - bounded Azure Log Analytics queries;
   - an IBM MQ PCF queue-depth reader on the messaging management pipeline.
 
+### Collector specifications
+
+Each reader below was specified before it was written. None has been run against
+a live system by this project unless its qualification record says so.
+
+#### Broker state as root-cause series
+
+- **Purpose.** Every archived management poll (Kafka offsets, Service Bus
+  runtime, Solace SEMP) is evidence for root-cause analysis, not only a
+  monitoring view.
+- **Source.** The run archive's `monitor_management` file. Nothing is collected
+  again and no broker is contacted; the monitor points that repeat a snapshot
+  are skipped so that a measure is not judged twice.
+- **Series.** `depth`, `lag`, `dead_letter` and `transfer_dead_letter`, one per
+  entity, connected to a dependency only by its exact name. A failed or stale
+  poll is a gap, never a zero.
+- **Not series.** Sizes in bytes, scheduled and transfer counts, and raw offsets
+  stay in the snapshot: none says by itself that messages wait or are lost.
+- **Bounds.** 128 entities, the run's own first, and what the series budget
+  leaves (`management_series_truncated`).
+- A new management kind must be read here in the change that adds it.
+  [Root cause analysis](ROOT_CAUSE_ANALYSIS.md) describes how each is judged.
+
 ### Messaging trace carriers
 
 Messaging scripts opt in per script with `config.observability.trace_carrier:

@@ -21,13 +21,14 @@ import (
 )
 
 // Messaging limitations: queues left out, intervals or polls that lost part of
-// what they measured, observations too old to use, and broker entities no
-// request of the run names.
+// what they measured, observations too old to use, broker entities no request
+// of the run names, and brokers' series the series budget had no room for.
 const (
 	limitationMessagingDimensionsCut = "messaging_dimensions_cut"
 	limitationMessagingIncomplete    = "messaging_evidence_incomplete"
 	limitationBrokerSnapshotStale    = "broker_snapshot_stale"
 	limitationBrokerEntityUnmatched  = "broker_entity_unmatched"
+	limitationManagementSeriesCut    = "management_series_truncated"
 )
 
 // managementMetricVersion marks the monitor points that repeat what the
@@ -481,6 +482,8 @@ type brokerStats struct {
 	entity brokerEntity
 	labels []string
 	peak   float64
+	// transfer says a message the queue forwards could not be delivered.
+	transfer bool
 	// seen are the partitions listed, and lags how often each one's lag was
 	// known per isolation.
 	seen map[int32]bool
@@ -531,14 +534,14 @@ func observedInteger(v analysis.ManagementInteger) (float64, bool) {
 
 // brokerPoll is what one snapshot says of one entity.
 type brokerPoll struct {
-	depth, lag, dead  float64
-	hasDepth, hasDead bool
-	partitions        map[int32]bool
+	depth, lag, dead, transfer     float64
+	hasDepth, hasDead, hasTransfer bool
+	partitions                     map[int32]bool
 }
 
 // readBrokerSeries reads the message brokers' own state of the run's queues
 // from the management snapshots: their depth, a consumer group's lag over all
-// of its partitions, and dead letters. An entity named exactly as a dependency
+// of its partitions, and dead letters, those of forwarded messages apart. An entity named exactly as a dependency
 // of the run belongs to it. A poll that observed nothing, or only what was
 // older than the time between polls, is a gap.
 func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, clients *messagingCollector, budgeter *rca.Budgeter, limit, maxPoints int) ([]rca.Series, int, []rca.Limitation, error) {
@@ -610,7 +613,9 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 			case row.ServiceBusRuntime != nil:
 				active, _ := observedInteger(row.ServiceBusRuntime.Active)
 				dead, _ := observedInteger(row.ServiceBusRuntime.DeadLetter)
-				e.peak = max(e.peak, active, dead)
+				transfer, _ := observedInteger(row.ServiceBusRuntime.TransferDeadLetter)
+				e.transfer = e.transfer || transfer > 0
+				e.peak = max(e.peak, active, dead, transfer)
 			case row.SolaceSEMP != nil:
 				depth, _ := observedInteger(row.SolaceSEMP.Depth)
 				e.peak = max(e.peak, depth)
@@ -706,6 +711,7 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 			case row.ServiceBusRuntime != nil:
 				p.depth, p.hasDepth = observedInteger(row.ServiceBusRuntime.Active)
 				p.dead, p.hasDead = observedInteger(row.ServiceBusRuntime.DeadLetter)
+				p.transfer, p.hasTransfer = observedInteger(row.ServiceBusRuntime.TransferDeadLetter)
 			case row.SolaceSEMP != nil:
 				p.depth, p.hasDepth = observedInteger(row.SolaceSEMP.Depth)
 			}
@@ -729,6 +735,9 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 			point("depth", signatures.KindQueueDepth, p.depth, p.hasDepth)
 			if e.entity.kind == analysis.ManagementKindServiceBus {
 				point("dead_letter", signatures.KindDeadLetters, p.dead, p.hasDead)
+				if e.transfer {
+					point("transfer_dead_letter", signatures.KindDeadLetters, p.transfer, p.hasTransfer)
+				}
 			}
 		}
 		count := staleness[s.SourceID]
@@ -756,7 +765,7 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 		limitations = append(limitations, rca.Limitation{Code: limitationMessagingIncomplete, Detail: fmt.Sprintf("%d partitions seldom or never reported both a committed offset and an end, so they are not in their consumer group's lag", silent)})
 	}
 	if reader.droppedSeries > 0 {
-		limitations = append(limitations, rca.Limitation{Code: limitationMessagingDimensionsCut, Detail: fmt.Sprintf("the series budget left out %d series of the brokers' state", reader.droppedSeries)})
+		limitations = append(limitations, rca.Limitation{Code: limitationManagementSeriesCut, Detail: fmt.Sprintf("the series budget left out %d series of the brokers' state", reader.droppedSeries)})
 	}
 	out := slices.DeleteFunc(reader.list(), func(s rca.Series) bool {
 		return !slices.ContainsFunc(s.Points, func(p rca.SeriesPoint) bool { return p.Valid })

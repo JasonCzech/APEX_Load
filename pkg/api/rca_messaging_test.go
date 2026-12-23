@@ -320,7 +320,7 @@ func TestRCABrokerBounds(t *testing.T) {
 	if _, ok := series["dependency/jms_queue:q000/broker/depth"]; !ok || len(series) != 2*rca.MaxBrokerEntities || !strings.Contains(limitations[0].Detail, "20 more were left out") {
 		t.Fatalf("%d series: %+v", len(series), limitations)
 	}
-	if series, limitations = readBrokers(t, polls, 3); len(series) != 3 || !strings.Contains(limitationCodes(limitations), limitationMessagingDimensionsCut+","+limitationBrokerEntityUnmatched) {
+	if series, limitations = readBrokers(t, polls, 3); len(series) != 3 || !strings.Contains(limitationCodes(limitations), limitationMessagingDimensionsCut+","+limitationBrokerEntityUnmatched) || !strings.Contains(limitationCodes(limitations), limitationManagementSeriesCut) {
 		t.Fatalf("%d series: %+v", len(series), limitations)
 	}
 	// Two brokers with a queue of the same name do not say which was used, and
@@ -334,6 +334,20 @@ func TestRCABrokerBounds(t *testing.T) {
 	failed := brokerPolls("bus-1", analysis.ManagementKindServiceBus, 60, func(int) []analysis.MessagingManagementRow { return nil })
 	if series, limitations = readBrokers(t, failed, -1); len(series) != 0 || limitationCodes(limitations) != limitationBrokerSnapshotStale {
 		t.Fatalf("%+v", limitations)
+	}
+}
+
+// Messages a queue forwards are dead-lettered apart from its own, and only
+// where some were.
+func TestRCABrokerTransferDeadLetters(t *testing.T) {
+	series, limitations := readBrokers(t, brokerPolls("bus-1", analysis.ManagementKindServiceBus, 60, func(i int) []analysis.MessagingManagementRow {
+		forwards, quiet := serviceBusRow("orders", 1, 0), serviceBusRow("invoices", 1, 0)
+		forwards.ServiceBusRuntime.TransferDeadLetter, quiet.ServiceBusRuntime.TransferDeadLetter = observedCount(float64(i/30)), observedCount(0)
+		return []analysis.MessagingManagementRow{forwards, quiet}
+	}), -1, messagingRow("Send", "jms_queue", "orders"), messagingRow("Send", "jms_queue", "invoices"))
+	s := series["dependency/jms_queue:orders/broker/transfer_dead_letter"]
+	if len(series) != 5 || s.Measures != signatures.KindDeadLetters || s.Points[0].Value != 0 || s.Points[len(s.Points)-1].Value != 2 || len(limitations) != 0 {
+		t.Fatalf("%d series, %+v, %+v", len(series), s, limitations)
 	}
 }
 

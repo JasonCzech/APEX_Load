@@ -266,8 +266,10 @@ evidence.
   `messaging_evidence_incomplete`.
   The message brokers' own state, from the archived management polls, gives
   `dependency/<label>/broker/<measure>`: `depth` (Service Bus active messages,
-  Solace), `dead_letter` (Service Bus) and `lag` (Kafka, summed over the
-  partitions of one consumer group and never across groups). A consumer group or
+  Solace), `dead_letter` (Service Bus), `transfer_dead_letter` (Service Bus:
+  messages the entity forwards that could not be delivered, only where some
+  were) and `lag` (Kafka, summed over the partitions of one consumer group and
+  never across groups). A consumer group or
   a subscription has its name before the measure. These are gauges at each
   poll. A poll that failed, that observed something longer ago than the time
   between polls, or that missed a partition of a group is a gap, never a zero
@@ -277,7 +279,9 @@ evidence.
   a compatible type, and no other broker has one of that name; otherwise its
   series is `broker/<source>/<entity>/<measure>`, connected to nothing
   (`broker_entity_unmatched`). At most 128 entities are read, the run's own
-  first. A change of fewer than about ten messages of depth or lag is noise.
+  first, and series the budget had no room for are counted
+  (`management_series_truncated`). A change of fewer than about ten messages of
+  depth or lag is noise.
   Brokers do not report rebalances here.
 - **Other protocols.** What the results of other protocols recorded of a
   dependency gives `dependency/<label>/<protocol>/<measure>`. Times can be
