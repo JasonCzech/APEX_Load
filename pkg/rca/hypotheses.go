@@ -413,7 +413,8 @@ func levelGroupAt(levels []LoadLevel, groups [][]int, at time.Time) []LoadLevel 
 }
 
 // addMovement folds one series' movement into a kind's: any movement counts,
-// and the kind is judged only when every series was.
+// and the kind is judged only when every series was. Counted
+// holds for series of one thing; onlyCounted tells it of several.
 func addMovement(into *signatures.Availability, state signatures.Availability) {
 	// One series that times what the others only count is enough.
 	into.Counted = state.Counted && (into.Counted || !into.Any)
@@ -578,6 +579,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		loadGroup := levelGroupAt(levels, groups, symptom.Onset)
 		around := map[string]*[2]signatures.Availability{}
 		moved := map[string]signatures.Availability{}
+		// The wait series connected, and all of them.
+		var waits [2][]Series
 		// Each event series gives one observation per symptom: its
 		// strongest burst at or before the onset (unordered with it), else
 		// its strongest after it, so bursts neither flood nor inflate.
@@ -634,12 +637,21 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if connected {
 				addMovement(&group[0], state)
 			}
+			if evidence == signatures.KindDBWait {
+				waits[1] = append(waits[1], s)
+				if connected {
+					waits[0] = append(waits[0], s)
+				}
+			}
 		}
 		for kind, group := range around {
 			available := ctx.Available[kind]
-			state := group[1]
+			state, of := group[1], waits[1]
 			if available.Connected {
-				state = group[0]
+				state, of = group[0], waits[0]
+			}
+			if kind == signatures.KindDBWait {
+				state.Counted = onlyCounted(of, graph)
 			}
 			available.Unjudged, available.Up, available.Down, available.EarlierUp, available.EarlierDown = state.Unjudged, state.Up, state.Down, state.EarlierUp, state.EarlierDown
 			available.Counted = state.Counted

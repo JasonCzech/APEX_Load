@@ -225,9 +225,9 @@ type Availability struct {
 	// symptom; EarlierUp and EarlierDown how long before its onset one had
 	// already moved, ahead of the window a cause may begin in.
 	Up, Down bool
-	// Counted means every series of the kind only counts how often it began:
-	// a few that lasted long leave such a count flat, so its silence shows
-	// nothing.
+	// Counted means something the kind was measured on had only how often it
+	// began counted, and nothing timed: a few that lasted long leave such a
+	// count flat, so its silence shows nothing.
 	Counted                bool
 	EarlierUp, EarlierDown time.Duration
 }
@@ -487,7 +487,7 @@ func (s Signature) Judge(ctx Context) Result {
 			r.Reasons = append(r.Reasons, indicator.Kind+" was not judged through the symptom's window")
 		case available.Counted:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
-			r.Reasons = append(r.Reasons, indicator.Kind+" was only counted: a few that lasted long would not have moved the count")
+			r.Reasons = append(r.Reasons, indicator.Kind+" was only counted where nothing timed it: a few that lasted long would not have moved the count")
 		default:
 			explained = true
 			if available.Connected {

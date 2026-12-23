@@ -28,17 +28,30 @@ func presetSeries(kind, unit, node string, bound, from, to float64, at int) Seri
 // dependency measured, whose latency rises at bucket 60, and judges them.
 func judgePresets(t *testing.T, signature string, series ...Series) (*Hypothesis, SignatureVerdict) {
 	t.Helper()
+	return judgeSharedPresets(t, signature, nil, series...)
+}
+
+// judgeSharedPresets is judgePresets where several things have some names. A
+// series measured by a source of its own is not the dependency's.
+func judgeSharedPresets(t *testing.T, signature string, shared []string, series ...Series) (*Hypothesis, SignatureVerdict) {
+	t.Helper()
 	const onset = 60
 	anomalies, base, _ := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 	anomalies = anomalies[:1]
 	anomalies[0].Onset, anomalies[0].End = detectStart.Add(onset*detectBucket), detectStart.Add(200*detectBucket)
 	found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: series})
 	for i := range series {
-		series[i].Nodes = append(series[i].Nodes, SourceNodeID("prom"))
+		source := "prom"
+		if series[i].Measured != nil {
+			source = series[i].Measured.Source
+		}
+		series[i].Nodes = append(series[i].Nodes, SourceNodeID(source))
 	}
 	graph, _ := BuildGraph(GraphInput{
-		Calls:   []GraphCall{{Transaction: "checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}},
-		Sources: []GraphSource{{ID: "prom", Provider: "prometheus", Label: "metrics", Service: "http:api.shop.local"}},
+		Calls:        []GraphCall{{Transaction: "checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}},
+		Sources:      []GraphSource{{ID: "prom", Provider: "prometheus", Label: "metrics", Service: "http:api.shop.local"}},
+		Observations: []GraphObservation{{SourceID: "prom", Provider: "prometheus", Infrastructure: map[string][]string{InfraHost: {"localhost"}}}},
+		SharedNames:  shared,
 	}, nil)
 	all := append(base[:1:1], series...)
 	hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), all, allJudged(all), graph, oneLevel(200), DefaultDetectParams, nil, nil, nil)
@@ -122,5 +135,58 @@ func TestThrottlingReadsItsOwnContainersCPU(t *testing.T) {
 	}
 	if h, v := judgePresets(t, "cpu_throttling", throttled(), presetSeries(signatures.KindCPU, "%", "payments", 100, 50, 10, 65)); confidenceOf(h) != ConfidenceMedium || len(v.Reasons) != 1 {
 		t.Errorf("its own CPU fell: %+v %+v", h, v)
+	}
+}
+
+// Two servers each have an exporter their own source scrapes on localhost.
+func TestWaitsOfAnotherDatabaseOfTheSameNameSayNothing(t *testing.T) {
+	const flat, rising = 0, 0.9
+	preset := func(kind, unit string, from, to float64, source string, labels map[string]string) Series {
+		s := presetSeries(kind, unit, "localhost", 0, from, to, 45)
+		s.ID += "/" + source + labels["cluster"]
+		s.Measured = &Measured{Source: source, Dimensions: labels}
+		return s
+	}
+	const notMeasured, rose = "waits were not measured", "waits rose too"
+	for name, c := range map[string]struct {
+		shared             bool
+		source             string
+		cluster            string
+		to                 float64
+		confidence, reason string
+	}{
+		"another's are flat":            {true, "other", "", flat, ConfidenceMedium, notMeasured},
+		"another's rose":                {true, "other", "", rising, ConfidenceMedium, notMeasured},
+		"its own are flat":              {true, "prom", "east", flat, ConfidenceHigh, ""},
+		"its own rose":                  {true, "prom", "east", rising, ConfidenceMedium, rose},
+		"another cluster's, one source": {true, "prom", "west", flat, ConfidenceMedium, notMeasured},
+		"one of the name, two sources":  {false, "other", "", flat, ConfidenceHigh, ""},
+	} {
+		var shared []string
+		if c.shared {
+			shared = []string{InfrastructureNodeID(InfraHost, "localhost")}
+		}
+		labels := map[string]string{"instance": "localhost:9104"}
+		if c.cluster != "" {
+			labels["cluster"] = c.cluster
+		}
+		h, v := judgeSharedPresets(t, "slow_query", shared,
+			preset(signatures.KindDBQueryTime, "ms", 4, 50, "prom", map[string]string{"instance": "localhost:9104", "cluster": "east"}),
+			preset(signatures.KindDBWait, "seconds/s", 0, c.to, c.source, labels))
+		reasons := strings.Join(v.Reasons, "; ")
+		if confidenceOf(h) != c.confidence || !strings.Contains(reasons, c.reason) || c.reason == "" && reasons != "" {
+			t.Errorf("%s: %q %q %+v", name, confidenceOf(h), reasons, h)
+		}
+	}
+}
+
+// One database's timed waits do not vouch for another whose waits are counted.
+func TestACountedDatabaseIsNotClearedByAnothersTime(t *testing.T) {
+	deadlocks := presetSeries(signatures.KindDBWait, "count", "postgres", 0, 0, 0, 45)
+	locks := presetSeries(signatures.KindDBWait, "seconds/s", "mysql", 0, 0, 0, 45)
+	for name, series := range map[string][]Series{"counted first": {deadlocks, locks}, "timed first": {locks, deadlocks}} {
+		if _, v := judgePresets(t, "database_wait", slices.Clone(series)...); v.Verdict != signatures.MissingEvidence || len(v.Reasons) != 1 || !strings.Contains(v.Reasons[0], "only counted") {
+			t.Errorf("%s: %+v", name, v)
+		}
 	}
 }

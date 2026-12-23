@@ -88,8 +88,18 @@ func beside(s Series, kind string, series []Series, moved map[string]signatures.
 	return out
 }
 
+// onlyCounted reports whether some of a kind's series only counts how often it
+// began and nothing times the same thing: another's time says nothing of it.
+func onlyCounted(waits []Series, graph Graph) bool {
+	return slices.ContainsFunc(waits, func(s Series) bool {
+		return !timed(s) && !slices.ContainsFunc(waits, func(other Series) bool { return timed(other) && sameThing(s, other, graph) })
+	})
+}
+
 // sameThing reports whether two series measure one thing: a graph node both
-// name or, where neither names one, one metric source.
+// name or, where neither names one, one metric source. A name that several
+// things have (localhost, a pod of two clusters) shows it only within one
+// source, and only when no label both have tells them apart.
 func sameThing(a, b Series, graph Graph) bool {
 	named := func(s Series) []string {
 		var out []string
@@ -100,9 +110,28 @@ func sameThing(a, b Series, graph Graph) bool {
 		}
 		return out
 	}
+	oneSource := a.Measured != nil && b.Measured != nil && a.Measured.Source != "" && a.Measured.Source == b.Measured.Source
 	of, other := named(a), named(b)
 	if len(of) == 0 && len(other) == 0 {
-		return a.Measured != nil && b.Measured != nil && a.Measured.Source != "" && a.Measured.Source == b.Measured.Source
+		return oneSource
 	}
-	return slices.ContainsFunc(of, func(n string) bool { return slices.Contains(other, n) })
+	ambiguous := false
+	for _, n := range of {
+		if !slices.Contains(other, n) {
+			continue
+		}
+		if graph.walk == nil || !graph.walk.shared[n] {
+			return true
+		}
+		ambiguous = true
+	}
+	if !ambiguous || !oneSource {
+		return false
+	}
+	for label, value := range a.Measured.Dimensions {
+		if v, both := b.Measured.Dimensions[label]; both && v != value {
+			return false
+		}
+	}
+	return true
 }

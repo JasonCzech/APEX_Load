@@ -1154,12 +1154,15 @@ errors, or falling throughput, on a transaction or action series.
     nothing measures for it: check it.
   - `slow_query`: a database's mean statement time rose. That time includes
     waiting, so the waits of the same database (a graph node both name, or one
-    source where neither names one) decide. When they rose too it costs 0.5.
+    source where neither names one) decide. A name that several things have
+    (`localhost`, a pod of two clusters) shows it only within one source, when
+    no label both series have differs; otherwise they count as not measured. When they rose too it costs 0.5.
     When they were not measured through the symptom's window, or only counted,
     the reasons say it cannot be told apart from `database_wait` and it is
     `medium` at most: a few long waits, or a lock held without a deadlock,
     leave a count of waits or deadlocks flat. For the same reason a flat count
-    is no evidence against `database_wait`; a flat time is. Competes with
+    is no evidence against `database_wait`; a flat time is, unless another
+    database's waits were only counted. Competes with
     `database_wait` and `disk_io_saturation`; wrong if statement time matches
     the baseline.
   - `replication_lag`: a database's replicas fell behind. Under a second
