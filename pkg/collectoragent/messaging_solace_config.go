@@ -124,7 +124,7 @@ func prepareSolaceManagementTarget(t *ManagementTarget) error {
 	return validateSolaceManagementTarget(t)
 }
 func validateSolaceManagementShape(t *ManagementTarget) error {
-	if t == nil || t.Solace == nil || t.Kafka != nil || t.ServiceBus != nil || t.Scope.Kind != analysis.ManagementKindSolace {
+	if t == nil || t.Solace == nil || t.Kafka != nil || t.ServiceBus != nil || t.IBMMQ != nil || t.Scope.Kind != analysis.ManagementKindSolace {
 		return solaceManagementConfigError()
 	}
 	if t.Scope.Validate() != nil || t.Identity.Validate() != nil {

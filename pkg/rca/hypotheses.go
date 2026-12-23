@@ -690,6 +690,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				fits[a.ID] = fit
 			}
+			if note := queueFull(a, symptom, s, evidence); note != "" && observed(a, s) == DirectionIncrease {
+				fit := fits[a.ID]
+				fit.note = note
+				fits[a.ID] = fit
+			}
 			if evidence == signatures.KindThreads && observed(a, s) == DirectionIncrease {
 				fit := threadFit(a, symptom, s)
 				if fit.slight {
@@ -870,7 +875,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	// ceiling is the most any connected observation's size allows.
 	var qualifying *signatures.Observation
 	ceiling := ConfidenceLow
-	var sized []string
+	var sized, noted []string
 	for _, o := range r.Supporting {
 		allFollow = allFollow && o.Order == signatures.Follows
 		h.Nodes = append(h.Nodes, causeNodes[o.AnomalyID]...)
@@ -885,6 +890,9 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		fit := fits[o.AnomalyID]
 		if fit.reason != "" {
 			sized = append(sized, fit.reason)
+		}
+		if fit.note != "" {
+			noted = append(noted, fit.note)
 		}
 		if o.Connected && (fit.ceiling == "" || confidenceOrder(fit.ceiling) < confidenceOrder(ceiling)) {
 			if ceiling = fit.ceiling; ceiling == "" {
@@ -962,7 +970,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 			h.ConfidenceReasons = append(h.ConfidenceReasons, "the evidence and the symptom began within their onsets' uncertainty, so their order is unknown")
 		}
 	}
-	h.ConfidenceReasons = slices.Concat(h.ConfidenceReasons, uniqueSorted(sized), r.Notes, r.Reasons)
+	h.ConfidenceReasons = slices.Concat(h.ConfidenceReasons, uniqueSorted(sized), uniqueSorted(noted), r.Notes, r.Reasons)
 	if signatures.Downstream(sig.Name) {
 		for _, indicator := range sig.Indicators {
 			if names := available[indicator.Kind].Unmeasured; names != "" {

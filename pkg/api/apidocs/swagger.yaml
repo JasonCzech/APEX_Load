@@ -89709,6 +89709,14 @@ paths:
                           entity:
                             type: object
                             properties:
+                              ibm_mq:
+                                type: object
+                                properties:
+                                  queue:
+                                    type: string
+                                  queue_manager:
+                                    type: string
+                                nullable: true
                               kafka:
                                 type: object
                                 properties:
@@ -89740,6 +89748,40 @@ paths:
                                   vpn:
                                     type: string
                                 nullable: true
+                          ibm_mq_queue:
+                            type: object
+                            properties:
+                              depth:
+                                type: object
+                                properties:
+                                  reason:
+                                    type: string
+                                  state:
+                                    type: string
+                                  value:
+                                    type: string
+                                    nullable: true
+                              max_depth:
+                                type: object
+                                properties:
+                                  reason:
+                                    type: string
+                                  state:
+                                    type: string
+                                  value:
+                                    type: string
+                                    nullable: true
+                              oldest_message_age_seconds:
+                                type: object
+                                properties:
+                                  reason:
+                                    type: string
+                                  state:
+                                    type: string
+                                  value:
+                                    type: string
+                                    nullable: true
+                            nullable: true
                           kafka_offsets:
                             type: object
                             properties:
@@ -99137,6 +99179,17 @@ paths:
                           items:
                             type: object
                             properties:
+                              ibm_mq:
+                                type: object
+                                properties:
+                                  queue:
+                                    type: string
+                                  queue_manager:
+                                    type: string
+                                required:
+                                  - queue
+                                  - queue_manager
+                                nullable: true
                               kafka:
                                 type: object
                                 properties:
@@ -99813,6 +99866,14 @@ paths:
                       items:
                         type: object
                         properties:
+                          ibm_mq:
+                            type: object
+                            properties:
+                              queue:
+                                type: string
+                              queue_manager:
+                                type: string
+                            nullable: true
                           kafka:
                             type: object
                             properties:
@@ -100444,6 +100505,17 @@ paths:
                         items:
                           type: object
                           properties:
+                            ibm_mq:
+                              type: object
+                              properties:
+                                queue:
+                                  type: string
+                                queue_manager:
+                                  type: string
+                              required:
+                                - queue
+                                - queue_manager
+                              nullable: true
                             kafka:
                               type: object
                               properties:
@@ -101120,6 +101192,14 @@ paths:
                       items:
                         type: object
                         properties:
+                          ibm_mq:
+                            type: object
+                            properties:
+                              queue:
+                                type: string
+                              queue_manager:
+                                type: string
+                            nullable: true
                           kafka:
                             type: object
                             properties:
@@ -101751,6 +101831,17 @@ paths:
                         items:
                           type: object
                           properties:
+                            ibm_mq:
+                              type: object
+                              properties:
+                                queue:
+                                  type: string
+                                queue_manager:
+                                  type: string
+                              required:
+                                - queue
+                                - queue_manager
+                              nullable: true
                             kafka:
                               type: object
                               properties:
@@ -102431,6 +102522,14 @@ paths:
                       items:
                         type: object
                         properties:
+                          ibm_mq:
+                            type: object
+                            properties:
+                              queue:
+                                type: string
+                              queue_manager:
+                                type: string
+                            nullable: true
                           kafka:
                             type: object
                             properties:
@@ -103062,6 +103161,17 @@ paths:
                         items:
                           type: object
                           properties:
+                            ibm_mq:
+                              type: object
+                              properties:
+                                queue:
+                                  type: string
+                                queue_manager:
+                                  type: string
+                              required:
+                                - queue
+                                - queue_manager
+                              nullable: true
                             kafka:
                               type: object
                               properties:
@@ -709409,6 +709519,17 @@ paths:
                                       entity:
                                         type: object
                                         properties:
+                                          ibm_mq:
+                                            type: object
+                                            properties:
+                                              queue:
+                                                type: string
+                                              queue_manager:
+                                                type: string
+                                            required:
+                                              - queue
+                                              - queue_manager
+                                            nullable: true
                                           kafka:
                                             type: object
                                             properties:
@@ -709446,6 +709567,50 @@ paths:
                                             required:
                                               - vpn
                                             nullable: true
+                                      ibm_mq_queue:
+                                        type: object
+                                        properties:
+                                          depth:
+                                            type: object
+                                            properties:
+                                              reason:
+                                                type: string
+                                              state:
+                                                type: string
+                                              value:
+                                                type: string
+                                                nullable: true
+                                            required:
+                                              - state
+                                          max_depth:
+                                            type: object
+                                            properties:
+                                              reason:
+                                                type: string
+                                              state:
+                                                type: string
+                                              value:
+                                                type: string
+                                                nullable: true
+                                            required:
+                                              - state
+                                          oldest_message_age_seconds:
+                                            type: object
+                                            properties:
+                                              reason:
+                                                type: string
+                                              state:
+                                                type: string
+                                              value:
+                                                type: string
+                                                nullable: true
+                                            required:
+                                              - state
+                                        required:
+                                          - depth
+                                          - max_depth
+                                          - oldest_message_age_seconds
+                                        nullable: true
                                       kafka_offsets:
                                         type: object
                                         properties:
@@ -711606,6 +711771,17 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      ibm_mq:
+                                        type: object
+                                        properties:
+                                          queue:
+                                            type: string
+                                          queue_manager:
+                                            type: string
+                                        required:
+                                          - queue
+                                          - queue_manager
+                                        nullable: true
                                       kafka:
                                         type: object
                                         properties:
@@ -712215,6 +712391,17 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      ibm_mq:
+                                        type: object
+                                        properties:
+                                          queue:
+                                            type: string
+                                          queue_manager:
+                                            type: string
+                                        required:
+                                          - queue
+                                          - queue_manager
+                                        nullable: true
                                       kafka:
                                         type: object
                                         properties:
@@ -712905,6 +713092,17 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      ibm_mq:
+                                        type: object
+                                        properties:
+                                          queue:
+                                            type: string
+                                          queue_manager:
+                                            type: string
+                                        required:
+                                          - queue
+                                          - queue_manager
+                                        nullable: true
                                       kafka:
                                         type: object
                                         properties:
@@ -713514,6 +713712,17 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      ibm_mq:
+                                        type: object
+                                        properties:
+                                          queue:
+                                            type: string
+                                          queue_manager:
+                                            type: string
+                                        required:
+                                          - queue
+                                          - queue_manager
+                                        nullable: true
                                       kafka:
                                         type: object
                                         properties:
@@ -714224,6 +714433,17 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      ibm_mq:
+                                        type: object
+                                        properties:
+                                          queue:
+                                            type: string
+                                          queue_manager:
+                                            type: string
+                                        required:
+                                          - queue
+                                          - queue_manager
+                                        nullable: true
                                       kafka:
                                         type: object
                                         properties:
@@ -714833,6 +715053,17 @@ paths:
                                   items:
                                     type: object
                                     properties:
+                                      ibm_mq:
+                                        type: object
+                                        properties:
+                                          queue:
+                                            type: string
+                                          queue_manager:
+                                            type: string
+                                        required:
+                                          - queue
+                                          - queue_manager
+                                        nullable: true
                                       kafka:
                                         type: object
                                         properties:

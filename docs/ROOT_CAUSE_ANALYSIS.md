@@ -266,7 +266,8 @@ evidence.
   `messaging_evidence_incomplete`.
   The message brokers' own state, from the archived management polls, gives
   `dependency/<label>/broker/<measure>`: `depth` (Service Bus active messages,
-  Solace), `dead_letter` (Service Bus), `transfer_dead_letter` (Service Bus:
+  Solace, IBM MQ), `oldest_age_ms` (IBM MQ: the age of the oldest message, only
+  where queue monitoring is on), `dead_letter` (Service Bus), `transfer_dead_letter` (Service Bus:
   messages the entity forwards that could not be delivered, only where some
   were) and `lag` (Kafka, summed over the partitions of one consumer group and
   never across groups). A consumer group or
@@ -1265,7 +1266,9 @@ errors, or falling throughput, on a transaction or action series.
   `dead_letters`, and is falsified when the depth drains or stays flat while the
   symptom holds. A queue's state is shared by all of its clients, so its size
   is not weighed against the symptom's own calls; the clients' acknowledgement
-  time and message age are, like any dependency's.
+  time and message age are, like any dependency's. Where a queue's maximum depth
+  is known (IBM MQ), a hypothesis also says when the queue was at 90% of it or
+  more, as a full queue refuses more messages.
 - **New connections.** A `network_phase` hypothesis also cites the
   `new_connection_rate` of the dependencies behind it when it rose in the
   symptom's window. It adds no weight and supports nothing alone.

@@ -117,6 +117,22 @@ func TestBrokerBacklogNeedsAGrowingDepth(t *testing.T) {
 	}
 }
 
+// A queue near the most it can hold refuses its senders, which is said; one
+// far from it, or without a known bound, says nothing.
+func TestBrokerBacklogSaysAFullQueue(t *testing.T) {
+	growing := func(i int) float64 { return min(3+math.Max(0, float64(i-1170))*20, 500) }
+	for bound, want := range map[float64]bool{0: false, 500: true, 5000: false} {
+		h := backlog(brokerRun(growing, func(s *Series) {
+			if bound > 0 {
+				s.Semantics.Bound = signatures.Bound{Value: bound, Source: signatures.BoundDeclared}
+			}
+		}))
+		if h == nil || strings.Contains(strings.Join(h.ConfidenceReasons, "|"), "a full queue refuses more") != want {
+			t.Errorf("at most %g: %+v", bound, h)
+		}
+	}
+}
+
 func TestCauseDependencyFromNestedSeries(t *testing.T) {
 	if got := causeDependency("dependency/jms_queue:a/b/messaging/ack_ms", nil); got != "jms_queue:a/b" {
 		t.Fatal(got)

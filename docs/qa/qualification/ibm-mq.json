@@ -1,0 +1,24 @@
+{
+  "schema": "apexload.provider_qualification.v1",
+  "provider": "ibm-mq",
+  "pack": "ibmmq-queues",
+  "updated": "2026-12-23",
+  "required_permissions": [
+    "An mqweb user in the MQWebAdminRO or MQWebUser role with display authority on the queue manager and the named queues"
+  ],
+  "environments": [],
+  "capabilities": [
+    {
+      "name": "metrics",
+      "summary": "Current depth, maximum depth and oldest message age of up to 100 named local queues",
+      "outcome": "fixture_tested",
+      "evidence": [
+        "pkg/collectoragent/management_ibmmq_test.go#TestIBMMQManagementReadsDepthBoundAndAge",
+        "pkg/collectoragent/management_ibmmq_test.go#TestIBMMQManagementStopsAtServerFailures",
+        "pkg/collectoragent/management_ibmmq_test.go#TestIBMMQManagementConfigRejectsUnsafeTargets",
+        "pkg/api/rca_messaging_test.go#TestRCABrokerIBMMQ"
+      ],
+      "remaining": "No queue manager or mqweb server was contacted. A non-production queue manager: the JSON form of DISPLAY QLOCAL and QSTATUS answers and of refused commands, MSGAGE with queue monitoring on and off, the least roles and authorities, and the time a poll of 100 queues takes"
+    }
+  ]
+}

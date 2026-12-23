@@ -155,6 +155,7 @@ func New(cfg Config) (*Agent, error) {
 			cloned.kafkaApproval = nil
 			cloned.serviceBusApproval = nil
 			cloned.solaceApproval = nil
+			cloned.ibmMQApproval = nil
 			cfg.AdapterTargets[i].Management = &cloned
 		}
 		if cfg.AdapterTargets[i].Prometheus != nil {

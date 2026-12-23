@@ -34,6 +34,44 @@ type SolaceSEMP struct {
 	DeadMessageQueue string            `json:"dead_message_queue,omitempty"`
 }
 
+// IBMMQQueue is a local queue's depth, the most messages it can hold and the
+// age of its oldest message. The queue manager knows the age only where queue
+// monitoring is on; it is unsupported where it is off.
+type IBMMQQueue struct {
+	Depth                   ManagementInteger `json:"depth"`
+	MaxDepth                ManagementInteger `json:"max_depth"`
+	OldestMessageAgeSeconds ManagementInteger `json:"oldest_message_age_seconds"`
+}
+
+func (q IBMMQQueue) values() []ManagementInteger {
+	return []ManagementInteger{q.Depth, q.MaxDepth, q.OldestMessageAgeSeconds}
+}
+func (q IBMMQQueue) Validate() error {
+	for _, v := range q.values() {
+		if err := v.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (q IBMMQQueue) Clone() IBMMQQueue {
+	return IBMMQQueue{q.Depth.Clone(), q.MaxDepth.Clone(), q.OldestMessageAgeSeconds.Clone()}
+}
+func (q *IBMMQQueue) UnmarshalJSON(data []byte) error {
+	type plain IBMMQQueue
+	var x plain
+	if err := decodeManagementJSON(data, &x); err != nil {
+		return err
+	}
+	if err := requireManagementFields(data, "depth", "max_depth", "oldest_message_age_seconds"); err != nil {
+		return err
+	}
+	if err := IBMMQQueue(x).Validate(); err != nil {
+		return err
+	}
+	*q = IBMMQQueue(x)
+	return nil
+}
 func (k KafkaOffsets) Validate() error {
 	if k.LogEndNext.State == ManagementStateObserved {
 		return errors.New("physical Kafka replica log end is unsupported")
@@ -167,6 +205,7 @@ type MessagingManagementRow struct {
 	KafkaOffsets      *KafkaOffsets      `json:"kafka_offsets,omitempty"`
 	ServiceBusRuntime *ServiceBusRuntime `json:"service_bus_runtime,omitempty"`
 	SolaceSEMP        *SolaceSEMP        `json:"solace_semp,omitempty"`
+	IBMMQQueue        *IBMMQQueue        `json:"ibm_mq_queue,omitempty"`
 }
 
 func (r MessagingManagementRow) Validate() error {
@@ -187,7 +226,7 @@ func (r MessagingManagementRow) Validate() error {
 		return errors.New("negative management observation age")
 	}
 	n := 0
-	for _, b := range []bool{r.KafkaOffsets != nil, r.ServiceBusRuntime != nil, r.SolaceSEMP != nil} {
+	for _, b := range []bool{r.KafkaOffsets != nil, r.ServiceBusRuntime != nil, r.SolaceSEMP != nil, r.IBMMQQueue != nil} {
 		if b {
 			n++
 		}
@@ -223,6 +262,14 @@ func (r MessagingManagementRow) Validate() error {
 			return err
 		}
 		values = []ManagementInteger{r.SolaceSEMP.Depth}
+	case ManagementKindIBMMQ:
+		if r.IBMMQQueue == nil {
+			return errors.New("management entity/evidence mismatch")
+		}
+		if err := r.IBMMQQueue.Validate(); err != nil {
+			return err
+		}
+		values = r.IBMMQQueue.values()
 	}
 	if r.State != ManagementStateObserved {
 		for _, v := range values {
@@ -254,6 +301,10 @@ func (r MessagingManagementRow) Clone() MessagingManagementRow {
 	if r.SolaceSEMP != nil {
 		x := r.SolaceSEMP.Clone()
 		r.SolaceSEMP = &x
+	}
+	if r.IBMMQQueue != nil {
+		x := r.IBMMQQueue.Clone()
+		r.IBMMQQueue = &x
 	}
 	return r
 }
@@ -352,7 +403,7 @@ func (s *MessagingManagementSnapshot) Validate() error {
 	if s.ElapsedMS != nil && *s.ElapsedMS < 0 {
 		return errors.New("negative management elapsed time")
 	}
-	if s.IntervalSeconds < 10 || s.IntervalSeconds > 3600 || s.Kind == ManagementKindSolace && s.IntervalSeconds < 30 {
+	if s.IntervalSeconds < 10 || s.IntervalSeconds > 3600 || (s.Kind == ManagementKindSolace || s.Kind == ManagementKindIBMMQ) && s.IntervalSeconds < 30 {
 		return errors.New("management cadence violates pack policy")
 	}
 	if s.RequestCount < 0 || s.RequestCount > 512 || s.PageCount < 0 || s.PageCount > 16 || s.PageCount > s.RequestCount || s.ExpectedEntities < 1 || s.ExpectedEntities > MaxManagementEntities || len(s.Rows) > s.ExpectedEntities {
@@ -588,6 +639,9 @@ func (s *MessagingManagementSnapshot) ProjectScalars(a MonitorEvidenceAttributio
 		}
 		if b := r.SolaceSEMP; b != nil {
 			values = []measurement{{"solace.depth", "count", "solace_runtime_messages", b.Depth}}
+		}
+		if q := r.IBMMQQueue; q != nil {
+			values = []measurement{{"ibm_mq.depth", "count", "ibm_mq_messages", q.Depth}, {"ibm_mq.max_depth", "count", "ibm_mq_messages", q.MaxDepth}, {"ibm_mq.oldest_message_age", "seconds", "ibm_mq_oldest_message", q.OldestMessageAgeSeconds}}
 		}
 		for _, m := range values {
 			p := MetricPoint{SchemaVersion: SchemaVersion, ProjectID: a.ProjectID, RunID: a.RunID, ScenarioID: a.ScenarioID, Source: a.SourceID, Host: a.CollectorID, TimestampUTC: *r.ObservedAt, ReceivedAt: a.ReceivedAt, MetricName: "messaging." + m.name, MetricVersion: "apexload.messaging_management.v1", Population: m.pop, Kind: KindGauge, Unit: m.unit, Quality: QualityMissing, Dimensions: map[string]string{"entity_id": id, "source_generation": s.Generation, "scope_hash": s.ScopeHash}}

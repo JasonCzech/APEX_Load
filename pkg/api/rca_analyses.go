@@ -101,7 +101,8 @@ const (
 // workloads, pods, cluster nodes and services. What the providers answered
 // about an earlier analysis's anomalies joins their archived diagnostics and
 // topology. Events of a Kubernetes cluster are evidence of the causes they
-// name.
+// name. An IBM MQ queue gives its depth, bounded by its maximum, and the age of
+// its oldest message.
 const rcaArchiveAdapterVersion = "archive.15"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row

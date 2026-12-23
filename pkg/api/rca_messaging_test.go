@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand"
 	"slices"
@@ -304,6 +305,32 @@ func TestRCABrokerSeries(t *testing.T) {
 	}
 	if codes := limitationCodes(limitations); codes != strings.Join([]string{limitationBrokerSnapshotStale, limitationBrokerEntityUnmatched, limitationMessagingIncomplete}, ",") {
 		t.Fatalf("%+v", limitations)
+	}
+}
+
+func TestRCABrokerIBMMQ(t *testing.T) {
+	polls := brokerPolls("mq-1", analysis.ManagementKindIBMMQ, 360, func(i int) []analysis.MessagingManagementRow {
+		row := func(queue string, age analysis.ManagementInteger) analysis.MessagingManagementRow {
+			return analysis.MessagingManagementRow{Entity: analysis.ManagementEntity{IBMMQ: &analysis.IBMMQManagementEntity{QueueManager: "QM1", Queue: queue}},
+				IBMMQQueue: &analysis.IBMMQQueue{Depth: observedCount(float64(i)), MaxDepth: observedCount(5000), OldestMessageAgeSeconds: age}}
+		}
+		return []analysis.MessagingManagementRow{row("ORDERS.IN", observedCount(3)), row("AUDIT", analysis.ManagementInteger{State: analysis.ManagementStateUnsupported, Reason: "unsupported"})}
+	})
+	for i := range polls {
+		polls[i].Evidence.MessagingManagement.IntervalSeconds = 30
+	}
+	series, _ := readBrokers(t, polls, -1, messagingRow("Send", "jms_queue", "queue://QM1/ORDERS.IN"))
+	prefix := "dependency/" + rca.DependencyLabel("jms_queue", "queue://QM1/ORDERS.IN") + "/broker/"
+	depth, age := series[prefix+"depth"], series[prefix+"oldest_age_ms"]
+	if depth.Measures != signatures.KindQueueDepth || depth.Points[0].Value != 10 || depth.Semantics.Bound != (signatures.Bound{Value: 5000, Source: signatures.BoundDeclared}) {
+		t.Fatalf("%v: %+v", slices.Sorted(maps.Keys(series)), depth)
+	}
+	if age.Measures != signatures.KindConsumerLag || age.Unit != "ms" || age.Points[0].Value != 3000 || age.Semantics.Bound.Source != "" {
+		t.Fatalf("%+v", age)
+	}
+	// The other queue's age is not known, and is no series of zeros.
+	if _, ok := series["broker/mq-1/QM1/AUDIT/depth"]; !ok || len(series) != 3 {
+		t.Fatalf("%v", slices.Sorted(maps.Keys(series)))
 	}
 }
 

@@ -93,7 +93,7 @@ func TestManagementPollGrantBoundedIdentityAndExactCohort(t *testing.T) {
 			t.Fatal("malformed signed grant accepted")
 		}
 	}
-	if packs := ManagementPacks(); len(packs) != 3 || packs[0] != "kafka-offsets" || packs[1] != "servicebus-runtime" || packs[2] != "solace-semp" {
+	if packs := ManagementPacks(); strings.Join(packs, ",") != "ibmmq-queues,kafka-offsets,servicebus-runtime,solace-semp" {
 		t.Fatal("compiled provider inventory is incorrect", packs)
 	}
 }

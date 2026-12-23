@@ -147979,6 +147979,10 @@ export interface operations {
                   "request_count": number;
                   "rows": Array<{
                     "entity": {
+                      "ibm_mq"?: ({
+                        "queue": string;
+                        "queue_manager": string;
+                      }) | null;
                       "kafka"?: ({
                         "group": string;
                         "partition": number;
@@ -147995,6 +147999,23 @@ export interface operations {
                         "vpn": string;
                       }) | null;
                     };
+                    "ibm_mq_queue"?: ({
+                      "depth": {
+                        "reason"?: string;
+                        "state": string;
+                        "value"?: (string) | null;
+                      };
+                      "max_depth": {
+                        "reason"?: string;
+                        "state": string;
+                        "value"?: (string) | null;
+                      };
+                      "oldest_message_age_seconds": {
+                        "reason"?: string;
+                        "state": string;
+                        "value"?: (string) | null;
+                      };
+                    }) | null;
                     "kafka_offsets"?: ({
                       "committed_leader_epoch": {
                         "reason"?: string;
@@ -148409,6 +148430,10 @@ export interface operations {
             }) | null;
             "management_scope"?: ({
               "entities": Array<{
+                "ibm_mq"?: ({
+                  "queue": string;
+                  "queue_manager": string;
+                }) | null;
                 "kafka"?: ({
                   "group": string;
                   "partition": number;
@@ -148708,6 +148733,10 @@ export interface operations {
           }) | null;
           "management_scope"?: ({
             "entities"?: Array<{
+              "ibm_mq"?: ({
+                "queue"?: string;
+                "queue_manager"?: string;
+              }) | null;
               "kafka"?: ({
                 "group"?: string;
                 "partition"?: number;
@@ -148956,6 +148985,10 @@ export interface operations {
             }) | null;
             "management_scope"?: ({
               "entities": Array<{
+                "ibm_mq"?: ({
+                  "queue": string;
+                  "queue_manager": string;
+                }) | null;
                 "kafka"?: ({
                   "group": string;
                   "partition": number;
@@ -149256,6 +149289,10 @@ export interface operations {
           }) | null;
           "management_scope"?: ({
             "entities"?: Array<{
+              "ibm_mq"?: ({
+                "queue"?: string;
+                "queue_manager"?: string;
+              }) | null;
               "kafka"?: ({
                 "group"?: string;
                 "partition"?: number;
@@ -149504,6 +149541,10 @@ export interface operations {
             }) | null;
             "management_scope"?: ({
               "entities": Array<{
+                "ibm_mq"?: ({
+                  "queue": string;
+                  "queue_manager": string;
+                }) | null;
                 "kafka"?: ({
                   "group": string;
                   "partition": number;
@@ -149804,6 +149845,10 @@ export interface operations {
           }) | null;
           "management_scope"?: ({
             "entities"?: Array<{
+              "ibm_mq"?: ({
+                "queue"?: string;
+                "queue_manager"?: string;
+              }) | null;
               "kafka"?: ({
                 "group"?: string;
                 "partition"?: number;
@@ -150052,6 +150097,10 @@ export interface operations {
             }) | null;
             "management_scope"?: ({
               "entities": Array<{
+                "ibm_mq"?: ({
+                  "queue": string;
+                  "queue_manager": string;
+                }) | null;
                 "kafka"?: ({
                   "group": string;
                   "partition": number;
@@ -163866,6 +163915,10 @@ export interface operations {
                 }) | null;
                 "management_scope"?: ({
                   "entities": Array<{
+                    "ibm_mq"?: ({
+                      "queue": string;
+                      "queue_manager": string;
+                    }) | null;
                     "kafka"?: ({
                       "group": string;
                       "partition": number;
@@ -164080,6 +164133,10 @@ export interface operations {
                 }) | null;
                 "management_scope"?: ({
                   "entities": Array<{
+                    "ibm_mq"?: ({
+                      "queue": string;
+                      "queue_manager": string;
+                    }) | null;
                     "kafka"?: ({
                       "group": string;
                       "partition": number;
@@ -164355,6 +164412,10 @@ export interface operations {
                 }) | null;
                 "management_scope"?: ({
                   "entities": Array<{
+                    "ibm_mq"?: ({
+                      "queue": string;
+                      "queue_manager": string;
+                    }) | null;
                     "kafka"?: ({
                       "group": string;
                       "partition": number;
@@ -164569,6 +164630,10 @@ export interface operations {
                 }) | null;
                 "management_scope"?: ({
                   "entities": Array<{
+                    "ibm_mq"?: ({
+                      "queue": string;
+                      "queue_manager": string;
+                    }) | null;
                     "kafka"?: ({
                       "group": string;
                       "partition": number;
@@ -164854,6 +164919,10 @@ export interface operations {
                 }) | null;
                 "management_scope"?: ({
                   "entities": Array<{
+                    "ibm_mq"?: ({
+                      "queue": string;
+                      "queue_manager": string;
+                    }) | null;
                     "kafka"?: ({
                       "group": string;
                       "partition": number;
@@ -165068,6 +165137,10 @@ export interface operations {
                 }) | null;
                 "management_scope"?: ({
                   "entities": Array<{
+                    "ibm_mq"?: ({
+                      "queue": string;
+                      "queue_manager": string;
+                    }) | null;
                     "kafka"?: ({
                       "group": string;
                       "partition": number;
@@ -209552,6 +209625,10 @@ export interface operations {
             "request_count"?: number;
             "rows"?: Array<{
               "entity"?: {
+                "ibm_mq"?: ({
+                  "queue"?: string;
+                  "queue_manager"?: string;
+                }) | null;
                 "kafka"?: ({
                   "group"?: string;
                   "partition"?: number;
@@ -209568,6 +209645,23 @@ export interface operations {
                   "vpn"?: string;
                 }) | null;
               };
+              "ibm_mq_queue"?: ({
+                "depth"?: {
+                  "reason"?: string;
+                  "state"?: string;
+                  "value"?: (string) | null;
+                };
+                "max_depth"?: {
+                  "reason"?: string;
+                  "state"?: string;
+                  "value"?: (string) | null;
+                };
+                "oldest_message_age_seconds"?: {
+                  "reason"?: string;
+                  "state"?: string;
+                  "value"?: (string) | null;
+                };
+              }) | null;
               "kafka_offsets"?: ({
                 "committed_leader_epoch"?: {
                   "reason"?: string;

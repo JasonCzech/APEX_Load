@@ -175,7 +175,7 @@ func TestRCACollectorPacksAreComplete(t *testing.T) {
 	}
 	for _, pack := range packs {
 		_, known := collectorPacks[pack]
-		if managed := slices.Contains([]string{"kafka-offsets", "servicebus-runtime", "solace-semp"}, pack); known == managed {
+		if managed := slices.Contains(collectoragent.ManagementPacks(), pack); known == managed {
 			t.Errorf("%s: observation semantics %t", pack, known)
 		}
 	}

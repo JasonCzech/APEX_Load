@@ -415,7 +415,7 @@ func (c *messagingCollector) series() ([]rca.Series, []rca.Limitation) {
 // brokerDependency reports whether a dependency type is a message broker's.
 func brokerDependency(dependencyType string) bool {
 	kind := strings.ToLower(dependencyType)
-	return messagingFamily(kind) != "" || slices.ContainsFunc([]string{"servicebus", "service_bus", "solace", "amqp"}, func(name string) bool { return strings.HasPrefix(kind, name) })
+	return messagingFamily(kind) != "" || slices.ContainsFunc([]string{"servicebus", "service_bus", "solace", "amqp", "ibmmq", "ibm_mq"}, func(name string) bool { return strings.HasPrefix(kind, name) })
 }
 
 // brokerEntity is one queue, subscription or consumer group of one source.
@@ -441,6 +441,8 @@ func brokerEntityOf(source string, e analysis.ManagementEntity) brokerEntity {
 		if out.name == "" {
 			out.name, out.topic = e.Solace.TopicEndpoint, true
 		}
+	case e.IBMMQ != nil:
+		out.scope, out.name = e.IBMMQ.QueueManager, e.IBMMQ.Queue
 	}
 	return out
 }
@@ -454,14 +456,25 @@ func (e brokerEntity) takes(label string) bool {
 	return e.kind == analysis.ManagementKindKafka || !strings.Contains(kind, "queue") && !strings.Contains(kind, "topic") || strings.Contains(kind, "topic") == e.topic
 }
 
+// names are what a client can call the entity: its name and, for IBM MQ, the
+// queue URIs that JMS writes.
+func (e brokerEntity) names() []string {
+	if e.kind != analysis.ManagementKindIBMMQ {
+		return []string{e.name}
+	}
+	return []string{e.name, "queue:///" + e.name, "queue://" + e.scope + "/" + e.name}
+}
+
 // dependencies are the labels of the dependencies the run reached under the
 // entity's exact name.
 func (c *messagingCollector) dependencies(e brokerEntity) []string {
 	var out []string
 	for _, family := range []string{"kafka", "jms", ""} {
-		for _, label := range c.targets[messagingTarget{family, e.name}] {
-			if e.takes(label) {
-				out = append(out, label)
+		for _, name := range e.names() {
+			for _, label := range c.targets[messagingTarget{family, name}] {
+				if e.takes(label) {
+					out = append(out, label)
+				}
 			}
 		}
 	}
@@ -491,6 +504,8 @@ type brokerStats struct {
 	// isolation and partitions are what choose settled on.
 	isolation  string
 	partitions map[int32]bool
+	// most is the most messages the queue could hold when last read.
+	most float64
 }
 
 // kafkaIsolations are the two ends of a partition a lag can be measured to. A
@@ -534,9 +549,9 @@ func observedInteger(v analysis.ManagementInteger) (float64, bool) {
 
 // brokerPoll is what one snapshot says of one entity.
 type brokerPoll struct {
-	depth, lag, dead, transfer     float64
-	hasDepth, hasDead, hasTransfer bool
-	partitions                     map[int32]bool
+	depth, lag, dead, transfer, age        float64
+	hasDepth, hasDead, hasTransfer, hasAge bool
+	partitions                             map[int32]bool
 }
 
 // readBrokerSeries reads the message brokers' own state of the run's queues
@@ -619,6 +634,12 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 			case row.SolaceSEMP != nil:
 				depth, _ := observedInteger(row.SolaceSEMP.Depth)
 				e.peak = max(e.peak, depth)
+			case row.IBMMQQueue != nil:
+				depth, _ := observedInteger(row.IBMMQQueue.Depth)
+				e.peak = max(e.peak, depth)
+				if most, ok := observedInteger(row.IBMMQQueue.MaxDepth); ok {
+					e.most = most
+				}
 			}
 		}
 	})); err != nil || len(limitations) > 0 {
@@ -714,6 +735,9 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 				p.transfer, p.hasTransfer = observedInteger(row.ServiceBusRuntime.TransferDeadLetter)
 			case row.SolaceSEMP != nil:
 				p.depth, p.hasDepth = observedInteger(row.SolaceSEMP.Depth)
+			case row.IBMMQQueue != nil:
+				p.depth, p.hasDepth = observedInteger(row.IBMMQQueue.Depth)
+				p.age, p.hasAge = observedInteger(row.IBMMQQueue.OldestMessageAgeSeconds)
 			}
 		}
 		at := s.CompletedAt.UTC()
@@ -733,6 +757,9 @@ func readBrokerSeries(ctx context.Context, record *storage.RunArchiveRecord, man
 				continue
 			}
 			point("depth", signatures.KindQueueDepth, p.depth, p.hasDepth)
+			if e.entity.kind == analysis.ManagementKindIBMMQ {
+				point("oldest_age_ms", signatures.KindConsumerLag, p.age*1000, p.hasAge)
+			}
 			if e.entity.kind == analysis.ManagementKindServiceBus {
 				point("dead_letter", signatures.KindDeadLetters, p.dead, p.hasDead)
 				if e.transfer {
@@ -810,7 +837,13 @@ func brokerSeries(e *brokerStats, measure, kind, file string, interval, clock ti
 	if e.entity.kind == analysis.ManagementKindServiceBus {
 		part = e.entity.part
 	}
-	return rca.Series{ID: id + measure, Kind: rca.SeriesBroker, Part: part, Unit: rca.SeriesUnitMessages, Observation: rca.ObservationSnapshot, Bucket: interval, ClockUncertainty: min(clock, interval),
+	unit, semantics := rca.SeriesUnitMessages, signatures.Semantics{}
+	if measure == "oldest_age_ms" {
+		unit = "ms"
+	} else if measure == "depth" && e.most > 0 {
+		semantics.Bound = signatures.Bound{Value: e.most, Source: signatures.BoundDeclared}
+	}
+	return rca.Series{ID: id + measure, Kind: rca.SeriesBroker, Part: part, Unit: unit, Semantics: semantics, Observation: rca.ObservationSnapshot, Bucket: interval, ClockUncertainty: min(clock, interval),
 		Measures: kind, Role: rca.RoleCause, Nodes: append(nodes, rca.InfrastructureNodeID("queue", e.entity.name)),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: locator}}
 }

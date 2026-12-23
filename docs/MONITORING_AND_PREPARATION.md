@@ -14,6 +14,7 @@ Collector trust, source binding, preparation capacity and messaging management c
 - [Kafka management source configuration](#kafka-management-source-configuration)
 - [Service Bus management source configuration](#service-bus-management-source-configuration)
 - [Solace management source configuration](#solace-management-source-configuration)
+- [IBM MQ management source configuration](#ibm-mq-management-source-configuration)
 
 ## Bind monitoring to a run
 
@@ -236,7 +237,7 @@ Supported `-packs` / `APEXLOAD_COLLECTOR_PACKS` identifiers:
 | `otel-metrics` | Passive loopback OTLP/HTTP JSON `/v1/metrics` (`otlp://<stream>` in `adapter-targets`). | Local bearer token (`-otlp-token-file`) + `X-APEX-Monitor-Stream`. |
 | `jmx`, `jdbc` | Restricted Java helper (`jvm-basic-v1`, PostgreSQL `connection-health-v1` in `adapter-targets`). | X25519-sealed `username`/`password` via `ApexMonitor` helper. |
 | `cloudwatch`, `azure-monitor` | Preview 60s+ bounded cloud metric queries (`cloudwatch://`, `azure-monitor://` in `adapter-targets`). | Collector's ambient AWS IAM role (STS-verified) or Azure managed/workload identity. |
-| `kafka-offsets`, `servicebus-runtime`, `solace-semp` | Exact messaging management snapshots (`management://` in `adapter-targets`, ≥10s Kafka / ≥30s Service Bus & Solace). | X25519-sealed purpose-specific management secret pinned to `management_identity`. |
+| `kafka-offsets`, `servicebus-runtime`, `solace-semp`, `ibmmq-queues` | Exact messaging management snapshots (`management://` in `adapter-targets`, ≥10s Kafka / ≥30s Service Bus, Solace & IBM MQ). | X25519-sealed purpose-specific management secret pinned to `management_identity`. |
 
 ## Preparation capacity policies
 
@@ -315,7 +316,7 @@ Counters and checkpoint timing distributions are cumulative by authenticated sou
 
 ## Exact messaging management evidence
 
-The management foundation is separate from data-plane action diagnostics and from native DuckDB queries. Enable new poll admission explicitly with both `APEXLOAD_RUN_MONITOR_PROJECTS` and `APEXLOAD_MESSAGING_MANAGEMENT_PROJECTS`. The capabilities response distinguishes the v1 evidence contract, project enablement and genuinely registered executable packs. The foundation and provider adapters are distinct releases. The collector registers the genuine `kafka-offsets`, pinned shared-key `servicebus-runtime` and pinned Basic `solace-semp` readers. Provider qualification is recorded separately from reader availability; the Service Bus workflow below describes its finite supported scope.
+The management foundation is separate from data-plane action diagnostics and from native DuckDB queries. Enable new poll admission explicitly with both `APEXLOAD_RUN_MONITOR_PROJECTS` and `APEXLOAD_MESSAGING_MANAGEMENT_PROJECTS`. The capabilities response distinguishes the v1 evidence contract, project enablement and genuinely registered executable packs. The foundation and provider adapters are distinct releases. The collector registers the genuine `kafka-offsets`, pinned shared-key `servicebus-runtime`, pinned Basic `solace-semp` and pinned Basic `ibmmq-queues` readers. Provider qualification is recorded separately from reader availability; the Service Bus workflow below describes its finite supported scope.
 
 An administrator-approved source carries a versioned entity inventory, provider identity, principal/policy metadata and an exact `management://alias` destination. The alias selects an operator-owned collector target containing finite approved endpoints; a job cannot replace those endpoints. Kafka scopes state `read_committed` or `read_uncommitted` explicitly. Source revisions are immutable for already-started runs. Collector readiness publishes startup instance and scope/identity hashes; required sources remain unavailable without a matching genuine observer.
 
@@ -435,3 +436,52 @@ Before Basic bytes can escape, the collector durably records a bounded credentia
 A missing/ambiguous cookie, rejected logout, expired authority, failed persistence or unproven close retains quarantine and prevents further authentication at that origin. Restart reloads unresolved intents even if the collector identity, controller URL or enabled pack changes. Process/socket destruction is separate from provider-session destruction; the existing stopped-process attestation cannot clear this remote-session quarantine. No automatic session reset or public provider-audited recovery workflow is advertised by this first slice. Preserve the protected spool and independently audit the provider session before any later recovery procedure.
 
 Controlled TLS fixtures validate request surfaces, session ownership, exact depth, cancellation, physical cleanup and retained restart quarantine. Live software-broker/provider-version acceptance and audited restarted-source recovery remain open. Selecting this monitoring pack does not enable Solace SMF or JMS load execution.
+
+## IBM MQ management source configuration
+
+The `ibmmq-queues` collector pack reads the depth, maximum depth and oldest
+message age of up to 100 named local queues from an mqweb server.
+[Observability integrations](OBSERVABILITY_INTEGRATIONS.md#ibm-mq-queues) has its
+design, permissions and limits. It has been tested against a fixture only, never
+a live queue manager.
+
+Create the source with the API or the source CLI commands above:
+
+```json
+{
+  "pack": "ibmmq-queues",
+  "name": "Orders queues",
+  "enabled": true,
+  "collector_id": "collector-1",
+  "collector_public_key": "<enrolled collector key>",
+  "destination": "management://orders-mq",
+  "interval_seconds": 30,
+  "management_scope": {
+    "version": 1, "kind": "ibm_mq_queue", "provider": "mq.example.test",
+    "entities": [{"ibm_mq": {"queue_manager": "QM1", "queue": "ORDERS.IN"}}]
+  },
+  "management_identity": {"mode": "basic", "principal": "mq-reader", "policy_revision": "v1", "credential_ref": "mq-management"}
+}
+```
+
+The project secret holds
+`{"version":2,"purpose":"messaging_management","mode":"basic","basic":{"username":"mq-reader","password":"..."}}`.
+
+Approve the server in the collector's `adapter-targets`:
+
+```json
+{
+  "pack": "ibmmq-queues",
+  "destination": "management://orders-mq",
+  "management": {
+    "endpoints": ["https://mq.example.test:9443"],
+    "tls_ca_file": "/protected/mq-ca.pem",
+    "ibm_mq": {"profile": "mqweb_v2", "dial_address": "192.0.2.40:9443"}
+  }
+}
+```
+
+This is not a complete target: copy the saved `management_scope` and
+`management_identity`, with the credential version the controller added, into
+`management.scope` and `management.identity`. `provider` is the host name of the
+endpoint, which the server's certificate must have.

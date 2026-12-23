@@ -63,6 +63,27 @@ func drained(a, symptom Anomaly, evidence string) string {
 	return fmt.Sprintf("%s was back to normal %s before the symptom began", a.Series, symptom.Onset.Sub(a.End).Round(time.Second))
 }
 
+// QueueNearBound is the part of the most messages a queue can hold beyond
+// which it is said to be nearly full.
+const QueueNearBound = 0.9
+
+// queueFull says that a queue was at or near the most messages it can hold as
+// the symptom began, when its senders are refused, or "".
+func queueFull(a, symptom Anomaly, s Series, evidence string) string {
+	bound := s.Semantics.Bound
+	if evidence != signatures.KindQueueDepth || bound.Source == "" || bound.Value <= 0 {
+		return ""
+	}
+	reached := a.from + a.Effect
+	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty); known {
+		reached = max(reached, use)
+	}
+	if reached < QueueNearBound*bound.Value {
+		return ""
+	}
+	return fmt.Sprintf("%s was at %.0f of at most %.0f messages: a full queue refuses more", s.ID, reached, bound.Value)
+}
+
 // causeDependency is the dependency a cause was measured on: the one its nodes
 // name, else the one in its ID.
 func causeDependency(series string, nodes []string) string {

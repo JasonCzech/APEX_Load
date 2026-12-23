@@ -77,6 +77,7 @@ qualification succeeds, then regenerate the table with
 | Elasticsearch (elastic) | pagination | fixture-tested | — |
 | Elasticsearch (elastic) | private collector | fixture-tested | — |
 | Elasticsearch (elastic) | component health | fixture-tested | — |
+| IBM MQ | metrics | fixture-tested | — |
 | Kubernetes events | metrics | unsupported | — |
 | Kubernetes events | diagnostics | fixture-tested | — |
 | OpenSearch (elastic) | metrics | fixture-tested | — |
@@ -511,8 +512,8 @@ without links and with `links_unavailable`.
   from the `kubernetes` source (see Kubernetes events below).
 - **Azure Log Analytics** counts and statistics come from the
   `azure-log-analytics` source (see Azure Log Analytics below).
-- **Not yet built**, each needing its own short spec first:
-  - an IBM MQ PCF queue-depth reader on the messaging management pipeline.
+- **IBM MQ** queue depth, maximum depth and oldest message age come from the
+  collector's `ibmmq-queues` management pack (see IBM MQ queues below).
 
 ### Collector specifications
 
@@ -522,7 +523,7 @@ a live system by this project unless its qualification record says so.
 #### Broker state as root-cause series
 
 - **Purpose.** Every archived management poll (Kafka offsets, Service Bus
-  runtime, Solace SEMP) is evidence for root-cause analysis, not only a
+  runtime, Solace SEMP, IBM MQ queues) is evidence for root-cause analysis, not only a
   monitoring view.
 - **Source.** The run archive's `monitor_management` file. Nothing is collected
   again and no broker is contacted; the monitor points that repeat a snapshot
@@ -667,6 +668,45 @@ A source is created through the API; the dashboard has no form for it:
    {"name": "shop.exceptions", "table": "AppExceptions", "statistic": "count", "filters": [{"column": "AppRoleName", "operator": "==", "value": "checkout"}]},
    {"name": "shop.request_ms", "table": "AppRequests", "statistic": "p95", "column": "DurationMs", "unit": "ms"}]}}
 ```
+
+#### IBM MQ queues
+
+- **Purpose.** A queue that fills or that nobody reads is a cause the run's own
+  clients cannot see.
+- **Transport.** The administrative REST API of an mqweb server (IBM MQ 9.1.5 or
+  later, `/ibmmq/rest/v2`), over HTTPS. PCF was not used: it needs IBM's C client
+  in the collector. Two commands per queue and poll, both `DISPLAY`: `QLOCAL`
+  for `CURDEPTH` and `MAXDEPTH`, and `QSTATUS` for `MSGAGE`. Nothing else can be
+  sent.
+- **Where.** The collector, on the management pipeline of Kafka, Service Bus and
+  Solace: one approved origin at one fixed address, a pinned CA, no DNS, proxy,
+  redirect or cookie, and one connection per poll.
+- **Credential.** Basic, sealed to the collector for each poll and bound to the
+  approved principal. The mqweb role **MQWebAdminRO**, which may only
+  display, is enough. With **MQWebUser** instead, commands run as the principal
+  itself, which then needs display authority on the queue manager and queues.
+- **Scope.** 1 to 100 local queues named exactly. A generic name is refused.
+- **Values.** `depth`, `max_depth`, `oldest_message_age_seconds`. The queue
+  manager knows the age only while queue monitoring (`MONQ`) is on for the queue;
+  otherwise it is `unsupported`, never 0.
+- **Bounds.** 30 seconds or more between polls, 64 KiB per answer. A poll that
+  runs out of time marks the rest `budget`, and the next one starts at another
+  queue.
+- **Failure.** An unknown or forbidden queue is unavailable by itself. A refused
+  sign-in or an unreachable server ends the poll, so a wrong password is tried
+  once per poll and not once per queue.
+- **Root cause.** `depth` with `max_depth` as its declared bound, and
+  `oldest_age_ms`. Where a depth supports `broker_backlog` and was at 90% of the
+  bound or more, the hypothesis says so: a full queue refuses more messages.
+- **Qualification.** Fixture-tested only, against an HTTPS server that this
+  project wrote from IBM's description of the API. No queue manager was used, so
+  the exact form of the answers is not verified
+  (`docs/qa/qualification/ibm-mq.json`).
+- **Not built.** The dashboard has no form for this source; it is created through
+  the API or CLI. Remote, alias and z/OS shared queues are not read.
+
+[Monitoring and preparation](MONITORING_AND_PREPARATION.md#ibm-mq-management-source-configuration)
+has the configuration.
 
 ### Messaging trace carriers
 

@@ -39,6 +39,7 @@ var guidancePacks = []guidancePack{
 	{pack: "kafka-offsets", collector: true, fixed: true, kinds: []string{signatures.KindConsumerLag}},
 	{pack: "servicebus-runtime", collector: true, fixed: true, kinds: []string{signatures.KindQueueDepth, signatures.KindDeadLetters}},
 	{pack: "solace-semp", collector: true, fixed: true, kinds: []string{signatures.KindQueueDepth}},
+	{pack: "ibmmq-queues", collector: true, fixed: true, kinds: []string{signatures.KindQueueDepth, signatures.KindConsumerLag}},
 	{pack: "jmx", namespace: metricsemantics.Collector, collector: true, fixed: true},
 	{pack: "linux-hosts", namespace: metricsemantics.Collector, collector: true, fixed: true},
 	{pack: "ssh-linux", namespace: metricsemantics.Collector, collector: true, fixed: true},

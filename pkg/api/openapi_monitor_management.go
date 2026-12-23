@@ -50,7 +50,7 @@ func completeBoundedEvidenceModel(pkg, name string) bool {
 	if pkg == "analysis" {
 		switch name {
 		case "ParquetPrecisionReview", "ParquetPrecisionRisk", "ParquetDecimalRisk",
-			"MonitorEvidenceEnvelope", "MonitorEvidenceAttribution", "MessagingManagementSnapshot", "MessagingManagementRow", "ManagementEntity", "KafkaManagementEntity", "ServiceBusManagementEntity", "SolaceManagementEntity", "KafkaOffsets", "ServiceBusRuntime", "SolaceSEMP", "ManagementInteger", "ManagementScope", "ManagementIdentity":
+			"MonitorEvidenceEnvelope", "MonitorEvidenceAttribution", "MessagingManagementSnapshot", "MessagingManagementRow", "ManagementEntity", "KafkaManagementEntity", "ServiceBusManagementEntity", "SolaceManagementEntity", "IBMMQManagementEntity", "IBMMQQueue", "KafkaOffsets", "ServiceBusRuntime", "SolaceSEMP", "ManagementInteger", "ManagementScope", "ManagementIdentity":
 			return true
 		}
 	}

@@ -344,6 +344,8 @@ type dependencyFit struct {
 	slight bool
 	// ceiling is the confidence it allows, and reason why it is not high.
 	ceiling, reason string
+	// note is what else is to be said of it.
+	note string
 }
 
 // fit compares a change of a dependency the symptom calls with the symptom's

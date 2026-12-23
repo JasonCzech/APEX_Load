@@ -117,6 +117,8 @@ func managementPack(kind string) string {
 		return "servicebus-runtime"
 	case "solace_semp":
 		return "solace-semp"
+	case "ibm_mq_queue":
+		return "ibmmq-queues"
 	}
 	return ""
 }
@@ -145,7 +147,7 @@ func validateManagementMonitorSource(m MonitorSource) error {
 			return errors.New("invalid management source identity")
 		}
 	}
-	if m.IntervalSeconds < 10 || m.IntervalSeconds > 3600 || (m.Pack == "solace-semp" || m.Pack == "servicebus-runtime") && m.IntervalSeconds < 30 {
+	if m.IntervalSeconds < 10 || m.IntervalSeconds > 3600 || (m.Pack == "solace-semp" || m.Pack == "servicebus-runtime" || m.Pack == "ibmmq-queues") && m.IntervalSeconds < 30 {
 		return errors.New("invalid management collection interval")
 	}
 	if m.CredentialRef != "" || len(m.Service) > 128 {

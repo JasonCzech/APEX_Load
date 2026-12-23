@@ -176,7 +176,7 @@ func RouteLatencyMetric(metric string) (MetricSLACatalogEntry, bool) {
 var metricSLALocalPacks = map[string]bool{
 	"linux-hosts": true, "go-runtime": true, "ssh-linux": true, "jmx": true, "jdbc": true,
 	"prometheus": true, "otel-metrics": true, "cloudwatch": true, "azure-monitor": true,
-	"kafka-offsets": true, "servicebus-runtime": true, "solace-semp": true,
+	"kafka-offsets": true, "servicebus-runtime": true, "solace-semp": true, "ibmmq-queues": true,
 }
 
 // KnownMetricSLAPack reports whether pack names a monitor pack an SLA can filter on.
