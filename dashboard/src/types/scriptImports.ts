@@ -989,6 +989,12 @@ export interface EnterpriseArchiveSupportMatrixEntry {
 }
 
 export interface EnterpriseArchiveRuntimeSettingParity extends EnterpriseArchiveSupportMatrixEntry {
+  source_state?: 'explicit' | 'unset_or_unused' | string
+  /** The importer's own status and note, when a draft edit has since changed the effective status. */
+  import_status?: string
+  import_notes?: string
+  /** The importer never reported this entry: only the draft configures the setting. */
+  draft_only?: boolean
   runtime_files?: string[]
 }
 
@@ -999,10 +1005,21 @@ export interface EnterpriseArchiveMigrationPolicy {
 export interface EnterpriseArchiveMigrationReadiness {
   score_pct: number
   blocked: boolean
+  applicable_count?: number
+  excluded_unused_count?: number
+  unsupported_explicit_count?: number
   summary?: string
   blocking_statuses?: string[]
   blocking_settings?: EnterpriseArchiveRuntimeSettingParity[]
   policy?: EnterpriseArchiveMigrationPolicy
+}
+
+/** The runtime readiness fields POST /scripts/import/settings recomputes for the edited script. */
+export interface RuntimeReadinessRefresh {
+  runtime_settings_parity?: EnterpriseArchiveRuntimeSettingParity[]
+  runtime_settings_status_counts?: Record<string, number>
+  migration_readiness?: EnterpriseArchiveMigrationReadiness
+  review_sections?: ImportReviewSection[]
 }
 
 export interface EnterpriseArchiveSupportMatrixExample {

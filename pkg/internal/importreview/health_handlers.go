@@ -209,70 +209,118 @@ func RecordedResourceMetadataWarning() string {
 	return "Browser replay with download_resources=recorded requires preserved recorded-resource metadata. Manually authored scripts or imports without captured resource URLs cannot enforce recorded-only asset loading yet."
 }
 
+// BuildValidationRuntimeSettingsParity reports the runtime-settings parity of a
+// script as it stands: what its configuration executes, reconciled with what
+// the importer found in the source. The importer's findings are always the
+// starting point, never the previously merged result, so reverting a draft
+// edit restores the import-time status.
 func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchive.RuntimeSettingParityEntry {
 	if script == nil {
 		return nil
 	}
 
-	preserved := RuntimeSettingsParityValue(ValidationImportPreservedValue(script, "runtime_settings_parity"))
+	stored := RuntimeSettingsParityValue(ValidationImportPreservedValue(script, "runtime_settings_parity"))
+	imported := enterprisearchive.ImportedRuntimeSettingsParityBaseline(stored)
 	derived := enterprisearchive.BuildRTSParityReportFromScript(script)
-	if len(derived) == 0 {
-		return preserved
-	}
-	if len(preserved) == 0 {
+	// A script that was never imported stores no parity, so its entries need no
+	// marker. On an import the editor writes this result back into the script.
+	isImport := script.Metadata != nil && script.Metadata.Import != nil
+	if len(imported) == 0 {
+		if len(derived) == 0 {
+			return nil
+		}
+		for index := range derived {
+			derived[index].DraftOnly = isImport
+		}
 		return derived
 	}
 
-	preservedByID := make(map[string]enterprisearchive.RuntimeSettingParityEntry, len(preserved))
-	for _, entry := range preserved {
-		preservedByID[entry.ID] = entry
+	importedByID := make(map[string]enterprisearchive.RuntimeSettingParityEntry, len(imported))
+	for _, entry := range imported {
+		importedByID[entry.ID] = entry
+	}
+	// Entries an earlier draft edit changed. One of them that the draft has
+	// since switched off again is explained by the draft, not by the source.
+	editedOnDraft := make(map[string]struct{})
+	for _, entry := range stored {
+		if entry.ImportStatus != "" && !entry.DraftOnly {
+			editedOnDraft[entry.ID] = struct{}{}
+		}
 	}
 
-	merged := make([]enterprisearchive.RuntimeSettingParityEntry, 0, len(derived)+len(preserved))
+	merged := make([]enterprisearchive.RuntimeSettingParityEntry, 0, max(len(derived), len(imported)))
 	for _, entry := range derived {
-		if preservedEntry, ok := preservedByID[entry.ID]; ok {
-			entry.RuntimeFiles = AppendUniqueStrings(
-				append([]string(nil), preservedEntry.RuntimeFiles...),
-				entry.RuntimeFiles...,
-			)
-			if len(entry.Fields) == 0 {
-				entry.Fields = append([]string(nil), preservedEntry.Fields...)
-			}
-			// A script-derived report can prove that the destination field is now
-			// configured, but it cannot disprove an import-time fidelity finding
-			// (for example RANDOM think time mapped to recorded defaults). Keep
-			// that source finding until review relaxes the migration policy.
-			if ValidationMustPreserveImportedRuntimeFinding(preservedEntry.Status) {
-				entry.Status = preservedEntry.Status
-				if preservedEntry.Area != "" {
-					entry.Area = preservedEntry.Area
-				}
-				if preservedEntry.Concept != "" {
-					entry.Concept = preservedEntry.Concept
-				}
-				if len(preservedEntry.Fields) > 0 {
-					entry.Fields = append([]string(nil), preservedEntry.Fields...)
-				}
-				if preservedEntry.Notes != "" {
-					entry.Notes = preservedEntry.Notes
-				}
-			}
-			delete(preservedByID, entry.ID)
+		importedEntry, ok := importedByID[entry.ID]
+		if !ok {
+			entry.DraftOnly = true
+			entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
+			merged = append(merged, entry)
+			continue
 		}
+		entry.RuntimeFiles = AppendUniqueStrings(
+			append([]string(nil), importedEntry.RuntimeFiles...),
+			entry.RuntimeFiles...,
+		)
+		if len(entry.Fields) == 0 {
+			entry.Fields = append([]string(nil), importedEntry.Fields...)
+		}
+		// A script-derived report can prove that the destination field is now
+		// configured, but it cannot disprove an import-time fidelity finding
+		// (for example RANDOM think time mapped to recorded defaults). Keep
+		// that source finding until review relaxes the migration policy, while
+		// allowing previously dormant non_applicable settings to promote once
+		// enabled on the draft.
+		if ValidationMustPreserveImportedRuntimeFinding(importedEntry.Status) ||
+			(importedEntry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable &&
+				entry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable) {
+			entry.Status = importedEntry.Status
+			if importedEntry.Area != "" {
+				entry.Area = importedEntry.Area
+			}
+			if importedEntry.Concept != "" {
+				entry.Concept = importedEntry.Concept
+			}
+			if len(importedEntry.Fields) > 0 {
+				entry.Fields = append([]string(nil), importedEntry.Fields...)
+			}
+			if importedEntry.Notes != "" {
+				entry.Notes = importedEntry.Notes
+			}
+		} else if entry.Status != importedEntry.Status {
+			entry.ImportStatus = importedEntry.Status
+			entry.ImportNotes = importedEntry.Notes
+		}
+		delete(importedByID, entry.ID)
+		entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 		merged = append(merged, entry)
 	}
 
 	// Some source-only controls deliberately have no destination field and
 	// therefore cannot appear in BuildRTSParityReportFromScript. Retain them as
 	// review evidence instead of silently dropping them during validation.
-	for _, entry := range preserved {
-		if _, ok := preservedByID[entry.ID]; !ok {
+	for _, importedEntry := range imported {
+		if _, ok := importedByID[importedEntry.ID]; !ok {
 			continue
+		}
+		entry := enterprisearchive.ReconcileUnderivedRuntimeSettingParity(importedEntry, script)
+		if _, edited := editedOnDraft[importedEntry.ID]; edited && importedEntry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable {
+			// Unused at import, enabled on the draft, and now off again: the
+			// status is the import's, the reason is the draft's.
+			enabled := importedEntry
+			enabled.Status = enterprisearchive.RuntimeSettingStatusExecuted
+			if off := enterprisearchive.ReconcileUnderivedRuntimeSettingParity(enabled, script); off.Status == enterprisearchive.RuntimeSettingStatusNonApplicable {
+				entry.Notes = off.Notes
+			}
+		}
+		if entry.Status != importedEntry.Status || entry.Notes != importedEntry.Notes {
+			entry.ImportStatus = importedEntry.Status
+			entry.ImportNotes = importedEntry.Notes
 		}
 		entry.Fields = append([]string(nil), entry.Fields...)
 		entry.RuntimeFiles = append([]string(nil), entry.RuntimeFiles...)
+		entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 		merged = append(merged, entry)
-		delete(preservedByID, entry.ID)
+		delete(importedByID, entry.ID)
 	}
 
 	return merged
@@ -282,7 +330,6 @@ func ValidationMustPreserveImportedRuntimeFinding(status enterprisearchive.Runti
 	switch status {
 	case enterprisearchive.RuntimeSettingStatusPartial,
 		enterprisearchive.RuntimeSettingStatusCompatibilityOnly,
-		enterprisearchive.RuntimeSettingStatusNonApplicable,
 		enterprisearchive.RuntimeSettingStatusBlocked:
 		return true
 	default:

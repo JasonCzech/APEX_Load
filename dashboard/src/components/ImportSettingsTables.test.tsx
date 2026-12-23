@@ -434,17 +434,60 @@ it('combines the run-logic family without losing section evidence or duplicate s
   const runLogic = groups.filter(button => button.textContent?.startsWith('Run logic'))
   expect(runLogic).toHaveLength(1)
   act(() => runLogic[0].click())
+  act(() => container.querySelector<HTMLInputElement>('.import-runtime-summary input[aria-label="Profile not selected"]')!.click())
   expect(container.querySelector('section[aria-label="Additional APEX settings"]')?.textContent).toContain('Iterations per VUser')
-  expect(container.querySelectorAll('[aria-label="Preserved only"] tbody > tr:not(.import-category)')).toHaveLength(sections.length)
-  expect(container.querySelectorAll('[aria-label="Preserved only"] .import-category')).toHaveLength(1)
-  for (const section of sections) expect(container.querySelector('section[aria-label="Preserved only"]')?.textContent).toContain(`Source section: ${section}.`)
+  expect(container.querySelectorAll('[aria-label="Profile not selected"] tbody > tr:not(.import-category)')).toHaveLength(sections.length)
+  expect(container.querySelectorAll('[aria-label="Profile not selected"] .import-category')).toHaveLength(1)
+  for (const section of sections) expect(container.querySelector('section[aria-label="Profile not selected"]')?.textContent).toContain(`Source section: ${section}.`)
   const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
   act(() => {
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'RunLogicErrorHandlerRoot')
    search.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  expect(container.querySelectorAll('[aria-label="Preserved only"] tbody > tr:not(.import-category)')).toHaveLength(1)
-  expect(container.querySelector('section[aria-label="Preserved only"]')?.textContent).toContain('RunLogicErrorHandlerRoot')
+  expect(container.querySelectorAll('[aria-label="Profile not selected"] tbody > tr:not(.import-category)')).toHaveLength(1)
+  expect(container.querySelector('section[aria-label="Profile not selected"]')?.textContent).toContain('RunLogicErrorHandlerRoot')
+ } finally { act(() => root.unmount()) }
+})
+
+it('keeps keys of an unselected or unclassified runtime file out of the explicit statuses', () => {
+ const draft = script()
+ draft.metadata = { import: { preserved: {
+  runtime_files: { 'default.cfg': { HTTP: { Kept: 'a' } }, 'other.cfg': { HTTP: { Unselected: 'b' } } },
+  runtime_setting_dispositions: { 'default.cfg': { HTTP: { Kept: { status: 'compatibility_only' } } } },
+ } } }
+ const groups = runtimeSettingRows(draft)
+ expect(groups['Preserved only'].map(row => row.label)).toEqual(['Kept'])
+ expect(groups['Requires decision']).toEqual([])
+ expect(groups['Profile not selected'].map(row => row.label)).toEqual(['Unselected'])
+ expect(groups['Profile not selected'][0].note).toContain('was not the selected runtime profile at import')
+ const legacy = script()
+ legacy.metadata = { import: { preserved: { runtime_files: { 'default.cfg': { HTTP: { Kept: 'a' } } } } } }
+ expect(runtimeSettingRows(legacy)['Profile not selected'][0].note).toContain('recorded no classification')
+ const container = document.createElement('div'); const root = createRoot(container)
+ try {
+  act(() => root.render(<ImportRuntimeSettingsTable script={draft} />))
+  const toggle = container.querySelector<HTMLInputElement>('.import-runtime-summary input[aria-label="Profile not selected"]')!
+  expect(toggle.checked).toBe(false)
+  expect(container.querySelector('section[aria-label="Profile not selected"]')).toBeNull()
+  act(() => toggle.click())
+  const section = container.querySelector('section[aria-label="Profile not selected"]')!
+  expect(section.textContent).toContain('preserved for audit, not evaluated')
+  expect(section.textContent).not.toContain('Explicitly set')
+ } finally { act(() => root.unmount()) }
+})
+
+it('names the unused entries a non-applicable block policy holds the import on', () => {
+ const draft = script()
+ const entry = { id: 'analog', area: 'HTTP', concept: 'Analog mode', status: 'non_applicable' }
+ draft.metadata = { import: { preserved: { runtime_settings_parity: [entry], runtime_settings_migration_readiness: { score_pct: 100, blocked: true, blocking_statuses: ['non_applicable'], blocking_settings: [entry] } } } }
+ const container = document.createElement('div'); const root = createRoot(container)
+ try {
+  act(() => root.render(<ImportRuntimeSettingsTable script={draft} />))
+  act(() => container.querySelector<HTMLInputElement>('.import-runtime-summary input[aria-label="Not applicable"]')!.click())
+  act(() => [...container.querySelectorAll<HTMLButtonElement>('.import-canonical-group-nav button')].find(button => button.textContent?.startsWith('All sections'))!.click())
+  const hint = container.querySelector('section[aria-label="Not applicable"] .import-settings-hint')?.textContent
+  expect(hint).toContain('blocks this import because the selected policy treats non-applicable settings as blockers: HTTP / Analog mode.')
+  expect(hint).not.toContain('no impact')
  } finally { act(() => root.unmount()) }
 })
 

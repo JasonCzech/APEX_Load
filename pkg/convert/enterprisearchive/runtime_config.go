@@ -105,60 +105,79 @@ type RuntimeConfig struct {
 	// ContinueOnError is tri-state: nil means the source runtime settings never
 	// stated a preference, so the scenario's continue-on-error policy decides.
 	// An explicit "0" in the source stays an explicit false.
-	ContinueOnError                  *bool
-	SnapshotOnError                  bool
-	CacheEnabled                     bool
-	CacheContentURLs                 bool
-	CheckNewerVersions               bool
-	NewUserPerIteration              bool
-	BrowserEngine                    string
-	BrowserDeviceProfile             string
-	BrowserTouchMode                 bool
-	BrowserOrientation               string
-	BrowserClientMetrics             bool
-	BrowserSlowMoMs                  int
-	BrowserViewportWidth             int
-	BrowserViewportHeight            int
-	DownloadResources                string
-	AdditionalAttributes             map[string]string
-	DownloadFilterMode               string
-	DownloadFilterHosts              []string
-	ContentChecks                    []dsl.ContentCheckConfig
-	NetworkSimulationMode            string
-	NetworkSimulationPreset          string
-	NetworkBandwidthKbps             int
-	NetworkLatencyMs                 int
-	StreamingMode                    string
-	StreamingBufferSizeSeconds       int
-	StreamingFixedBitrateKbps        int
-	StreamingBandwidthEstimation     string
-	DataFormattingAutoDetect         bool
-	DataFormattingChain              []dsl.DFETransform
-	JavaVMJDKSelection               string
-	JavaVMJDKSelectionRaw            string
-	JavaVMJDKSelectionParseError     string
-	JavaVMJDKHome                    string
-	JavaVMAdditionalParameters       []string
-	JavaVMParametersRaw              string
-	JavaVMParameterRows              []string // the verbatim active source row; see orderedJavaVMParameterRows
-	JavaVMParametersParseError       string
-	JavaVMParameterHistoryRows       int // VuGen Java_VM_Params_extra_arg_N history rows differing from the active value
-	javaVMParameterSourceRows        []string
-	javaVMParameterRejections        []javaVMParameterRejection
-	javaVMParameterExposureReviews   []javaVMParameterRejection
-	JavaVMUseXBootClasspath          *bool
-	JavaVMUseXBootClasspathRaw       string
-	JavaVMUseXBootParseError         string
-	JavaVMDedicatedClassLoader       *bool
-	JavaVMUseThreads                 bool // [General] UseThreads=1: VUsers ran as threads of one JVM
-	JavaVMDedicatedClassLoaderRaw    string
-	JavaVMDedicatedParseError        string
-	JavaVMClasspath                  []string
-	JavaVMClasspathRaw               string
-	JavaVMClasspathParseError        string
-	JavaVMSkipParameterEvaluation    *bool
-	JavaVMSkipParameterEvaluationRaw string
-	JavaVMSkipParamEvalParseError    string
+	ContinueOnError                         *bool
+	SnapshotOnError                         bool
+	CacheEnabled                            bool
+	cacheEnabledSet                         bool
+	browserCacheEnabledParseError           string
+	browserCacheEnabledConflict             bool
+	browserCacheEnabledConflictNotes        string
+	CacheContentURLs                        bool
+	cacheContentURLsSet                     bool
+	browserCacheContentURLsParseError       string
+	browserCacheContentURLsConflict         bool
+	browserCacheContentURLsConflictNotes    string
+	CheckNewerVersions                      bool
+	checkNewerVersionsSet                   bool
+	browserCheckNewerVersionsParseError     string
+	browserCheckNewerVersionsConflict       bool
+	browserCheckNewerVersionsConflictNotes  string
+	NewUserPerIteration                     bool
+	newUserPerIterationSet                  bool
+	BrowserEngine                           string
+	BrowserDeviceProfile                    string
+	BrowserTouchMode                        bool
+	browserTouchModeSet                     bool
+	BrowserOrientation                      string
+	BrowserClientMetrics                    bool
+	browserClientMetricsSet                 bool
+	BrowserSlowMoMs                         int
+	BrowserViewportWidth                    int
+	browserViewportWidthFromRecordedScreen  bool
+	BrowserViewportHeight                   int
+	browserViewportHeightFromRecordedScreen bool
+	generatedScriptConfig                   bool
+	skipWindows1252Decoding                 bool
+	DownloadResources                       string
+	AdditionalAttributes                    map[string]string
+	DownloadFilterMode                      string
+	DownloadFilterHosts                     []string
+	ContentChecks                           []dsl.ContentCheckConfig
+	NetworkSimulationMode                   string
+	NetworkSimulationPreset                 string
+	NetworkBandwidthKbps                    int
+	NetworkLatencyMs                        int
+	StreamingMode                           string
+	StreamingBufferSizeSeconds              int
+	StreamingFixedBitrateKbps               int
+	StreamingBandwidthEstimation            string
+	DataFormattingAutoDetect                bool
+	DataFormattingChain                     []dsl.DFETransform
+	JavaVMJDKSelection                      string
+	JavaVMJDKSelectionRaw                   string
+	JavaVMJDKSelectionParseError            string
+	JavaVMJDKHome                           string
+	JavaVMAdditionalParameters              []string
+	JavaVMParametersRaw                     string
+	JavaVMParameterRows                     []string // the verbatim active source row; see orderedJavaVMParameterRows
+	JavaVMParametersParseError              string
+	JavaVMParameterHistoryRows              int // VuGen Java_VM_Params_extra_arg_N history rows differing from the active value
+	javaVMParameterSourceRows               []string
+	javaVMParameterRejections               []javaVMParameterRejection
+	javaVMParameterExposureReviews          []javaVMParameterRejection
+	JavaVMUseXBootClasspath                 *bool
+	JavaVMUseXBootClasspathRaw              string
+	JavaVMUseXBootParseError                string
+	JavaVMDedicatedClassLoader              *bool
+	JavaVMUseThreads                        bool // [General] UseThreads=1: VUsers ran as threads of one JVM
+	JavaVMDedicatedClassLoaderRaw           string
+	JavaVMDedicatedParseError               string
+	JavaVMClasspath                         []string
+	JavaVMClasspathRaw                      string
+	JavaVMClasspathParseError               string
+	JavaVMSkipParameterEvaluation           *bool
+	JavaVMSkipParameterEvaluationRaw        string
+	JavaVMSkipParamEvalParseError           string
 
 	// Browser Emulation (config.browser_emulation) — parsed from real
 	// LoadRunner [WEB] keys plus the APEX-native aliases. Raw values are
@@ -229,6 +248,7 @@ func ParseRuntimeCfg(content string) *RuntimeConfig {
 	parseRuntimeThinkTimeSettings(rc, sections)
 
 	parseRuntimeLogSettings(rc, sections)
+	parseRuntimeErrorLogBuffer(rc, sections)
 
 	parseRuntimeMiscSettings(rc, sections)
 
@@ -321,7 +341,8 @@ func parseRuntimeHTTPTransportSettings(rc *RuntimeConfig, sections map[string]ma
 // behaviour, sharing the browser-section to [WEB] fallback the emulation
 // toggles use.
 func parseRuntimeBrowserSettings(rc *RuntimeConfig, sections map[string]map[string]string) {
-	browserSection := findMergedSection(sections, "Browser Emulation", "Browser")
+	explicitBrowserSection := findMergedSection(sections, "Browser Emulation", "Browser")
+	browserSection := explicitBrowserSection
 	if len(browserSection) == 0 {
 		browserSection = findSection(sections, "WEB", "Web")
 	}
@@ -346,27 +367,49 @@ func parseRuntimeBrowserSettings(rc *RuntimeConfig, sections map[string]map[stri
 	rc.AcceptEncoding = normalizeRuntimeAcceptEncoding(acceptEncoding)
 	noteRuntimeHeaderSpillRows(rc, []map[string]string{browserSection, browserWebSection}, acceptEncodingAliases, "Accept-Encoding", acceptEncoding)
 	rc.UseGzip = strings.Contains(strings.ToLower(acceptEncoding), "gzip")
-	rc.CacheEnabled = parseBool(runtimeSectionValue(browserSection, "CacheEnabled"))
-	rc.CacheContentURLs = parseBool(runtimeSectionFirstNonBlank(browserSection, "CacheContentURLs", "CacheURLsRequiringContent"))
-	rc.CheckNewerVersions = parseBool(runtimeSectionFirstNonBlank(browserSection, "CheckNewerVersions", "CheckForNewerPages"))
-	rc.NewUserPerIteration = parseBool(runtimeSectionFirstNonBlank(browserSection, "NewUserPerIteration", "SimulateNewUser"))
+	if rawCacheEnabled := strings.TrimSpace(runtimeSectionValue(browserSection, "CacheEnabled")); rawCacheEnabled != "" {
+		if parsed, ok := parseBoolExplicit(rawCacheEnabled); ok {
+			rc.CacheEnabled, rc.cacheEnabledSet = parsed, true
+		} else {
+			rc.browserCacheEnabledParseError = fmt.Sprintf("invalid browser CacheEnabled boolean %q", boundedRuntimeReviewEvidence(rawCacheEnabled))
+		}
+	}
+	if rawCacheContent := strings.TrimSpace(runtimeSectionFirstNonBlank(browserSection, "CacheContentURLs", "CacheURLsRequiringContent")); rawCacheContent != "" {
+		if parsed, ok := parseBoolExplicit(rawCacheContent); ok {
+			rc.CacheContentURLs, rc.cacheContentURLsSet = parsed, true
+		} else {
+			rc.browserCacheContentURLsParseError = fmt.Sprintf("invalid browser CacheContentURLs boolean %q", boundedRuntimeReviewEvidence(rawCacheContent))
+		}
+	}
+	if rawCheckNewer := strings.TrimSpace(runtimeSectionFirstNonBlank(browserSection, "CheckNewerVersions", "CheckForNewerPages")); rawCheckNewer != "" {
+		if parsed, ok := parseBoolExplicit(rawCheckNewer); ok {
+			rc.CheckNewerVersions, rc.checkNewerVersionsSet = parsed, true
+		} else {
+			rc.browserCheckNewerVersionsParseError = fmt.Sprintf("invalid browser CheckNewerVersions boolean %q", boundedRuntimeReviewEvidence(rawCheckNewer))
+		}
+	}
+	rc.NewUserPerIteration, rc.newUserPerIterationSet = parseBoolExplicit(runtimeSectionFirstNonBlank(browserSection, "NewUserPerIteration", "SimulateNewUser"))
 	rc.BrowserEngine = normalizeEnum(strings.TrimSpace(runtimeSectionFirstNonBlank(browserSection, "Engine", "BrowserEngine")))
 	rc.BrowserDeviceProfile = normalizeEnum(strings.TrimSpace(runtimeSectionFirstNonBlank(browserSection, "DeviceProfile", "MobileProfile", "EmulatedDevice")))
-	rc.BrowserTouchMode = parseBool(runtimeSectionFirstNonBlank(browserSection, "TouchMode", "TouchEnabled"))
+	rc.BrowserTouchMode, rc.browserTouchModeSet = parseBoolExplicit(runtimeSectionFirstNonBlank(browserSection, "TouchMode", "TouchEnabled"))
 	rc.BrowserOrientation = normalizeEnum(strings.TrimSpace(runtimeSectionValue(browserSection, "Orientation")))
-	rc.BrowserClientMetrics = parseBool(runtimeSectionFirstNonBlank(browserSection, "ClientMetrics", "CollectClientMetrics"))
+	rc.BrowserClientMetrics, rc.browserClientMetricsSet = parseBoolExplicit(runtimeSectionFirstNonBlank(browserSection, "ClientMetrics", "CollectClientMetrics"))
 	rc.BrowserSlowMoMs = firstNonZeroInt(
 		runtimeSectionValue(browserSection, "SlowMoMs"),
 		runtimeSectionValue(browserSection, "SlowMotionMs"),
 	)
+	explicitViewportWidth := firstNonZeroInt(runtimeSectionValue(browserSection, "ViewportWidth"))
 	rc.BrowserViewportWidth = firstNonZeroInt(
 		runtimeSectionValue(browserSection, "ViewportWidth"),
 		runtimeSectionValue(browserSection, "ScreenWidth"),
 	)
+	rc.browserViewportWidthFromRecordedScreen = len(explicitBrowserSection) == 0 && explicitViewportWidth == 0 && rc.BrowserViewportWidth != 0
+	explicitViewportHeight := firstNonZeroInt(runtimeSectionValue(browserSection, "ViewportHeight"))
 	rc.BrowserViewportHeight = firstNonZeroInt(
 		runtimeSectionValue(browserSection, "ViewportHeight"),
 		runtimeSectionValue(browserSection, "ScreenHeight"),
 	)
+	rc.browserViewportHeightFromRecordedScreen = len(explicitBrowserSection) == 0 && explicitViewportHeight == 0 && rc.BrowserViewportHeight != 0
 	// DownloadNonHtmlResources in its bool form (1/0/yes/no) feeds the
 	// browser_emulation cache flag, not this all/none/recorded enum — passing a
 	// bool through here would yield an invalid config.browser.download_resources
@@ -579,8 +622,10 @@ func parseRuntimeLogSettings(rc *RuntimeConfig, sections map[string]map[string]s
 			rc.OnErrorOnly = parsed
 		} else {
 			rc.RuntimeIssues = append(rc.RuntimeIssues, RuntimeMigrationIssue{
-				ID: "logging", Area: "Logging",
-				Notes: fmt.Sprintf("The source error-only logging selector %q is invalid; leaving error-only logging disabled and requiring review.", boundedRuntimeReviewEvidence(onErrorOnlyRaw)),
+				ID:        "logging",
+				Area:      "Logging",
+				sourceKey: "onerroronly",
+				Notes:     fmt.Sprintf("The source error-only logging selector %q is invalid; leaving error-only logging disabled and requiring review.", boundedRuntimeReviewEvidence(onErrorOnlyRaw)),
 			})
 		}
 	}
@@ -950,35 +995,48 @@ func (rc *RuntimeConfig) ToScriptConfig() *dsl.ScriptConfig {
 			SnapshotOnError: rc.SnapshotOnError,
 		}
 	}
-	if rc.CacheEnabled || rc.CacheContentURLs || rc.CheckNewerVersions || rc.NewUserPerIteration || rc.BrowserEngine != "" || rc.BrowserDeviceProfile != "" || rc.BrowserTouchMode || rc.BrowserOrientation != "" || rc.BrowserClientMetrics || rc.BrowserSlowMoMs != 0 || rc.BrowserViewportWidth != 0 || rc.BrowserViewportHeight != 0 || rc.DownloadResources != "" {
-		cacheEnabled := rc.CacheEnabled
-		cacheContentURLs := rc.CacheContentURLs
-		checkNewerVersions := rc.CheckNewerVersions
-		newUserPerIter := rc.NewUserPerIteration
-		touchMode := rc.BrowserTouchMode
-		clientMetrics := rc.BrowserClientMetrics
+	if rc.cacheEnabledSet || rc.cacheContentURLsSet || rc.checkNewerVersionsSet || rc.newUserPerIterationSet || rc.BrowserEngine != "" || rc.BrowserDeviceProfile != "" || rc.browserTouchModeSet || rc.BrowserOrientation != "" || rc.browserClientMetricsSet || rc.BrowserSlowMoMs != 0 || rc.BrowserViewportWidth != 0 || rc.BrowserViewportHeight != 0 || rc.DownloadResources != "" {
 		resolvedProfile, profileEngine := resolveImportedBrowserProfile(rc.BrowserDeviceProfile)
 		resolvedEngine := rc.BrowserEngine
 		if profileEngine != "" {
 			resolvedEngine = profileEngine
 		}
-		config.Browser = dsl.BrowserConfig{
-			Engine:             resolvedEngine,
-			SlowMoMs:           rc.BrowserSlowMoMs,
-			DeviceProfile:      resolvedProfile,
-			TouchMode:          &touchMode,
-			Orientation:        rc.BrowserOrientation,
-			ClientMetrics:      &clientMetrics,
-			CacheEnabled:       &cacheEnabled,
-			CacheContentURLs:   &cacheContentURLs,
-			CheckNewerVersions: &checkNewerVersions,
-			NewUserPerIter:     &newUserPerIter,
-			DownloadResources:  rc.DownloadResources,
+		browser := dsl.BrowserConfig{
+			Engine:            resolvedEngine,
+			SlowMoMs:          rc.BrowserSlowMoMs,
+			DeviceProfile:     resolvedProfile,
+			Orientation:       rc.BrowserOrientation,
+			DownloadResources: rc.DownloadResources,
 			Viewport: dsl.BrowserViewport{
 				Width:  rc.BrowserViewportWidth,
 				Height: rc.BrowserViewportHeight,
 			},
 		}
+		if rc.browserTouchModeSet {
+			touchMode := rc.BrowserTouchMode
+			browser.TouchMode = &touchMode
+		}
+		if rc.browserClientMetricsSet {
+			clientMetrics := rc.BrowserClientMetrics
+			browser.ClientMetrics = &clientMetrics
+		}
+		if rc.cacheEnabledSet {
+			cacheEnabled := rc.CacheEnabled
+			browser.CacheEnabled = &cacheEnabled
+		}
+		if rc.cacheContentURLsSet {
+			cacheContentURLs := rc.CacheContentURLs
+			browser.CacheContentURLs = &cacheContentURLs
+		}
+		if rc.checkNewerVersionsSet {
+			checkNewerVersions := rc.CheckNewerVersions
+			browser.CheckNewerVersions = &checkNewerVersions
+		}
+		if rc.newUserPerIterationSet {
+			newUserPerIter := rc.NewUserPerIteration
+			browser.NewUserPerIter = &newUserPerIter
+		}
+		config.Browser = browser
 	}
 	if len(rc.AdditionalAttributes) > 0 || rc.DownloadFilterMode != "" || len(rc.DownloadFilterHosts) > 0 || len(rc.ContentChecks) > 0 || rc.NetworkSimulationMode != "" || rc.NetworkSimulationPreset != "" || rc.NetworkBandwidthKbps != 0 || rc.NetworkLatencyMs != 0 || rc.StreamingMode != "" || rc.StreamingBufferSizeSeconds != 0 || rc.StreamingFixedBitrateKbps != 0 || rc.StreamingBandwidthEstimation != "" || rc.DataFormattingAutoDetect || len(rc.DataFormattingChain) > 0 {
 		config.WebRuntime = dsl.WebRuntimeConfig{
@@ -1135,7 +1193,7 @@ func (rc *RuntimeConfig) ToHTTPConfig() *dsl.HTTPConfig {
 	// recognized BrowserType resolves to mode "" and then applies the very agent
 	// the source disabled.
 	emulation := rc.ToBrowserEmulationConfig()
-	customUASuppressed := rc.BEUseCustomUA != nil && !*rc.BEUseCustomUA
+	customUASuppressed := rc.BEUseCustomUAParseError != "" || (rc.BEUseCustomUA != nil && !*rc.BEUseCustomUA)
 	if rc.UserAgent != "" && !customUASuppressed && (emulation == nil || emulation.Mode == "") {
 		cfg.UserAgent = rc.UserAgent
 	}
@@ -1258,7 +1316,14 @@ func parseBrowserEmulationRuntimeSettings(rc *RuntimeConfig, browserSection, web
 	// genuine custom-UA toggle keys participate.
 	parseTristate(&rc.BEUseCustomUA, &rc.BEUseCustomUARaw, &rc.BEUseCustomUAParseError,
 		"invalid browser-emulation custom user-agent toggle", "UseCustomAgent", "UseCustomUserAgent")
-	if rc.BEUseCustomUA != nil && !*rc.BEUseCustomUA {
+	if rc.BEUseCustomUAParseError != "" {
+		rc.RuntimeIssues = append(rc.RuntimeIssues, RuntimeMigrationIssue{
+			ID:        "request_headers",
+			Area:      "HTTP",
+			sourceKey: "usecustomagent",
+			Notes:     fmt.Sprintf("Invalid browser-emulation custom user-agent toggle %q; custom User-Agent selection was left unset and requires review.", boundedRuntimeReviewEvidence(rc.BEUseCustomUARaw)),
+		})
+	} else if rc.BEUseCustomUA != nil && !*rc.BEUseCustomUA {
 		rc.UserAgent = strings.TrimSpace(firstNonBlankLookup(lookup, "UserAgent", "BrowserUserAgent"))
 		rc.ActiveRecordedUserAgent = rc.UserAgent != ""
 	}
@@ -1373,7 +1438,7 @@ func (rc *RuntimeConfig) ToBrowserEmulationConfig() *dsl.BrowserEmulationConfig 
 	}
 	emu := &dsl.BrowserEmulationConfig{}
 
-	customAllowed := rc.ActiveRecordedUserAgent || rc.BEUseCustomUA == nil || *rc.BEUseCustomUA
+	customAllowed := rc.BEUseCustomUAParseError == "" && (rc.ActiveRecordedUserAgent || rc.BEUseCustomUA == nil || *rc.BEUseCustomUA)
 	switch {
 	case rc.UserAgent != "" && customAllowed:
 		emu.Mode = "custom"
@@ -1991,6 +2056,24 @@ func runtimeConfigOccurrencesAgree(occurrences []runtimeConfigOccurrence) bool {
 	if len(occurrences) < 2 {
 		return true
 	}
+	firstSection := runtimeConfigCanonicalSection(occurrences[0].section)
+	if firstSection == "misc" && runtimeConfigCanonicalKey(firstSection, occurrences[0].key) == "snapshotonerror" {
+		allInactiveOrBlank := true
+		for _, occurrence := range occurrences {
+			trimmed := strings.TrimSpace(occurrence.value)
+			if trimmed == "" {
+				continue
+			}
+			if parsed, ok := parseBoolExplicit(trimmed); ok && !parsed {
+				continue
+			}
+			allInactiveOrBlank = false
+			break
+		}
+		if allInactiveOrBlank {
+			return true
+		}
+	}
 	want := runtimeConfigComparableOccurrenceValue(occurrences[0])
 	for _, occurrence := range occurrences[1:] {
 		if want != runtimeConfigComparableOccurrenceValue(occurrence) {
@@ -2266,35 +2349,90 @@ func runtimeConfigConflictEvidence(conflict runtimeConfigCaseFoldConflict) strin
 	return strings.Join(evidence, ", ")
 }
 
-func runtimeConfigEvidenceValueMustBeRedacted(occurrence runtimeConfigOccurrence) bool {
-	if credential.SensitiveName(occurrence.key) {
-		return true
+func isBrowserProtocolCacheKey(parityID, key string) bool {
+	compact := compactRuntimeEnum(key)
+	switch parityID {
+	case "browser_cache_enabled":
+		return compact == "cacheenabled"
+	case "browser_cache_content_urls":
+		return compact == "cachecontenturls" || compact == "cacheurlsrequiringcontent"
+	case "browser_check_newer_versions":
+		return compact == "checknewerversions" || compact == "checkfornewerpages"
+	default:
+		return false
 	}
-	section := runtimeConfigCanonicalSection(occurrence.section)
-	key := runtimeConfigCanonicalKey(section, occurrence.key)
-	// Proxy endpoints may carry scheme-less userinfo (user:pass@host), and
-	// boolean/mode fields are attacker-controlled source text in diagnostics.
-	// Preserve the source key and line for remediation, but never echo any raw
-	// value from a proxy section or proxy-named key.
-	if section == "proxy" ||
-		strings.Contains(compactRuntimeEnum(key), "proxy") ||
-		(section == "web" && (key == "mode" || key == "type")) {
-		return true
+}
+
+func browserProtocolCacheOccurrencesConflict(parityID string, conflict runtimeConfigCaseFoldConflict, hasExplicitBrowserSection bool) (runtimeConfigCaseFoldConflict, bool) {
+	browserOccs := make([]runtimeConfigOccurrence, 0, len(conflict.occurrences))
+	for _, occ := range conflict.occurrences {
+		if !isBrowserProtocolCacheKey(parityID, occ.key) {
+			continue
+		}
+		if hasExplicitBrowserSection && strings.EqualFold(strings.TrimSpace(occ.section), "web") {
+			continue
+		}
+		browserOccs = append(browserOccs, occ)
 	}
-	// JVM option rows are arbitrary command-line text and commonly contain
-	// -D...password/token/secret assignments whose sensitivity cannot be inferred
-	// from the INI key. Keep line/key provenance, but redact the whole value.
-	if section == "javavm" &&
-		(key == "javavmparameters" || func() bool {
-			_, ok := javaVMParameterExtraArgIndex(occurrence.key)
-			return ok
-		}()) {
-		return true
+	if len(browserOccs) < 2 || runtimeConfigOccurrencesAgree(browserOccs) {
+		return runtimeConfigCaseFoldConflict{}, false
 	}
-	// URL-valued settings may hide userinfo or credentials under otherwise
-	// harmless-looking query names. Conflict evidence needs the source key and
-	// line, not the raw endpoint value.
-	return strings.Contains(occurrence.value, "://")
+	return runtimeConfigCaseFoldConflict{
+		section:     browserOccs[0].section,
+		key:         browserOccs[0].key,
+		occurrences: browserOccs,
+	}, true
+}
+
+func applyBrowserProtocolCacheConflicts(rc *RuntimeConfig, sections map[string]map[string]string, conflicts []runtimeConfigCaseFoldConflict) {
+	if rc == nil {
+		return
+	}
+	hasExplicitBrowserSection := len(findMergedSection(sections, "Browser Emulation", "Browser")) > 0
+	conflictNote := func(conflict runtimeConfigCaseFoldConflict) string {
+		return fmt.Sprintf(
+			"Conflicting case-insensitive or synonymous runtime declarations (%s); using APEX defaults for this setting and requiring review.",
+			runtimeConfigConflictEvidence(conflict),
+		)
+	}
+	for _, conflict := range conflicts {
+		if entry, ok := runtimeSupportedConflictEntry(conflict); ok && entry.ID == "browser_cache_enabled" {
+			if filteredConflict, hasConflict := browserProtocolCacheOccurrencesConflict("browser_cache_enabled", conflict, hasExplicitBrowserSection); hasConflict {
+				rc.CacheEnabled = false
+				rc.cacheEnabledSet = false
+				rc.browserCacheEnabledParseError = ""
+				rc.browserCacheEnabledConflict = true
+				rc.browserCacheEnabledConflictNotes = conflictNote(filteredConflict)
+			}
+		}
+	}
+	browserCacheDisabled := !rc.browserCacheEnabledConflict && rc.browserCacheEnabledParseError == "" && rc.cacheEnabledSet && !rc.CacheEnabled
+	for _, conflict := range conflicts {
+		entry, ok := runtimeSupportedConflictEntry(conflict)
+		if !ok {
+			continue
+		}
+		switch entry.ID {
+		case "browser_cache_content_urls":
+			if !browserCacheDisabled {
+				if filteredConflict, hasConflict := browserProtocolCacheOccurrencesConflict("browser_cache_content_urls", conflict, hasExplicitBrowserSection); hasConflict {
+					rc.CacheContentURLs = false
+					rc.cacheContentURLsSet = false
+					rc.browserCacheContentURLsParseError = ""
+					rc.browserCacheContentURLsConflict = true
+					rc.browserCacheContentURLsConflictNotes = conflictNote(filteredConflict)
+				}
+			}
+		case "browser_check_newer_versions":
+			if filteredConflict, hasConflict := browserProtocolCacheOccurrencesConflict("browser_check_newer_versions", conflict, hasExplicitBrowserSection); hasConflict {
+				rc.CheckNewerVersions = false
+				rc.checkNewerVersionsSet = false
+				rc.browserCheckNewerVersionsParseError = ""
+				rc.browserCheckNewerVersionsConflict = true
+				rc.browserCheckNewerVersionsConflictNotes = conflictNote(filteredConflict)
+			}
+		}
+	}
 }
 
 func applyRuntimeCfgCaseFoldConflicts(rc *RuntimeConfig, content string) {
@@ -2310,6 +2448,25 @@ func applyRuntimeCfgCaseFoldConflicts(rc *RuntimeConfig, content string) {
 	if rawLimitFlag, ok := sectionValueCaseInsensitive(thinkTimeSection, "LimitFlag"); ok {
 		limitEnabled, _ = parseBoolExplicit(rawLimitFlag)
 	}
+	conflicts := runtimeConfigCaseFoldConflicts(content)
+	applyBrowserProtocolCacheConflicts(rc, sections, conflicts)
+	errorLogSelectorAmbiguous := rcHasErrorLogSelectorIssue(rc) ||
+		hasRuntimeOccurrenceConflict(conflicts, "Log", "AutoLog", "LogOptions")
+	useCustomAgentAmbiguous := rc.BEUseCustomUAParseError != "" ||
+		hasRuntimeOccurrenceConflict(conflicts, "Browser Emulation", "UseCustomAgent")
+	hasActiveUAConflict := useCustomAgentAmbiguous
+	if !hasActiveUAConflict {
+		customToggle := rc.BEUseCustomUA == nil || *rc.BEUseCustomUA
+		for _, c := range conflicts {
+			if runtimeConfigOccurrenceIdentity(c.section, c.key) != "browser\x00useragent" {
+				continue
+			}
+			if filtered := activeUserAgentConflict(c, customToggle, false); len(filtered.occurrences) >= 2 {
+				hasActiveUAConflict = true
+				break
+			}
+		}
+	}
 	selectedPacingType := rc.PacingType
 	activeState := runtimeCfgConflictActivation{
 		keepAliveDisabled:       runtimeHTTPFeatureExplicitlyDisabled(sections, "KeepAlive"),
@@ -2317,12 +2474,13 @@ func applyRuntimeCfgCaseFoldConflicts(rc *RuntimeConfig, content string) {
 		proxyExplicitlyDisabled: runtimeCfgProxyExplicitlyDisabled(sections),
 		customProxyDisabled:     runtimeCfgCustomProxyExplicitlyDisabled(sections),
 		cacheDisabled:           rc.BESimulateCache != nil && !*rc.BESimulateCache,
-		customUserAgent:         rc.UserAgent != "" && (rc.BEUseCustomUA == nil || *rc.BEUseCustomUA),
+		customUserAgent:         !hasActiveUAConflict && rc.authoritativeCustomUserAgent(),
 		logLevel:                rc.LogLevel,
+		errorLogActive:          errorLogSelectorAmbiguous || (!strings.EqualFold(strings.TrimSpace(rc.LogLevel), "disabled") && rc.OnErrorOnly),
 		javaJDK:                 rc.JavaVMJDKSelection,
 	}
-	for _, conflict := range runtimeConfigCaseFoldConflicts(content) {
-		conflict = activeUserAgentConflict(conflict, rc.BEUseCustomUA == nil || *rc.BEUseCustomUA)
+	for _, conflict := range conflicts {
+		conflict = activeUserAgentConflict(conflict, rc.BEUseCustomUA == nil || *rc.BEUseCustomUA, useCustomAgentAmbiguous)
 		if len(conflict.occurrences) < 2 {
 			continue
 		}
@@ -2425,7 +2583,16 @@ type runtimeCfgConflictActivation struct {
 	cacheDisabled           bool
 	customUserAgent         bool
 	logLevel                string
+	errorLogActive          bool
 	javaJDK                 string
+}
+
+func (rc *RuntimeConfig) authoritativeCustomUserAgent() bool {
+	if rc == nil || rc.BEUseCustomUAParseError != "" {
+		return false
+	}
+	emulation := rc.ToBrowserEmulationConfig()
+	return emulation != nil && strings.EqualFold(emulation.Mode, "custom")
 }
 
 func runtimeCfgProxyExplicitlyDisabled(sections map[string]map[string]string) bool {
@@ -2550,6 +2717,8 @@ func runtimeSupportedConflictIsActive(
 		default:
 			return true
 		}
+	case "runtime_error_log_buffer":
+		return state.errorLogActive
 	case "java_vm_jdk":
 		if key == "jdkhome" {
 			return state.javaJDK == "specified"
@@ -2734,6 +2903,7 @@ func resetRuntimeSupportedConflict(rc *RuntimeConfig, id string, conflict runtim
 		switch key {
 		case "useragent":
 			rc.UserAgent = ""
+			rc.ActiveRecordedUserAgent = false
 		case "acceptlanguage":
 			rc.AcceptLanguage = ""
 			rc.BELanguage = ""
@@ -2742,6 +2912,7 @@ func resetRuntimeSupportedConflict(rc *RuntimeConfig, id string, conflict runtim
 			rc.UseGzip = false
 		case "usecustomagent":
 			rc.UserAgent = ""
+			rc.ActiveRecordedUserAgent = false
 			rc.BEUseCustomUA = nil
 			rc.BEUseCustomUARaw = ""
 			rc.BEUseCustomUAParseError = ""
@@ -2776,8 +2947,10 @@ func resetRuntimeSupportedConflict(rc *RuntimeConfig, id string, conflict runtim
 		switch key {
 		case "level", "logoptions":
 			rc.LogLevel = ""
+			rc.runtimePolicies.Log.ErrorBufferBytes = 0
 		case "onerroronly":
 			rc.OnErrorOnly = false
+			rc.runtimePolicies.Log.ErrorBufferBytes = 0
 		default:
 			rc.LogExtendedOptions = nil
 		}
@@ -2793,34 +2966,36 @@ func resetRuntimeSupportedConflict(rc *RuntimeConfig, id string, conflict runtim
 			rc.BrowserDeviceProfile = ""
 		case "touchmode":
 			rc.BrowserTouchMode = false
+			rc.browserTouchModeSet = false
 		case "orientation":
 			rc.BrowserOrientation = ""
 		case "clientmetrics":
 			rc.BrowserClientMetrics = false
+			rc.browserClientMetricsSet = false
 		case "slowmoms":
 			rc.BrowserSlowMoMs = 0
 		case "viewportwidth":
 			rc.BrowserViewportWidth = 0
+			rc.browserViewportWidthFromRecordedScreen = false
 		case "viewportheight":
 			rc.BrowserViewportHeight = 0
+			rc.browserViewportHeightFromRecordedScreen = false
 		}
 	case "browser_cache_enabled":
-		rc.CacheEnabled = false
 		rc.BESimulateCache = nil
 		rc.BESimulateCacheRaw = ""
 		rc.BESimulateCacheParseError = ""
 	case "browser_cache_content_urls":
-		rc.CacheContentURLs = false
 		rc.BECacheContentURLs = nil
 		rc.BECacheContentURLsRaw = ""
 		rc.BECacheContentURLsParseError = ""
 	case "browser_check_newer_versions":
-		rc.CheckNewerVersions = false
 		rc.BECheckNewerVersions = nil
 		rc.BECheckNewerVersionsRaw = ""
 		rc.BECheckNewerParseError = ""
 	case "browser_new_user_per_iteration":
 		rc.NewUserPerIteration = false
+		rc.newUserPerIterationSet = false
 		rc.BENewUserEachIteration = nil
 		rc.BENewUserEachIterationRaw = ""
 		rc.BENewUserParseError = ""
@@ -4655,37 +4830,73 @@ func executableStreamingMode(mode string, fixedBitrateKbps int) string {
 }
 
 // The recorded browser UA is dormant when the custom-UA toggle is enabled.
-// Still compare every occurrence of the active custom setting.
-func activeUserAgentConflict(c runtimeConfigCaseFoldConflict, custom bool) runtimeConfigCaseFoldConflict {
-	if runtimeConfigCanonicalKey(runtimeConfigCanonicalSection(c.section), c.key) != "useragent" {
+// Still compare every occurrence of the active custom setting. When the toggle
+// itself is invalid or conflicting, retain all occurrences so neither custom
+// nor recorded UA conflicts are silently dropped.
+func activeUserAgentConflict(c runtimeConfigCaseFoldConflict, custom bool, toggleAmbiguous bool) runtimeConfigCaseFoldConflict {
+	if runtimeConfigOccurrenceIdentity(c.section, c.key) != "browser\x00useragent" {
 		return c
 	}
-	hasCustom := false
-	for _, o := range c.occurrences {
-		if strings.EqualFold(o.key, "CustomUserAgent") {
-			hasCustom = true
+	kept := c.occurrences
+	if !toggleAmbiguous {
+		hasCustom := false
+		hasUserAgent := false
+		hasBrowserUserAgent := false
+		for _, o := range c.occurrences {
+			if strings.TrimSpace(o.value) == "" {
+				continue
+			}
+			switch {
+			case strings.EqualFold(o.key, "CustomUserAgent"):
+				hasCustom = true
+			case strings.EqualFold(o.key, "UserAgent"):
+				hasUserAgent = true
+			case strings.EqualFold(o.key, "BrowserUserAgent"):
+				hasBrowserUserAgent = true
+			}
 		}
-	}
-	if custom && !hasCustom {
-		return c
-	}
-	kept := make([]runtimeConfigOccurrence, 0, len(c.occurrences))
-	for _, o := range c.occurrences {
-		if (custom && !strings.EqualFold(o.key, "BrowserUserAgent")) || (!custom && !strings.EqualFold(o.key, "CustomUserAgent")) {
+		kept = make([]runtimeConfigOccurrence, 0, len(c.occurrences))
+		for _, o := range c.occurrences {
+			blank := strings.TrimSpace(o.value) == ""
+			switch {
+			case custom && hasCustom:
+				if strings.EqualFold(o.key, "BrowserUserAgent") {
+					continue
+				}
+				if strings.EqualFold(o.key, "UserAgent") && !hasUserAgent && blank {
+					continue
+				}
+			case custom && !hasCustom:
+				if strings.EqualFold(o.key, "CustomUserAgent") && blank {
+					continue
+				}
+				if strings.EqualFold(o.key, "UserAgent") && !hasUserAgent && blank {
+					continue
+				}
+				if strings.EqualFold(o.key, "BrowserUserAgent") && !hasBrowserUserAgent && blank {
+					continue
+				}
+			default:
+				if strings.EqualFold(o.key, "CustomUserAgent") {
+					continue
+				}
+				if strings.EqualFold(o.key, "UserAgent") && !hasUserAgent && blank {
+					continue
+				}
+				if strings.EqualFold(o.key, "BrowserUserAgent") && !hasBrowserUserAgent && blank {
+					continue
+				}
+			}
 			kept = append(kept, o)
 		}
 	}
+	if len(kept) > 0 {
+		c.section = kept[0].section
+		c.key = kept[0].key
+	}
 	c.occurrences = kept
-	if len(kept) > 1 {
-		same := true
-		for _, o := range kept[1:] {
-			if o.value != kept[0].value {
-				same = false
-			}
-		}
-		if same {
-			c.occurrences = nil
-		}
+	if len(kept) > 1 && runtimeConfigOccurrencesAgree(kept) {
+		c.occurrences = nil
 	}
 	return c
 }

@@ -174,8 +174,23 @@ it('preserves warning details and only focuses an unambiguous source mapping', a
 
 it('retains runtime evidence and summarizes changed paths without exposing values', async () => {
   const { reviewSectionFindings, changedRepairPaths } = await import('./importReviewIssues')
-  const findings = reviewSectionFindings([{ key: 'runtime_settings_parity', title: 'Runtime differences', summary: 'One setting differs', severity: 'warning', items: ['Partial: HTTP / buffer size'] }])
-  expect(findings[0].evidence).toEqual(['Partial: HTTP / buffer size'])
+  const findings = reviewSectionFindings([{
+    key: 'runtime_settings_parity',
+    title: 'Runtime differences',
+    summary: 'One setting differs',
+    severity: 'warning',
+    items: [
+      'Partial: HTTP / buffer size',
+      'Compatibility-only: Runtime Settings / Source settings preserved without execution [default.cfg]',
+      'Executed: HTTP / Timeouts, redirects, and connection reuse [default.cfg]',
+      'Unused / not set in source (no replay impact): Browser Emulation / Specific browser selection [default.cfg]',
+      'Non-applicable: Runtime Settings / Source rows with no runtime meaning [default.cfg]',
+    ],
+  }])
+  expect(findings[0].evidence).toEqual([
+    'Partial: HTTP / buffer size',
+    'Compatibility-only: Runtime Settings / Source settings preserved without execution [default.cfg]',
+  ])
   expect(changedRepairPaths({ actions: [{ body: 'secret-before' }], config: { n: 0 } }, { actions: [{ body: 'secret-after' }], config: { n: 1 } })).toEqual(['actions[0].body', 'config.n'])
   expect(changedRepairPaths({}, {})).toEqual([])
   expect(changedRepairPaths(null, { body: 'secret' })).toEqual(['Script'])
@@ -247,11 +262,29 @@ describe('repairImpactText', () => {
     expect(repairImpactText('conditional_producer:token')).toBe('A possible producer exists, but its order or execution path needs review. It must run before the selected request.')
     expect(repairImpactText('restored_body_required')).toBe('The original payload could not be restored. Supply the body below; previews keep its contents protected.')
     expect(repairImpactText('legacy_tls_replacement')).toBe('The source uses legacy TLS behavior. Choose a supported replacement and preview the migration.')
-    expect(repairImpactText('diagnostic:runtime_settings_parity')).toBe('Some imported settings need an explicit choice or have no editable equivalent. Review their source values and replay consequences below.')
+    expect(repairImpactText('diagnostic:runtime_settings_parity')).toBe('Only settings explicitly configured in the source script that need an explicit choice or have no editable equivalent are listed here (unused or unset source defaults are excluded with no replay impact). Review their source values and replay consequences below.')
     expect(repairImpactText('diagnostic:warnings:x', 'line 4: web_reg_find("Text=ok", "Search=ALL")')).toBe('The converted check can miss text outside the main response body. Verify the intended assertion before replay.')
     // A code with nothing specific to say reads as its detail, or not at all.
     expect(repairImpactText('encrypted_proxy_password', 'Proxy password is encrypted.')).toBe('Proxy password is encrypted.')
     expect(repairImpactText('import_review_required')).toBe('')
+  })
+
+  it('keeps the runtime-settings sentence off unrelated runtime warnings', () => {
+    const neutral = 'Some imported settings need an explicit choice or have no editable equivalent. Review their source values and replay consequences below.'
+    for (const message of ['3 unused whole-response extractors were omitted to keep large responses within runtime extraction bounds', 'Parameter block allocation requires review']) {
+      expect(repairImpactText(`diagnostic:warnings:${message}`, message)).toBe(neutral)
+    }
+    expect(repairImpactText('diagnostic:runtime_settings_migration_readiness')).toContain('Only settings explicitly configured in the source script')
+  })
+
+  it('says unused entries block the import when the policy blocks non-applicable settings', () => {
+    const blocking = '1 unused or not-set source entry blocks this import because the selected policy treats non-applicable settings as blockers: HTTP / Analog mode.'
+    for (const code of ['diagnostic:runtime_settings_parity', 'diagnostic:runtime_settings_migration_readiness']) {
+      const text = repairImpactText(code, '', blocking)
+      expect(text).toContain(blocking)
+      expect(text).not.toContain('no replay impact')
+    }
+    expect(repairImpactText('diagnostic:warnings:runtime allocation', '', blocking)).not.toContain(blocking)
   })
 })
 

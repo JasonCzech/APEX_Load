@@ -43,6 +43,8 @@ import { protocolCredentialFieldPaths } from './runtime-settings/protocolCredent
 import { REDACTED_SECRET } from './runtime-settings/scenarioOverrideValues'
 import {
   formatRuntimeDispositionLabel,
+  formatRuntimeDispositionReason,
+  runtimeDispositionSummaryText,
   summarizeImportedRuntimeDispositions,
   type ImportedRuntimeDispositions,
   type ImportedRuntimeFileSections,
@@ -186,7 +188,7 @@ function ImportedRuntimeSourcePanel({ source }: { source: ImportedRuntimeSource 
         <span>Imported source runtime settings</span>
         <span className="repository-status-pill imported-runtime-file-tag">
           {summary.total > 0
-            ? `${summary.mapped} mapped · ${summary.compatibility} compatibility · ${summary.nonApplicable} not applicable`
+            ? runtimeDispositionSummaryText(summary)
             : `${fileNames.length} file${fileNames.length === 1 ? '' : 's'}`}
         </span>
       </summary>
@@ -223,6 +225,7 @@ function ImportedRuntimeSourcePanel({ source }: { source: ImportedRuntimeSource 
                           >
                             {formatRuntimeDispositionLabel(disposition)}
                           </span>
+                          {disposition?.reason && <small> {formatRuntimeDispositionReason(disposition.reason)}</small>}
                         </td>
                       </tr>
                     )

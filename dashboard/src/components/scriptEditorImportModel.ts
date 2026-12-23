@@ -10,6 +10,7 @@ import type {
   SourceArchiveReview,
   SourceArchiveReviewMapping,
 } from '../types/scripts'
+import type { EnterpriseArchiveImportResult, RuntimeReadinessRefresh } from '../types/scriptImports'
 import { isRecord } from './scriptActionHelpers'
 import {
   getImportedRuntimeSectionId as getSharedImportedRuntimeSectionId,
@@ -34,12 +35,19 @@ export interface ImportRuntimeSettingParity {
   area: string
   concept: string
   status: string
+  source_state?: 'explicit' | 'unset_or_unused'
+  import_status?: string
+  import_notes?: string
+  draft_only?: boolean
   runtime_files: string[]
 }
 
 export interface ImportRuntimeSettingReadiness {
   score_pct: number
   blocked: boolean
+  applicable_count?: number
+  excluded_unused_count?: number
+  unsupported_explicit_count?: number
   summary: string
   blocking_statuses: string[]
   blocking_settings: ImportRuntimeSettingParity[]
@@ -369,7 +377,22 @@ function normalizeImportRuntimeSettingParity(value: unknown): ImportRuntimeSetti
   const concept = readString(value.concept)
   const status = readString(value.status)
   if (!id || !area || !concept || !status) return null
-  return { id, area, concept, status, runtime_files: readStringArray(value.runtime_files), ...(readString(value.notes) ? { notes: readString(value.notes) } : {}), ...(Array.isArray(value.fields) ? { fields: readStringArray(value.fields) } : {}) }
+  const sourceState: 'explicit' | 'unset_or_unused' = status === 'non_applicable'
+    ? 'unset_or_unused'
+    : 'explicit'
+  return {
+    id,
+    area,
+    concept,
+    status,
+    source_state: sourceState,
+    runtime_files: readStringArray(value.runtime_files),
+    ...(readString(value.notes) ? { notes: readString(value.notes) } : {}),
+    ...(Array.isArray(value.fields) ? { fields: readStringArray(value.fields) } : {}),
+    ...(readString(value.import_status) ? { import_status: readString(value.import_status) } : {}),
+    ...(readString(value.import_notes) ? { import_notes: readString(value.import_notes) } : {}),
+    ...(typeof value.draft_only === 'boolean' ? { draft_only: value.draft_only } : {}),
+  }
 }
 
 function normalizeImportRuntimeSettingReadiness(value: unknown): ImportRuntimeSettingReadiness | null {
@@ -377,6 +400,9 @@ function normalizeImportRuntimeSettingReadiness(value: unknown): ImportRuntimeSe
   return {
     score_pct: readNumber(value.score_pct),
     blocked: value.blocked === true,
+    ...(typeof value.applicable_count === 'number' && Number.isFinite(value.applicable_count) ? { applicable_count: value.applicable_count } : {}),
+    ...(typeof value.excluded_unused_count === 'number' && Number.isFinite(value.excluded_unused_count) ? { excluded_unused_count: value.excluded_unused_count } : {}),
+    ...(typeof value.unsupported_explicit_count === 'number' && Number.isFinite(value.unsupported_explicit_count) ? { unsupported_explicit_count: value.unsupported_explicit_count } : {}),
     summary: readString(value.summary),
     blocking_statuses: readStringArray(value.blocking_statuses),
     blocking_settings: readArray(value.blocking_settings)
@@ -429,6 +455,17 @@ export function getImportSummary(metadata?: ScriptImportMetadata | null): Import
     runtimeSettingStatusCounts: normalizeRuntimeSettingStatusCounts(preserved.runtime_settings_status_counts),
     runtimeSettingReadiness: normalizeImportRuntimeSettingReadiness(preserved.runtime_settings_migration_readiness),
   }
+}
+
+/**
+ * The unused or not-set source entries that block this import, as one sentence;
+ * '' unless the migration policy treats non-applicable settings as blockers.
+ */
+export function blockingUnusedSettingsText(readiness: ImportRuntimeSettingReadiness | null | undefined): string {
+  if (!readiness?.blocked) return ''
+  const names = [...new Set(readiness.blocking_settings.filter(entry => entry.status === 'non_applicable').map(entry => `${entry.area} / ${entry.concept}`))]
+  if (!names.length) return ''
+  return `${names.length} unused or not-set source ${names.length === 1 ? 'entry blocks' : 'entries block'} this import because the selected policy treats non-applicable settings as blockers: ${names.join('; ')}.`
 }
 
 function readCount(value: unknown): number {
@@ -848,6 +885,32 @@ export function applyValidationRuntimeSettingsMetadata(
       ...(script.metadata || {}),
       import: { ...importMetadata, preserved },
     },
+  }
+}
+
+const REFRESHED_RUNTIME_SECTIONS: ReadonlySet<string> = new Set(['runtime_settings_parity', 'runtime_settings_migration_readiness'])
+
+/**
+ * The archive result with the runtime readiness a settings edit returned.
+ * Fields the response leaves out (an older server) keep their import-time values.
+ */
+export function withRefreshedRuntimeReadiness(result: EnterpriseArchiveImportResult, refresh: RuntimeReadinessRefresh | undefined): EnterpriseArchiveImportResult {
+  if (!refresh) return result
+  const { runtime_settings_parity: parity, runtime_settings_status_counts: counts, migration_readiness: readiness } = refresh
+  const returned = new Map((refresh.review_sections || []).filter(section => REFRESHED_RUNTIME_SECTIONS.has(section.key)).map(section => [section.key, section]))
+  const sections = result.review_sections || []
+  return {
+    ...result,
+    ...(parity || counts || readiness ? { summary: {
+      ...result.summary,
+      ...(parity ? { runtime_settings_parity: parity } : {}),
+      ...(counts ? { runtime_settings_status_counts: counts } : {}),
+      ...(readiness ? { migration_readiness: readiness } : {}),
+    } } : {}),
+    ...(returned.size ? { review_sections: [
+      ...sections.map(section => returned.get(section.key) ?? section),
+      ...[...returned.values()].filter(section => !sections.some(existing => existing.key === section.key)),
+    ] } : {}),
   }
 }
 

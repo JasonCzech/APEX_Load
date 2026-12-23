@@ -63,8 +63,9 @@ const (
 
 // RuntimeSettingDisposition explains what happened to one source runtime key.
 type RuntimeSettingDisposition struct {
-	Status RuntimeSettingDispositionStatus `json:"status"`
-	Reason string                          `json:"reason,omitempty"`
+	Status      RuntimeSettingDispositionStatus `json:"status"`
+	SourceState RuntimeSettingSourceState       `json:"source_state,omitempty"`
+	Reason      string                          `json:"reason,omitempty"`
 	// ParityID names the parity/support entry that accounts for a mapped key.
 	ParityID string `json:"parity_id,omitempty"`
 	// Fields are the APEX destination fields for a mapped key.
@@ -266,17 +267,25 @@ func activeWhenNotUTF8Charset(_ map[string]string, value string) bool {
 // runtimeBookkeepingKeys appear inside VuGen run-logic tree sections and the
 // project/profile scaffolding; they describe the tree itself, not settings.
 var runtimeBookkeepingKeys = map[string]struct{}{
-	"mercinitreefather":      {},
-	"mercinitreesectionname": {},
-	"mercinitreesons":        {},
-	"name":                   {},
-	"runlogicobjectkind":     {},
-	"runlogicactiontype":     {},
+	"mercinitreefather":       {},
+	"mercinitreesectionname":  {},
+	"mercinitreesons":         {},
+	"name":                    {},
+	"runlogicobjectkind":      {},
+	"runlogicactiontype":      {},
+	"runlogicinterpretertype": {},
 }
 
 // classifyRuntimeSelectedSections classifies every key of the selected runtime
 // files for the given script protocol.
 func classifyRuntimeSelectedSections(selected map[string]map[string]map[string]string, protocol string) map[string]map[string]map[string]RuntimeSettingDisposition {
+	return classifyRuntimeSelectedSectionsForSources(selected, protocol, false)
+}
+
+// classifyRuntimeSelectedSectionsForSources also takes whether a Java Vuser's
+// sources call lrapi.web. Those scripts used the [WEB] settings in the source,
+// so the rows stay visible for review instead of counting as boilerplate.
+func classifyRuntimeSelectedSectionsForSources(selected map[string]map[string]map[string]string, protocol string, javaWebSurface bool) map[string]map[string]map[string]RuntimeSettingDisposition {
 	if len(selected) == 0 {
 		return nil
 	}
@@ -290,7 +299,7 @@ func classifyRuntimeSelectedSections(selected map[string]map[string]map[string]s
 		for sectionName, keys := range sections {
 			sectionResult := make(map[string]RuntimeSettingDisposition, len(keys))
 			for key, value := range keys {
-				sectionResult[key] = classifyRuntimeSettingKey(definitions, protocol, sections, sectionName, keys, key, value)
+				sectionResult[key] = classifyRuntimeSettingKey(definitions, protocol, javaWebSurface, sections, sectionName, keys, key, value)
 			}
 			if len(sectionResult) > 0 {
 				fileResult[sectionName] = sectionResult
@@ -306,11 +315,37 @@ func classifyRuntimeSelectedSections(selected map[string]map[string]map[string]s
 	return result
 }
 
-func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, protocol string, fileSections map[string]map[string]string, sectionName string, section map[string]string, key, value string) (result RuntimeSettingDisposition) {
+func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, protocol string, javaWebSurface bool, fileSections map[string]map[string]string, sectionName string, section map[string]string, key, value string) (result RuntimeSettingDisposition) {
 	defer func() { result = explainRuntimeDisposition(result, sectionName, key) }()
 	canonicalSection := runtimeConfigCanonicalSection(sectionName)
+	if strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") && webHTTPOnlyCanonicalSection(canonicalSection) {
+		if !javaWebSurface {
+			return RuntimeSettingDisposition{
+				Status: RuntimeSettingDispositionNonApplicable,
+				Reason: "protocol_mismatch",
+				Note:   "Web HTTP/HTML runtime setting does not apply to the Java Vuser JVM runner.",
+			}
+		}
+		// The sources call lrapi.web, so an active row shaped the source run.
+		// The JVM runner applies none of them: keep inactive rows inactive and
+		// report every other row for review instead of claiming a mapping.
+		defer func() {
+			if result.Status == RuntimeSettingDispositionMapped {
+				result.Status = RuntimeSettingDispositionCompatibilityOnly
+				result.Reason = ""
+				result.Note = javaVuserWebSurfaceNote
+			}
+		}()
+	}
 	if canonicalSection == "http" && strings.EqualFold(key, "AnalogMode") {
-		return RuntimeSettingDisposition{Status: RuntimeSettingDispositionCompatibilityOnly, Note: "Source AnalogMode meaning is unverified; zero is not proof of inactivity. No native behavior was guessed."}
+		if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+			return RuntimeSettingDisposition{
+				Status: RuntimeSettingDispositionNonApplicable,
+				Reason: "disabled_feature",
+				Note:   "Explicitly disabled in the source (AnalogMode=" + strings.TrimSpace(value) + "); standard URL/HTML HTTP replay applies.",
+			}
+		}
+		return RuntimeSettingDisposition{Status: RuntimeSettingDispositionCompatibilityOnly, Note: "Non-default AnalogMode requires review; URL-based native HTTP replay does not emulate analog-mode steps."}
 	}
 	compactKey := compactRuntimeEnum(key)
 
@@ -326,7 +361,61 @@ func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, pr
 	if canonicalSection == "javavm" && !strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") {
 		return RuntimeSettingDisposition{
 			Status: RuntimeSettingDispositionNonApplicable,
+			Reason: "protocol_mismatch",
 			Note:   "Java Vuser VM settings do not apply to this protocol's replay path.",
+		}
+	}
+	if canonicalSection == "javavm" {
+		if compactKey == "usexboot" || compactKey == "usexbootclasspath" {
+			if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+				return RuntimeSettingDisposition{
+					Status:   RuntimeSettingDispositionNonApplicable,
+					Reason:   "disabled_feature",
+					ParityID: "java_vm_xbootclasspath",
+					Fields:   []string{"config.java_vuser.use_xbootclasspath"},
+					Note:     "Explicitly disabled in the source (" + key + "=" + strings.TrimSpace(value) + "); no -Xbootclasspath fallback applies.",
+				}
+			}
+		}
+		if compactKey == "javaenvclasspathui" {
+			activeClasspath := strings.TrimSpace(runtimeSectionFirstNonBlank(section, "Java_Env_ClassPath", "java_env_class_paths"))
+			if sectionEntryCountCaseInsensitive(section, "Java_Env_ClassPath", "java_env_class_paths") <= 1 &&
+				sectionEntryCountCaseInsensitive(section, "Java_Env_ClassPath_UI") <= 1 &&
+				(strings.TrimSpace(value) == "" || strings.TrimSpace(value) == activeClasspath) {
+				return RuntimeSettingDisposition{
+					Status: RuntimeSettingDispositionNonApplicable,
+					Reason: "source_tool_metadata",
+					Note:   "VuGen UI mirror of Java_Env_ClassPath; the active classpath row is imported separately.",
+				}
+			}
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") &&
+		canonicalSection == "misc" &&
+		(compactKey == "snapshotonerror" || compactKey == "generatesnapshotonerror") {
+		if strings.TrimSpace(value) == "" {
+			return RuntimeSettingDisposition{
+				Status:   RuntimeSettingDispositionNonApplicable,
+				Reason:   "disabled_feature",
+				ParityID: "snapshot_on_error",
+				Fields:   []string{"config.error_handling.snapshot_on_error"},
+				Note:     "Source failure-snapshot setting is blank/unset; Java Vuser replay does not capture HTTP/browser failure snapshots.",
+			}
+		}
+		if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+			return RuntimeSettingDisposition{
+				Status:   RuntimeSettingDispositionNonApplicable,
+				Reason:   "disabled_feature",
+				ParityID: "snapshot_on_error",
+				Fields:   []string{"config.error_handling.snapshot_on_error"},
+				Note:     "Explicitly disabled in the source (" + key + "=" + strings.TrimSpace(value) + "); Java Vuser replay does not capture HTTP/browser failure snapshots.",
+			}
+		}
+		return RuntimeSettingDisposition{
+			Status:   RuntimeSettingDispositionCompatibilityOnly,
+			ParityID: "snapshot_on_error",
+			Fields:   []string{"config.error_handling.snapshot_on_error"},
+			Note:     "Failure snapshot capture is not implemented by the Java Vuser JVM runner.",
 		}
 	}
 
@@ -357,6 +446,11 @@ func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, pr
 			return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Note: "Inactive in source: the response-log limit is disabled."}
 		}
 		if compactKey == "autotransfileline" {
+			// The row's own value decides first: switched off, it is unused
+			// whatever AutomaticTransactions says.
+			if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+				return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Reason: "disabled_feature", Note: runtimeExplicitlyDisabledNotePrefix + compactKey + "=" + strings.TrimSpace(value) + ")."}
+			}
 			general := findSection(fileSections, "General")
 			if enabled, valid := parseBoolExplicit(runtimeSectionFirstNonBlank(general, "AutomaticTransactions", "AutoTransactions")); valid && !enabled {
 				return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Note: "Inactive in source: automatic transactions are disabled."}
@@ -395,6 +489,17 @@ func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, pr
 				continue
 			}
 			if nativeHTTPCompatibilityID(definition.entry.ID) && !nativeHTTPCompatibilityProtocol(protocol) {
+				if definition.entry.ID == "runtime_fail_error_message" {
+					if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+						return RuntimeSettingDisposition{
+							Status:   RuntimeSettingDispositionNonApplicable,
+							Reason:   "disabled_feature",
+							ParityID: definition.entry.ID,
+							Fields:   cloneStrings(definition.entry.Fields),
+							Note:     "Explicitly disabled in the source (" + key + "=" + strings.TrimSpace(value) + "); external protocol replay does not fail transactions on error messages.",
+						}
+					}
+				}
 				return RuntimeSettingDisposition{Status: RuntimeSettingDispositionCompatibilityOnly, ParityID: definition.entry.ID, Fields: cloneStrings(definition.entry.Fields), Note: "Native HTTP policy is not executed by this protocol."}
 			}
 			status := RuntimeSettingDispositionMapped
@@ -419,7 +524,18 @@ func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, pr
 	// compatibility-only: the base value is authoritative and the parser
 	// reports divergent rows for review.
 	if base, ok := runtimeSpillRowBaseKey(key); ok {
-		baseDisposition := classifyRuntimeSettingKey(definitions, protocol, fileSections, sectionName, section, base, value)
+		trimmedValue := strings.TrimSpace(value)
+		baseValue := strings.TrimSpace(runtimeSectionValue(section, base))
+		if sectionEntryCountCaseInsensitive(section, base) <= 1 &&
+			sectionEntryCountCaseInsensitive(section, key) <= 1 &&
+			(trimmedValue == "" || trimmedValue == baseValue) {
+			return RuntimeSettingDisposition{
+				Status: RuntimeSettingDispositionNonApplicable,
+				Reason: "source_tool_metadata",
+				Note:   fmt.Sprintf("Empty or duplicate VuGen dropdown history row for %s; only the active base setting applies.", base),
+			}
+		}
+		baseDisposition := classifyRuntimeSettingKey(definitions, protocol, javaWebSurface, fileSections, sectionName, section, base, value)
 		note := fmt.Sprintf("Numbered spill row of %s; the base value is authoritative and divergent rows are reported for review.", base)
 		if baseDisposition.Status == RuntimeSettingDispositionNonApplicable {
 			return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Note: note}
@@ -547,6 +663,28 @@ func classifyRuntimeBookkeepingKey(sectionName, compactKey string) (RuntimeSetti
 	return RuntimeSettingDisposition{}, false
 }
 
+func sectionEntryCountCaseInsensitive(section map[string]string, names ...string) int {
+	count := 0
+	for k := range section {
+		for _, name := range names {
+			if strings.EqualFold(strings.TrimSpace(k), strings.TrimSpace(name)) {
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
+func webHTTPOnlyCanonicalSection(canonicalSection string) bool {
+	switch canonicalSection {
+	case "http", "proxy", "browser", "security", "authentication", "downloadfilters", "contentcheck", "networksimulation", "streaming", "dataformatting":
+		return true
+	default:
+		return false
+	}
+}
+
 func runtimeSpillRowBaseKey(key string) (string, bool) {
 	const marker = "_extra_arg_"
 	// Slice the lowercased form only: strings.ToLower is not byte-length
@@ -669,10 +807,11 @@ func appendRuntimeDispositionParityEntries(parity []RuntimeSettingParityEntry, d
 			evidence = append(evidence, fmt.Sprintf("+%d more", omitted))
 		}
 		parity = append(parity, RuntimeSettingParityEntry{
-			ID:      "runtime_unmapped",
-			Area:    "Runtime Settings",
-			Concept: "Source settings preserved without execution",
-			Status:  RuntimeSettingStatusCompatibilityOnly,
+			ID:          "runtime_unmapped",
+			Area:        "Runtime Settings",
+			Concept:     "Source settings preserved without execution",
+			Status:      RuntimeSettingStatusCompatibilityOnly,
+			SourceState: RuntimeSettingSourceExplicit,
 			Notes: fmt.Sprintf("%d source runtime settings have no verified APEX execution mapping and are preserved for review: %s. Per-key dispositions are recorded in the imported source runtime settings.",
 				compatibleCount, strings.Join(evidence, "; ")),
 			RuntimeFiles: sortedFiles(compatibleFiles),
@@ -680,10 +819,11 @@ func appendRuntimeDispositionParityEntries(parity []RuntimeSettingParityEntry, d
 	}
 	if nonApplicableCount > 0 {
 		parity = append(parity, RuntimeSettingParityEntry{
-			ID:      "runtime_non_applicable",
-			Area:    "Runtime Settings",
-			Concept: "Source rows with no runtime meaning",
-			Status:  RuntimeSettingStatusNonApplicable,
+			ID:          "runtime_non_applicable",
+			Area:        "Runtime Settings",
+			Concept:     "Source rows with no runtime meaning",
+			Status:      RuntimeSettingStatusNonApplicable,
+			SourceState: RuntimeSettingSourceUnsetOrUnused,
 			Notes: fmt.Sprintf("%d source rows are VuGen authoring/recorder metadata, run-logic bookkeeping, or inactive defaults with no runtime meaning; per-key dispositions are recorded in the imported source runtime settings.",
 				nonApplicableCount),
 			RuntimeFiles: sortedFiles(nonApplicableFiles),

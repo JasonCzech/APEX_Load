@@ -1072,3 +1072,20 @@ it('auto-selects the first matching issue when interactive category or severity 
     mock.request.mockReset()
   }
 })
+
+it('says the unused entries block the import when the policy blocks non-applicable settings', async () => {
+  const entry = { id: 'analog', area: 'HTTP', concept: 'Analog mode', status: 'non_applicable' }
+  const script = { name: 'Blocked draft', version: '1.0', protocol: 'http', config: { base_url: 'https://example.test' }, actions: [], metadata: { import: { preserved: {
+    runtime_settings_migration_readiness: { score_pct: 100, blocked: true, blocking_statuses: ['non_applicable'], blocking_settings: [entry] },
+  } } } } as unknown as ScriptDefinition
+  const findings: ImportFinding[] = [{ code: 'diagnostic:runtime_settings_migration_readiness', detail: 'Blocked.', gate: 'execution' }]
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(<GuidedRepair script={script} projectId="p" additionalFindings={findings} onApplied={vi.fn()} />))
+    await act(async () => container.querySelector<HTMLButtonElement>('.lr-issue-row')!.click())
+    const impact = container.querySelector('[aria-label="Problem and impact"]')?.textContent
+    expect(impact).toContain('treats non-applicable settings as blockers: HTTP / Analog mode.')
+    expect(impact).not.toContain('no replay impact')
+  } finally { await act(async () => root.unmount()); container.remove(); vi.clearAllMocks() }
+})

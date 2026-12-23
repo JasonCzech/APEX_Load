@@ -138121,7 +138121,17 @@ export interface operations {
             "findings": Array<Record<string, unknown>>;
             "import_draft_expires_at"?: (string) | null;
             "import_session_id"?: string;
+            "migration_readiness"?: (Record<string, unknown>) | null;
             "readiness": Record<string, unknown>;
+            "review_sections"?: Array<{
+              "items": Array<string>;
+              "key": string;
+              "severity": string;
+              "summary": string;
+              "title": string;
+            }>;
+            "runtime_settings_parity"?: Array<Record<string, unknown>>;
+            "runtime_settings_status_counts"?: Record<string, number>;
             "script": ({
               "actions": Array<{
                 "assertions"?: Array<Record<string, unknown>>;

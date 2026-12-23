@@ -584,9 +584,14 @@ Java_Env_ClassPath=C:\fixtures\actions.jar
 		t.Fatalf("Java Vuser RTS matrix count = %d, want %d", got, len(wantStatuses))
 	}
 
-	useXBoot := false
-	javaScript := &dsl.Script{Protocol: "java_vuser", Config: dsl.ScriptConfig{JavaVuser: dsl.JavaVuserConfig{UseXBootClasspath: &useXBoot}}}
-	if parity := BuildRTSParityReportFromScript(javaScript); len(parity) != 1 || parity[0].ID != "java_vm_xbootclasspath" {
+	useXBootFalse := false
+	disabledJavaScript := &dsl.Script{Protocol: "java_vuser", Config: dsl.ScriptConfig{JavaVuser: dsl.JavaVuserConfig{UseXBootClasspath: &useXBootFalse}}}
+	if parity := BuildRTSParityReportFromScript(disabledJavaScript); len(parity) != 0 {
+		t.Fatalf("disabled Use_Xboot=0 Java script parity = %#v, want empty", parity)
+	}
+	useXBootTrue := true
+	javaScript := &dsl.Script{Protocol: "java_vuser", Config: dsl.ScriptConfig{JavaVuser: dsl.JavaVuserConfig{UseXBootClasspath: &useXBootTrue}}}
+	if parity := BuildRTSParityReportFromScript(javaScript); len(parity) != 1 || parity[0].ID != "java_vm_xbootclasspath" || parity[0].SourceState != RuntimeSettingSourceExplicit {
 		t.Fatalf("Java script parity = %#v", parity)
 	}
 	httpScript := &dsl.Script{Protocol: "http", Config: javaScript.Config}

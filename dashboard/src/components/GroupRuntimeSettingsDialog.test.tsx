@@ -1123,7 +1123,7 @@ describe('GroupRuntimeSettingsDialog', () => {
     expect(imported.textContent).toContain('default.cfg')
     expect(imported.textContent).toContain('NOTHINK')
     expect(imported.textContent).toContain('Mapped → config.think_time.ignore')
-    expect(imported.textContent).toContain('Not applicable')
+    expect(imported.textContent).toContain('Unused / not set')
     expect(imported.textContent).toContain('1 mapped')
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/scripts/'))).toBe(false)
   })

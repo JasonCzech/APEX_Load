@@ -407,48 +407,69 @@ func applyRuntimeUSP(rc *RuntimeConfig, fileName, content string) {
 		}
 	}
 
-	mode := strings.TrimSpace(valueOf("RunLogicPaceType"))
+	rawPaceMode, pacePresent := sectionValueCaseInsensitive(section, "RunLogicPaceType")
+	mode := strings.TrimSpace(rawPaceMode)
 	rc.PacingType = "none"
-	switch strings.ToUpper(mode) {
-	case "ASAP":
-		rc.PacingType = "none"
-	case "CONST":
-		rc.PacingType = "fixed_interval"
-		var ok bool
-		rc.IntervalMs, ok = runtimeSecondsToMS(rc, fileName, "RunLogicPaceConstTime", valueOf("RunLogicPaceConstTime"))
-		if !ok {
-			resetRuntimePacing(rc)
+	if !pacePresent && !uspSectionHasPaceBounds(section) {
+		// VuGen treats an omitted RunLogicPaceType with no pace bounds as ASAP (no pacing).
+	} else {
+		switch strings.ToUpper(mode) {
+		case "ASAP":
+			rc.PacingType = "none"
+		case "CONST":
+			rc.PacingType = "fixed_interval"
+			var ok bool
+			rc.IntervalMs, ok = runtimeSecondsToMS(rc, fileName, "RunLogicPaceConstTime", valueOf("RunLogicPaceConstTime"))
+			if !ok {
+				resetRuntimePacing(rc)
+			}
+		case "RANDOM":
+			rc.PacingType = "random_interval"
+			var lowOK, highOK bool
+			rc.MinIntervalMs, lowOK = runtimeSecondsToMS(rc, fileName, "RunLogicRandomPaceMin", valueOf("RunLogicRandomPaceMin"))
+			rc.MaxIntervalMs, highOK = runtimeSecondsToMS(rc, fileName, "RunLogicRandomPaceMax", valueOf("RunLogicRandomPaceMax"))
+			if !lowOK || !highOK || !validateRuntimeBounds(rc, fileName, "random interval", &rc.MinIntervalMs, &rc.MaxIntervalMs) {
+				resetRuntimePacing(rc)
+			}
+		case "CONSTAFTER":
+			rc.PacingType = "fixed_delay"
+			var ok bool
+			rc.DelayMs, ok = runtimeSecondsToMS(rc, fileName, "RunLogicPaceConstAfterTime", valueOf("RunLogicPaceConstAfterTime"))
+			if !ok {
+				resetRuntimePacing(rc)
+			}
+		case "AFTER":
+			rc.PacingType = "random_delay"
+			var lowOK, highOK bool
+			rc.MinDelayMs, lowOK = runtimeSecondsToMS(rc, fileName, "RunLogicAfterPaceMin", valueOf("RunLogicAfterPaceMin"))
+			rc.MaxDelayMs, highOK = runtimeSecondsToMS(rc, fileName, "RunLogicAfterPaceMax", valueOf("RunLogicAfterPaceMax"))
+			if !lowOK || !highOK || !validateRuntimeBounds(rc, fileName, "random delay", &rc.MinDelayMs, &rc.MaxDelayMs) {
+				resetRuntimePacing(rc)
+			}
+		default:
+			rc.RuntimeIssues = append(rc.RuntimeIssues, RuntimeMigrationIssue{
+				ID: "pacing", Area: "Pacing",
+				Notes: fmt.Sprintf("%s RunLogicPaceType=%q is unsupported; using no pacing.", fileName, mode),
+			})
 		}
-	case "RANDOM":
-		rc.PacingType = "random_interval"
-		var lowOK, highOK bool
-		rc.MinIntervalMs, lowOK = runtimeSecondsToMS(rc, fileName, "RunLogicRandomPaceMin", valueOf("RunLogicRandomPaceMin"))
-		rc.MaxIntervalMs, highOK = runtimeSecondsToMS(rc, fileName, "RunLogicRandomPaceMax", valueOf("RunLogicRandomPaceMax"))
-		if !lowOK || !highOK || !validateRuntimeBounds(rc, fileName, "random interval", &rc.MinIntervalMs, &rc.MaxIntervalMs) {
-			resetRuntimePacing(rc)
-		}
-	case "CONSTAFTER":
-		rc.PacingType = "fixed_delay"
-		var ok bool
-		rc.DelayMs, ok = runtimeSecondsToMS(rc, fileName, "RunLogicPaceConstAfterTime", valueOf("RunLogicPaceConstAfterTime"))
-		if !ok {
-			resetRuntimePacing(rc)
-		}
-	case "AFTER":
-		rc.PacingType = "random_delay"
-		var lowOK, highOK bool
-		rc.MinDelayMs, lowOK = runtimeSecondsToMS(rc, fileName, "RunLogicAfterPaceMin", valueOf("RunLogicAfterPaceMin"))
-		rc.MaxDelayMs, highOK = runtimeSecondsToMS(rc, fileName, "RunLogicAfterPaceMax", valueOf("RunLogicAfterPaceMax"))
-		if !lowOK || !highOK || !validateRuntimeBounds(rc, fileName, "random delay", &rc.MinDelayMs, &rc.MaxDelayMs) {
-			resetRuntimePacing(rc)
-		}
-	default:
-		rc.RuntimeIssues = append(rc.RuntimeIssues, RuntimeMigrationIssue{
-			ID: "pacing", Area: "Pacing",
-			Notes: fmt.Sprintf("%s RunLogicPaceType=%q is unsupported; using no pacing.", fileName, mode),
-		})
 	}
 	applyRuntimeUSPCaseFoldConflicts(rc, fileName, content)
+}
+
+func uspSectionHasPaceBounds(section map[string]string) bool {
+	for _, key := range []string{
+		"RunLogicPaceConstTime",
+		"RunLogicRandomPaceMin",
+		"RunLogicRandomPaceMax",
+		"RunLogicPaceConstAfterTime",
+		"RunLogicAfterPaceMin",
+		"RunLogicAfterPaceMax",
+	} {
+		if _, ok := sectionValueCaseInsensitive(section, key); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // applyRuntimeUSPActionSequence maps the source lifecycle declaration
@@ -786,12 +807,54 @@ func resetRuntimePacing(rc *RuntimeConfig) {
 }
 
 func applyRuntimeMigrationIssues(parity []RuntimeSettingParityEntry, rc *RuntimeConfig) []RuntimeSettingParityEntry {
-	parity = applyRuntimeSemanticStatuses(parity, rc)
-	if rc == nil || len(rc.RuntimeIssues) == 0 {
+	return applyRuntimeMigrationIssuesForProtocol(parity, rc, "http")
+}
+
+func applyRuntimeMigrationIssuesForProtocol(parity []RuntimeSettingParityEntry, rc *RuntimeConfig, protocol string) []RuntimeSettingParityEntry {
+	parity = applyRuntimeSemanticStatusesForProtocol(parity, rc, protocol)
+	if rc == nil {
+		stampParitySourceStates(parity)
+		return parity
+	}
+	isBrowserProtocol := strings.EqualFold(strings.TrimSpace(protocol), "browser")
+	issues := rc.RuntimeIssues
+	if isBrowserProtocol {
+		filtered := make([]RuntimeMigrationIssue, 0, len(rc.RuntimeIssues))
+		for _, issue := range rc.RuntimeIssues {
+			if issue.ID == "browser_cache_enabled" || issue.ID == "browser_cache_content_urls" || issue.ID == "browser_check_newer_versions" {
+				continue
+			}
+			filtered = append(filtered, issue)
+		}
+		if rc.browserCacheEnabledConflict {
+			filtered = append(filtered, RuntimeMigrationIssue{
+				ID:    "browser_cache_enabled",
+				Area:  "Browser Emulation",
+				Notes: rc.browserCacheEnabledConflictNotes,
+			})
+		}
+		if rc.browserCacheContentURLsConflict {
+			filtered = append(filtered, RuntimeMigrationIssue{
+				ID:    "browser_cache_content_urls",
+				Area:  "Browser Emulation",
+				Notes: rc.browserCacheContentURLsConflictNotes,
+			})
+		}
+		if rc.browserCheckNewerVersionsConflict {
+			filtered = append(filtered, RuntimeMigrationIssue{
+				ID:    "browser_check_newer_versions",
+				Area:  "Browser Emulation",
+				Notes: rc.browserCheckNewerVersionsConflictNotes,
+			})
+		}
+		issues = filtered
+	}
+	if len(issues) == 0 {
+		stampParitySourceStates(parity)
 		return parity
 	}
 	issueFilesByID := make(map[string][]string)
-	for _, issue := range rc.RuntimeIssues {
+	for _, issue := range issues {
 		issueStatus := issue.Status
 		if issueStatus == "" {
 			issueStatus = RuntimeSettingStatusPartial
@@ -833,7 +896,20 @@ func applyRuntimeMigrationIssues(parity []RuntimeSettingParityEntry, rc *Runtime
 			})
 		}
 	}
+	stampParitySourceStates(parity)
 	return parity
+}
+
+func rcHasRuntimeIssue(rc *RuntimeConfig, id string) bool {
+	if rc == nil {
+		return false
+	}
+	for _, issue := range rc.RuntimeIssues {
+		if issue.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func mergeRuntimeFileLists(existing, additional []string) []string {
@@ -888,15 +964,21 @@ func orderRuntimeFilesByProfile(files, profileOrder []string) []string {
 }
 
 func applyRuntimeSemanticStatuses(parity []RuntimeSettingParityEntry, rc *RuntimeConfig) []RuntimeSettingParityEntry {
+	return applyRuntimeSemanticStatusesForProtocol(parity, rc, "http")
+}
+
+func applyRuntimeSemanticStatusesForProtocol(parity []RuntimeSettingParityEntry, rc *RuntimeConfig, protocol string) []RuntimeSettingParityEntry {
 	if rc == nil {
 		return parity
 	}
-	customUserAgentSelected := false
-	if emulation := rc.ToBrowserEmulationConfig(); emulation != nil {
-		customUserAgentSelected = strings.EqualFold(emulation.Mode, "custom")
-	}
+	isBrowserProtocol := strings.EqualFold(strings.TrimSpace(protocol), "browser")
+	customUserAgentSelected := rc.authoritativeCustomUserAgent()
 	cacheDisabled := rc.BESimulateCache != nil && !*rc.BESimulateCache
+	newUserDisabled := rc.BENewUserEachIteration != nil && !*rc.BENewUserEachIteration
 	for index := range parity {
+		if parity[index].Status == RuntimeSettingStatusNonApplicable {
+			continue
+		}
 		switch parity[index].ID {
 		case "http_idle_timeout":
 			if !rc.KeepAlive {
@@ -907,14 +989,127 @@ func applyRuntimeSemanticStatuses(parity []RuntimeSettingParityEntry, rc *Runtim
 			if customUserAgentSelected {
 				parity[index].Status = RuntimeSettingStatusNonApplicable
 				parity[index].Notes = "Specific browser type/version/platform values are dormant because the selected custom User-Agent is authoritative."
+			} else if !rcHasRuntimeIssue(rc, "browser_selection") {
+				if rc.BEBrowserTypeRaw != "" && rc.BEBrowserType == "" {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = fmt.Sprintf("Source browser type %q is not in the APEX browser catalog; select a supported browser or custom User-Agent before replay.", boundedRuntimeReviewEvidence(rc.BEBrowserTypeRaw))
+				} else if rc.BEBrowserType == "" {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "Specific browser selection is unset or inactive."
+				}
 			}
-		case "browser_cache_content_urls", "browser_check_newer_versions", "http_cache_eviction":
-			if cacheDisabled {
+		case "http_cache_eviction":
+			if !isBrowserProtocol && cacheDisabled {
 				parity[index].Status = RuntimeSettingStatusNonApplicable
 				parity[index].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
 			}
+		case "browser_cache_enabled":
+			if isBrowserProtocol {
+				if rc.browserCacheEnabledConflict {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = rc.browserCacheEnabledConflictNotes
+				} else if rc.browserCacheEnabledParseError != "" {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = "Invalid browser CacheEnabled boolean selector requires explicit review."
+				} else if !rc.cacheEnabledSet {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "HTTP browser-emulation cache simulation does not execute on the browser protocol."
+				}
+			}
+		case "browser_cache_content_urls":
+			if isBrowserProtocol {
+				browserCacheDisabled := !rc.browserCacheEnabledConflict && rc.browserCacheEnabledParseError == "" && rc.cacheEnabledSet && !rc.CacheEnabled
+				if browserCacheDisabled {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+				} else if rc.browserCacheContentURLsConflict {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = rc.browserCacheContentURLsConflictNotes
+				} else if rc.browserCacheContentURLsParseError != "" {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = "Invalid browser cache boolean selector requires explicit review."
+				} else if !rc.cacheContentURLsSet {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "HTTP browser-emulation content-URL caching does not execute on the browser protocol."
+				} else if rc.browserCacheEnabledConflict || rc.browserCacheEnabledParseError != "" {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = "Ambiguous or invalid browser CacheEnabled selector prevents proving content-URL caching active or inactive; review the browser cache policy."
+				}
+			} else if cacheDisabled {
+				parity[index].Status = RuntimeSettingStatusNonApplicable
+				parity[index].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+			}
+		case "browser_check_newer_versions":
+			if isBrowserProtocol {
+				if rc.browserCheckNewerVersionsConflict {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = rc.browserCheckNewerVersionsConflictNotes
+				} else if rc.browserCheckNewerVersionsParseError != "" {
+					parity[index].Status = RuntimeSettingStatusPartial
+					parity[index].Notes = "Invalid browser CheckNewerVersions boolean selector requires explicit review."
+				} else if !rc.checkNewerVersionsSet {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "HTTP browser-emulation cache revalidation does not execute on the browser protocol."
+				}
+			} else if cacheDisabled {
+				parity[index].Status = RuntimeSettingStatusNonApplicable
+				parity[index].Notes = "The source child setting is dormant because browser-cache simulation is disabled."
+			}
+		case "http_new_user_cache":
+			if newUserDisabled && !rcHasRuntimeIssue(rc, "http_new_user_cache") {
+				parity[index].Status = RuntimeSettingStatusNonApplicable
+				parity[index].Notes = "Clear-cache-for-new-user is dormant because new-user simulation is disabled."
+			}
+		case "java_vm_xbootclasspath":
+			if rc.JavaVMUseXBootClasspath != nil && !*rc.JavaVMUseXBootClasspath && rc.JavaVMUseXBootParseError == "" && !rcHasRuntimeIssue(rc, "java_vm_xbootclasspath") {
+				parity[index].Status = RuntimeSettingStatusNonApplicable
+				parity[index].Notes = "Explicitly disabled in the source (Use_Xboot=0); no -Xbootclasspath fallback applies."
+			}
+		case "runtime_replay_snapshots":
+			if !rcHasRuntimeIssue(rc, "runtime_replay_snapshots") {
+				if detail := rc.runtimePolicies.Results.MessageDetail; detail != nil && strings.EqualFold(strings.TrimSpace(detail.Mode), "off") {
+					parity[index].Status = RuntimeSettingStatusExecuted
+					parity[index].Notes = "Replay snapshot capture is explicitly disabled (EnableSnapshotsInReplay=0); no HTTP exchange capture runs."
+				}
+			}
+		case "runtime_snapshot_resources":
+			if !rcHasRuntimeIssue(rc, "runtime_snapshot_resources") && !rcHasRuntimeIssue(rc, "runtime_replay_snapshots") {
+				detail := rc.runtimePolicies.Results.MessageDetail
+				if detail == nil || strings.TrimSpace(detail.Mode) == "" || strings.EqualFold(strings.TrimSpace(detail.Mode), "off") {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "Snapshot resource capture is dormant because EnableSnapshotsInReplay is absent or disabled."
+				} else if detail.IncludeResources != nil && !*detail.IncludeResources {
+					switch strings.ToLower(strings.TrimSpace(detail.Mode)) {
+					case "errors", "sampled", "adaptive":
+						parity[index].Status = RuntimeSettingStatusExecuted
+						parity[index].Notes = "Snapshot resource capture is explicitly disabled (SaveSnapshotResources=0)."
+					}
+				}
+			}
+		case "runtime_error_log_buffer":
+			if !rcHasRuntimeIssue(rc, "runtime_error_log_buffer") {
+				if rcHasErrorLogSelectorIssue(rc) {
+					parity[index].Status = RuntimeSettingStatusCompatibilityOnly
+					parity[index].Notes = "Ambiguous or invalid logging selector prevented applying AutoLogBufferSize; review the logging policy."
+				} else if strings.EqualFold(strings.TrimSpace(rc.LogLevel), "disabled") {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "Error-log buffer size is dormant because logging is disabled (LogOptions=LogDisabled)."
+				} else if !rc.OnErrorOnly {
+					parity[index].Status = RuntimeSettingStatusNonApplicable
+					parity[index].Notes = "Error-log buffer size is dormant because send-on-error logging (AutoLog) is absent or disabled."
+				}
+			}
+		case "runtime_fail_error_message":
+			if parity[index].Status == RuntimeSettingStatusCompatibilityOnly &&
+				!rcHasRuntimeIssue(rc, "runtime_fail_error_message") &&
+				rc.runtimePolicies.ErrorHandling.FailTransactionOnErrorMessage != nil &&
+				!*rc.runtimePolicies.ErrorHandling.FailTransactionOnErrorMessage {
+				parity[index].Status = RuntimeSettingStatusNonApplicable
+				parity[index].Notes = "Explicitly disabled in the source (FailTransOnErrorMsg=0); no open-transaction failure policy is needed."
+			}
 		}
 	}
+	stampParitySourceStates(parity)
 	return parity
 }
 

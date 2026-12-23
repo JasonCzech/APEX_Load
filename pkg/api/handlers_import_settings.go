@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/convert/enterprisearchive"
 	"github.com/jasonczech/apexload/pkg/convert/importreview"
 	"github.com/jasonczech/apexload/pkg/credential"
 	"github.com/jasonczech/apexload/pkg/dsl"
@@ -138,6 +139,32 @@ type ImportSettingsResponse struct {
 	// the request's import_session_id; absent when none was replaced.
 	ImportSessionID string     `json:"import_session_id,omitempty"`
 	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
+	// The runtime-settings coverage of the returned draft, recomputed after
+	// the edit, with the two review sections built from it. A client that
+	// gates saving on the import's migration readiness replaces its copy with
+	// these. All four are absent for a draft that carries no source parity.
+	RuntimeSettingsParity       []enterprisearchive.RuntimeSettingParityEntry       `json:"runtime_settings_parity,omitempty"`
+	RuntimeSettingsStatusCounts map[string]int                                      `json:"runtime_settings_status_counts,omitempty"`
+	MigrationReadiness          *enterprisearchive.RuntimeSettingMigrationReadiness `json:"migration_readiness,omitempty"`
+	ReviewSections              []scriptImportReviewSection                         `json:"review_sections,omitempty"`
+}
+
+// withRuntimeSettingsCoverage fills the response's runtime-settings coverage
+// from the draft's refreshed import metadata.
+func (response ImportSettingsResponse) withRuntimeSettingsCoverage(draft *dsl.Script) ImportSettingsResponse {
+	if draft == nil || draft.Metadata == nil || draft.Metadata.Import == nil {
+		return response
+	}
+	preserved := draft.Metadata.Import.Preserved
+	parity := runtimeSettingsParityValue(preserved["runtime_settings_parity"])
+	if len(parity) == 0 {
+		return response
+	}
+	response.RuntimeSettingsParity = parity
+	response.RuntimeSettingsStatusCounts = enterprisearchive.RuntimeSettingStatusCounts(parity)
+	response.MigrationReadiness = enterpriseArchiveMigrationReadinessValue(preserved["runtime_settings_migration_readiness"])
+	response.ReviewSections = runtimeSettingsReviewSections(parity, response.RuntimeSettingsStatusCounts, response.MigrationReadiness)
+	return response
 }
 
 // maxImportSettingsChanges bounds one import settings request.
@@ -286,7 +313,7 @@ func (s *Server) handleImportSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.recordAuditEvent(r, "script.import.settings", "success", "script", draft.Name, draft.ProjectID, map[string]any{"category": req.Category, "changes": len(req.Changes)})
-	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements, ImportSessionID: sessionID, ExpiresAt: sessionExpiry})
+	writeJSON(w, 200, ImportSettingsResponse{FidelityReport: report, Script: repairDisclosure(draft), ImportDraftExpiresAt: expiry, ValidationIssues: issues, Findings: findings, Readiness: readiness, SecretBindingRequirements: requirements, ImportSessionID: sessionID, ExpiresAt: sessionExpiry}.withRuntimeSettingsCoverage(draft))
 }
 
 // refreshImportSettingsParity rebuilds runtime coverage from the current
@@ -299,6 +326,11 @@ func refreshImportSettingsParity(draft *dsl.Script) {
 				draft.Metadata.Import.Preserved = map[string]any{}
 			}
 			draft.Metadata.Import.Preserved["runtime_settings_parity"] = parity
+			draft.Metadata.Import.Preserved["runtime_settings_status_counts"] = enterprisearchive.RuntimeSettingStatusCounts(parity)
+			if draft.Metadata.Import.Preserved["runtime_settings_migration_readiness"] != nil {
+				policy := validationRuntimeSettingMigrationPolicy(draft)
+				draft.Metadata.Import.Preserved["runtime_settings_migration_readiness"] = enterprisearchive.BuildRTSMigrationReadiness(parity, policy)
+			}
 		}
 	}
 }

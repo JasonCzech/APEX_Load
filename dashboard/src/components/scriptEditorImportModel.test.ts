@@ -7,6 +7,12 @@ import type {
 } from '../types/scripts'
 import { EMPTY_SCRIPT } from './scriptEditorUtils'
 import {
+  readImportedRuntimeSettingDispositions,
+} from './scriptEditorRuntimeSettingsModel'
+import {
+  runtimeSettingRows,
+} from './importRuntimeSettingsModel'
+import {
   applyValidationRuntimeSettingsMetadata,
   buildImportedCorrelationFocusTargets,
   buildImportedDraftDiffSummary,
@@ -29,6 +35,7 @@ import {
   readImportedJavaVMParameters,
   readSourceReview,
   readTrueClientPromotionReview,
+  withRefreshedRuntimeReadiness,
 } from './scriptEditorImportModel'
 
 function action(name: string, type = 'GET'): ScriptActionDefinition {
@@ -266,10 +273,19 @@ describe('script editor import model', () => {
           concept: ' timeout ',
           status: ' partial ',
           runtime_files: [' default.cfg '],
+        }, {
+          id: ' runtime_non_applicable ',
+          area: ' Runtime Settings ',
+          concept: ' inert ',
+          status: ' non_applicable ',
+          runtime_files: [' default.cfg '],
         }],
-        runtime_settings_status_counts: { partial: 1, ignored: '2' },
+        runtime_settings_status_counts: { partial: 1, non_applicable: 1, ignored: '2' },
         runtime_settings_migration_readiness: {
           score_pct: 80,
+          applicable_count: 1,
+          excluded_unused_count: 1,
+          unsupported_explicit_count: 1,
           summary: ' Ready after review ',
           blocking_settings: [],
         },
@@ -282,11 +298,18 @@ describe('script editor import model', () => {
       parameterFiles: ['Users.prm'],
       projectSections: ['scheduler'],
       unsupportedFunctions: ['web_reg_save_param'],
-      runtimeSettingStatusCounts: { partial: 1 },
-      runtimeSettingReadiness: { score_pct: 80, summary: 'Ready after review' },
+      runtimeSettingStatusCounts: { partial: 1, non_applicable: 1 },
+      runtimeSettingReadiness: {
+        score_pct: 80,
+        applicable_count: 1,
+        excluded_unused_count: 1,
+        unsupported_explicit_count: 1,
+        summary: 'Ready after review',
+      },
     })
     expect(summary.correlationSuggestions[0]).toMatchObject({ name: 'token', used_at: ['Request 2'] })
-    expect(summary.runtimeSettingsParity[0]).toMatchObject({ id: 'timeout', area: 'HTTP', runtime_files: ['default.cfg'] })
+    expect(summary.runtimeSettingsParity[0]).toMatchObject({ id: 'timeout', area: 'HTTP', source_state: 'explicit', runtime_files: ['default.cfg'] })
+    expect(summary.runtimeSettingsParity[1]).toMatchObject({ id: 'runtime_non_applicable', source_state: 'unset_or_unused' })
     expect(summary.parameterFileSections[0]).toEqual({
       file: 'Users.prm',
       name: 'Login',
@@ -367,6 +390,32 @@ describe('script editor import model', () => {
     expect(applyValidationRuntimeSettingsMetadata(EMPTY_SCRIPT, {} as never)).toBe(EMPTY_SCRIPT)
   })
 
+  it('carries the import-time status, note and draft-only mark of a parity entry', () => {
+    const entry = { id: 'timeout', area: 'HTTP', concept: 'Timeout', status: 'executed', import_status: 'non_applicable', import_notes: 'Dormant in source.', draft_only: false }
+    const drafted = { id: 'tls', area: 'TLS', concept: 'Range', status: 'executed', draft_only: true }
+    const summary = getImportSummary({ preserved: { runtime_settings_parity: [entry, drafted] } } as unknown as ScriptImportMetadata)
+    expect(summary.runtimeSettingsParity).toMatchObject([entry, drafted])
+    expect(summary.runtimeSettingsParity[1]).not.toHaveProperty('import_status')
+  })
+
+  it('refreshes the archive readiness a settings edit returned and keeps what the response leaves out', () => {
+    const section = (key: string, summary: string) => ({ key, title: key, severity: 'warning', summary, items: [] })
+    const result = {
+      summary: { project_file: 'a.usr', runtime_settings_parity: [{ id: 'old' }], runtime_settings_status_counts: { partial: 1 }, migration_readiness: { score_pct: 50, blocked: true } },
+      review_sections: [section('warnings', 'kept'), section('runtime_settings_parity', 'old')],
+    } as unknown as Parameters<typeof withRefreshedRuntimeReadiness>[0]
+    expect(withRefreshedRuntimeReadiness(result, undefined)).toBe(result)
+    expect(withRefreshedRuntimeReadiness(result, {})).toEqual(result)
+    const refreshed = withRefreshedRuntimeReadiness(result, {
+      runtime_settings_parity: [],
+      runtime_settings_status_counts: { executed: 1 },
+      migration_readiness: { score_pct: 100, blocked: false },
+      review_sections: [section('runtime_settings_parity', 'new'), section('runtime_settings_migration_readiness', 'added'), section('warnings', 'ignored')],
+    })
+    expect(refreshed.summary).toEqual({ project_file: 'a.usr', runtime_settings_parity: [], runtime_settings_status_counts: { executed: 1 }, migration_readiness: { score_pct: 100, blocked: false } })
+    expect(refreshed.review_sections.map(item => [item.key, item.summary])).toEqual([['warnings', 'kept'], ['runtime_settings_parity', 'new'], ['runtime_settings_migration_readiness', 'added']])
+  })
+
   it('formats runtime statuses and preserved parameter mapping details', () => {
     expect(formatRuntimeSettingStatusLabel('compatibility_only')).toBe('Compatibility-only')
     expect(formatRuntimeSettingStatusLabel('custom_status')).toBe('custom status')
@@ -393,6 +442,440 @@ describe('script editor import model', () => {
     expect(generic).toBe(review)
     expect(findSourceMappingForAction(generic, action('Unrelated'), 0)?.id).toBe('original')
     expect(preserved.source_review).toBe(review)
+  })
+
+  it('derives parity source_state strictly from status and preserves legacy mapped disposition inheritance', () => {
+    const summary = getImportSummary({
+      preserved: {
+        runtime_settings_parity: [
+          {
+            id: 'tls',
+            area: 'Security',
+            concept: 'TLS version',
+            status: 'blocked',
+            source_state: 'unset_or_unused',
+            runtime_files: ['default.cfg'],
+          },
+          {
+            id: 'runtime_error_log_buffer',
+            area: 'Logging',
+            concept: 'Error buffer',
+            status: 'non_applicable',
+            runtime_files: ['default.cfg'],
+          },
+        ],
+      },
+    })
+    expect(summary.runtimeSettingsParity[0].source_state).toBe('explicit')
+    expect(summary.runtimeSettingsParity[1].source_state).toBe('unset_or_unused')
+
+    const dispositions = readImportedRuntimeSettingDispositions({
+      preserved: {
+        runtime_setting_dispositions: {
+          'default.cfg': {
+            Log: {
+              AutoLogBufferSize: { status: 'mapped', parity_id: 'runtime_error_log_buffer' },
+            },
+            WEB: {
+              DisableAED: { status: 'compatibility_only', source_state: 'unset_or_unused' },
+              MissingStatusRow: { source_state: 'unset_or_unused' },
+            },
+          },
+        },
+      },
+    })
+    expect(dispositions['default.cfg'].Log.AutoLogBufferSize.source_state).toBeUndefined()
+    expect(dispositions['default.cfg'].WEB.DisableAED.source_state).toBeUndefined()
+    expect(dispositions['default.cfg'].WEB.MissingStatusRow.source_state).toBeUndefined()
+
+    const groups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      metadata: {
+        import: {
+          preserved: {
+            runtime_files: {
+              'default.cfg': {
+                Log: { AutoLogBufferSize: '1', DormantErrorLogAlias: '1' },
+                WEB: { DisableAED: '0' },
+              },
+            },
+            runtime_settings_parity: [
+              {
+                id: 'runtime_error_log_buffer',
+                area: 'Logging',
+                concept: 'Error buffer',
+                fields: ['config.log.error_buffer_bytes'],
+                status: 'non_applicable',
+                runtime_files: ['default.cfg'],
+              },
+            ],
+            runtime_setting_dispositions: {
+              'default.cfg': {
+                Log: {
+                  AutoLogBufferSize: { status: 'mapped', parity_id: 'runtime_error_log_buffer', fields: ['config.log.error_buffer_bytes'] },
+                  DormantErrorLogAlias: { status: 'mapped', parity_id: 'runtime_error_log_buffer' },
+                },
+                WEB: {
+                  DisableAED: { status: 'compatibility_only', source_state: 'unset_or_unused' },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    expect(groups['Not applicable'].map(row => row.path)).toContain('config.log.error_buffer_bytes')
+    expect(groups['Not applicable'].map(row => row.label)).toContain('DormantErrorLogAlias')
+    expect(groups['Preserved only'].map(row => row.label)).toContain('DisableAED')
+    expect(groups['Not applicable'].map(row => row.label)).not.toContain('DisableAED')
+
+    // Promoted dormant parity entries move into their active group once configured on the draft, while unconfigured dormant siblings under active parity stay Not applicable.
+    const promotedGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: {
+        ...EMPTY_SCRIPT.config,
+        log: { level: 'standard', on_error_only: false },
+        results: { message_detail: { mode: 'errors', include_resources: true } },
+      },
+      metadata: {
+        import: {
+          preserved: {
+            runtime_files: {
+              'default.cfg': {
+                Log: { LogOptions: 'LogBrief', MsgClassData: '1' },
+                WEB: { SaveSnapshotResources: '1' },
+              },
+            },
+            runtime_settings_parity: [
+              {
+                id: 'logging',
+                area: 'Logging',
+                concept: 'Log level and extended options',
+                fields: ['config.log'],
+                status: 'executed',
+                runtime_files: ['default.cfg'],
+              },
+              {
+                id: 'runtime_snapshot_resources',
+                area: 'Diagnostics',
+                concept: 'Snapshot resources',
+                fields: ['config.results.message_detail.include_resources'],
+                status: 'partial',
+                notes: 'Resource capture differs from source.',
+                runtime_files: ['default.cfg'],
+              },
+            ],
+            runtime_setting_dispositions: {
+              'default.cfg': {
+                Log: {
+                  LogOptions: { status: 'mapped', parity_id: 'logging', fields: ['config.log.level'] },
+                  MsgClassData: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                },
+                WEB: {
+                  SaveSnapshotResources: {
+                    status: 'non_applicable',
+                    reason: 'disabled_feature',
+                    parity_id: 'runtime_snapshot_resources',
+                    fields: ['config.results.message_detail.include_resources'],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    expect(promotedGroups['Requires decision'].map(row => row.path)).toContain('config.results.message_detail.include_resources')
+    expect(promotedGroups['Not applicable'].map(row => row.label)).not.toContain('SaveSnapshotResources')
+    expect(promotedGroups['Not applicable'].map(row => row.label)).toContain('MsgClassData')
+
+    // Per-field aliases, extended_options parent-log gating, false boolean suffixes, inactive parent gates, and empty-fields parity rows stay accurate.
+    const granularGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: {
+        ...EMPTY_SCRIPT.config,
+        log: { level: 'standard', on_error_only: true, error_buffer_bytes: 65536, extended_options: ['parameter_substitution', 'data_returned', 'advanced_trace'] },
+        browser_emulation: { mode: 'specific', browser_type: 'chrome' },
+        results: { message_detail: { mode: 'errors', include_resources: false } },
+      },
+      metadata: {
+        import: {
+          preserved: {
+            runtime_files: {
+              'default.cfg': {
+                Log: { MsgClassParameters: '1', MsgClassData: '1', MsgClassFull: '1', AutoLogBufferSize: '64' },
+                'Browser Emulation': { BrowserType: 'Chrome', BrowserVersion: '99', BrowserPlatform: 'Windows' },
+                WEB: { SaveSnapshotResources: '0', MysteryDormant: '1' },
+              },
+            },
+            runtime_settings_parity: [
+              { id: 'logging', area: 'Logging', concept: 'Logging', fields: ['config.log'], status: 'executed', runtime_files: ['default.cfg'] },
+              { id: 'runtime_error_log_buffer', area: 'Logging', concept: 'Error buffer', fields: ['config.log.error_buffer_bytes'], status: 'executed', runtime_files: ['default.cfg'] },
+              {
+                id: 'browser_selection',
+                area: 'Browser Emulation',
+                concept: 'Specific browser selection',
+                fields: ['config.browser_emulation.browser_type', 'config.browser_emulation.browser_version', 'config.browser_emulation.platform'],
+                status: 'executed',
+                runtime_files: ['default.cfg'],
+              },
+              { id: 'runtime_snapshot_resources', area: 'Diagnostics', concept: 'Snapshot resources', fields: ['config.results.message_detail.include_resources'], status: 'executed', runtime_files: ['default.cfg'] },
+              { id: 'pathless_promoted', area: 'HTTP', concept: 'Pathless', fields: [], status: 'partial', runtime_files: ['default.cfg'] },
+            ],
+            runtime_setting_dispositions: {
+              'default.cfg': {
+                Log: {
+                  MsgClassParameters: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                  MsgClassData: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                  MsgClassFull: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                  AutoLogBufferSize: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'runtime_error_log_buffer', fields: ['config.log.error_buffer_bytes'] },
+                },
+                'Browser Emulation': {
+                  BrowserType: { status: 'non_applicable', reason: 'superseded_setting', parity_id: 'browser_selection', fields: ['config.browser_emulation.browser_type', 'config.browser_emulation.browser_version', 'config.browser_emulation.platform'] },
+                  BrowserVersion: { status: 'non_applicable', reason: 'superseded_setting', parity_id: 'browser_selection', fields: ['config.browser_emulation.browser_type', 'config.browser_emulation.browser_version', 'config.browser_emulation.platform'] },
+                  BrowserPlatform: { status: 'non_applicable', reason: 'superseded_setting', parity_id: 'browser_selection', fields: ['config.browser_emulation.browser_type', 'config.browser_emulation.browser_version', 'config.browser_emulation.platform'] },
+                },
+                WEB: {
+                  SaveSnapshotResources: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'runtime_snapshot_resources', fields: ['config.results.message_detail.include_resources'] },
+                  MysteryDormant: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'pathless_promoted' },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    // Under level='standard' + on_error_only=true, parameter_substitution and advanced_trace run across all buffered actions, while data_returned runs on errors.
+    const extRow = granularGroups['Mapped for replay'].find(row => row.path === 'config.log.extended_options')
+    expect(extRow?.imported).toContain('MsgClassParameters: 1 (default.cfg / Log) — dormant in source, active in draft')
+    expect(extRow?.imported).toContain('MsgClassFull: 1 (default.cfg / Log) — dormant in source, active in draft')
+    expect(extRow?.imported).toContain('MsgClassData: 1 (default.cfg / Log) — dormant in source, active on errors in draft')
+    expect(granularGroups['Not applicable'].map(row => row.label)).not.toContain('MsgClassData')
+    // BrowserType promotes alone; unconfigured BrowserVersion and BrowserPlatform stay Not applicable.
+    const browserTypeRow = granularGroups['Mapped for replay'].find(row => row.path === 'config.browser_emulation.browser_type')
+    expect(browserTypeRow?.imported).toContain('BrowserType: Chrome')
+    expect(browserTypeRow?.imported).not.toContain('BrowserVersion')
+    expect(browserTypeRow?.imported).not.toContain('BrowserPlatform')
+    expect(granularGroups['Not applicable'].map(row => row.label)).toEqual(expect.arrayContaining(['BrowserVersion', 'BrowserPlatform', 'MysteryDormant']))
+    // False boolean promoted row says explicitly disabled in draft, never enabled in draft.
+    const snapResRow = granularGroups['Mapped for replay'].find(row => row.path === 'config.results.message_detail.include_resources')
+    expect(snapResRow?.imported).toContain('explicitly disabled in draft')
+    expect(snapResRow?.imported).not.toContain('enabled in draft')
+
+    // Parent log-level gating on extended_options: disabled keeps all extended_options dormant; standard (without on_error_only) reports active on errors in draft; extended reports active in draft for selected options only.
+    const logMetadata = {
+      import: {
+        preserved: {
+          runtime_files: {
+            'default.cfg': {
+              Log: { MsgClassParameters: '1', MsgClassData: '1', MsgClassFull: '1', AutoLogBufferSize: '64' },
+            },
+          },
+          runtime_settings_parity: [
+            { id: 'logging', area: 'Logging', concept: 'Logging', fields: ['config.log'], status: 'executed', runtime_files: ['default.cfg'] },
+            { id: 'runtime_error_log_buffer', area: 'Logging', concept: 'Error buffer', fields: ['config.log.error_buffer_bytes'], status: 'executed', runtime_files: ['default.cfg'] },
+          ],
+          runtime_setting_dispositions: {
+            'default.cfg': {
+              Log: {
+                MsgClassParameters: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                MsgClassData: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                MsgClassFull: { status: 'non_applicable', reason: 'unused_mode_value', parity_id: 'logging', fields: ['config.log'] },
+                AutoLogBufferSize: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'runtime_error_log_buffer', fields: ['config.log.error_buffer_bytes'] },
+              },
+            },
+          },
+        },
+      },
+    }
+    const disabledLogGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: { ...EMPTY_SCRIPT.config, log: { level: 'disabled', on_error_only: true, error_buffer_bytes: 65536, extended_options: ['parameter_substitution', 'data_returned', 'advanced_trace'] } },
+      metadata: logMetadata,
+    })
+    // Under exact level='disabled' + on_error_only=true on HTTP, makeLogger silences parameter_substitution/data_returned/error_buffer_bytes, while config.go enables ReplayNetworkTraceConfigKey for advanced_trace.
+    expect(disabledLogGroups['Not applicable'].map(row => row.label)).toEqual(
+      expect.arrayContaining(['MsgClassParameters', 'MsgClassData', 'AutoLogBufferSize']),
+    )
+    const disabledHttpTraceRow = disabledLogGroups['Mapped for replay'].find(row => row.path === 'config.log.extended_options')
+    expect(disabledHttpTraceRow?.imported).toContain('MsgClassFull: 1 (default.cfg / Log) — dormant in source, active in draft')
+
+    const disabledNoErrLogGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: { ...EMPTY_SCRIPT.config, log: { level: 'disabled', on_error_only: false, error_buffer_bytes: 65536, extended_options: ['parameter_substitution', 'data_returned', 'advanced_trace'] } },
+      metadata: logMetadata,
+    })
+    expect(disabledNoErrLogGroups['Not applicable'].map(row => row.label)).toEqual(
+      expect.arrayContaining(['MsgClassParameters', 'MsgClassData', 'MsgClassFull', 'AutoLogBufferSize']),
+    )
+
+    const standardNoErrGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: { ...EMPTY_SCRIPT.config, log: { level: 'standard', on_error_only: false, extended_options: ['parameter_substitution', 'data_returned', 'advanced_trace'] } },
+      metadata: logMetadata,
+    })
+    const standardNoErrRow = standardNoErrGroups['Mapped for replay'].find(row => row.path === 'config.log.extended_options')
+    expect(standardNoErrRow?.imported).toContain('MsgClassParameters: 1 (default.cfg / Log) — dormant in source, active on sequence/replay errors in draft')
+    expect(standardNoErrRow?.imported).toContain('MsgClassData: 1 (default.cfg / Log) — dormant in source, active on sequence/replay errors in draft')
+    expect(standardNoErrRow?.imported).toContain('MsgClassFull: 1 (default.cfg / Log) — dormant in source, active on sequence/replay errors in draft')
+
+    // Non-canonical log.level strings match the Go engine's exact switch/comparison behavior (including error_buffer_bytes and HTTP advanced_trace).
+    const uppercaseDisabledLogGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: { ...EMPTY_SCRIPT.config, log: { level: 'DISABLED', on_error_only: true, error_buffer_bytes: 65536, extended_options: ['parameter_substitution'] } },
+      metadata: logMetadata,
+    })
+    const uppercaseDisabledRow = uppercaseDisabledLogGroups['Mapped for replay'].find(row => row.path === 'config.log.extended_options')
+    expect(uppercaseDisabledRow?.imported).toContain('MsgClassParameters: 1 (default.cfg / Log) — dormant in source, active in draft')
+    const uppercaseDisabledBufRow = uppercaseDisabledLogGroups['Mapped for replay'].find(row => row.path === 'config.log.error_buffer_bytes')
+    expect(uppercaseDisabledBufRow?.imported).toContain('AutoLogBufferSize: 64')
+
+    const paddedExtendedNoErrGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: { ...EMPTY_SCRIPT.config, log: { level: ' extended ', on_error_only: false, extended_options: ['parameter_substitution', 'data_returned', 'advanced_trace'] } },
+      metadata: logMetadata,
+    })
+    const paddedExtendedRow = paddedExtendedNoErrGroups['Mapped for replay'].find(row => row.path === 'config.log.extended_options')
+    expect(paddedExtendedRow?.imported).toContain('MsgClassParameters: 1 (default.cfg / Log) — dormant in source, active on sequence/replay errors in draft')
+    expect(paddedExtendedRow?.imported).toContain('MsgClassData: 1 (default.cfg / Log) — dormant in source, active in draft')
+    expect(paddedExtendedRow?.imported).toContain('MsgClassFull: 1 (default.cfg / Log) — dormant in source, active in draft')
+
+    const extendedLogGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: { ...EMPTY_SCRIPT.config, log: { level: 'extended', on_error_only: false, extended_options: ['data_returned'] } },
+      metadata: logMetadata,
+    })
+    const extendedRow = extendedLogGroups['Mapped for replay'].find(row => row.path === 'config.log.extended_options')
+    expect(extendedRow?.imported).toContain('MsgClassData: 1 (default.cfg / Log) — dormant in source, active in draft')
+    expect(extendedRow?.imported).not.toContain('MsgClassParameters')
+    expect(extendedLogGroups['Not applicable'].map(row => row.label)).toEqual(
+      expect.arrayContaining(['MsgClassParameters', 'MsgClassFull']),
+    )
+
+    // download_non_html_resources alias matches SearchForImages on multi-field dispositions, and non-catalog browser_type, inactive browser_emulation modes, or browser-ignored browser_emulation.cache.* fields prevent false promotion.
+    const multiFieldDownloadGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'http',
+      config: {
+        ...EMPTY_SCRIPT.config,
+        browser_emulation: {
+          mode: 'specific',
+          browser_type: 'netscape',
+          cache: { simulate_cache: true, download_non_html_resources: true },
+        },
+      },
+      metadata: {
+        import: {
+          preserved: {
+            runtime_files: {
+              'default.cfg': {
+                'Browser Emulation': { BrowserType: 'Netscape', SearchForImages: '1' },
+              },
+            },
+            runtime_settings_parity: [
+              { id: 'browser_selection', area: 'Browser Emulation', concept: 'Specific browser selection', fields: ['config.browser_emulation.browser_type'], status: 'executed', runtime_files: ['default.cfg'] },
+              { id: 'download_non_html_resources', area: 'Browser Emulation', concept: 'Download non-HTML resources', fields: ['config.browser_emulation.cache.simulate_cache', 'config.browser_emulation.cache.download_non_html_resources'], status: 'executed', runtime_files: ['default.cfg'] },
+            ],
+            runtime_setting_dispositions: {
+              'default.cfg': {
+                'Browser Emulation': {
+                  BrowserType: { status: 'non_applicable', reason: 'superseded_setting', parity_id: 'browser_selection', fields: ['config.browser_emulation.browser_type'] },
+                  SearchForImages: { status: 'mapped', parity_id: 'download_non_html_resources', fields: ['config.browser_emulation.cache.simulate_cache', 'config.browser_emulation.cache.download_non_html_resources'] },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const downloadNonHtmlRow = multiFieldDownloadGroups['Mapped for replay'].find(
+      row => row.path === 'config.browser_emulation.cache.download_non_html_resources',
+    )
+    expect(downloadNonHtmlRow?.imported).toContain('SearchForImages: 1')
+    const simCacheRow = multiFieldDownloadGroups['Mapped for replay'].find(
+      row => row.path === 'config.browser_emulation.cache.simulate_cache',
+    )
+    expect(simCacheRow?.imported || '').not.toContain('SearchForImages')
+    expect(multiFieldDownloadGroups['Not applicable'].map(row => row.label)).toContain('BrowserType')
+
+    // On browser protocol, even when browser.cache_enabled is true/unset, HTTP-only browser_emulation.cache.{cache_content_urls,check_newer_versions} never promote.
+    const browserEmulationIgnoredGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: 'browser',
+      config: {
+        ...EMPTY_SCRIPT.config,
+        browser: { cache_enabled: true },
+        browser_emulation: { mode: 'specific', browser_type: 'chrome', cache: { cache_content_urls: true, check_newer_versions: true } },
+      },
+      metadata: {
+        import: {
+          preserved: {
+            runtime_files: {
+              'default.cfg': {
+                'Browser Emulation': { BrowserType: 'Chrome', CacheHtmlPages: '1', CheckNewerVersions: '1' },
+              },
+            },
+            runtime_settings_parity: [
+              { id: 'browser_selection', area: 'Browser Emulation', concept: 'Specific browser selection', fields: ['config.browser_emulation.browser_type'], status: 'executed', runtime_files: ['default.cfg'] },
+              { id: 'browser_cache_content_urls', area: 'Browser Emulation', concept: 'Cache content URLs', fields: ['config.browser_emulation.cache.cache_content_urls'], status: 'executed', runtime_files: ['default.cfg'] },
+              { id: 'browser_check_newer_versions', area: 'Browser Emulation', concept: 'Check newer versions', fields: ['config.browser_emulation.cache.check_newer_versions'], status: 'executed', runtime_files: ['default.cfg'] },
+            ],
+            runtime_setting_dispositions: {
+              'default.cfg': {
+                'Browser Emulation': {
+                  BrowserType: { status: 'non_applicable', reason: 'protocol_mismatch', parity_id: 'browser_selection', fields: ['config.browser_emulation.browser_type'] },
+                  CacheHtmlPages: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'browser_cache_content_urls', fields: ['config.browser_emulation.cache.cache_content_urls'] },
+                  CheckNewerVersions: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'browser_check_newer_versions', fields: ['config.browser_emulation.cache.check_newer_versions'] },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    expect(browserEmulationIgnoredGroups['Not applicable'].map(row => row.label)).toEqual(
+      expect.arrayContaining(['BrowserType', 'CacheHtmlPages', 'CheckNewerVersions']),
+    )
+
+    // Padded/uppercase HTTP protocol normalizes cleanly for fail_transaction_on_error_message=false.
+    const uppercaseHttpFailTxGroups = runtimeSettingRows({
+      ...EMPTY_SCRIPT,
+      protocol: ' HTTP ',
+      config: {
+        ...EMPTY_SCRIPT.config,
+        error_handling: { fail_transaction_on_error_message: false },
+      },
+      metadata: {
+        import: {
+          preserved: {
+            runtime_files: { 'default.cfg': { General: { FailTransOnErrorMsg: '0' } } },
+            runtime_settings_parity: [
+              { id: 'runtime_fail_error_message', area: 'Error handling', concept: 'Fail open transactions on error message', fields: ['config.error_handling.fail_transaction_on_error_message'], status: 'executed', runtime_files: ['default.cfg'] },
+            ],
+            runtime_setting_dispositions: {
+              'default.cfg': {
+                General: {
+                  FailTransOnErrorMsg: { status: 'non_applicable', reason: 'disabled_feature', parity_id: 'runtime_fail_error_message', fields: ['config.error_handling.fail_transaction_on_error_message'] },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const failTxRow = uppercaseHttpFailTxGroups['Mapped for replay'].find(
+      row => row.path === 'config.error_handling.fail_transaction_on_error_message',
+    )
+    expect(failTxRow?.imported).toContain('explicitly disabled in draft')
   })
 
 })

@@ -341,6 +341,7 @@ export function formatParityAreaButtonLabel(area: string): string {
 export interface ImportedRuntimeSettingDisposition {
   reason?: string
   status?: string
+  source_state?: 'explicit' | 'unset_or_unused'
   parity_id?: string
   fields?: string[]
   note?: string
@@ -393,9 +394,17 @@ export function readImportedRuntimeSettingDispositions(importMeta?: { preserved?
       for (const [key, value] of Object.entries(keys)) {
         const record = asRecord(value)
         if (!record) continue
+        const rawStatus = typeof record.status === 'string' ? record.status.trim() : undefined
+        const rawSourceState = typeof record.source_state === 'string' ? record.source_state.trim() : ''
+        const sourceState: 'explicit' | 'unset_or_unused' | undefined = rawStatus === 'non_applicable'
+          ? 'unset_or_unused'
+          : rawStatus && rawSourceState === 'explicit'
+            ? 'explicit'
+            : undefined
         sectionKeys[key] = {
           reason: typeof record.reason === 'string' ? record.reason : undefined,
-          status: typeof record.status === 'string' ? record.status : undefined,
+          status: rawStatus,
+          ...(sourceState ? { source_state: sourceState } : {}),
           parity_id: typeof record.parity_id === 'string' ? record.parity_id : undefined,
           fields: Array.isArray(record.fields) ? record.fields.filter((field): field is string => typeof field === 'string') : undefined,
           note: typeof record.note === 'string' ? record.note : undefined,
@@ -412,10 +421,34 @@ export function formatRuntimeDispositionLabel(disposition?: ImportedRuntimeSetti
   switch (disposition?.status) {
     case 'mapped':
       return disposition.fields?.length ? `Mapped → ${disposition.fields[0]}` : 'Mapped'
-    case 'compatibility_only': return 'Compatibility-only'
-    case 'non_applicable': return 'Not applicable'
+    case 'compatibility_only': return 'Preserved (explicit)'
+    case 'non_applicable': return 'Unused / not set'
     default: return 'Unclassified'
   }
+}
+
+// The reasons pkg/convert/enterprisearchive stamps on a source-key disposition.
+const RUNTIME_DISPOSITION_REASON_LABELS: ReadonlyMap<string, string> = new Map([
+  ['disabled_feature', 'Disabled in source'],
+  ['protocol_mismatch', 'Not used by this protocol'],
+  ['superseded_setting', 'Superseded by active profile'],
+  ['unused_mode_value', 'Unused mode value'],
+  ['operation_absent', 'Operation absent in script'],
+  ['source_tool_metadata', 'Source tool metadata'],
+  ['unverified_semantics', 'Unverified semantics'],
+  ['apex_managed_behavior', 'Managed by APEX Load'],
+])
+
+/** The reader-facing label of a disposition reason; '' without one. */
+export function formatRuntimeDispositionReason(reason?: string): string {
+  const code = reason?.trim() || ''
+  const text = code.replace(/_/g, ' ')
+  return RUNTIME_DISPOSITION_REASON_LABELS.get(code) ?? text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** The per-status counts, in the words the disposition badges use. */
+export function runtimeDispositionSummaryText(summary: { mapped: number; compatibility: number; nonApplicable: number; unclassified: number }): string {
+  return `${summary.mapped} mapped · ${summary.compatibility} preserved (explicit) · ${summary.nonApplicable} unused / not set${summary.unclassified > 0 ? ` · ${summary.unclassified} unclassified` : ''}`
 }
 
 /** Counts dispositions by status across every file/section for summary text. */

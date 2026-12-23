@@ -407,6 +407,8 @@ func convertZip(zipData []byte, opts ConvertOptions, projectFile *string) (*Conv
 			}
 		}
 		runtimeFileName, runtimeCfg = resolveRuntimeConfig(files, projectConfig)
+	} else if runtimeCfg != nil {
+		runtimeCfg.skipWindows1252Decoding = true
 	}
 	if runtimeCfg != nil {
 		callerHTTPConfig := opts.HTTPConfig != nil
@@ -415,6 +417,7 @@ func convertZip(zipData []byte, opts ConvertOptions, projectFile *string) (*Conv
 		}
 		if opts.RuntimeSettings == nil {
 			opts.RuntimeSettings = runtimeCfg.ToScriptConfig()
+			runtimeCfg.generatedScriptConfig = true
 			// HTTPConfig is the caller's explicit transport override. Keep the
 			// remaining source runtime settings, but do not let the broader
 			// source-generated ScriptConfig silently replace that override.
@@ -498,7 +501,11 @@ func convertZip(zipData []byte, opts ConvertOptions, projectFile *string) (*Conv
 			return nil, err
 		}
 		if opts.RuntimeSettings != nil && result.Script != nil {
-			mergeScriptConfig(&result.Script.Config, opts.RuntimeSettings)
+			if strings.EqualFold(strings.TrimSpace(result.Script.Protocol), "java_vuser") && runtimeCfg != nil && runtimeCfg.generatedScriptConfig {
+				mergeJavaVuserApplicableScriptConfig(&result.Script.Config, opts.RuntimeSettings)
+			} else {
+				mergeScriptConfig(&result.Script.Config, opts.RuntimeSettings)
+			}
 		}
 		mergeJavaVuserRuntimeSettingsIntoResult(result, opts.RuntimeSettings)
 		applyJavaVMRuntimeSettingsReview(result, runtimeCfg, files)
@@ -685,7 +692,11 @@ func convertZip(zipData []byte, opts ConvertOptions, projectFile *string) (*Conv
 			return nil, err
 		}
 		if opts.RuntimeSettings != nil && result.Script != nil {
-			mergeScriptConfig(&result.Script.Config, opts.RuntimeSettings)
+			if strings.EqualFold(strings.TrimSpace(result.Script.Protocol), "java_vuser") && runtimeCfg != nil && runtimeCfg.generatedScriptConfig {
+				mergeJavaVuserApplicableScriptConfig(&result.Script.Config, opts.RuntimeSettings)
+			} else {
+				mergeScriptConfig(&result.Script.Config, opts.RuntimeSettings)
+			}
 		}
 		if err := finalizeEnterpriseArchiveImportResult(result, archiveFinalizationContext{
 			Files:              files,
@@ -1006,6 +1017,7 @@ func finalizeEnterpriseArchiveImportResult(
 	reviewDeclaredTransactionConservation(result, ctx.ProjectFileName, ctx.ProjectConfig, ctx.RuntimeConfig)
 	for _, script := range scripts {
 		attachSourceMetadata(script, result, ctx.ProjectFileName, ctx.ProjectSections, ctx.ProjectConfig, ctx.Files, ctx.RuntimeFileName, ctx.RuntimeConfig, parameterSections, ctx.ParameterFileNames, ctx.TrueClientInspection)
+		reconcileImportedRuntimeParity(script)
 		if findings, err := importreview.AnalyzeDependencies(script); err == nil {
 			_ = importreview.ApplyToScript(script, findings)
 		}
@@ -2667,8 +2679,18 @@ func attachSourceMetadata(script *dsl.Script, result *ConvertResult, projectFile
 		script.Config.Results.MessageDetail = nil
 	}
 	selectedSections := selectedRuntimeSections(runtimeSections, runtimeFileName, runtimeCfg)
-	dispositions := classifyRuntimeSelectedSections(selectedSections, script.Protocol)
+	if nativeHTTPCompatibilityProtocol(script.Protocol) && runtimeCfg != nil && runtimeCfg.generatedScriptConfig {
+		if runtimeCfg.browserViewportWidthFromRecordedScreen {
+			script.Config.Browser.Viewport.Width = 0
+		}
+		if runtimeCfg.browserViewportHeightFromRecordedScreen {
+			script.Config.Browser.Viewport.Height = 0
+		}
+	}
+	javaWebSurface := javaVuserCallsLoadRunnerWeb(script.Protocol, files)
+	dispositions := classifyRuntimeSelectedSectionsForSources(selectedSections, script.Protocol, javaWebSurface)
 	refineRuntimeSettingDispositions(dispositions, runtimeCfg, files, script.Protocol, projectConfig)
+	refineScriptSupersededRuntimeDispositions(dispositions, script, files)
 	refineEncryptedProxyPasswordDisposition(dispositions, runtimeCfg, script)
 	refineTruClientBrowserRuntimeDispositions(dispositions, script)
 	appendTruClientBrowserProfileRuntimeEvidence(preserved, runtimeSections, dispositions)
@@ -2676,9 +2698,27 @@ func attachSourceMetadata(script *dsl.Script, result *ConvertResult, projectFile
 		preserved["runtime_files"] = disclosureSafeRuntimeSections(runtimeSections)
 	}
 	if len(dispositions) > 0 {
+		// The TruClient passes above write rows after the classifier stamped its
+		// own, so stamp once more over everything that is about to be stored.
+		stampDispositionSourceStates(dispositions)
 		preserved["runtime_setting_dispositions"] = dispositions
 	}
-	parity := applyRuntimeMigrationIssues(buildRTSParityReportForProtocol(selectedSections, script.Protocol), runtimeCfg)
+	parity := applyRuntimeMigrationIssuesForProtocol(buildRTSParityReportForSources(selectedSections, script.Protocol, javaWebSurface), runtimeCfg, script.Protocol)
+	if strings.EqualFold(strings.TrimSpace(script.Protocol), "java_vuser") {
+		parity = scopeHTTPCompatibilityParityForSources(parity, script.Protocol, javaWebSurface)
+		hasActiveSnapshotOnError := javaVuserHasActiveSnapshotOnError(selectedSections, files, javaWebSurface)
+		for i := range parity {
+			if parity[i].ID == "snapshot_on_error" {
+				if hasActiveSnapshotOnError {
+					parity[i].Status = RuntimeSettingStatusCompatibilityOnly
+					parity[i].Notes = "Failure snapshot capture (SnapshotOnError) is not implemented by the Java Vuser JVM runner."
+				} else {
+					parity[i].Status = RuntimeSettingStatusNonApplicable
+					parity[i].Notes = "Failure snapshot capture is disabled or present only in Web HTTP/HTML boilerplate unused by the Java Vuser JVM runner."
+				}
+			}
+		}
+	}
 	parity = appendRuntimeDispositionParityEntries(parity, dispositions)
 	if verifiedNativeSequentialProfile(runtimeCfg, projectConfig, files, script.Protocol) {
 		preserved["native_sequential_run_logic"] = strings.Join(runtimeCfg.ActionSequence, ",")
@@ -2688,6 +2728,7 @@ func attachSourceMetadata(script *dsl.Script, result *ConvertResult, projectFile
 				for key, disposition := range keys {
 					if disposition.ParityID == "run_logic_action_sequence" || disposition.ParityID == "run_logic_block_scheduling" {
 						disposition.Status = RuntimeSettingDispositionMapped
+						disposition.SourceState = RuntimeSettingSourceExplicit
 						disposition.Reason = ""
 						disposition.Note = "Verified flat source lifecycle matches native sequential execution."
 						keys[key] = disposition
@@ -2696,6 +2737,7 @@ func attachSourceMetadata(script *dsl.Script, result *ConvertResult, projectFile
 			}
 		}
 	}
+	stampParitySourceStates(parity)
 
 	if len(parity) > 0 {
 		preserved["runtime_settings_parity"] = parity

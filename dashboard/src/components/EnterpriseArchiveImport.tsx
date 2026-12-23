@@ -26,7 +26,7 @@ import { ApiError } from '../hooks/apiClient'
 import { isDesktopSurface } from '../desktop/desktopBridge'
 import { canUseNativeDialogs, filesFromDroppedEntries, nativeFileReadErrorMessage, pickFilesViaBridge, shouldUseBrowserFileFallback } from '../desktop/desktopFiles'
 import { useDesktopFileDrop } from '../desktop/useDesktopFileDrop'
-import { type DetectedSourceProtocol, type ImportRepairSuggestion, type EnterpriseArchiveImportResult, type EnterpriseArchiveImportSummary, type EnterpriseArchiveJavaSupportEntry, type EnterpriseArchiveMigrationReadiness, type EnterpriseArchiveProtocolSupportEntry, type EnterpriseArchiveReviewArtifact, type EnterpriseArchiveSupportMatrixEntry, type EnterpriseArchiveSupportMatrixExample, type EnterpriseArchiveSupportMatrixResponse, type ImportUpdateTarget, type SalesforceReview, type SecretBindingSelection, type SharedValues, type TrueClient2CompatReport } from '../types/scriptImports'
+import { type DetectedSourceProtocol, type ImportRepairSuggestion, type EnterpriseArchiveImportResult, type EnterpriseArchiveImportSummary, type EnterpriseArchiveJavaSupportEntry, type EnterpriseArchiveMigrationReadiness, type EnterpriseArchiveProtocolSupportEntry, type EnterpriseArchiveReviewArtifact, type EnterpriseArchiveSupportMatrixEntry, type EnterpriseArchiveSupportMatrixExample, type EnterpriseArchiveSupportMatrixResponse, type ImportUpdateTarget, type RuntimeReadinessRefresh, type SalesforceReview, type SecretBindingSelection, type SharedValues, type TrueClient2CompatReport } from '../types/scriptImports'
 import { type BrowserReplayEvent, type BrowserReplaySession, type StoredScript } from '../types'
 import { type JavaClasspathAsset, type ReplayPreflight, type SourceArchiveReview, type ScriptActionDefinition, type ScriptDefinition } from '../types/scripts'
 import { isJavaClasspathUploadEnabled } from '../utils/featureFlags'
@@ -40,7 +40,7 @@ import { bindJavaClasspathAssets, javaClasspathReviewKey } from './javaClasspath
 import { getErrorMessage } from '../utils/errorUtils'
 import { formatSessionHostLostMessage, isSessionHostLostError } from '../utils/sessionErrors'
 import { buildReplayStartPayload, createReplaySessionId, isDefiniteReplayStartRejection, summarizeInlineData } from './scriptEditorUtils'
-import { getImportSummary } from './scriptEditorImportModel'
+import { getImportSummary, withRefreshedRuntimeReadiness } from './scriptEditorImportModel'
 import { getImportedRuntimeSectionId } from './scriptEditorRuntimeSettingsModel'
 import ScriptImportReview from './ScriptImportReview'
 import { countLabel } from '../utils/numberFormat'
@@ -4975,11 +4975,13 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
     importDraftExpiresAt?: string,
     refreshedRequirements?: EnterpriseArchiveImportResult['secret_binding_requirements'],
     refreshedFidelity?: EnterpriseArchiveImportResult['fidelity_report'],
+    refreshedRuntime?: RuntimeReadinessRefresh,
   ) => {
     if (!selectedItem || !result || !importedScript) return
     const nextScripts = resultScripts.map((script, index) => index === activeResultScriptIndex ? parameterizedScript : script)
     const nextResult = {
-      ...result,
+      // The summary and review sections describe the archive's primary script.
+      ...(activeResultScriptIndex === 0 ? withRefreshedRuntimeReadiness(result, refreshedRuntime) : result),
       ...(refreshedRequirements ? { secret_binding_requirements: replaceSecretBindingRequirementsForScript(result.secret_binding_requirements, activeResultScriptIndex, parameterizedScript, refreshedRequirements.map(requirement => ({ ...requirement, script_index: activeResultScriptIndex }))) } : {}),
       script: nextScripts[0],
       scripts: nextScripts,
@@ -6275,7 +6277,7 @@ export default function EnterpriseArchiveImport({ initialFiles, projectId, folde
             onSettingsBusyChange={setSettingsEditing}
             settingsIdentity={`${selectedItem?.id || ''}:${activeResultScriptIndex}`}
             onSettingsApplied={updated => {
-              handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [], updated.fidelity_report)
+              handleParameterizationApplied(updated.script, [], [], updated.import_draft_expires_at, updated.secret_binding_requirements || [], updated.fidelity_report, updated)
               setProtectedReview(null)
               if (selectedItem) updateImportItem(selectedItem.id, { reviewMode: 'conversion', status: 'converted', notice: 'Settings applied to the reviewed draft.' })
             }}

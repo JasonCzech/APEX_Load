@@ -1543,7 +1543,7 @@ UpdateValueOn=Each Iteration
 	}
 	assertReviewSection(t, result.ReviewSections, "preserved_metadata", "info", "Project file: Demo.usr")
 	assertReviewSection(t, result.ReviewSections, "runtime_settings_parity", "info", "Executed: HTTP / Timeouts, redirects, and connection reuse [default.cfg]")
-	assertReviewSection(t, result.ReviewSections, "runtime_settings_migration_readiness", "info", "Score: 100%")
+	assertReviewSection(t, result.ReviewSections, "runtime_settings_migration_readiness", "info", "Score: 100% (1 of 1 active setting executed)")
 	assertRepairSuggestion(t, result.RepairSuggestions, "runtime", "info", "Review preserved runtime settings")
 	// Section titles are sentence case like every other dashboard label.
 	assertReviewSectionTitle(t, result.ReviewSections, "runtime_settings_parity", "Runtime settings parity")

@@ -10,9 +10,19 @@ func validThinkTimeMode(mode string) bool {
 	return false
 }
 
+// runtimeExplicitlyDisabledNotePrefix opens the note of a row whose own value
+// switches it off, as opposed to one that is inactive through a parent.
+const runtimeExplicitlyDisabledNotePrefix = "Explicitly disabled in the source ("
+
 // Only documented, valid selectors prove inactivity. In particular an arbitrary
 // zero, "default", or a missing parent is not evidence that a setting is unused.
 func runtimeCompatibilityInactive(section, key, value string, sections map[string]map[string]string) (bool, string) {
+	switch key {
+	case "automaticnestedtransactions", "automatictransactionsperfunc", "autotransfileline", "clearcacheforsimulatenewuser":
+		if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+			return true, runtimeExplicitlyDisabledNotePrefix + key + "=" + strings.TrimSpace(value) + ")."
+		}
+	}
 	parent := ""
 	switch key {
 	case "automaticnestedtransactions", "automatictransactionsperfunc":
@@ -50,9 +60,9 @@ func runtimeCompatibilityInactive(section, key, value string, sections map[strin
 	// These positive enable switches have known off semantics. Do not extend
 	// this list by interpreting a key's spelling or a numeric enum.
 	switch key {
-	case "accessvtsportbyquerystring", "loadchilengine", "integratedauthentication", "utf8inputoutput", "enabledynatrace", "usedataformatextensions", "enablejsfortransport", "wininetreplay", "logfilewrite", "logfilewritetracetofile":
+	case "accessvtsportbyquerystring", "loadchilengine", "integratedauthentication", "utf8inputoutput", "enabledynatrace", "usedataformatextensions", "enablejsfortransport", "wininetreplay", "logfilewrite", "logfilewritetracetofile", "zlibheadersincompressedrequestbody", "logenableresponselimit", "usebrowseragent", "usexboot", "usexbootclasspath":
 		enabled, valid := parseBoolExplicit(value)
-		return valid && !enabled, "Explicitly disabled in the source (" + key + "=" + value + ")."
+		return valid && !enabled, runtimeExplicitlyDisabledNotePrefix + key + "=" + value + ")."
 	case "supportcharset":
 		if strings.EqualFold(strings.TrimSpace(value), "None") {
 			return true, "SupportCharset=None requests no charset conversion."
@@ -69,6 +79,11 @@ func runtimeCompatibilityInactive(section, key, value string, sections map[strin
 // Reasons are additive metadata; old saved dispositions remain untouched until
 // a fresh import. The explanatory note retains the exact source context.
 func explainRuntimeDisposition(row RuntimeSettingDisposition, section, key string) RuntimeSettingDisposition {
+	if row.Status == RuntimeSettingDispositionNonApplicable {
+		row.SourceState = RuntimeSettingSourceUnsetOrUnused
+	} else {
+		row.SourceState = RuntimeSettingSourceExplicit
+	}
 	if row.Reason != "" {
 		return row
 	}
@@ -102,30 +117,43 @@ func explainRuntimeDisposition(row RuntimeSettingDisposition, section, key strin
 	return row
 }
 
-func runtimeInactiveParentKey(section, key string) string {
+type runtimeParentRef struct {
+	section string
+	key     string
+}
+
+func runtimeInactiveParentRefs(section, key string) []runtimeParentRef {
 	switch compactRuntimeEnum(key) {
 	case "jsfortransportruntimesize", "jsfortransportstacksize":
-		return "enablejsfortransport"
+		return []runtimeParentRef{{section: section, key: "EnableJsForTransport"}}
 	case "automaticnestedtransactions", "automatictransactionsperfunc", "autotransfileline":
-		return "automatictransactions"
+		return []runtimeParentRef{{section: "General", key: "AutomaticTransactions"}}
 	case "thinktimerandomlow", "thinktimerandomhigh", "factor":
-		return "options"
+		return []runtimeParentRef{{section: section, key: "Options"}}
 	case "limit":
-		return "limitflag"
+		return []runtimeParentRef{{section: section, key: "LimitFlag"}, {section: section, key: "Options"}}
 	case "modemspeed":
-		return "enablemodemspeed"
+		return []runtimeParentRef{{section: section, key: "EnableModemSpeed"}, {section: section, key: "EnableCustomModemSpeed"}}
 	case "custommodemspeed":
-		return "enablecustommodemspeed"
+		return []runtimeParentRef{{section: section, key: "EnableCustomModemSpeed"}, {section: section, key: "EnableModemSpeed"}}
 	case "prefetchprerendercallbacktimerintervalms":
-		return "simulateprefetchprerender"
+		return []runtimeParentRef{{section: "Browser Emulation", key: "SimulatePrefetchPrerender"}}
 	case "logmaxresponsesize":
-		return "logenableresponselimit"
+		return []runtimeParentRef{{section: section, key: "LogEnableResponseLimit"}}
 	case "proxyautoconfigscripturl":
-		return "proxyuseautoconfigscript"
+		return []runtimeParentRef{{section: "WEB", key: "ProxyUseAutoConfigScript"}}
 	case "autologbuffersize":
-		return "autolog"
+		return []runtimeParentRef{{section: section, key: "AutoLog"}, {section: section, key: "LogOptions"}}
 	case "clearcacheforsimulatenewuser":
-		return "simulatenewuser"
+		return []runtimeParentRef{{section: "Browser Emulation", key: "SimulateNewUser"}}
+	case "keepalivetimeout":
+		return []runtimeParentRef{{section: section, key: "KeepAlive"}}
+	case "usenativentlm", "disablentlm2ss", "overridentlmcreds", "heavykdcload", "spnaddnonedefport", "spncnamelookup":
+		return []runtimeParentRef{{section: section, key: "IntegratedAuthentication"}}
+	case "filtertype", "includefiltersinlist", "excludefiltersinlist":
+		return []runtimeParentRef{{section: section, key: "IncludeFiltersInList"}, {section: section, key: "ExcludeFiltersInList"}}
+	case "runlogicpaceconsttime", "runlogicrandompacemin", "runlogicrandompacemax", "runlogicpaceconstaftertime", "runlogicafterpacemin", "runlogicafterpacemax":
+		return []runtimeParentRef{{section: section, key: "RunLogicPaceType"}}
 	}
-	return ""
+	return nil
 }
