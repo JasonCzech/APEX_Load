@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AppiumConfig } from '../types/scripts'
+import AppiumAppFields from './AppiumAppFields'
+import type { AppiumAppUpload } from './useAppiumAppUpload'
 import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
@@ -79,9 +81,11 @@ function JSONObjectField({ name, rows, value, hint, onChange }: {
  */
 export default function AppiumRuntimeFields({
   config,
+  appUpload,
   onChange,
 }: {
   config?: AppiumConfig
+  appUpload?: AppiumAppUpload
   onChange: (config: AppiumConfig) => void
 }) {
   const current = config || {}
@@ -167,6 +171,7 @@ export default function AppiumRuntimeFields({
               />
             </label>
           )}
+          <AppiumAppFields config={current} cloudLabel={cloud?.label} appUpload={appUpload} onChange={onChange} />
         </div>
       </CanonicalSubGroup>
       <CanonicalSubGroup group="transport_connections" heading="Transport & connections">

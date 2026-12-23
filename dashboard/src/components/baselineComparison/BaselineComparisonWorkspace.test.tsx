@@ -57,7 +57,7 @@ describe('BaselineComparisonWorkspace saved assessments', () => {
     const a = run('run-a', 'R2026.10 (Peak readiness)', 'Peak Hour — Baseline rerun (R2026.10-rc1)')
     const b = run('run-c', 'R2026.09', 'Peak Hour — Baseline')
     api.snapshot.mockResolvedValue({
-      id: 'cmp-1', project_id: 'p', created_at: '2026-10-08T10:00:00Z', rule_version: 'v1', current: run('run-b', 'R2026.11', 'Candidate'), baselines: [a, b],
+      id: 'cmp-1', project_id: 'p', created_at: '2026-10-08T10:00:00Z', rule_version: 'v1', current: { ...run('run-b', 'R2026.11', 'Candidate'), app_version: '4.2.0', app_build: '120' }, baselines: [a, { ...b, app_build: '112' }],
       request: { baseline_ids: ['run-a', 'run-c'] }, policy: {}, transactions: [], resources: [], warnings: [],
       setup: [{ baseline_id: 'run-c', field: 'Environment', current: 'perf', baseline: 'unverified', status: 'unverified' }],
       findings: [{ baseline_id: 'run-a', row_id: 'tx/1', category: 'latency', metric: 'successful P95', message: 'Checkout: successful P95 +1,302 ms (+323.8%)', status: 'changed' }],
@@ -69,7 +69,8 @@ describe('BaselineComparisonWorkspace saved assessments', () => {
     const findings = container.querySelector('[aria-label="Comparison findings"]')!
     const key = findings.querySelector('[aria-label="Baselines compared"]')!
     expect(key.textContent).toContain('Baseline 1 R2026.10 (Peak readiness) · Peak Hour — Baseline rerun (R2026.10-rc1)')
-    expect(key.textContent).toContain('Baseline 2 R2026.09 · Peak Hour — Baseline')
+    expect(key.textContent).toContain('Baseline 2 R2026.09 · Peak Hour — Baseline · app build 112')
+    expect(key.textContent).toContain('Current R2026.11 · Candidate · app 4.2.0 (120)')
     const card = findings.querySelector('.bc-finding')!
     expect(card.textContent).toContain('Baseline 1 · View evidence')
     expect(card.textContent).not.toContain('Peak Hour')

@@ -786,6 +786,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -1714,6 +1715,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -2601,6 +2603,8 @@ export interface operations {
             }>;
             "baseline_comparison"?: ({
               "baselines"?: Array<{
+                "app_build"?: string;
+                "app_version"?: string;
                 "archive_available"?: boolean;
                 "completed_at"?: (string) | null;
                 "devices_unavailable"?: string;
@@ -2636,6 +2640,8 @@ export interface operations {
               "browser_soft_navigation"?: string;
               "created_at"?: string;
               "current"?: {
+                "app_build"?: string;
+                "app_version"?: string;
                 "archive_available"?: boolean;
                 "completed_at"?: (string) | null;
                 "devices_unavailable"?: string;
@@ -6076,6 +6082,7 @@ export interface operations {
               }>;
             }) | null;
             "device_experience"?: ({
+              "app_warnings"?: Array<string>;
               "charts"?: Array<{
                 "device"?: string;
                 "points"?: Array<Record<string, unknown>>;
@@ -6083,8 +6090,12 @@ export interface operations {
               }>;
               "charts_omitted"?: number;
               "devices"?: Array<{
+                "app_build"?: string;
                 "app_build_unavailable"?: string;
+                "app_id"?: string;
                 "app_package"?: string;
+                "app_source"?: string;
+                "app_version"?: string;
                 "crashes"?: (number) | null;
                 "crashes_from_metrics"?: number;
                 "crashes_unavailable"?: string;
@@ -6183,8 +6194,12 @@ export interface operations {
               "skipped_ticks"?: number;
             }) | null;
             "device_sessions"?: Array<{
+              "app_build"?: string;
+              "app_id"?: string;
               "app_package"?: string;
               "app_package_from"?: string;
+              "app_source"?: string;
+              "app_version"?: string;
               "dashboard_url"?: string;
               "device_label"?: string;
               "device_tag"?: string;
@@ -6877,6 +6892,8 @@ export interface operations {
                 "created_by_display_name"?: string;
                 "created_by_subject"?: string;
                 "csv_exports"?: Array<Record<string, unknown>>;
+                "device_apps"?: Array<Record<string, unknown>>;
+                "device_apps_incomplete"?: boolean;
                 "duration"?: string;
                 "dynatrace_capture"?: (Record<string, unknown>) | null;
                 "elk_capture"?: (Record<string, unknown>) | null;
@@ -7096,6 +7113,8 @@ export interface operations {
                 "created_by_display_name"?: string;
                 "created_by_subject"?: string;
                 "csv_exports"?: Array<Record<string, unknown>>;
+                "device_apps"?: Array<Record<string, unknown>>;
+                "device_apps_incomplete"?: boolean;
                 "duration"?: string;
                 "dynatrace_capture"?: (Record<string, unknown>) | null;
                 "elk_capture"?: (Record<string, unknown>) | null;
@@ -8841,6 +8860,13 @@ export interface operations {
           }) | null;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -9583,6 +9609,7 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -10083,6 +10110,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -10982,6 +11010,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -11783,6 +11812,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -18312,6 +18342,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -19274,6 +19305,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -20052,6 +20084,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -20796,6 +20829,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -21419,6 +21453,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -22104,6 +22139,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -22821,6 +22857,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -23505,6 +23542,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -24608,6 +24646,7 @@ export interface operations {
               "result_count"?: number;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -25383,6 +25422,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -26159,6 +26199,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -27456,6 +27497,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -29328,6 +29370,13 @@ export interface operations {
             "result_count"?: number;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -30005,6 +30054,7 @@ export interface operations {
               "role"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -30930,6 +30980,13 @@ export interface operations {
             "result_count"?: number;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -31607,6 +31664,7 @@ export interface operations {
               "role"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -32539,6 +32597,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -33692,6 +33751,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -34591,6 +34651,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -37158,6 +37219,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -38154,6 +38216,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -39632,6 +39695,13 @@ export interface operations {
           "application/json": {
             "config": {
               "appium"?: {
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -40959,6 +41029,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -41749,6 +41820,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -42522,6 +42594,8 @@ export interface operations {
         content: {
           "application/json": ({
             "baselines": Array<{
+              "app_build"?: string;
+              "app_version"?: string;
               "archive_available": boolean;
               "completed_at"?: (string) | null;
               "devices_unavailable"?: string;
@@ -42557,6 +42631,8 @@ export interface operations {
             "browser_soft_navigation"?: string;
             "created_at": string;
             "current": {
+              "app_build"?: string;
+              "app_version"?: string;
               "archive_available": boolean;
               "completed_at"?: (string) | null;
               "devices_unavailable"?: string;
@@ -48567,6 +48643,7 @@ export interface operations {
           "revision_source_test_id"?: string;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: Record<string, unknown>;
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: Record<string, unknown>;
@@ -49170,6 +49247,7 @@ export interface operations {
             "revision_source_test_id"?: string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -50240,6 +50318,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -52064,6 +52147,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -53565,6 +53649,7 @@ export interface operations {
             "role"?: string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -53929,6 +54014,13 @@ export interface operations {
           "resource_baseline"?: boolean;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -54985,6 +55077,13 @@ export interface operations {
             "result_count"?: number;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -55662,6 +55761,7 @@ export interface operations {
               "role"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -56555,6 +56655,13 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -57857,6 +57964,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -59057,6 +59165,7 @@ export interface operations {
             "role"?: string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -59430,6 +59539,13 @@ export interface operations {
           "revision_source_test_id"?: string;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -61389,6 +61505,11 @@ export interface operations {
                 "project_table_name"?: string;
                 "scope": string;
               }>;
+              "device_app"?: ({
+                "provider": string;
+                "ref": string;
+                "sha256": string;
+              }) | null;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -61427,6 +61548,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -66662,6 +66784,13 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -70513,6 +70642,7 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -71415,6 +71545,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -72221,6 +72352,7 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -73123,6 +73255,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -75937,6 +76070,7 @@ export interface operations {
             "role"?: string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -76310,6 +76444,13 @@ export interface operations {
           "revision_source_test_id"?: string;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -77115,6 +77256,11 @@ export interface operations {
                 "project_table_name"?: string;
                 "scope": string;
               }>;
+              "device_app"?: ({
+                "provider": string;
+                "ref": string;
+                "sha256": string;
+              }) | null;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -77153,6 +77299,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -78245,6 +78392,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -79056,6 +79204,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -80197,6 +80346,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -83282,6 +83432,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -84005,6 +84156,8 @@ export interface operations {
         content: {
           "application/json": ({
             "baselines": Array<{
+              "app_build"?: string;
+              "app_version"?: string;
               "archive_available": boolean;
               "completed_at"?: (string) | null;
               "devices_unavailable"?: string;
@@ -84040,6 +84193,8 @@ export interface operations {
             "browser_soft_navigation"?: string;
             "created_at": string;
             "current": {
+              "app_build"?: string;
+              "app_version"?: string;
               "archive_available": boolean;
               "completed_at"?: (string) | null;
               "devices_unavailable"?: string;
@@ -97744,6 +97899,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -99568,6 +99728,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -102222,6 +102383,18 @@ export interface operations {
                 };
                 "group": string;
               }>;
+              "device_apps"?: Array<{
+                "app_id"?: string;
+                "build"?: string;
+                "groups"?: Array<string>;
+                "provider"?: string;
+                "ref"?: string;
+                "sessions"?: number;
+                "sha256"?: string;
+                "source"?: string;
+                "version"?: string;
+              }>;
+              "device_apps_incomplete"?: boolean;
               "duration"?: string;
               "dynatrace_capture"?: ({
                 "connection_id": string;
@@ -102555,6 +102728,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -102770,6 +102948,7 @@ export interface operations {
               "run_incarnation"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -103550,6 +103729,18 @@ export interface operations {
                 };
                 "group": string;
               }>;
+              "device_apps"?: Array<{
+                "app_id"?: string;
+                "build"?: string;
+                "groups"?: Array<string>;
+                "provider"?: string;
+                "ref"?: string;
+                "sessions"?: number;
+                "sha256"?: string;
+                "source"?: string;
+                "version"?: string;
+              }>;
+              "device_apps_incomplete"?: boolean;
               "duration"?: string;
               "dynatrace_capture"?: ({
                 "connection_id": string;
@@ -103883,6 +104074,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -104098,6 +104294,7 @@ export interface operations {
               "run_incarnation"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -104976,6 +105173,8 @@ export interface operations {
             }>;
             "baseline_comparison"?: ({
               "baselines": Array<{
+                "app_build"?: string;
+                "app_version"?: string;
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
                 "devices_unavailable"?: string;
@@ -105011,6 +105210,8 @@ export interface operations {
               "browser_soft_navigation"?: string;
               "created_at": string;
               "current": {
+                "app_build"?: string;
+                "app_version"?: string;
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
                 "devices_unavailable"?: string;
@@ -110117,6 +110318,7 @@ export interface operations {
               }>;
             }) | null;
             "device_experience"?: ({
+              "app_warnings"?: Array<string>;
               "charts"?: Array<{
                 "device": string;
                 "points": Array<Record<string, unknown>>;
@@ -110124,8 +110326,12 @@ export interface operations {
               }>;
               "charts_omitted"?: number;
               "devices": Array<{
+                "app_build"?: string;
                 "app_build_unavailable"?: string;
+                "app_id"?: string;
                 "app_package"?: string;
+                "app_source"?: string;
+                "app_version"?: string;
                 "crashes"?: (number) | null;
                 "crashes_from_metrics"?: number;
                 "crashes_unavailable"?: string;
@@ -110250,8 +110456,12 @@ export interface operations {
               "skipped_ticks"?: number;
             }) | null;
             "device_sessions"?: Array<{
+              "app_build"?: string;
+              "app_id"?: string;
               "app_package"?: string;
               "app_package_from"?: string;
+              "app_source"?: string;
+              "app_version"?: string;
               "dashboard_url"?: string;
               "device_label"?: string;
               "device_tag"?: string;
@@ -111240,6 +111450,18 @@ export interface operations {
                   "export": Record<string, unknown>;
                   "group": string;
                 }>;
+                "device_apps"?: Array<{
+                  "app_id"?: string;
+                  "build"?: string;
+                  "groups"?: Array<string>;
+                  "provider"?: string;
+                  "ref"?: string;
+                  "sessions"?: number;
+                  "sha256"?: string;
+                  "source"?: string;
+                  "version"?: string;
+                }>;
+                "device_apps_incomplete"?: boolean;
                 "duration"?: string;
                 "dynatrace_capture"?: ({
                   "connection_id": string;
@@ -111390,6 +111612,7 @@ export interface operations {
                   "browser_document_capture_requested"?: boolean;
                   "continue_on_error"?: (Record<string, unknown>) | null;
                   "declared_live_tables"?: Array<Record<string, unknown>>;
+                  "device_app"?: (Record<string, unknown>) | null;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -111853,6 +112076,18 @@ export interface operations {
                   "export": Record<string, unknown>;
                   "group": string;
                 }>;
+                "device_apps"?: Array<{
+                  "app_id"?: string;
+                  "build"?: string;
+                  "groups"?: Array<string>;
+                  "provider"?: string;
+                  "ref"?: string;
+                  "sessions"?: number;
+                  "sha256"?: string;
+                  "source"?: string;
+                  "version"?: string;
+                }>;
+                "device_apps_incomplete"?: boolean;
                 "duration"?: string;
                 "dynatrace_capture"?: ({
                   "connection_id": string;
@@ -112003,6 +112238,7 @@ export interface operations {
                   "browser_document_capture_requested"?: boolean;
                   "continue_on_error"?: (Record<string, unknown>) | null;
                   "declared_live_tables"?: Array<Record<string, unknown>>;
+                  "device_app"?: (Record<string, unknown>) | null;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -115530,6 +115766,13 @@ export interface operations {
             "result_count"?: number;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -116207,6 +116450,7 @@ export interface operations {
               "role"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -116888,6 +117132,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -117856,6 +118101,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -118638,6 +118884,7 @@ export interface operations {
               }>;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -123510,6 +123757,11 @@ export interface operations {
                 "project_table_name"?: string;
                 "scope": string;
               }>;
+              "device_app"?: ({
+                "provider": string;
+                "ref": string;
+                "sha256": string;
+              }) | null;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -123548,6 +123800,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -128783,6 +129036,13 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -129749,6 +130009,13 @@ export interface operations {
             "editable_reason"?: string;
             "effective_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -130300,6 +130567,13 @@ export interface operations {
             "revision": string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -130836,6 +131110,13 @@ export interface operations {
             "script_name"?: string;
             "script_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -131372,6 +131653,13 @@ export interface operations {
             "test_id": string;
             "test_runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -132299,6 +132587,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -132385,6 +132678,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -133041,6 +133335,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -133127,6 +133426,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -133840,6 +134140,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -134184,6 +134485,7 @@ export interface operations {
               }) | null;
               "script_config"?: ({
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -137369,6 +137671,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -139193,6 +139500,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -140136,6 +140444,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -140921,6 +141230,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -143694,6 +144004,8 @@ export interface operations {
           "application/json": {
             "comparisons": Array<{
               "baselines": Array<{
+                "app_build"?: string;
+                "app_version"?: string;
                 "archive_available": boolean;
                 "completed_at"?: (string) | null;
                 "devices_unavailable"?: string;
@@ -147113,6 +147425,7 @@ export interface operations {
                 "archived_at"?: (string) | null;
                 "config": {
                   "appium"?: {
+                    "app"?: Record<string, unknown>;
                     "capabilities"?: Record<string, unknown>;
                     "element_timeout_ms"?: number;
                     "evidence"?: Record<string, unknown>;
@@ -157357,6 +157670,11 @@ export interface operations {
                 "project_table_name"?: string;
                 "scope": string;
               }>;
+              "device_app"?: ({
+                "provider": string;
+                "ref": string;
+                "sha256": string;
+              }) | null;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -157395,6 +157713,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -162630,6 +162949,13 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -164054,6 +164380,7 @@ export interface operations {
           "revision_source_test_id"?: string;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: Record<string, unknown>;
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: Record<string, unknown>;
@@ -166239,6 +166566,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -167323,6 +167651,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -168114,6 +168443,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -168974,6 +169304,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -170084,6 +170415,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -170862,6 +171194,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -171606,6 +171939,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -172229,6 +172563,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -173490,6 +173825,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -174266,6 +174602,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -177179,6 +177516,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -177961,6 +178299,7 @@ export interface operations {
               }>;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -178736,6 +179075,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -180404,6 +180744,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -182228,6 +182573,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -183434,6 +183780,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -185258,6 +185609,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -186464,6 +186816,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -188288,6 +188645,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -189494,6 +189852,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -191318,6 +191681,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -192524,6 +192888,11 @@ export interface operations {
                   "source": string;
                 }) | null;
                 "declared_live_tables"?: Array<Record<string, unknown>>;
+                "device_app"?: ({
+                  "provider": string;
+                  "ref": string;
+                  "sha256": string;
+                }) | null;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -194348,6 +194717,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -195121,6 +195491,13 @@ export interface operations {
           "replay_session_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -195745,6 +196122,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -196553,6 +196931,13 @@ export interface operations {
           "replay_session_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -197177,6 +197562,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -199462,6 +199848,11 @@ export interface operations {
                 "project_table_name"?: string;
                 "scope": string;
               }>;
+              "device_app"?: ({
+                "provider": string;
+                "ref": string;
+                "sha256": string;
+              }) | null;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -199500,6 +199891,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -204735,6 +205127,13 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -208992,6 +209391,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -210840,6 +211240,7 @@ export interface operations {
               "recommended_protocols": Array<string>;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -211277,6 +211678,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -212111,6 +212513,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -213042,6 +213445,7 @@ export interface operations {
               "result_count"?: number;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -215050,6 +215454,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -215694,6 +216105,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -216612,6 +217024,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -217256,6 +217675,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -218961,6 +219381,7 @@ export interface operations {
               "resource_baseline"?: boolean;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -219655,6 +220076,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -220279,6 +220707,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -221862,6 +222291,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -222486,6 +222922,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -224205,6 +224642,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -224849,6 +225293,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -226728,6 +227173,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -227372,6 +227824,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -229247,6 +229700,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -229891,6 +230351,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -231770,6 +232231,13 @@ export interface operations {
           "run_id"?: string;
           "runtime_overrides"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -232414,6 +232882,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -241624,6 +242093,11 @@ export interface operations {
                 "project_table_name"?: string;
                 "scope": string;
               }>;
+              "device_app"?: ({
+                "provider": string;
+                "ref": string;
+                "sha256": string;
+              }) | null;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -241662,6 +242136,7 @@ export interface operations {
               }) | null;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -246897,6 +247372,13 @@ export interface operations {
             "resource_baseline"?: boolean;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -248310,6 +248792,7 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -249099,6 +249582,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -253536,6 +254020,7 @@ export interface operations {
             "role"?: string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -253900,6 +254385,13 @@ export interface operations {
           "resource_baseline"?: boolean;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -254954,6 +255446,13 @@ export interface operations {
             "result_count"?: number;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -255631,6 +256130,7 @@ export interface operations {
               "role"?: string;
               "runtime_settings"?: ({
                 "appium"?: ({
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -256569,6 +257069,13 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -257868,6 +258375,7 @@ export interface operations {
               "archived_at"?: (string) | null;
               "config": {
                 "appium"?: {
+                  "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
@@ -263554,6 +264062,18 @@ export interface operations {
           "fields": Array<string>;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: {
+                  "file_name"?: string;
+                  "sha256"?: string;
+                  "size_bytes"?: number;
+                  "storage_ref"?: string;
+                };
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -264113,6 +264633,13 @@ export interface operations {
             "revision": string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -264870,6 +265397,43 @@ export interface operations {
       };
     };
   };
+  "handleUploadDeviceApp": {
+    parameters: {
+      "path": {
+        "id": string;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      "201": {
+        content: {
+          "application/json": {
+            "content_type"?: string;
+            "entry"?: string;
+            "file_name": string;
+            "import_id": string;
+            "sha256": string;
+            "size_bytes": number;
+            "storage_ref": string;
+            "uploaded_at": string;
+          };
+        };
+      };
+      "401": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "403": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "default": {
+        content?: never;
+      };
+    };
+  };
   "handleUploadImportAsset": {
     parameters: {
       "path": {
@@ -264982,15 +265546,8 @@ export interface operations {
       "path": {
         "id": string;
       };
-      "query"?: {
-        "project_id"?: string;
-      };
     };
-    requestBody: {
-      content: {
-        "multipart/form-data": Record<string, unknown>;
-      };
-    };
+    requestBody?: never;
     responses: {
       "201": {
         content: {
@@ -265006,11 +265563,6 @@ export interface operations {
           };
         };
       };
-      "400": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
       "401": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -265022,16 +265574,6 @@ export interface operations {
         };
       };
       "404": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "413": {
-        content: {
-          "application/json": components["schemas"]["ErrorResponse"];
-        };
-      };
-      "500": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -265163,6 +265705,13 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -266622,6 +267171,7 @@ export interface operations {
             "role"?: string;
             "runtime_settings"?: ({
               "appium"?: ({
+                "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
@@ -266986,6 +267536,13 @@ export interface operations {
           "resource_baseline"?: boolean;
           "runtime_settings"?: ({
             "appium"?: ({
+              "app"?: {
+                "build"?: string;
+                "file"?: Record<string, unknown>;
+                "id"?: string;
+                "ref"?: string;
+                "version"?: string;
+              };
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
               "evidence"?: {
@@ -268044,6 +268601,13 @@ export interface operations {
             "archived_at"?: (string) | null;
             "config"?: {
               "appium"?: {
+                "app"?: {
+                  "build"?: string;
+                  "file"?: Record<string, unknown>;
+                  "id"?: string;
+                  "ref"?: string;
+                  "version"?: string;
+                };
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
@@ -271477,6 +272041,9 @@ export interface paths {
   };
   "/api/v1/scripts/import/{id}/assets/upload": {
     "post": operations["handleUploadImportAsset"];
+  };
+  "/api/v1/scripts/import/{id}/device-app/upload": {
+    "post": operations["handleUploadDeviceApp"];
   };
   "/api/v1/scripts/import/{id}/java-classpath/upload": {
     "post": operations["handleUploadJavaClasspathJar"];

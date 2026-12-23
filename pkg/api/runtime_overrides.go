@@ -2081,6 +2081,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 	}
 
 	srcCfg := overrideToScriptConfig(overrides)
+	scriptApp := namedDeviceApp(script.Config.Appium)
 	for _, path := range normalized {
 		if path == "env" || strings.HasPrefix(path, "env.") || path == "redaction_rules" {
 			continue
@@ -2116,6 +2117,7 @@ func applyRuntimeOverridesPartial(script *dsl.Script, overrides *RuntimeSettings
 	// Setting one half of a credential pair replaces the credential source,
 	// so the script's other half cannot outrank it at run time.
 	clearShadowedRuntimeCredentialSources(&script.Config, normalized, &srcCfg)
+	clearReplacedDeviceApp(&script.Config.Appium, scriptApp, normalized, srcCfg.Appium.App)
 	return nil
 }
 
@@ -2975,6 +2977,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 		_ = applyLogPreservingConfigOverrideField(&mergedCfg, &baseSrcCfg, path)
 	}
 
+	baseApp := namedDeviceApp(mergedCfg.Appium)
 	for _, path := range groupFields {
 		if path == "env" || strings.HasPrefix(path, "env.") || path == "redaction_rules" {
 			continue
@@ -2998,6 +3001,7 @@ func mergeRuntimeSettingsPartial(base, group *RuntimeSettingsOverride) *RuntimeS
 	// half; the cleared path stays listed so applying the merge also clears
 	// the script's.
 	clearShadowedRuntimeCredentialSources(&mergedCfg, groupFields, &groupSrcCfg)
+	clearReplacedDeviceApp(&mergedCfg.Appium, baseApp, groupFields, groupSrcCfg.Appium.App)
 
 	combinedFields := combineOverrideFields(baseFields, groupFields)
 	// A partial group's http.cache_enabled leaf collapses under a v1 base's

@@ -1100,6 +1100,7 @@ func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
 	}
 	a.busy.Lock()
 	defer a.busy.Unlock()
+	a.completeLateRecord()
 	// A crash after the last step is counted, though no step names it.
 	a.flushCrashes()
 	var carrier protocol.Result
@@ -1156,7 +1157,8 @@ func validAndroidPackage(name string) bool {
 }
 
 // resolveApp finds the app the per-app metrics describe: the session's
-// appium:appPackage, else the app in front when the session opened.
+// appium:appPackage, else config.appium.app.id, else the app in front when
+// the session opened.
 func (a *Appium) resolveApp(ctx context.Context, platform string) (string, string) {
 	if platform == "ios" {
 		return "", ""
@@ -1167,6 +1169,9 @@ func (a *Appium) resolveApp(ctx context.Context, platform string) (string, strin
 				return strings.TrimSpace(name), "capabilities"
 			}
 		}
+	}
+	if validAndroidPackage(a.app.ID) {
+		return a.app.ID, "app_id"
 	}
 	var current string
 	if err := a.driver.execute(ctx, a.session, "mobile: getCurrentPackage", nil, &current); err == nil && validAndroidPackage(current) {

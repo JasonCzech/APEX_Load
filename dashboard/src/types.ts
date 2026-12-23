@@ -699,7 +699,24 @@ export interface LoadComparisonRequestOptions {
   testIds?: string[]
 }
 
+export type DeviceAppSource = 'provider' | 'device' | 'declared' | 'unknown'
+
+/** One app build the run's device sessions opened (MP1.2). */
+export interface RunArchiveDeviceApp {
+  groups?: string[]
+  provider?: string
+  app_id?: string
+  version?: string
+  build?: string
+  source?: DeviceAppSource
+  ref?: string
+  sha256?: string
+  /** The listed device sessions that reported the build. */
+  sessions?: number
+}
+
 export interface RunArchiveProvenance {
+  device_apps?: RunArchiveDeviceApp[]
   live_tables?: import('./types/dataPools').RunArchiveLiveTableSummary[]
   project_live_tables?: import('./types/projectLiveTables').ProjectLiveTableRunReference[]
   telemetry_policy?: import('./types/telemetryPolicy').TelemetryBudgetPolicy
@@ -3107,7 +3124,12 @@ export interface DeviceSession {
   // a fixed prefix and the udid the server reported.
   device_tag?: string
   app_package?: string
-  app_package_from?: 'capabilities' | 'current_package' | string
+  app_package_from?: 'capabilities' | 'app_id' | 'current_package' | string
+  // The app build the session opened and where its version came from (MP1.2).
+  app_id?: string
+  app_version?: string
+  app_build?: string
+  app_source?: DeviceAppSource
   metric_sources?: Record<string, DeviceMetricSource>
 }
 
@@ -3127,6 +3149,8 @@ export interface DeviceSessionUnopened {
 // reason it is not available instead of a number.
 export interface RunArchiveDeviceExperience {
   devices: DeviceExperienceDevice[]
+  /** The apps the devices ran in more than one build. */
+  app_warnings?: string[]
   devices_omitted?: number
   timings?: DeviceExperienceTiming[]
   /** Runs of the device × step rows past the report's 512, which no row times. */
@@ -3152,6 +3176,11 @@ export interface DeviceExperienceDevice {
   model?: string
   os?: string
   app_package?: string
+  /** The app build the session opened; app_build_unavailable says why neither version nor build is known. */
+  app_id?: string
+  app_version?: string
+  app_build?: string
+  app_source?: DeviceAppSource
   app_build_unavailable?: string
   networks?: string[]
   network_unavailable?: string

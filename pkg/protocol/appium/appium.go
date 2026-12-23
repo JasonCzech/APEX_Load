@@ -82,6 +82,12 @@ type Appium struct {
 	provider      deviceprovider.Provider
 	record        deviceprovider.SessionRecord
 	recordPending bool
+	// recordIncomplete: the device cloud's API did not list the session
+	// while it opened, so it is asked again when the virtual user ends.
+	recordIncomplete bool
+	// app is the app the script asks for: its capabilities, then
+	// config.appium.app (app_build.go).
+	app deviceprovider.App
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
 	// said, which the steps that follow in the same iteration repeat.
@@ -170,7 +176,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1}}
 }
 
 // lookupProvider finds a device provider by name (tests add their own).
@@ -186,6 +192,10 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	request := deviceprovider.RequestFromConfig(config)
 	if option := deviceprovider.UnresolvedOption(request.Options); option != "" {
 		return fmt.Errorf("device provider option %s holds a reference the run could not resolve", option)
+	}
+	a.app = deviceprovider.SessionApp(request)
+	if err := checkApp(config, request.App); err != nil {
+		return err
 	}
 	plan, err := provider.Plan(request)
 	if err != nil {
@@ -251,6 +261,7 @@ var (
 // and OS version, so one device keeps one label.
 func (a *Appium) completeRecord(ctx context.Context, record, previous deviceprovider.SessionRecord) deviceprovider.SessionRecord {
 	completer, ok := a.provider.(deviceprovider.RecordCompleter)
+	a.recordIncomplete = false
 	if !ok {
 		return record
 	}
@@ -259,11 +270,16 @@ func (a *Appium) completeRecord(ctx context.Context, record, previous deviceprov
 	for {
 		completed, err := completer.CompleteRecord(ctx, record)
 		if err == nil {
+			// Listed, but the app's version can come later.
+			_, names := a.provider.(deviceprovider.AppVersionNamer)
+			a.recordIncomplete = names && completed.AppSource == "" && (a.app.Ref != "" || a.app.ID != "")
 			return completed
 		}
 		if !errors.Is(err, deviceprovider.ErrArtifactNotReady) {
+			a.recordIncomplete = false
 			break
 		}
+		a.recordIncomplete = true
 		timer := time.NewTimer(completeRecordRetry)
 		select {
 		case <-timer.C:
@@ -290,6 +306,11 @@ func (a *Appium) openSession(ctx context.Context) error {
 	requested := time.Now()
 	session, capabilities, err := a.driver.newSession(sessionCtx, a.capabilities)
 	if err != nil {
+		if app := deviceprovider.AppRefLabel(a.app.Ref); app != "" {
+			// A reference the cloud or server no longer has is the usual
+			// reason, and its answer may not say which.
+			return fmt.Errorf("start the appium session with app %s: %w", app, err)
+		}
 		return fmt.Errorf("start the appium session: %w", err)
 	}
 	a.session = session
@@ -315,7 +336,7 @@ func (a *Appium) openSession(ctx context.Context) error {
 		a.setupCrashWatch(ctx)
 		// Asked last, so a crash while a cloud's API is slow to answer is
 		// still in the log the first step reads.
-		a.record = a.completeRecord(ctx, a.record, previous)
+		a.record = a.identifyApp(ctx, a.completeRecord(ctx, a.record, previous), previous)
 		if previous.Provider == "" || !a.record.Equal(previous) {
 			a.recordPending = true
 		}

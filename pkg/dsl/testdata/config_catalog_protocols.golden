@@ -1,3 +1,11 @@
+config.appium.app.build	appium
+config.appium.app.file.file_name	appium
+config.appium.app.file.sha256	appium
+config.appium.app.file.size_bytes	appium
+config.appium.app.file.storage_ref	appium
+config.appium.app.id	appium
+config.appium.app.ref	appium
+config.appium.app.version	appium
 config.appium.capabilities	appium
 config.appium.element_timeout_ms	appium
 config.appium.evidence.device_log	appium

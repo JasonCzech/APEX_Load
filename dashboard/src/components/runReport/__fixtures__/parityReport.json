@@ -1,5 +1,8 @@
 {
   "device_experience": {
+    "app_warnings": [
+      "The devices ran different builds of com.example.app: 4.2.0 (120), 4.1.0 (112). Compare their figures with care."
+    ],
     "devices": [
       {
         "name": "Pixel 8 · Android 15",
@@ -13,7 +16,10 @@
         "model": "Google Pixel 8",
         "os": "Android 15",
         "app_package": "com.example.app",
-        "app_build_unavailable": "app build not recorded",
+        "app_id": "com.example.app",
+        "app_version": "4.2.0",
+        "app_build": "120",
+        "app_source": "device",
         "networks": [
           "4G (good)"
         ],

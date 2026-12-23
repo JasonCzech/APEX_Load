@@ -793,6 +793,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	newGroup.EffectiveEndAt = cloneTimePtr(oldGroup.EffectiveEndAt)
 	newGroup.RuntimeState = oldGroup.RuntimeState
 	newGroup.EndedAt = cloneTimePtr(oldGroup.EndedAt)
+	if scriptDeviceAppSource(newGroup.script) == scriptDeviceAppSource(oldGroup.script) {
+		newGroup.DeviceApp = oldGroup.DeviceApp
+	}
 	if oldGroup.ActiveStage != nil {
 		activeStage := *oldGroup.ActiveStage
 		newGroup.ActiveStage = &activeStage

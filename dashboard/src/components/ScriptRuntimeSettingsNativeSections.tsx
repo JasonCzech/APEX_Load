@@ -6,6 +6,7 @@ import { RuntimeSectionIcon } from './RuntimeSectionIcon'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import AppiumRuntimeFields from './AppiumRuntimeFields'
 import { appiumDeviceSummary } from './appiumRuntimeModel'
+import type { AppiumAppUpload } from './useAppiumAppUpload'
 import { CheckboxField, CredentialField, IntegerField, KeyValueMapField, LineListField, SelectField, TextField } from './RuntimeConfigFieldControls'
 import { catalogDefaultPlaceholder, databaseDSNPlaceholder, javaVuserParamBraceIssue } from './protocolRuntimeOptions'
 import MillisecondsInput from './MillisecondsInput'
@@ -425,7 +426,7 @@ export function NetworkRuntimeSection({ script, sectionIsActive, onSelectSection
   )
 }
 
-export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField }: RuntimeSettingsSectionProps) {
+export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection, onUpdateField, appUpload }: RuntimeSettingsSectionProps & { appUpload?: AppiumAppUpload }) {
   const runtimeSectionIsActive = sectionIsActive
   const selectRuntimeSettingsSection = onSelectSection
   const updateField = onUpdateField
@@ -439,7 +440,7 @@ export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection,
       </button>
       {runtimeSectionIsActive('appium') && (
         <div className="section-body" data-testid="appium-runtime-section">
-          <AppiumRuntimeFields key={script.id || script.name} config={script.config.appium} onChange={appium => updateField('config.appium', appium)} />
+          <AppiumRuntimeFields key={script.id || script.name} config={script.config.appium} appUpload={appUpload} onChange={appium => updateField('config.appium', appium)} />
         </div>
       )}
     </div>

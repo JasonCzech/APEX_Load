@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -596,5 +597,62 @@ func TestRealAppiumKeepsDeviceLogAcrossForcedCrash(t *testing.T) {
 	slack := time.Duration(log.Clock.ErrorMs)*time.Millisecond + time.Second
 	if at.Before(started.Add(-slack)) || at.After(ended.Add(slack)) {
 		t.Fatalf("the crash line is placed at %s, outside the test's %s..%s", at, started, ended)
+	}
+}
+
+// The local provider reads the build of the app the session opened from the
+// device itself, whatever the script declares.
+func TestRealAppiumReadsTheAppBuild(t *testing.T) {
+	config := realAppiumConfig(t)
+	config["appium_provider"] = "local"
+	config["appium_app"] = map[string]any{"id": realAndroidSettingsPackage, "version": "declared"}
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	record := device.SessionRecord()
+	t.Logf("%s %s (%s) from %s", record.AppID, record.AppVersion, record.AppBuild, record.AppSource)
+	if record.AppID != realAndroidSettingsPackage || record.AppSource != deviceprovider.AppSourceDevice || record.AppVersion == "" || record.AppBuild == "" {
+		t.Fatalf("app %q %q (%q) from %q; the device source needs --allow-insecure=uiautomator2:adb_shell", record.AppID, record.AppVersion, record.AppBuild, record.AppSource)
+	}
+}
+
+// config.appium.app.ref installs the package file the Appium server reads,
+// and the session's build is the installed one. APEXLOAD_APPIUM_APP_PATH
+// names an .apk on the server's host, APEXLOAD_APPIUM_APP_ID its package and
+// APEXLOAD_APPIUM_APP_ACTIVITY, optional, its first activity.
+func TestRealAppiumInstallsTheAppByRef(t *testing.T) {
+	path, id := os.Getenv("APEXLOAD_APPIUM_APP_PATH"), os.Getenv("APEXLOAD_APPIUM_APP_ID")
+	if path == "" || id == "" {
+		t.Skip("set APEXLOAD_APPIUM_APP_PATH and APEXLOAD_APPIUM_APP_ID to install an app")
+	}
+	config := realAppiumConfig(t)
+	capabilities := map[string]any{"appium:enforceAppInstall": true, "appium:noSign": true}
+	for key, value := range config["appium_capabilities"].(map[string]any) {
+		if key != "appium:appPackage" && key != "appium:appActivity" {
+			capabilities[key] = value
+		}
+	}
+	if activity := os.Getenv("APEXLOAD_APPIUM_APP_ACTIVITY"); activity != "" {
+		// Without them the server reads the package with the Android build tools.
+		capabilities["appium:appPackage"], capabilities["appium:appActivity"] = id, activity
+	}
+	config["appium_capabilities"] = capabilities
+	config["appium_provider"] = "local"
+	config["appium_app"] = map[string]any{"ref": path, "id": id}
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	record := device.SessionRecord()
+	t.Logf("%s %s (%s) from %s", record.AppID, record.AppVersion, record.AppBuild, record.AppSource)
+	installed, err := device.shell(context.Background(), "pm", "path", id)
+	if err != nil || !strings.Contains(installed, "/data/app/") {
+		t.Fatalf("the app was not installed: %q %v", installed, err)
+	}
+	if record.AppID != id || record.AppSource != deviceprovider.AppSourceDevice || record.AppVersion == "" {
+		t.Fatalf("app %q %q from %q", record.AppID, record.AppVersion, record.AppSource)
 	}
 }

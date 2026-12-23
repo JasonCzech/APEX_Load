@@ -2568,6 +2568,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -4989,6 +4992,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -7413,6 +7419,10 @@ paths:
                           items:
                             type: object
                             properties:
+                              app_build:
+                                type: string
+                              app_version:
+                                type: string
                               archive_available:
                                 type: boolean
                               completed_at:
@@ -7496,6 +7506,10 @@ paths:
                         current:
                           type: object
                           properties:
+                            app_build:
+                              type: string
+                            app_version:
+                              type: string
                             archive_available:
                               type: boolean
                             completed_at:
@@ -16814,6 +16828,10 @@ paths:
                     device_experience:
                       type: object
                       properties:
+                        app_warnings:
+                          type: array
+                          items:
+                            type: string
                         charts:
                           type: array
                           items:
@@ -16837,9 +16855,17 @@ paths:
                           items:
                             type: object
                             properties:
+                              app_build:
+                                type: string
                               app_build_unavailable:
                                 type: string
+                              app_id:
+                                type: string
                               app_package:
+                                type: string
+                              app_source:
+                                type: string
+                              app_version:
                                 type: string
                               crashes:
                                 type: integer
@@ -17119,9 +17145,17 @@ paths:
                       items:
                         type: object
                         properties:
+                          app_build:
+                            type: string
+                          app_id:
+                            type: string
                           app_package:
                             type: string
                           app_package_from:
+                            type: string
+                          app_source:
+                            type: string
+                          app_version:
                             type: string
                           dashboard_url:
                             type: string
@@ -18956,6 +18990,14 @@ paths:
                                 type: object
                                 description: 'Go type: RunArchiveCSVExport'
                                 additionalProperties: true
+                            device_apps:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: RunArchiveDeviceApp'
+                                additionalProperties: true
+                            device_apps_incomplete:
+                              type: boolean
                             duration:
                               type: string
                             dynatrace_capture:
@@ -19564,6 +19606,14 @@ paths:
                                 type: object
                                 description: 'Go type: RunArchiveCSVExport'
                                 additionalProperties: true
+                            device_apps:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: RunArchiveDeviceApp'
+                                additionalProperties: true
+                            device_apps_incomplete:
+                              type: boolean
                             duration:
                               type: string
                             dynatrace_capture:
@@ -24261,6 +24311,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -26211,6 +26275,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -27549,6 +27616,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -29875,6 +29945,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -32001,6 +32074,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -74001,6 +74077,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -113968,6 +114058,9 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          additionalProperties: true
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -115620,6 +115713,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -118691,6 +118787,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -124774,6 +124885,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -128216,6 +128330,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -134299,6 +134428,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -137736,6 +137868,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -143819,6 +143966,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -147268,6 +147418,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -153351,6 +153516,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -156800,6 +156968,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -162883,6 +163066,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -166332,6 +166518,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -172415,6 +172616,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -175864,6 +176068,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -181947,6 +182166,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -206415,6 +206637,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -208240,6 +208466,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -209233,6 +209463,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -212114,6 +212358,20 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                properties:
+                                  build:
+                                    type: string
+                                  file:
+                                    type: object
+                                    additionalProperties: true
+                                  id:
+                                    type: string
+                                  ref:
+                                    type: string
+                                  version:
+                                    type: string
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -213894,6 +214152,10 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      description: 'Go type: AppiumAppConfig'
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -216737,6 +216999,20 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                properties:
+                                  build:
+                                    type: string
+                                  file:
+                                    type: object
+                                    additionalProperties: true
+                                  id:
+                                    type: string
+                                  ref:
+                                    type: string
+                                  version:
+                                    type: string
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -218517,6 +218793,10 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      description: 'Go type: AppiumAppConfig'
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -220508,6 +220788,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -222380,6 +222663,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -223373,6 +223660,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -226253,6 +226554,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -228033,6 +228348,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -230751,6 +231070,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -232531,6 +232864,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -236120,6 +236457,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -237900,6 +238251,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -240161,6 +240516,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -244543,6 +244901,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -247060,6 +247421,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -250528,6 +250892,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -252809,6 +253176,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -255326,6 +255696,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -257557,6 +257930,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -258550,6 +258927,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -283762,6 +284153,9 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -285998,6 +286392,21 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              properties:
+                                build:
+                                  type: string
+                                file:
+                                  type: object
+                                  description: 'Go type: AppiumAppFile'
+                                  additionalProperties: true
+                                id:
+                                  type: string
+                                ref:
+                                  type: string
+                                version:
+                                  type: string
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -289499,6 +289908,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -292850,6 +293262,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -294985,6 +295400,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -297189,6 +297607,21 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              properties:
+                                build:
+                                  type: string
+                                file:
+                                  type: object
+                                  description: 'Go type: AppiumAppFile'
+                                  additionalProperties: true
+                                id:
+                                  type: string
+                                ref:
+                                  type: string
+                                version:
+                                  type: string
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -300687,6 +301120,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -303943,6 +304379,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -306114,6 +306553,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -307697,6 +308150,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -312380,6 +312836,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -314007,6 +314477,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -316872,6 +317345,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -318499,6 +318986,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -324953,6 +325443,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -327071,6 +327564,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -330913,6 +331409,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -333031,6 +333530,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -336496,6 +336998,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -338079,6 +338595,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -340248,6 +340767,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -341875,6 +342408,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -348131,6 +348667,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -352281,6 +352820,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -354432,6 +354974,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -356682,6 +357227,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -358847,6 +359395,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -360932,6 +361483,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -365184,6 +365738,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -367543,6 +368100,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -369126,6 +369697,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -373781,6 +374355,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -375878,6 +376455,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -378227,6 +378807,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -380453,6 +381036,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -382080,6 +382677,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -384436,6 +385036,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -386063,6 +386677,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -391283,6 +391900,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -393329,18 +393949,11 @@ paths:
       tags:
         - Scripts
       x-handler: handleUploadImportAsset
-  /api/v1/scripts/import/{id}/java-classpath/upload:
+  /api/v1/scripts/import/{id}/device-app/upload:
     post:
-      summary: Upload Java Classpath Jar
+      summary: Upload Device App
       description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
-      operationId: handleUploadJavaClasspathJar
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              additionalProperties: true
+      operationId: handleUploadDeviceApp
       responses:
         "201":
           description: Created
@@ -393374,12 +393987,72 @@ paths:
                   - size_bytes
                   - storage_ref
                   - uploaded_at
-        "400":
-          description: Bad Request
+        "401":
+          description: Authentication required or invalid.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Authentication required or invalid.
+        "403":
+          description: Authenticated principal lacks the required role or service-account scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Insufficient permissions for this operation.
+        default:
+          description: Additional handler-defined response.
+      x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      tags:
+        - Scripts
+      x-handler: handleUploadDeviceApp
+  /api/v1/scripts/import/{id}/java-classpath/upload:
+    post:
+      summary: Upload Java Classpath Jar
+      description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
+      operationId: handleUploadJavaClasspathJar
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content_type:
+                    type: string
+                  entry:
+                    type: string
+                  file_name:
+                    type: string
+                  import_id:
+                    type: string
+                  sha256:
+                    type: string
+                  size_bytes:
+                    type: integer
+                    format: int64
+                  storage_ref:
+                    type: string
+                  uploaded_at:
+                    type: string
+                    format: date-time
+                required:
+                  - file_name
+                  - import_id
+                  - sha256
+                  - size_bytes
+                  - storage_ref
+                  - uploaded_at
         "401":
           description: Authentication required or invalid.
           content:
@@ -393402,18 +394075,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        "413":
-          description: Request Entity Too Large
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        "500":
-          description: Internal Server Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: scripts:write'
@@ -393421,12 +394082,6 @@ paths:
         - name: id
           in: path
           required: true
-          schema:
-            type: string
-        - name: project_id
-          in: query
-          description: Handler-defined query parameter.
-          required: false
           schema:
             type: string
       tags:
@@ -394626,6 +395281,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -397121,6 +397780,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -399560,6 +400222,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -402028,6 +402694,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -404644,6 +405314,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -406816,6 +407489,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -409629,6 +410305,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -412160,6 +412839,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -415721,6 +416403,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -418342,6 +419027,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -422193,6 +422881,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -424315,6 +425006,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -426357,6 +427051,10 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      description: 'Go type: AppiumAppConfig'
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -428159,6 +428857,10 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      description: 'Go type: AppiumAppConfig'
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -430359,6 +431061,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -432481,6 +433186,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -434523,6 +435231,10 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      description: 'Go type: AppiumAppConfig'
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -436325,6 +437037,10 @@ paths:
                                 appium:
                                   type: object
                                   properties:
+                                    app:
+                                      type: object
+                                      description: 'Go type: AppiumAppConfig'
+                                      additionalProperties: true
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
@@ -439012,6 +439728,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -441093,6 +441812,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -443434,6 +444156,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -445341,6 +446066,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -447141,6 +447870,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -449141,6 +449873,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -450724,6 +451470,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -452888,6 +453637,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -454515,6 +455278,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -459739,6 +460505,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -461842,6 +462611,9 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              additionalProperties: true
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -463908,6 +464680,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -466022,6 +466797,9 @@ paths:
                               appium:
                                 type: object
                                 properties:
+                                  app:
+                                    type: object
+                                    additionalProperties: true
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
@@ -468261,6 +469039,21 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              properties:
+                                build:
+                                  type: string
+                                file:
+                                  type: object
+                                  description: 'Go type: AppiumAppFile'
+                                  additionalProperties: true
+                                id:
+                                  type: string
+                                ref:
+                                  type: string
+                                version:
+                                  type: string
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -471114,6 +471907,21 @@ paths:
                         appium:
                           type: object
                           properties:
+                            app:
+                              type: object
+                              properties:
+                                build:
+                                  type: string
+                                file:
+                                  type: object
+                                  description: 'Go type: AppiumAppFile'
+                                  additionalProperties: true
+                                id:
+                                  type: string
+                                ref:
+                                  type: string
+                                version:
+                                  type: string
                             capabilities:
                               type: object
                               additionalProperties: {}
@@ -487244,6 +488052,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -488257,6 +489069,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -494179,6 +495005,21 @@ paths:
                             required:
                               - alias
                               - scope
+                        device_app:
+                          type: object
+                          readOnly: true
+                          properties:
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - provider
+                            - ref
+                            - sha256
+                          nullable: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -494296,6 +495137,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -511813,6 +512658,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -518587,6 +519446,21 @@ paths:
                             required:
                               - alias
                               - scope
+                        device_app:
+                          type: object
+                          readOnly: true
+                          properties:
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - provider
+                            - ref
+                            - sha256
+                          nullable: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -518704,6 +519578,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -536221,6 +537099,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -545889,6 +546781,34 @@ paths:
                           required:
                             - export
                             - group
+                      device_apps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            app_id:
+                              type: string
+                            build:
+                              type: string
+                            groups:
+                              type: array
+                              items:
+                                type: string
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sessions:
+                              type: integer
+                              format: int64
+                            sha256:
+                              type: string
+                            source:
+                              type: string
+                            version:
+                              type: string
+                      device_apps_incomplete:
+                        type: boolean
                       duration:
                         type: string
                       dynatrace_capture:
@@ -546948,6 +547868,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -547643,6 +548578,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -549859,6 +550797,34 @@ paths:
                           required:
                             - export
                             - group
+                      device_apps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            app_id:
+                              type: string
+                            build:
+                              type: string
+                            groups:
+                              type: array
+                              items:
+                                type: string
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sessions:
+                              type: integer
+                              format: int64
+                            sha256:
+                              type: string
+                            source:
+                              type: string
+                            version:
+                              type: string
+                      device_apps_incomplete:
+                        type: boolean
                       duration:
                         type: string
                       dynatrace_capture:
@@ -550918,6 +551884,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -551613,6 +552594,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -554972,6 +555956,10 @@ paths:
                         items:
                           type: object
                           properties:
+                            app_build:
+                              type: string
+                            app_version:
+                              type: string
                             archive_available:
                               type: boolean
                             completed_at:
@@ -555076,6 +556064,10 @@ paths:
                       current:
                         type: object
                         properties:
+                          app_build:
+                            type: string
+                          app_version:
+                            type: string
                           archive_available:
                             type: boolean
                           completed_at:
@@ -572536,6 +573528,10 @@ paths:
                   device_experience:
                     type: object
                     properties:
+                      app_warnings:
+                        type: array
+                        items:
+                          type: string
                       charts:
                         type: array
                         items:
@@ -572562,9 +573558,17 @@ paths:
                         items:
                           type: object
                           properties:
+                            app_build:
+                              type: string
                             app_build_unavailable:
                               type: string
+                            app_id:
+                              type: string
                             app_package:
+                              type: string
+                            app_source:
+                              type: string
+                            app_version:
                               type: string
                             crashes:
                               type: integer
@@ -572940,9 +573944,17 @@ paths:
                     items:
                       type: object
                       properties:
+                        app_build:
+                          type: string
+                        app_id:
+                          type: string
                         app_package:
                           type: string
                         app_package_from:
+                          type: string
+                        app_source:
+                          type: string
+                        app_version:
                           type: string
                         dashboard_url:
                           type: string
@@ -575971,6 +576983,34 @@ paths:
                               required:
                                 - export
                                 - group
+                          device_apps:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                app_id:
+                                  type: string
+                                build:
+                                  type: string
+                                groups:
+                                  type: array
+                                  items:
+                                    type: string
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sessions:
+                                  type: integer
+                                  format: int64
+                                sha256:
+                                  type: string
+                                source:
+                                  type: string
+                                version:
+                                  type: string
+                          device_apps_incomplete:
+                            type: boolean
                           duration:
                             type: string
                           dynatrace_capture:
@@ -576488,6 +577528,12 @@ paths:
                                     type: object
                                     description: 'Go type: DeclaredLiveTableUse'
                                     additionalProperties: true
+                                device_app:
+                                  type: object
+                                  description: 'Go type: DeviceAppUpload'
+                                  readOnly: true
+                                  additionalProperties: true
+                                  nullable: true
                                 effective_end_at:
                                   type: string
                                   format: date-time
@@ -577937,6 +578983,34 @@ paths:
                               required:
                                 - export
                                 - group
+                          device_apps:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                app_id:
+                                  type: string
+                                build:
+                                  type: string
+                                groups:
+                                  type: array
+                                  items:
+                                    type: string
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sessions:
+                                  type: integer
+                                  format: int64
+                                sha256:
+                                  type: string
+                                source:
+                                  type: string
+                                version:
+                                  type: string
+                          device_apps_incomplete:
+                            type: boolean
                           duration:
                             type: string
                           dynatrace_capture:
@@ -578454,6 +579528,12 @@ paths:
                                     type: object
                                     description: 'Go type: DeclaredLiveTableUse'
                                     additionalProperties: true
+                                device_app:
+                                  type: object
+                                  description: 'Go type: DeviceAppUpload'
+                                  readOnly: true
+                                  additionalProperties: true
+                                  nullable: true
                                 effective_end_at:
                                   type: string
                                   format: date-time
@@ -594128,6 +595208,10 @@ paths:
                           items:
                             type: object
                             properties:
+                              app_build:
+                                type: string
+                              app_version:
+                                type: string
                               archive_available:
                                 type: boolean
                               completed_at:
@@ -594334,6 +595418,10 @@ paths:
                     items:
                       type: object
                       properties:
+                        app_build:
+                          type: string
+                        app_version:
+                          type: string
                         archive_available:
                           type: boolean
                         completed_at:
@@ -594438,6 +595526,10 @@ paths:
                   current:
                     type: object
                     properties:
+                      app_build:
+                        type: string
+                      app_version:
+                        type: string
                       archive_available:
                         type: boolean
                       completed_at:
@@ -600202,6 +601294,10 @@ paths:
                     items:
                       type: object
                       properties:
+                        app_build:
+                          type: string
+                        app_version:
+                          type: string
                         archive_available:
                           type: boolean
                         completed_at:
@@ -600306,6 +601402,10 @@ paths:
                   current:
                     type: object
                     properties:
+                      app_build:
+                        type: string
+                      app_version:
+                        type: string
                       archive_available:
                         type: boolean
                       completed_at:
@@ -610353,6 +611453,21 @@ paths:
                             required:
                               - alias
                               - scope
+                        device_app:
+                          type: object
+                          readOnly: true
+                          properties:
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - provider
+                            - ref
+                            - sha256
+                          nullable: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -610470,6 +611585,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -627987,6 +629106,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -634600,6 +635733,21 @@ paths:
                             required:
                               - alias
                               - scope
+                        device_app:
+                          type: object
+                          readOnly: true
+                          properties:
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - provider
+                            - ref
+                            - sha256
+                          nullable: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -634717,6 +635865,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -652234,6 +653386,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -655641,6 +656807,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -657049,6 +658229,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -658411,6 +659605,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -659773,6 +660981,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -661202,6 +662424,29 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              properties:
+                                file_name:
+                                  type: string
+                                sha256:
+                                  type: string
+                                size_bytes:
+                                  type: integer
+                                  format: int64
+                                storage_ref:
+                                  type: string
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -662569,6 +663814,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -668515,6 +669774,21 @@ paths:
                             required:
                               - alias
                               - scope
+                        device_app:
+                          type: object
+                          readOnly: true
+                          properties:
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - provider
+                            - ref
+                            - sha256
+                          nullable: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -668632,6 +669906,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -686149,6 +687427,20 @@ paths:
                       appium:
                         type: object
                         properties:
+                          app:
+                            type: object
+                            properties:
+                              build:
+                                type: string
+                              file:
+                                type: object
+                                additionalProperties: true
+                              id:
+                                type: string
+                              ref:
+                                type: string
+                              version:
+                                type: string
                           capabilities:
                             type: object
                             additionalProperties: {}
@@ -689623,6 +690915,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -689916,6 +691223,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -691777,6 +693087,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -692070,6 +693395,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -694129,6 +695457,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -695080,6 +696412,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -723531,6 +724867,10 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                description: 'Go type: AppiumAppConfig'
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -724544,6 +725884,20 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          properties:
+                            build:
+                              type: string
+                            file:
+                              type: object
+                              additionalProperties: true
+                            id:
+                              type: string
+                            ref:
+                              type: string
+                            version:
+                              type: string
                         capabilities:
                           type: object
                           additionalProperties: {}
@@ -726616,6 +727970,21 @@ paths:
                             required:
                               - alias
                               - scope
+                        device_app:
+                          type: object
+                          readOnly: true
+                          properties:
+                            provider:
+                              type: string
+                            ref:
+                              type: string
+                            sha256:
+                              type: string
+                          required:
+                            - provider
+                            - ref
+                            - sha256
+                          nullable: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -726733,6 +728102,10 @@ paths:
                             appium:
                               type: object
                               properties:
+                                app:
+                                  type: object
+                                  description: 'Go type: AppiumAppConfig'
+                                  additionalProperties: true
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
@@ -729865,6 +731238,21 @@ paths:
                               items:
                                 type: object
                                 additionalProperties: true
+                            device_app:
+                              type: object
+                              readOnly: true
+                              properties:
+                                provider:
+                                  type: string
+                                ref:
+                                  type: string
+                                sha256:
+                                  type: string
+                              required:
+                                - provider
+                                - ref
+                                - sha256
+                              nullable: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -735948,6 +737336,9 @@ paths:
                           appium:
                             type: object
                             properties:
+                              app:
+                                type: object
+                                additionalProperties: true
                               capabilities:
                                 type: object
                                 additionalProperties: {}
@@ -738263,6 +739654,9 @@ paths:
                     appium:
                       type: object
                       properties:
+                        app:
+                          type: object
+                          additionalProperties: true
                         capabilities:
                           type: object
                           additionalProperties: {}

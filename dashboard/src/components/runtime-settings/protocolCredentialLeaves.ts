@@ -447,6 +447,7 @@ export function protocolCredentialLeaves(
   const appium = row.appium
   if (appium && want('appium')) {
     leaves.push(...stringLeaf('appium.server_url', 'url', appium.server_url ?? ''))
+    leaves.push(...stringLeaf('appium.app.ref', 'url', appium.app?.ref ?? ''))
     leaves.push(...capabilityLeaves('appium.capabilities', appium.capabilities))
     leaves.push(...capabilityLeaves('appium.provider.options', appium.provider?.options))
   }

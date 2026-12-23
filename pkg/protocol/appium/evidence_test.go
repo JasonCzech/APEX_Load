@@ -766,6 +766,8 @@ type cloudAPI struct {
 	delay    time.Duration
 	video    []byte
 	videoErr error
+	// appVersion is the app version the session's details name.
+	appVersion string
 }
 
 func (c *cloudAPI) Bind(request deviceprovider.SessionRequest, _ []string) (deviceprovider.Provider, error) {
@@ -789,6 +791,7 @@ func (c *cloudAPI) CompleteRecord(ctx context.Context, record deviceprovider.Ses
 	}
 	if err == nil {
 		record.Model, record.DashboardURL = "Galaxy S24", "https://dashboard.example/s/1"
+		record = record.WithAppBuild(deviceprovider.AppSourceProvider, c.appVersion, "")
 	}
 	return record, err
 }

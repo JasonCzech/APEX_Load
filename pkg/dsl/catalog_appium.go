@@ -3,11 +3,15 @@ package dsl
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/fileasset"
 	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
 
@@ -102,7 +106,7 @@ func appiumActionSpecs() []ActionSpec {
 				{Name: "params.mode", Required: true, Kind: FieldKindEnum, Enum: appiumprotocol.LaunchModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, Doc: "cold (close the app first, so the launch starts its process) or warm (send it to the background first, so the launch brings it back)."},
 				{Name: "target", Required: true, Kind: FieldKindString, Doc: "The element that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless params.using names another locator."},
 				{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy for the target; defaults to accessibility id."},
-				{Name: "params.bundle_id", Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options). Required when the capabilities name none of appium:appPackage, appium:bundleId or appium:app, and when appium:app comes with appium:autoLaunch false; with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found."},
+				{Name: "params.bundle_id", Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found."},
 				{Name: "params.activity", Kind: FieldKindString, Doc: "Android only: the activity to start (\".Main\", a full class name, or package/class, the package being the launched app's); defaults to the session's appium:appActivity when the app is the session's (one a launch may not start leaves the app activated, with a note). On a UiAutomator2 session the activity is started with am start -W and the launch reports the OS's launch time (os_launch_ms); otherwise the app is activated and the OS reports none."},
 				{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long to wait for the target after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds)."},
 			},
@@ -270,15 +274,19 @@ func appiumAutoLaunchOff(capabilities map[string]any) bool {
 // (appPackage, bundleId or app, also inside appium:options); an activity
 // is the launched app's own, and only on Android.
 func appiumLaunchAppIssues(script *Script) []string {
-	capabilities := script.Config.Appium.Capabilities
-	named := appiumCapability(capabilities, "appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != ""
+	capabilities, app := script.Config.Appium.Capabilities, script.Config.Appium.App
+	appID := strings.TrimSpace(app.ID)
+	named := appID != "" || appiumCapability(capabilities, "appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != ""
 	// An app-only session (appium:app) launches the app it opened with,
 	// found in front as it opens: not with appium:autoLaunch false, which
 	// opens it without starting the app.
-	installed := appiumCapability(capabilities, "appium:app", "app", "kobiton:app") != "" && !appiumAutoLaunchOff(capabilities)
+	installed := (appiumCapability(capabilities, "appium:app", "app", "kobiton:app") != "" || strings.TrimSpace(app.Ref) != "" || !app.File.IsZero()) && !appiumAutoLaunchOff(capabilities)
 	sessionApp := named || installed
 	appPackage := appiumCapability(capabilities, "appium:appPackage", "appPackage")
 	platform := strings.ToLower(appiumCapability(capabilities, "platformName", "appium:platformName"))
+	if appPackage == "" && platform != "ios" {
+		appPackage = appID
+	}
 	ios := platform == "ios" || (platform == "" && appPackage == "" && appiumCapability(capabilities, "appium:bundleId", "bundleId") != "")
 	var issues []string
 	visitScriptActions(script, func(path string, action Action) {
@@ -289,7 +297,7 @@ func appiumLaunchAppIssues(script *Script) []string {
 		bundle, _ := action.Params["bundle_id"].(string)
 		bundle = strings.TrimSpace(bundle)
 		if bundle == "" && !sessionApp {
-			issues = append(issues, label+": appium_launch_app needs params.bundle_id, or config.appium.capabilities naming the app (appium:appPackage, appium:bundleId, or appium:app without appium:autoLaunch false)")
+			issues = append(issues, label+": appium_launch_app needs params.bundle_id, or config.appium.capabilities naming the app (appium:appPackage, appium:bundleId, or appium:app without appium:autoLaunch false) or config.appium.app.id")
 		}
 		activity, _ := action.Params["activity"].(string)
 		if activity = strings.TrimSpace(activity); activity == "" {
@@ -352,6 +360,12 @@ func validateAppiumScriptIssues(script *Script) []string {
 	}
 	issues = append(issues, appiumTimeoutIssue("config.appium", "session_timeout_ms", appiumIntValue(cfg.SessionTimeoutMs))...)
 	issues = append(issues, appiumTimeoutIssue("config.appium", "element_timeout_ms", appiumIntValue(cfg.ElementTimeoutMs))...)
+	app := deviceprovider.App{Ref: cfg.App.Ref, ID: cfg.App.ID, Version: cfg.App.Version, Build: cfg.App.Build}
+	appIssues := appiumAppIssues(cfg, app)
+	issues = append(issues, appIssues...)
+	if len(appIssues) > 0 {
+		app = deviceprovider.App{}
+	}
 	if !cfg.Provider.IsZero() {
 		provider, err := deviceprovider.Lookup(cfg.Provider.Name)
 		if err != nil {
@@ -361,7 +375,7 @@ func validateAppiumScriptIssues(script *Script) []string {
 		} else if server != "" {
 			// The rest of what the run would refuse when it opens the session.
 			video := cfg.Evidence.Video != nil && *cfg.Evidence.Video
-			if _, err := provider.Plan(deviceprovider.SessionRequest{ServerURL: server, Capabilities: cfg.Capabilities, Options: cfg.Provider.Options, Video: video}); err != nil {
+			if _, err := provider.Plan(deviceprovider.SessionRequest{ServerURL: server, Capabilities: cfg.Capabilities, Options: cfg.Provider.Options, App: app, Video: video}); err != nil {
 				issues = append(issues, "config.appium.provider: "+err.Error())
 			}
 		}
@@ -383,6 +397,66 @@ func validateAppiumScriptIssues(script *Script) []string {
 		issues = append(issues, fmt.Sprintf("config.appium.timing.stable_ms must be from 0 to %d", maxAppiumStableMs))
 	}
 	return append(issues, appiumLaunchAppIssues(script)...)
+}
+
+// maxAppiumAppFileBytes is fileasset.MaxAppBytes, the largest app upload.
+const maxAppiumAppFileBytes = fileasset.MaxAppBytes
+
+const maxAppiumAppFileNameRunes = 255
+
+var appiumAppFileDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// appiumAppIssues checks config.appium.app. An app its capabilities name
+// wins over the reference, so a file beside one would be sent to the cloud
+// for nothing and is refused.
+func appiumAppIssues(cfg AppiumConfig, app deviceprovider.App) []string {
+	var issues []string
+	if err := app.Validate(); err != nil {
+		issues = append(issues, "config.appium.app."+err.Error())
+	}
+	file := cfg.App.File
+	if file.IsZero() {
+		return issues
+	}
+	if strings.TrimSpace(cfg.App.Ref) != "" {
+		issues = append(issues, "config.appium.app: set ref or file, not both")
+	}
+	if !deviceprovider.TakesAppUploads(cfg.Provider.Name) {
+		name := strings.TrimSpace(cfg.Provider.Name)
+		if name == "" {
+			name = deviceprovider.Generic
+		}
+		issues = append(issues, fmt.Sprintf("config.appium.app.file: the %s device provider takes no app uploads: set config.appium.app.ref to a path or URL the Appium server can read", name))
+	}
+	if appiumCapability(cfg.Capabilities, "appium:app", "app", "kobiton:app") != "" {
+		issues = append(issues, "config.appium.app.file: config.appium.capabilities already names an app, which wins: remove it there to use the file")
+	}
+	if deviceprovider.AppFileExtension(file.FileName) == "" {
+		issues = append(issues, "config.appium.app.file.file_name must end in .apk or .ipa")
+	}
+	if utf8.RuneCountInString(file.FileName) > maxAppiumAppFileNameRunes || strings.ContainsAny(file.FileName, `/\`) || strings.ContainsFunc(file.FileName, unicode.IsControl) {
+		issues = append(issues, fmt.Sprintf("config.appium.app.file.file_name must be a file name of at most %d characters, without a folder or control characters", maxAppiumAppFileNameRunes))
+	}
+	if strings.TrimSpace(file.StorageRef) == "" || !appiumAppFileDigest.MatchString(file.SHA256) {
+		issues = append(issues, "config.appium.app.file needs the storage_ref and sha256 its upload answered: upload the file again")
+	}
+	if file.SizeBytes <= 0 || file.SizeBytes > maxAppiumAppFileBytes {
+		issues = append(issues, fmt.Sprintf("config.appium.app.file.size_bytes must be from 1 to %d", maxAppiumAppFileBytes))
+	}
+	return issues
+}
+
+// appiumAppFileReferenceIssues checks that the script's project holds the
+// app file it names. The path stays out of the message.
+func appiumAppFileReferenceIssues(script *Script) []string {
+	file := script.Config.Appium.App.File
+	if !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") || strings.TrimSpace(file.StorageRef) == "" {
+		return nil
+	}
+	if _, err := fileasset.ValidateStorageRefForProjectLimited(file.StorageRef, script.ProjectID, fileasset.MaxAppBytes); err != nil {
+		return []string{"config.appium.app.file is not a stored file of this project: upload the file again"}
+	}
+	return nil
 }
 
 func appiumIntValue(value int) any {

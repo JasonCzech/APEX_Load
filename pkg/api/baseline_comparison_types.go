@@ -57,10 +57,15 @@ type BaselineComparisonRequest struct {
 }
 
 type BaselineRunIdentity struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	ReleaseID        string     `json:"release_id"`
-	ReleaseName      string     `json:"release_name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ReleaseID   string `json:"release_id"`
+	ReleaseName string `json:"release_name"`
+	// AppVersion and AppBuild are the app build the run's device sessions
+	// measured (MP1.2); a run of several builds lists them in AppVersion.
+	// Two runs that differ only in the app build stay comparable.
+	AppVersion       string     `json:"app_version,omitempty"`
+	AppBuild         string     `json:"app_build,omitempty"`
 	ScenarioID       string     `json:"scenario_id"`
 	Status           string     `json:"status"`
 	VUsers           int        `json:"vusers"`

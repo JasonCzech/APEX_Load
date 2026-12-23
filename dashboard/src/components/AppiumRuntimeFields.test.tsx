@@ -4,12 +4,26 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AppiumConfig } from '../types/scripts'
-import AppiumRuntimeFields from './AppiumRuntimeFields'
-import { appiumDeviceSummary, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
+import type { AppiumConfig, ScriptDefinition } from '../types/scripts'
+import RuntimeFields from './AppiumRuntimeFields'
+import { appiumAppFileProblem, appiumAppWith, appiumDeviceSummary, appiumEvidenceWith, appiumMetricsOn, appiumMetricsWith, appiumProviderFor, appiumTimingWith } from './appiumRuntimeModel'
 import { requiresScriptBaseURL } from './scriptAuthoringAssist'
+import { useAppiumAppUpload } from './useAppiumAppUpload'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const { uploadDeviceApp } = vi.hoisted(() => ({ uploadDeviceApp: vi.fn() }))
+vi.mock('../hooks/api/useScriptApi', () => ({ useScriptApi: () => ({ uploadDeviceApp }) }))
+
+// AppiumRuntimeFields with the upload its editor holds.
+function AppiumRuntimeFields({ config, projectId, onChange }: { config?: AppiumConfig; projectId?: string; onChange: (config: AppiumConfig) => void }) {
+  const script: ScriptDefinition = { name: 'Shop', protocol: 'appium', version: '1', config: { base_url: '', appium: config }, actions: [] }
+  const appUpload = useAppiumAppUpload({
+    scope: 0, projectId, readScript: () => script, blockedBy: () => '', onError: () => {},
+    onEdit: edit => onChange(edit(script).config.appium!),
+  })
+  return <RuntimeFields config={config} appUpload={appUpload} onChange={onChange} />
+}
 
 function setValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
@@ -55,6 +69,95 @@ describe('AppiumRuntimeFields', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(config.capabilities).toEqual({ platformName: 'iOS', 'appium:deviceName': 'iPad Air' })
     expect(config.server_url).toContain('hub.example.com')
+  })
+
+  it('names the app by reference and identity, leaving the block out when it is empty', async () => {
+    let config: AppiumConfig = { provider: { name: 'local' } }
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={next => { config = next; render() }} />)
+    await act(async () => render())
+    const field = (name: string) => container.querySelector(`[data-catalog-path="config.appium.app.${name}"] input`) as HTMLInputElement
+
+    await act(async () => setValue(field('ref'), '/builds/shop.apk'))
+    await act(async () => setValue(field('id'), 'com.example.shop'))
+    await act(async () => setValue(field('version'), '4.2.0'))
+    await act(async () => setValue(field('build'), '120'))
+    expect(config.app).toEqual({ ref: '/builds/shop.apk', id: 'com.example.shop', version: '4.2.0', build: '120' })
+    // A local Appium server reads its own path: nothing to upload.
+    expect(container.querySelector('input[type="file"]')).toBeNull()
+
+    for (const name of ['ref', 'id', 'version', 'build']) await act(async () => setValue(field(name), ''))
+    expect(config).toEqual({ provider: { name: 'local' }, app: undefined })
+  })
+
+  it('uploads an app file for a device cloud and keeps edits made meanwhile', async () => {
+    let config: AppiumConfig = { provider: { name: 'browserstack' }, app: { ref: 'bs://old' } }
+    const render = () => root.render(<AppiumRuntimeFields config={config} projectId="proj-1" onChange={next => { config = next; render() }} />)
+    await act(async () => render())
+    const pick = async (file: File) => {
+      const input = container.querySelector('input[type="file"]') as HTMLInputElement
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+      await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    }
+
+    uploadDeviceApp.mockReset()
+    await pick(new File(['x'], 'shop.zip'))
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Choose an Android .apk or an iOS .ipa file.')
+    expect(uploadDeviceApp).not.toHaveBeenCalled()
+
+    uploadDeviceApp.mockRejectedValueOnce(new Error('uploaded app exceeds the size limit'))
+    await pick(new File(['x'], 'shop.apk'))
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('uploaded app exceeds the size limit')
+    expect(config.app).toEqual({ ref: 'bs://old' })
+
+    let answer: (upload: unknown) => void = () => {}
+    uploadDeviceApp.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    await pick(new File(['x'], 'shop.apk'))
+    const version = container.querySelector('[data-catalog-path="config.appium.app.version"] input') as HTMLInputElement
+    await act(async () => setValue(version, '4.2.0'))
+    await act(async () => answer({ import_id: 'device-app', file_name: 'shop.apk', storage_ref: 'file:///assets/shop.apk', sha256: 'ab', size_bytes: 1, uploaded_at: '2026-12-22T10:00:00Z' }))
+    expect(uploadDeviceApp).toHaveBeenLastCalledWith(expect.any(File), { project_id: 'proj-1' })
+    expect(config.app).toEqual({ version: '4.2.0', file: { file_name: 'shop.apk', storage_ref: 'file:///assets/shop.apk', sha256: 'ab', size_bytes: 1 } })
+
+    const reference = container.querySelector('[data-catalog-path="config.appium.app.ref"] input') as HTMLInputElement
+    expect(reference.disabled).toBe(true)
+    await act(async () => { (Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove file') as HTMLButtonElement).click() })
+    // The version was the removed file's: the next file starts without it.
+    expect(config.app).toBeUndefined()
+  })
+
+  it.each(['4.2.0', '4.1.0'])('keeps version %s typed after the old file was removed during the upload', async typed => {
+    let config: AppiumConfig = { provider: { name: 'browserstack' }, app: { version: '4.1.0', build: '7', file: { file_name: 'old.apk', storage_ref: 'file:///assets/old.apk', sha256: 'aa', size_bytes: 1 } } }
+    const render = () => root.render(<AppiumRuntimeFields config={config} projectId="proj-1" onChange={next => { config = next; render() }} />)
+    await act(async () => render())
+    let answer: (upload: unknown) => void = () => {}
+    uploadDeviceApp.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'shop.apk')] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { (Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Remove file') as HTMLButtonElement).click() })
+    expect(config.app).toBeUndefined()
+    await act(async () => setValue(container.querySelector('[data-catalog-path="config.appium.app.version"] input') as HTMLInputElement, typed))
+    const file = { file_name: 'shop.apk', storage_ref: 'file:///assets/shop.apk', sha256: 'ab', size_bytes: 1 }
+    await act(async () => answer(file))
+    expect(config.app).toEqual({ version: typed, file })
+  })
+
+  it('lets a reference and a file replace each other, and checks a picked file', () => {
+    const file = { file_name: 'shop.ipa', storage_ref: 'file:///a', sha256: 'ab', size_bytes: 1 }
+    // A file that replaces an app takes the old version and build with it.
+    expect(appiumAppWith({ ref: 'bs://1', id: 'com.example.shop', version: '4.1.0', build: '7' }, { file })).toEqual({ file, id: 'com.example.shop' })
+    expect(appiumAppWith({ file, version: '4.1.0', build: '7' }, { file: { ...file, sha256: 'cd' } })).toEqual({ file: { ...file, sha256: 'cd' } })
+    // Also when its reference was cleared by hand first, which alone keeps them.
+    const cleared = appiumAppWith({ ref: 'bs://1', version: '4.1.0', build: '7' }, { ref: '' })
+    expect(cleared).toEqual({ version: '4.1.0', build: '7' })
+    expect(appiumAppWith(cleared, { file })).toEqual({ file })
+    expect(appiumAppWith({ file, version: '4.1.0' }, { file: { ...file } })).toEqual({ file, version: '4.1.0' })
+    expect(appiumAppWith({ file }, { ref: 'bs://2' })).toEqual({ ref: 'bs://2' })
+    // So does a file that is removed.
+    expect(appiumAppWith({ file, id: 'com.example.shop', version: '4.1.0', build: '7' }, { file: undefined })).toEqual({ id: 'com.example.shop' })
+    expect(appiumAppFileProblem({ name: 'Shop.IPA', size: 10 })).toBe('')
+    expect(appiumAppFileProblem({ name: 'shop.apk', size: 0 })).toBe('The file is empty.')
+    expect(appiumAppFileProblem({ name: 'shop.apk', size: 257 * 1024 * 1024 })).toBe('The file is larger than 256 MB.')
   })
 
   it('takes capabilities changed elsewhere, replacing a draft that does not parse', async () => {

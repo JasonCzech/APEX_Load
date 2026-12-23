@@ -596,6 +596,8 @@ type AppiumConfig struct {
 	// clouds. omitzero keeps the digest of a script
 	// that names none.
 	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// App is the build of the app under test.
+	App AppiumAppConfig `json:"app,omitzero"`
 	// Timing is how a step's time is measured: until the next screen is
 	// ready (settled), with the automation overhead left out.
 	Timing AppiumTimingConfig `json:"timing,omitzero"`
@@ -697,6 +699,40 @@ type AppiumProviderConfig struct {
 func (p AppiumProviderConfig) IsZero() bool {
 	return p.Name == "" && len(p.Options) == 0
 }
+
+// AppiumAppConfig names the app build a device session opens and what the
+// run report calls it. An app the capabilities name wins over it.
+type AppiumAppConfig struct {
+	// Ref is a provider app reference (bs://…, kobiton-store:…), or for
+	// generic and local a path or URL the Appium server can read. It
+	// becomes appium:app.
+	Ref string `json:"ref,omitempty" jsonschema:"maxLength=1024"`
+	// File is an uploaded app file, sent to the device cloud before the run
+	// starts; not together with Ref.
+	File AppiumAppFile `json:"file,omitzero"`
+	// ID is the bundle id or package name: the default of app launches and
+	// of crash detection when neither a step nor a capability names one.
+	ID string `json:"id,omitempty" jsonschema:"maxLength=128"`
+	// Version and Build are reported when neither the provider nor the
+	// device says which build ran.
+	Version string `json:"version,omitempty" jsonschema:"maxLength=64"`
+	Build   string `json:"build,omitempty" jsonschema:"maxLength=64"`
+}
+
+// IsZero reports an app block the script did not set.
+func (a AppiumAppConfig) IsZero() bool { return a == AppiumAppConfig{} }
+
+// AppiumAppFile is an .apk or .ipa stored as a project file asset. SHA256
+// and SizeBytes are checked again as the file goes to the provider.
+type AppiumAppFile struct {
+	FileName   string `json:"file_name,omitempty" jsonschema:"maxLength=255"`
+	StorageRef string `json:"storage_ref,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+	SizeBytes  int64  `json:"size_bytes,omitempty" jsonschema:"minimum=0"`
+}
+
+// IsZero reports a file the script did not set.
+func (f AppiumAppFile) IsZero() bool { return f == AppiumAppFile{} }
 
 type SAPGUIConfig struct {
 	ConnectionString string `json:"connection_string,omitempty"`

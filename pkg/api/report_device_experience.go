@@ -236,6 +236,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	if isScopedReport(report) {
 		view.Notes = append(view.Notes, "The device figures cover the whole run, not the report's window.")
 	}
+	view.Notes = append(view.Notes, experience.AppWarnings...)
 	if experience.DevicesOmitted > 0 {
 		view.Notes = append(view.Notes, fmt.Sprintf("%s not listed (past the report's device bound).", reportCountNoun(int64(experience.DevicesOmitted), "more device VUser is", "more device VUsers are")))
 	}
@@ -255,7 +256,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 	// Devices and their outcomes.
 	view.Devices = deviceExperienceTable{
 		Caption: "Devices",
-		Columns: []string{"Device", "Status", "Provider", "Model", "OS", "App build", "Network", "Active (" + zone + ")"},
+		Columns: []string{"Device", "Status", "Provider", "Model", "OS", "App", "Network", "Active (" + zone + ")"},
 		Loose:   []bool{false, false, false, false, false, true, true, true},
 	}
 	view.Outcomes = deviceExperienceTable{
@@ -287,7 +288,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		if len(device.Networks) > 0 {
 			network = strings.Join(device.Networks, ", ")
 		}
-		appBuild := deviceExperienceNotAvailable(device.AppBuildUnavailable)
+		appBuild := deviceExperienceAppText(device)
 		active := deviceExperienceNotAvailable("no step ran")
 		if !device.FirstStepAt.IsZero() {
 			active = device.FirstStepAt.In(location).Format("15:04:05") + "–" + device.LastStepAt.In(location).Format("15:04:05")
@@ -339,7 +340,11 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "device_label", device.DeviceLabel)
 		csv(section, key, "model", model)
 		csv(section, key, "os", osName)
-		csv(section, key, "app_build", appBuild)
+		csv(section, key, "app", appBuild)
+		csv(section, key, "app_id", device.AppID)
+		csv(section, key, "app_version", device.AppVersion)
+		csv(section, key, "app_build", device.AppBuild)
+		csv(section, key, "app_source", device.AppSource)
 		csv(section, key, "network", network)
 		csv(section, key, "first_step_at", formatPDFTime(device.FirstStepAt))
 		csv(section, key, "last_step_at", formatPDFTime(device.LastStepAt))
@@ -491,6 +496,19 @@ func pluralVerb(n int64) string {
 		return "is"
 	}
 	return "are"
+}
+
+// deviceExperienceAppText names the app build a device opened and where its
+// version came from.
+func deviceExperienceAppText(device DeviceExperienceDevice) string {
+	build := deviceAppBuildText(device.AppVersion, device.AppBuild)
+	if build == "" {
+		return strings.TrimSpace(device.AppID + " " + deviceExperienceNotAvailable(device.AppBuildUnavailable))
+	}
+	if source := deviceAppSourceText[device.AppSource]; source != "" {
+		build += ", " + source
+	}
+	return strings.TrimSpace(device.AppID + " " + build)
 }
 
 // deviceExperienceStatus is a device's status: it ran (and where else), or

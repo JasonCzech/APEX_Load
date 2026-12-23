@@ -446,6 +446,8 @@ var aiAgentHandledConfigPaths = map[string]bool{
 	".Appium.ServerURL":                            true,
 	".Appium.Capabilities":                         true,
 	".Appium.Provider.Options":                     true,
+	".Appium.App.Ref":                              true,
+	".Appium.App.File.StorageRef":                  true,
 	".SAPGUI.ConnectionString":                     true,
 	".SAPGUI.Username":                             true,
 	".SAPGUI.Password":                             true,
@@ -922,6 +924,8 @@ func sanitizeConfigForAIAgent(cfg dsl.ScriptConfig) dsl.ScriptConfig {
 	out.Appium.ServerURL = maskURLForAIAgent(out.Appium.ServerURL)
 	out.Appium.Capabilities = maskAnyMapForAIAgent(out.Appium.Capabilities)
 	out.Appium.Provider.Options = maskAnyMapForAIAgent(out.Appium.Provider.Options)
+	out.Appium.App.Ref = maskSetSecret(out.Appium.App.Ref)
+	out.Appium.App.File.StorageRef = maskSetSecret(out.Appium.App.File.StorageRef)
 
 	out.SAPGUI.ConnectionString = maskSetSecret(out.SAPGUI.ConnectionString)
 	out.SAPGUI.Username = maskSetSecret(out.SAPGUI.Username)

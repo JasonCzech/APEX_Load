@@ -217,6 +217,7 @@ type workloadRuntimeOverride struct {
 // paths do not change it. A row that no longer applies is compared as
 // stored, minus pacing and think time.
 func workloadRuntimeProjection(row *RuntimeSettingsOverride) any {
+	row = runtimeSettingsWithoutDeviceApp(row)
 	if row == nil {
 		return nil
 	}

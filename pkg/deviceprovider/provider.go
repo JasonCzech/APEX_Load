@@ -39,6 +39,8 @@ type SessionRequest struct {
 	ServerURL    string
 	Capabilities map[string]any
 	Options      map[string]any
+	// App is config.appium.app.
+	App App
 	// Video: the run keeps the session's screen recording, so a provider
 	// that records sessions itself must record this one.
 	Video bool
@@ -152,7 +154,7 @@ func (p appiumServer) Plan(request SessionRequest) (SessionPlan, error) {
 	if err := p.ValidateOptions(request.Options); err != nil {
 		return SessionPlan{}, err
 	}
-	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(nil, request.Capabilities)}, nil
+	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(planApp(request), request.Capabilities)}, nil
 }
 
 func (p appiumServer) Describe(_ string, returned map[string]any) SessionRecord {

@@ -1613,7 +1613,7 @@ func (b *distributedExecutionBackend) applyEvacuationShardAdjustments(parent con
 				if _, ok := client.(coordinatedWorkCommitClient); !ok {
 					return fail(fmt.Errorf("generator %q does not support staged evacuation commit", shard.Target))
 				}
-				scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.script)
+				scriptContent, contentHash, dataFiles, err := generatorrpc.PrepareDistributedScript(group.shippedScript())
 				if err != nil {
 					return fail(fmt.Errorf("stage script %q for evacuation: %w", group.ScriptName, err))
 				}

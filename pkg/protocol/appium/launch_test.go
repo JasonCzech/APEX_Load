@@ -720,6 +720,32 @@ func TestOpenedAppDroppedWhenItsLaunchNeverGetsReady(t *testing.T) {
 	}
 }
 
+// A helper of Appium, or the settings shown when the app did not start, is
+// not kept as the opened app; the next session looks again.
+func TestOpenedAppIsNeverAppiumsOwn(t *testing.T) {
+	for _, pkg := range neverTheInstalledApp {
+		fake := &fakeAppium{launch: &fakeLaunch{state: appStateForeground, current: pkg}}
+		capabilities := map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2", "appium:app": "/apps/contacts.apk"}
+		device, err := startAppiumWith(t, fake, capabilities, launchStepsConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device.openedApp != "" {
+			t.Fatalf("opened app %q", device.openedApp)
+		}
+		fake.mu.Lock()
+		fake.launch.current = contactsPackage
+		fake.mu.Unlock()
+		if err := device.openSession(context.Background()); err != nil || device.openedApp != contactsPackage {
+			t.Fatalf("after %s: opened app %q, %v", pkg, device.openedApp, err)
+		}
+		device.openedApp, device.record.AppPackage = "", pkg
+		if device.resolveOpenedApp(context.Background()); device.openedApp != contactsPackage {
+			t.Fatalf("the session answered %s: opened app %q", pkg, device.openedApp)
+		}
+	}
+}
+
 func TestOpenedAndroidApp(t *testing.T) {
 	for pkg, want := range map[string]bool{
 		contactsPackage: true, "com.android.settings": true, "": false, "not a package": false,

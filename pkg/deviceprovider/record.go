@@ -63,16 +63,23 @@ type SessionRecord struct {
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	Screen          string `json:"screen,omitempty"`
 	// AppPackage is the app the device metrics describe, and AppPackageFrom
-	// where it came from: "capabilities" (appium:appPackage) or
-	// "current_package" (the app in front when the session opened).
+	// where it came from: "capabilities" (appium:appPackage), "app_id"
+	// (config.appium.app.id) or "current_package" (the app in front when the session opened).
 	AppPackage     string `json:"app_package,omitempty"`
 	AppPackageFrom string `json:"app_package_from,omitempty"`
+	// AppID, AppVersion and AppBuild name the build of the app the session
+	// opened, and AppSource where the version and build came from
+	// (AppSource*). A session that names no app has none of them.
+	AppID      string `json:"app_id,omitempty"`
+	AppVersion string `json:"app_version,omitempty"`
+	AppBuild   string `json:"app_build,omitempty"`
+	AppSource  string `json:"app_source,omitempty"`
 	// MetricSources says, for each device metric, which source the sampler
 	// kept, or why the metric is unavailable (nil: metrics off).
 	MetricSources map[string]MetricSource `json:"metric_sources,omitempty"`
 	// CrashWatchApp is the app crash detection watches (its process name
 	// must match) and CrashWatchFrom where it came from (capability,
-	// script_step, opened_app, sampler, app_in_front); CrashWatchReason
+	// app_id, script_step, opened_app, sampler, app_in_front); CrashWatchReason
 	// says why no app is watched. CrashLogSource is the WebDriver log read
 	// for crash and not-responding blocks (logcat), or CrashLogUnavailable
 	// why none is read, in which case only a failed step's app state can
@@ -314,6 +321,10 @@ func (r SessionRecord) Evidence() map[string]any {
 	for key, value := range map[string]string{
 		"app_package":           r.AppPackage,
 		"app_package_from":      r.AppPackageFrom,
+		"app_id":                r.AppID,
+		"app_version":           r.AppVersion,
+		"app_build":             r.AppBuild,
+		"app_source":            r.AppSource,
 		"provider_ref":          r.ProviderRef,
 		"dashboard_url":         r.DashboardURL,
 		"device_label":          r.DeviceLabel,
@@ -384,6 +395,12 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		CrashWatchFrom:  read("crash_watch_from"),
 		CrashLogSource:  read("crash_log_source"),
 		PixelsWithheld:  read("pixels_withheld"),
+	}
+	if id, _ := fields["app_id"].(string); id != "" {
+		record.AppID = cleanFieldTo(id, MaxAppIDRunes)
+	}
+	if record.AppSource = appSource(read("app_source")); record.AppSource != "" {
+		record.AppVersion, record.AppBuild = read("app_version"), read("app_build")
 	}
 	record.PixelsKeptAfterSecret = read("pixels_kept_despite")
 	record.KeepPixelsAfterSecret, _ = fields["pixels_opt_in"].(bool)

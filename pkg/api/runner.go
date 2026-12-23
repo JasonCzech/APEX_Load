@@ -448,15 +448,21 @@ type TestRunner struct {
 	// add contention without improving liveness.
 	pendingPromotionRetryActive bool
 	pendingPromotionRetryTerm   executionLeaseTerm
-	reconcilePendingMu          sync.Mutex
-	reconcilePendingActive      bool
-	reconcilePendingDirty       bool
+	// pendingPromotionRetryAgain: another pass asked for a retry since the
+	// active one last looked at the queue.
+	pendingPromotionRetryAgain bool
+	reconcilePendingMu         sync.Mutex
+	reconcilePendingActive     bool
+	reconcilePendingDirty      bool
 	// promotePendingMu guards the scale-out single-flight state of
 	// promotePendingTests: one pass runs at a time and a call that arrives
 	// during it asks for one more pass.
 	promotePendingMu     sync.Mutex
 	promotePendingActive bool
 	promotePendingDirty  bool
+	// deviceAppUploads holds the PENDING runs whose app files are being
+	// uploaded, by test id; guarded by mu (device_app_run_upload.go).
+	deviceAppUploads map[string]*deviceAppRunUpload
 	// promotePendingReruns counts the goroutines that run coalesced
 	// promotion passes (launchPromotePendingReruns); server shutdown waits
 	// for them (waitPromotePendingReruns) before the store closes.
@@ -1202,6 +1208,10 @@ type ManagedTest struct {
 	// so the run never reads "ready to start" while the ledger keeps refusing.
 	// It is never persisted and is dropped once the run leaves PENDING.
 	promotionQuotaDeferralReason string
+	// recheckDeviceApps marks, in memory only, a queued run that comes from a
+	// review: its provider account may have been changed there, so its
+	// uploaded app is compared with it once more before a shakeout opens it.
+	recheckDeviceApps bool
 }
 
 type distributedTestRuntime struct {
@@ -1401,6 +1411,9 @@ type TestGroup struct {
 	// execution plan entry or run binding of the same name overrode it) and was
 	// stripped from the compiled script.
 	DeclaredLiveTables []DeclaredLiveTableUse `json:"declared_live_tables,omitempty" openapi:"readonly"`
+	// DeviceApp is the app file the run uploaded to the group's device cloud
+	// while it was prepared, and the reference its sessions open.
+	DeviceApp *DeviceAppUpload `json:"device_app,omitempty" openapi:"readonly"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface

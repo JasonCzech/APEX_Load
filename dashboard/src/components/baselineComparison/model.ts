@@ -1,5 +1,6 @@
 import { apiFetch, request } from '../../hooks/apiClient'
 import type { MessagingSummary, TransactionResponseTimeSLAResult } from '../../types'
+import { appBuildText } from '../deviceAppText'
 import { formatMetricSlaValue, metricSlaComparatorText, metricSlaStatisticLabel } from '../metricSlaModel'
 
 export interface ComparisonPolicy {
@@ -20,9 +21,16 @@ export interface ResourceMapping {
 }
 export interface RunIdentity {
   id: string; name: string; release_id: string; release_name: string; scenario_id: string
+  /** The app build the run's devices measured (MP1.2); several builds are listed in app_version. */
+  app_version?: string; app_build?: string
   status: string; vusers: number; peak_vusers: number; completed_at?: string; pinned: boolean; archive_available: boolean
   /** Why a run with a device observer has no device rows here (its run report could not be read). */
   devices_unavailable?: string
+}
+/** " · app 4.2.0 (120)" after a run's name; nothing when no app build is known. */
+export function runAppSuffix(run: Pick<RunIdentity, 'app_version' | 'app_build'> | undefined): string {
+  const build = appBuildText(run?.app_version, run?.app_build)
+  return build ? ` · app ${build}` : ''
 }
 export interface MeasurementWindow { start_seconds: number; end_seconds: number }
 export interface LoadWindow extends MeasurementWindow { load: number; total_load: number; group: string; direction: string; mix: Record<string, number> }

@@ -3,11 +3,14 @@ package dsl
 import (
 	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
@@ -507,5 +510,123 @@ func TestAppiumDeviceCloudScript(t *testing.T) {
 	local.Config.Appium.Provider.Name = "local"
 	if features := RequiredAppiumRuntimeFeatures(local); slices.Contains(features, FeatureDeviceCloudV1) {
 		t.Fatalf("a local script needs the cloud feature: %v", features)
+	}
+}
+
+// appiumAppScript is a valid device cloud script with an app file.
+func appiumAppScript() *Script {
+	script := appiumObserverScript()
+	delete(script.Config.Appium.Capabilities, "appium:app")
+	script.Config.Appium.ServerURL = "https://{{secret.BS_USER}}:{{secret.BS_KEY}}@hub-cloud.browserstack.com/wd/hub"
+	script.Config.Appium.Provider = AppiumProviderConfig{Name: "browserstack"}
+	script.Config.Appium.App.File = AppiumAppFile{FileName: "shop.apk", StorageRef: "file:///assets/shop.apk", SHA256: strings.Repeat("a", 64), SizeBytes: 42}
+	return script
+}
+
+func TestAppConfigRejectsRefAndFileTogether(t *testing.T) {
+	script := appiumAppScript()
+	if issues := validateAppiumScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("a file alone: %v", issues)
+	}
+	script.Config.Appium.App.Ref = "bs://a1b2c3"
+	if issues := validateAppiumScriptIssues(script); len(issues) != 1 || issues[0] != "config.appium.app: set ref or file, not both" {
+		t.Fatalf("ref and file: %v", issues)
+	}
+	script.Config.Appium.App.File = AppiumAppFile{}
+	if issues := validateAppiumScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("a ref alone: %v", issues)
+	}
+}
+
+func TestAppiumAppIssues(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*AppiumConfig)
+		want   string
+	}{
+		{"no upload support", func(c *AppiumConfig) { c.Provider.Name, c.ServerURL = "local", "http://127.0.0.1:4723" }, "config.appium.app.file: the local device provider takes no app uploads: set config.appium.app.ref"},
+		{"no provider", func(c *AppiumConfig) { c.Provider.Name, c.ServerURL = "", "http://127.0.0.1:4723" }, "config.appium.app.file: the generic device provider takes no app uploads"},
+		{"capability names an app", func(c *AppiumConfig) { c.Capabilities["appium:options"] = map[string]any{"app": "bs://x"} }, "config.appium.app.file: config.appium.capabilities already names an app, which wins"},
+		{"extension", func(c *AppiumConfig) { c.App.File.FileName = "shop.aab" }, "config.appium.app.file.file_name must end in .apk or .ipa"},
+		{"a folder in the name", func(c *AppiumConfig) { c.App.File.FileName = "builds/shop.apk" }, "config.appium.app.file.file_name must be a file name"},
+		{"a control character", func(c *AppiumConfig) { c.App.File.FileName = "shop\r\n.apk" }, "config.appium.app.file.file_name must be a file name"},
+		{"a long name", func(c *AppiumConfig) { c.App.File.FileName = strings.Repeat("s", 252) + ".apk" }, "config.appium.app.file.file_name must be a file name"},
+		{"no digest", func(c *AppiumConfig) { c.App.File.SHA256 = "" }, "config.appium.app.file needs the storage_ref and sha256"},
+		{"too large", func(c *AppiumConfig) { c.App.File.SizeBytes = maxAppiumAppFileBytes + 1 }, "config.appium.app.file.size_bytes must be from 1 to"},
+		{"secret version", func(c *AppiumConfig) { c.App.Version = "{{secret.V}}" }, "config.appium.app.version must be plain text"},
+		{"another cloud's ref", func(c *AppiumConfig) { c.App.File, c.App.Ref = AppiumAppFile{}, "kobiton-store:v1" }, "config.appium.provider: the browserstack app ref must be bs://"},
+	} {
+		script := appiumAppScript()
+		tc.change(&script.Config.Appium)
+		if issues := validateAppiumScriptIssues(script); len(issues) != 1 || !strings.HasPrefix(issues[0], tc.want) {
+			t.Errorf("%s: issues = %v", tc.name, issues)
+		}
+	}
+}
+
+// The app file must be the script's project's own, and is checked when the
+// script is saved or launched, not first when the run uploads it. An app
+// may be larger than other file assets.
+func TestAppFileMustBeTheProjectsOwn(t *testing.T) {
+	root := t.TempDir()
+	if err := fileasset.RegisterProjectRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := fileasset.ProjectAssetDir(root, "project-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "shop.apk")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, fileasset.MaxBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	const refused = "config.appium.app.file is not a stored file of this project: upload the file again"
+	for name, tc := range map[string]struct {
+		project, ref string
+		refused      bool
+	}{
+		"its own":           {"project-a", "file://" + path, false},
+		"another project's": {"project-b", "file://" + path, true},
+		"gone":              {"project-a", "file://" + path + ".old", true},
+		"outside":           {"project-a", "file:///etc/shop.apk", true},
+	} {
+		script := appiumAppScript()
+		script.ProjectID, script.Config.Appium.App.File.StorageRef = tc.project, tc.ref
+		issues := ValidateScriptIssues(script)
+		if slices.Contains(issues, refused) != tc.refused || !tc.refused && len(issues) != 0 {
+			t.Errorf("%s: %v", name, issues)
+		}
+	}
+}
+
+// A script that sets only a declared version is valid and still needs a
+// generator that reports it; one that sets no app keeps its digest.
+func TestAppiumAppFeatureAndDefaults(t *testing.T) {
+	script := appiumObserverScript()
+	if encoded, _ := json.Marshal(script); strings.Contains(string(encoded), `"app":{`) {
+		t.Fatalf("an unset app is written: %s", encoded)
+	}
+	if slices.Contains(RequiredAppiumRuntimeFeatures(script), FeatureDeviceAppV1) {
+		t.Fatal("a script without an app needs device_app_v1")
+	}
+	script.Config.Appium.App = AppiumAppConfig{Version: "4.1.2", Build: "412"}
+	if issues := validateAppiumScriptIssues(script); len(issues) != 0 || !slices.Contains(RequiredAppiumRuntimeFeatures(script), FeatureDeviceAppV1) {
+		t.Fatalf("a declared version: %v", issues)
+	}
+	// The app's id stands in for a launch step's bundle_id.
+	script.Config.Appium.Capabilities = map[string]any{"platformName": "Android"}
+	script.Actions = []Action{{Name: "Open", Type: "appium_launch_app", Target: "Home", Params: map[string]any{"mode": "cold", "activity": "com.example.other/.Main"}}}
+	if issues := appiumLaunchAppIssues(script); len(issues) != 1 {
+		t.Fatalf("a launch without an app: %v", issues)
+	}
+	script.Config.Appium.App.ID = "com.example.shop"
+	if issues := appiumLaunchAppIssues(script); len(issues) != 1 || !strings.Contains(issues[0], "not to the launched app com.example.shop") {
+		t.Fatalf("a launch of the script's app: %v", issues)
 	}
 }

@@ -674,7 +674,7 @@
               "Provider",
               "Model",
               "OS",
-              "App build",
+              "App",
               "Network",
               "Active (UTC)"
             ],
@@ -685,7 +685,7 @@
                 "local",
                 "Google Pixel 8",
                 "Android 15",
-                "not available: app build not recorded",
+                "com.example.app 4.2.0 (120), read from the device",
                 "4G (good)",
                 "10:00:00–10:20:05"
               ],

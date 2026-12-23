@@ -1,4 +1,4 @@
-import type { AppiumConfig, AppiumEvidenceConfig, AppiumMetricsConfig, AppiumProviderConfig, AppiumTimingConfig } from '../types/scripts'
+import type { AppiumAppConfig, AppiumConfig, AppiumEvidenceConfig, AppiumMetricsConfig, AppiumProviderConfig, AppiumTimingConfig } from '../types/scripts'
 
 /**
  * The provider block for a chosen provider name: none for the default
@@ -43,6 +43,42 @@ export function appiumProviderWithOptions(provider: AppiumProviderConfig | undef
   if (Object.keys(options).length === 0) delete next.options
   if (!next.name) delete next.name
   return Object.keys(next).length > 0 ? next : undefined
+}
+
+/** The largest app file the controller stores (fileasset.MaxAppBytes). */
+export const APPIUM_MAX_APP_BYTES = 256 * 1024 * 1024
+
+/**
+ * The app block after one change: a reference and a file replace each other,
+ * and another file starts without a version and build, also when the reference
+ * they were for is already cleared. Empty fields are left out, and a block
+ * with nothing set is none at all.
+ */
+export function appiumAppWith(app: AppiumAppConfig | undefined, change: Partial<AppiumAppConfig>): AppiumAppConfig | undefined {
+  const next: AppiumAppConfig = { ...app, ...change }
+  if (change.file && change.file.sha256 !== app?.file?.sha256) {
+    next.version = change.version
+    next.build = change.build
+  }
+  if ('file' in change && !change.file && app?.file) {
+    // They were the removed file's.
+    delete next.version
+    delete next.build
+  }
+  if (change.ref) delete next.file
+  if (change.file) delete next.ref
+  for (const key of Object.keys(next) as (keyof AppiumAppConfig)[]) {
+    if (!next[key]) delete next[key]
+  }
+  return Object.keys(next).length > 0 ? next : undefined
+}
+
+/** Why a picked app file cannot be used, or nothing. */
+export function appiumAppFileProblem(file: { name: string; size: number }): string {
+  if (!/\.(apk|ipa)$/i.test(file.name)) return 'Choose an Android .apk or an iOS .ipa file.'
+  if (file.size === 0) return 'The file is empty.'
+  if (file.size > APPIUM_MAX_APP_BYTES) return `The file is larger than ${APPIUM_MAX_APP_BYTES / 1024 / 1024} MB.`
+  return ''
 }
 
 /** The stable screen window the generator uses when none is set. */

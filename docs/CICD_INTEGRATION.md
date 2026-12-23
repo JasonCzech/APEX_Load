@@ -262,6 +262,23 @@ the path grammar and rules.
   like run evidence: script literals and token-shaped values print as written
   when it is off. Turn it on for scripts whose CI logs are shared widely.
 
+### Test a fresh app build
+
+A pipeline that builds a mobile app can run the device script on that build. Upload the
+app to the device cloud with the cloud's own API, then give the run the reference it
+answers:
+
+```
+apexctl run --api https://apexload.internal --script mobile-observer.json \
+  --runtime-overrides "{\"override_fields\":[\"appium.app.ref\",\"appium.app.version\",\"appium.app.build\"],\"appium\":{\"app\":{\"ref\":\"$APP_URL\",\"version\":\"$APP_VERSION\",\"build\":\"$BUILD_NUMBER\"}}}"
+```
+
+For BrowserStack, `APP_URL` is the `app_url` of the upload's answer (`bs://…`). An
+overridden reference replaces the script's app, a stored app file too, and drops the
+version and build the script declared, so pass the new ones. An app that the script's
+capabilities name still wins: name it in `config.appium.app` instead. The run and its
+report show the build, and a baseline comparison shows both runs' builds.
+
 ## Patterns
 
 ### Pattern A — run-and-gate (self-contained)

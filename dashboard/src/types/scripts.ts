@@ -819,6 +819,9 @@ export interface AppiumConfig {
   // the session as written; local marks a lab device or emulator next to
   // the generator. A script that sets it needs device_observer_v1.
   provider?: AppiumProviderConfig
+  // app is the app build under test; a script that sets it needs
+  // device_app_v1.
+  app?: AppiumAppConfig
   // timing is how device steps are timed (settle timing); a script that
   // sets it needs device_timing_v1.
   timing?: AppiumTimingConfig
@@ -864,6 +867,28 @@ export interface AppiumProviderConfig {
   name?: string
   // options: the device cloud's session settings (device, os_version, name, ...).
   options?: Record<string, unknown>
+}
+
+export interface AppiumAppConfig {
+  // ref: bs://<id>, kobiton-store:<id>, or a path or URL the Appium server
+  // can read. An app the capabilities name wins. Never with file.
+  ref?: string
+  // file: an uploaded .apk or .ipa the controller sends to the device cloud
+  // before a run (browserstack and kobiton).
+  file?: AppiumAppFile
+  // id: the bundle id or package name.
+  id?: string
+  // version and build are shown when neither the provider nor the device
+  // names one.
+  version?: string
+  build?: string
+}
+
+export interface AppiumAppFile {
+  file_name?: string
+  storage_ref?: string
+  sha256?: string
+  size_bytes?: number
 }
 
 export interface AppiumTimingConfig {

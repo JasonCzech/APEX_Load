@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -34,6 +35,9 @@ var browserStackOptions = map[string]optionSpec{
 	"idle_timeout_seconds": {kind: optionSeconds, maximum: maxBrowserStackIdleSeconds},
 }
 
+// browserStackAppRef is an uploaded app's reference or its custom id.
+var browserStackAppRef = regexp.MustCompile(`^(bs://[A-Za-z0-9]+|[A-Za-z0-9._-]{1,100})$`)
+
 // browserStack opens sessions on BrowserStack App Automate.
 type browserStack struct{}
 
@@ -59,7 +63,10 @@ func (p browserStack) Plan(request SessionRequest) (SessionPlan, error) {
 			return SessionPlan{}, fmt.Errorf("capability %s is BrowserStack's legacy form, which it does not accept beside bstack:options: write it inside bstack:options", key)
 		}
 	}
-	capabilities := MergeCapabilities(nil, request.Capabilities)
+	if err := checkAppRef(BrowserStack, request.App.Ref, browserStackAppRef, "bs://<id>, as the upload answered it, or the app's custom id"); err != nil {
+		return SessionPlan{}, err
+	}
+	capabilities := MergeCapabilities(planApp(request), request.Capabilities)
 	var own map[string]any
 	if written, present := capabilities[browserStackOptionsKey]; present {
 		var isMap bool
@@ -145,6 +152,9 @@ type browserStackSession struct {
 		OSVersion  string `json:"os_version"`
 		BrowserURL string `json:"browser_url"`
 		VideoURL   string `json:"video_url"`
+		AppDetails struct {
+			AppVersion string `json:"app_version"`
+		} `json:"app_details"`
 	} `json:"automation_session"`
 }
 
@@ -157,14 +167,20 @@ func (p browserStackSessions) session(ctx context.Context, record SessionRecord)
 	return answer, err
 }
 
-// CompleteRecord adds the session's dashboard link, and the device model
-// and OS version where the session's own answer named none.
+// NamesAppVersions: app_details has the version once BrowserStack has read
+// the app, which can be after it lists the session.
+func (browserStackSessions) NamesAppVersions() {}
+
+// CompleteRecord adds the session's dashboard link and the version of the
+// app BrowserStack opened, and the device model and OS version where the
+// session's own answer named none.
 func (p browserStackSessions) CompleteRecord(ctx context.Context, record SessionRecord) (SessionRecord, error) {
 	answer, err := p.session(ctx, record)
 	if err != nil {
 		return record, err
 	}
 	record.DashboardURL = providerDashboardURL(answer.Session.BrowserURL, "browserstack.com")
+	record = record.WithAppBuild(AppSourceProvider, answer.Session.AppDetails.AppVersion, "")
 	return record.fillDevice(answer.Session.Device, answer.Session.OSVersion), nil
 }
 
@@ -179,4 +195,19 @@ func (p browserStackSessions) SessionVideo(ctx context.Context, record SessionRe
 		return 0, ErrArtifactNotReady
 	}
 	return p.client.download(ctx, answer.Session.VideoURL, w, limit)
+}
+
+// UploadApp sends the file to BrowserStack's app storage, which keeps it 30
+// days.
+func (p browserStackSessions) UploadApp(ctx context.Context, file AppFile) (string, error) {
+	var answer struct {
+		AppURL string `json:"app_url"`
+	}
+	if err := p.client.uploadMultipart(ctx, p.client.api.JoinPath("/app-automate/upload"), file, &answer); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(answer.AppURL, "bs://") || !browserStackAppRef.MatchString(answer.AppURL) {
+		return "", errors.New("the upload was accepted, but its answer names no bs:// app")
+	}
+	return answer.AppURL, nil
 }

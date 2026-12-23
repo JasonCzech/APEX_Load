@@ -80,6 +80,7 @@ func parseEvidenceConfig(config map[string]any) evidenceConfig {
 // CrashWatchFrom).
 const (
 	crashWatchFromCapability = "capability"
+	crashWatchFromAppID      = "app_id"
 	crashWatchFromStep       = "script_step"
 	crashWatchFromOpenedApp  = "opened_app"
 	crashWatchFromSampler    = "sampler"
@@ -228,7 +229,7 @@ func (w *crashWatch) bringForward(pkg, from string) bool {
 	if index >= 0 {
 		app := w.apps[index]
 		w.apps = slices.Delete(w.apps, index, index+1)
-		if app.from == crashWatchFromCapability {
+		if app.pkg == w.pinned {
 			from = app.from
 		}
 	}
@@ -396,8 +397,8 @@ func (a *Appium) watchable(app string) bool {
 }
 
 // watchSessionApp sets the apps crash detection watches as a session
-// opens: the session's app (appium:appPackage or appium:bundleId), in
-// front as the session opens, then the apps the script brought forward
+// opens: the session's app (appium:appPackage or appium:bundleId, else
+// config.appium.app.id), in front as the session opens, then the apps the script brought forward
 // before (kept across renewals); with neither, as a fallback, the app an
 // appium:app session opened with (launch.go), the app the sampler found,
 // or on Android the app in front as the session opened. System apps are
@@ -411,10 +412,14 @@ func (a *Appium) watchSessionApp(ctx context.Context) {
 		}
 	}
 	w.apps, w.pinned, w.appReason = nil, "", ""
-	if app := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"); app != "" {
+	app, from := a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId"), crashWatchFromCapability
+	if app == "" {
+		app, from = a.app.ID, crashWatchFromAppID
+	}
+	if app != "" {
 		if a.watchable(app) {
 			w.pinned = app
-			w.apps = []watchedApp{{pkg: app, from: crashWatchFromCapability}}
+			w.apps = []watchedApp{{pkg: app, from: from}}
 		} else {
 			w.appReason = boundReason(fmt.Sprintf("the session's app %q is a system app, which is never watched", app))
 		}

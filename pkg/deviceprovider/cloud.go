@@ -54,6 +54,7 @@ func RequestFromConfig(config map[string]any) SessionRequest {
 		ServerURL:    protocol.ConfigString(config, "appium_server_url"),
 		Capabilities: capabilities,
 		Options:      options,
+		App:          appFromConfig(config),
 		Video:        video,
 	}
 }

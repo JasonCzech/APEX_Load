@@ -272,6 +272,9 @@ func TestCloudSessionVideoAndRecord(t *testing.T) {
 			if err != nil || completed.Model != "Galaxy S24" || completed.PlatformVersion != "14.0" || completed.DashboardURL != tc.dashboard || completed.DeviceLabel != "Galaxy S24 · Android 14.0" {
 				t.Fatalf("record %+v, %v", completed, err)
 			}
+			if tc.name == BrowserStack && (completed.AppVersion != "4.1.2" || completed.AppSource != AppSourceProvider) || tc.name == Kobiton && completed.AppSource != "" {
+				t.Fatalf("app %q from %q", completed.AppVersion, completed.AppSource)
+			}
 			if encoded := fmt.Sprintf("%+v", completed); strings.Contains(encoded, "token") || strings.Contains(encoded, "Pat") {
 				t.Fatalf("the record holds a token or a device name: %s", encoded)
 			}

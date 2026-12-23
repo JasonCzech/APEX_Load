@@ -477,6 +477,7 @@ func runtimeProtocolCredentialLeaves(o *RuntimeSettingsOverride, keys ...string)
 	}
 	if a := o.Appium; a != nil && want("appium") {
 		leaves = append(leaves, stringLeaf("appium.server_url", runtimeCredentialURL, &a.ServerURL, "appium", "server_url"))
+		leaves = append(leaves, stringLeaf("appium.app.ref", runtimeCredentialURL, &a.App.Ref, "appium", "app", "ref"))
 		leaves = append(leaves, anyMapLeaves("appium.capabilities", a.Capabilities, "appium", "capabilities")...)
 		leaves = append(leaves, anyMapLeaves("appium.provider.options", a.Provider.Options, "appium", "provider", "options")...)
 	}

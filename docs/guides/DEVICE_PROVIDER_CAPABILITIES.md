@@ -40,7 +40,21 @@ the first form.
 | Upload | `POST /app-automate/upload` (multipart `file` or `url`, `custom_id`) answers `app_url` [B7] | `POST /v2/apps/upload-url`, `PUT` the file, `POST /v2/apps`, then `GET /v2/apps/parsing-status` until `OK` [K7] | `CreateUpload`, `PUT` the file, then `GetUpload` until `SUCCEEDED` [A4] |
 | Kept | 30 days, up to 1 GB [B7] | Not stated | 30 days, up to 4 GB, no `.aab` [A5, A6] |
 
-APEX does not upload apps yet: name an app that is already on the provider.
+Name an app the provider already has in `app.ref`, or let APEX upload one:
+`app.file` holds an `.apk` or `.ipa`, and the controller sends it with the
+calls above before a run starts, with the hub's user name and key. A run
+with a script shakeout stays Pending until the upload is done; replays, debug
+sessions and editor calibrations share one upload for an hour. The
+pre-signed link Kobiton gives gets no credentials. A run whose target policy
+does not allow the cloud's API host, or for Kobiton the upload link's host,
+cannot upload. APEX does not remove uploaded apps from the cloud.
+
+**Uploads were not run on a live account.** They follow the documentation and
+are tested against fake servers only.
+
+BrowserStack's session details name the app version, which the run records
+[B9]. Kobiton's session details have none and its pages describe no call for
+an app's version, so a Kobiton run shows the version the script declares.
 
 ## Device metrics
 
@@ -128,6 +142,9 @@ server URL to the cloud's own hub with project-secret references:
 2. Both: which Appium commands are refused, `mobile: getPerformanceData`, the
    device log and `startRecordingScreen` first. No page lists them.
 3. Both: how long after a session its video is ready, and its format.
+4. Both: an app upload, and that a session opens the reference it answers.
+   Kobiton: the name of the state field in the parsing status (the adapter
+   reads `state` and `status`), and that `appium:app` takes the reference.
 4. BrowserStack: the profiling interval, and whether V1 answers mid-session.
 5. Kobiton: the `getMetricInfo` answer, and which runtimes fill it.
 6. Kobiton: the v2 API reference, which needs a browser to read.

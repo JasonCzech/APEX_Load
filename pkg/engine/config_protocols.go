@@ -488,6 +488,20 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 		// Resolved like the capabilities.
 		cfg[deviceprovider.ConfigOptionsKey] = appiumCfg.Provider.Options
 	}
+	if app := appiumCfg.App; !app.IsZero() {
+		fields := map[string]any{}
+		for key, value := range map[string]string{"ref": app.Ref, "id": app.ID, "version": app.Version, "build": app.Build} {
+			if value != "" {
+				fields[key] = value
+			}
+		}
+		if !app.File.IsZero() {
+			// The controller replaces a file by its uploaded reference; the
+			// protocol refuses one that is left.
+			fields["file"] = app.File.FileName
+		}
+		cfg[deviceprovider.ConfigAppKey] = fields
+	}
 	timing := appiumCfg.Timing
 	if timing.Settle != "" {
 		cfg["appium_timing_settle"] = timing.Settle

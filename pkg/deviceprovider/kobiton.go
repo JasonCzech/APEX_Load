@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"time"
 )
 
 // Kobiton's documented cloud host; the API answers on the hub's.
@@ -28,6 +31,10 @@ var kobitonOptions = map[string]optionSpec{
 	"description":  {kind: optionText},
 }
 
+// kobitonAppRef is an app, or one version of it, in the Kobiton store. It is
+// sent as appium:app; the documentation also shows kobiton:app.
+var kobitonAppRef = regexp.MustCompile(`^kobiton-store:v?[0-9]+$`)
+
 // kobiton opens sessions on the Kobiton cloud.
 type kobiton struct{}
 
@@ -46,7 +53,10 @@ func (p kobiton) Plan(request SessionRequest) (SessionPlan, error) {
 	if err := checkHub(Kobiton, request.ServerURL, kobitonHubs); err != nil {
 		return SessionPlan{}, err
 	}
-	defaults := map[string]any{}
+	if err := checkAppRef(Kobiton, request.App.Ref, kobitonAppRef, "kobiton-store:<app id> or kobiton-store:v<version id>"); err != nil {
+		return SessionPlan{}, err
+	}
+	defaults := MergeCapabilities(planApp(request), nil)
 	for option, name := range map[string]string{
 		"device":       "appium:deviceName",
 		"os_version":   "appium:platformVersion",
@@ -160,4 +170,92 @@ func (p kobitonSessions) SessionVideo(ctx context.Context, record SessionRecord,
 		return 0, ErrArtifactNotReady
 	}
 	return p.client.download(ctx, answer.Video.Path, w, limit)
+}
+
+// Parsing an uploaded app is asked about every kobitonParsingPoll, for at
+// most kobitonParsingTimeout.
+var (
+	kobitonParsingPoll    = 3 * time.Second
+	kobitonParsingTimeout = 5 * time.Minute
+)
+
+// UploadApp puts the file in the Kobiton store and waits until Kobiton has
+// parsed it: a session cannot open the version before.
+func (p kobitonSessions) UploadApp(ctx context.Context, file AppFile) (string, error) {
+	if err := checkAppFile(file); err != nil {
+		return "", err
+	}
+	var slot struct {
+		AppPath string `json:"app_path"`
+		URL     string `json:"url"`
+	}
+	if err := p.client.postJSON(ctx, p.v2("/v2/apps/upload-url"), map[string]any{"file_name": file.Name}, &slot); err != nil {
+		return "", err
+	}
+	if slot.AppPath == "" || slot.URL == "" {
+		return "", errors.New("the device provider gave no place to upload the app to")
+	}
+	if err := p.client.putFile(ctx, slot.URL, http.Header{"X-Amz-Tagging": {"unsaved=true"}}, file); err != nil {
+		return "", err
+	}
+	var created struct {
+		VersionID any `json:"version_id"`
+	}
+	if err := p.client.postJSON(ctx, p.v2("/v2/apps"), map[string]any{"file_name": file.Name, "app_path": slot.AppPath}, &created); err != nil {
+		return "", err
+	}
+	version := sessionID(created.VersionID)
+	ref := "kobiton-store:v" + version
+	if !kobitonAppRef.MatchString(ref) {
+		return "", errors.New("the upload was accepted, but its answer names no app version")
+	}
+	return ref, p.awaitParsed(ctx, version)
+}
+
+// v2 is a path of the API's second version, on the host of the first.
+func (p kobitonSessions) v2(path string) *url.URL {
+	return p.client.api.ResolveReference(&url.URL{Path: path})
+}
+
+func (p kobitonSessions) awaitParsed(ctx context.Context, version string) error {
+	ctx, cancel := context.WithTimeout(ctx, kobitonParsingTimeout)
+	defer cancel()
+	target := p.v2("/v2/apps/parsing-status")
+	target.RawQuery = url.Values{"appVersionId": {version}}.Encode()
+	for {
+		// The documentation names the values, not the field that holds them;
+		// the other field may hold something else, such as an HTTP status.
+		var answer struct {
+			State  any `json:"state"`
+			Status any `json:"status"`
+		}
+		err := p.client.getJSONFrom(ctx, target, &answer)
+		if err != nil && !errors.Is(err, ErrArtifactNotReady) {
+			return err
+		}
+		said := func(want string) bool {
+			for _, field := range []any{answer.State, answer.Status} {
+				if text, _ := field.(string); strings.EqualFold(strings.TrimSpace(text), want) {
+					return true
+				}
+			}
+			return false
+		}
+		switch {
+		case said("FAILURE_PARSING"):
+			return errors.New("kobiton could not parse the app file")
+		case said("OK") && !said("PARSING"):
+			return nil
+		}
+		timer := time.NewTimer(kobitonParsingPoll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("kobiton was still parsing the app after %s", kobitonParsingTimeout)
+			}
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }

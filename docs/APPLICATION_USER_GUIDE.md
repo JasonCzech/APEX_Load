@@ -1387,6 +1387,46 @@ Protocol behavior & session):
   (`http://127.0.0.1:4723`, `appium:automationName` `XCUITest`, and the simulator's
   `appium:udid`).
 
+**Name the app build.** So that a run says which build it measured, fill in the app
+fields next to the provider (`config.appium.app`):
+
+- **App reference**: `bs://…` or `kobiton-store:…` for an app the cloud already has,
+  or a path or URL the Appium server can read. An app the capabilities name wins over
+  it. To compare two builds, name the app here and not in the capabilities: the
+  capabilities are part of the test setup, so a baseline comparison of two runs whose
+  capabilities name different apps gives no regression verdict.
+- **App file** (BrowserStack and Kobiton only): an `.apk` or `.ipa` of up to 256 MB.
+  APEX keeps it with the project's import files. When a run, shakeout, replay or debug
+  session starts, the controller sends it to the cloud the script names, and nowhere
+  else. A run sends a file once for each cloud account, however many devices and groups
+  use it. If the cloud refuses the file, the run fails before any load starts and shows
+  the cloud's message. A run with a script shakeout uploads first: it stays **Pending**
+  with the reason `waiting for the app upload` and starts on its own when the upload is
+  done, while other runs go on. If that upload fails, the run goes to **Shakeout review**
+  like a failed shakeout, and a scheduled run shows that on its schedule. Replays, debug sessions and calibrations in the editor share
+  one upload of the same file for an hour. If it takes longer than about two minutes, a
+  replay or calibration says the app is still being uploaded: try again in a moment. A
+  debug session waits and shows the upload in its log. Set a reference or a file, not
+  both. For any other provider, use a reference. Uploads have not been run on a live
+  account yet. You can go on editing while a file uploads, on any tab;
+  keep the script open until the upload ends. Leaving the script before that asks
+  first. If the file can no longer be added to the script, for example because the
+  Source tab has edits you have not applied, a message says so.
+- **App ID**: the bundle ID or package name. App launches and crash detection use it
+  when neither the step nor the capabilities name an app.
+- **App version** and **App build**: shown only when neither the cloud nor the device
+  says which version ran. Choosing another file clears them, and so does
+  **Remove file**: fill them in after you choose the file.
+
+The report's **Device experience** section names each device's app ID, version and
+build, and where they came from: the cloud's session details, the Android device itself
+(local provider), or the script. When devices ran different builds of one app, the
+report says so. A virtual user that opened many builds, over many sessions, may have
+more than the report keeps; the report then says that some builds are missing. It says
+the same when the run's session records could not be read.
+A CI job can test a fresh build without editing the script: see
+[Test a fresh app build](CICD_INTEGRATION.md#test-a-fresh-app-build).
+
 The generator that runs the observer group opens the session, so it must reach the
 Appium server: a device cloud's hub from anywhere with internet access, Appium on a
 Mac only from a controller or generator on that Mac (or an address the generator can
@@ -1575,7 +1615,8 @@ samples alike; one with metrics turned off does not.
   through `mobile: shell`, which APEX sends **only with the Local and Kobiton
   providers**; a local Appium must be started with
   `--allow-insecure=uiautomator2:adb_shell`. Memory, CPU and frames are the app's own
-  (the app in `appium:appPackage`, else the app in front when the session opened);
+  (the app in `appium:appPackage`, else the script's **App ID**, else the app in front
+  when the session opened);
   battery and network are the whole device's. Network bytes come from Android's
   recorded statistics, which it updates in steps, so a sample often shows 0 and a
   later one the traffic since.
@@ -1647,8 +1688,8 @@ unanswered, which device SLAs read).
   app's process. The read takes a few milliseconds and is left out of the
   step's time and of the transactions around it. Crashes logged before the
   session opened are ignored, and so are other apps' crashes. The apps watched
-  are the one the capabilities name (`appium:appPackage` / `appium:bundleId`)
-  and up to three more the script activated or launched (as soon as the
+  are the one the capabilities name (`appium:appPackage` / `appium:bundleId`),
+  else the script's **App ID**, and up to three more the script activated or launched (as soon as the
   start command succeeded, so an app that crashes on its first launch is
   caught); a crash in any of them counts and names the app. The launcher and
   system apps never are watched. Only when the device log cannot be read does a failed step
@@ -2090,9 +2131,9 @@ baseline section list the device rows too. A device observer that runs one itera
 minute with five steps needs well over an hour and a half to time 100 runs of each step;
 size the observer's iterations or the run so each judged step runs 100 times.
 
-The app version and build are not recorded yet, so the comparison does not show which
-build a run tested. To check a new build against the last one, name each run or release
-after the build it tested.
+The comparison shows each run's app version and build beside its release, when the run
+recorded one. A different app build is what such a comparison is for, so it is not a
+setup difference and does not affect the verdict.
 
 ### Sizing From A Goal
 

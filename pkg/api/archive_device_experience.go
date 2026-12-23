@@ -76,14 +76,19 @@ const (
 	deviceExperienceMaxFirstSampleLabels = 64
 
 	// deviceAppBuildUnavailable is why the app version and build are not
-	// shown: the session record does not carry them yet (MP1.2).
+	// shown for a session record without them (an older generator's, or a
+	// session that never opened), deviceAppBuildUnknown for one whose
+	// provider, device and script named none.
 	deviceAppBuildUnavailable = "app build not recorded"
+	deviceAppBuildUnknown     = "the app's version is not known"
 )
 
 // RunArchiveDeviceExperience is the report's device experience: the rows
 // its three tables and its charts show.
 type RunArchiveDeviceExperience struct {
 	Devices []DeviceExperienceDevice `json:"devices"`
+	// AppWarnings name the apps the devices ran in more than one build.
+	AppWarnings []string `json:"app_warnings,omitempty"`
 	// DevicesOmitted counts the device VUsers the report could not list
 	// (past the device session and unopened VUser bounds).
 	DevicesOmitted int                      `json:"devices_omitted,omitempty"`
@@ -137,7 +142,13 @@ type DeviceExperienceDevice struct {
 	Model         string `json:"model,omitempty"`
 	OS            string `json:"os,omitempty"`
 	AppPackage    string `json:"app_package,omitempty"`
-	// AppBuildUnavailable says why the app version and build are not shown.
+	// AppID, AppVersion and AppBuild name the app build the session opened;
+	// AppSource says where the version and build came from ("provider",
+	// "device" or "declared"). AppBuildUnavailable says why neither is shown.
+	AppID               string `json:"app_id,omitempty"`
+	AppVersion          string `json:"app_version,omitempty"`
+	AppBuild            string `json:"app_build,omitempty"`
+	AppSource           string `json:"app_source,omitempty"`
 	AppBuildUnavailable string `json:"app_build_unavailable,omitempty"`
 	// Networks are the network profiles applied to the device's steps;
 	// NetworkUnavailable says why there are none.
@@ -922,6 +933,12 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 			device.Model = s.Manufacturer + " " + s.Model
 		}
 		device.OS = strings.TrimSpace(strings.Join([]string{s.Platform, s.PlatformVersion}, " "))
+		device.AppID, device.AppVersion, device.AppBuild, device.AppSource = s.AppID, s.AppVersion, s.AppBuild, s.AppSource
+		if s.AppVersion != "" || s.AppBuild != "" {
+			device.AppBuildUnavailable = ""
+		} else if s.AppSource != "" {
+			device.AppBuildUnavailable = deviceAppBuildUnknown
+		}
 		if acc != nil {
 			device.Steps, device.FailedSteps = acc.steps, acc.failed
 			device.FirstStepAt, device.LastStepAt = acc.first, acc.last
@@ -1641,5 +1658,9 @@ func buildReportDeviceExperience(record *storage.RunArchiveRecord, manifest *Run
 	if sessions != nil {
 		in.crashWatchReason = sessions.crashWatchReason
 	}
-	return acc.result(in)
+	experience := acc.result(in)
+	if experience != nil && manifest != nil {
+		experience.AppWarnings = deviceAppWarnings(manifest.Provenance)
+	}
+	return experience
 }

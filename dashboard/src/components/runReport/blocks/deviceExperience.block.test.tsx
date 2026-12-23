@@ -18,7 +18,7 @@ const fakeCapture = vi.fn(async (svg: SVGSVGElement, meta?: FigureMeta): Promise
 
 const experience: RunArchiveDeviceExperience = {
   devices: [
-    { name: 'Pixel 8', session_key: 'Mobile#0', group: 'Mobile', vuser_id: 0, started: true, provider: 'local', model: 'Pixel 8', os: 'Android 15', app_build_unavailable: 'app build not recorded', network_unavailable: 'no network shaping was recorded for the device\'s steps', steps: 12, failed_steps: 1, first_step_at: '2026-12-22T10:00:00Z', last_step_at: '2026-12-22T10:05:30Z', crashes: 0, not_responding: 0, evidence: { videos: 1, screenshots: 2, logs: 1 } },
+    { name: 'Pixel 8', session_key: 'Mobile#0', group: 'Mobile', vuser_id: 0, started: true, provider: 'local', model: 'Pixel 8', os: 'Android 15', app_id: 'com.example.app', app_version: '4.2.0', app_build: '120', app_source: 'provider', network_unavailable: 'no network shaping was recorded for the device\'s steps', steps: 12, failed_steps: 1, first_step_at: '2026-12-22T10:00:00Z', last_step_at: '2026-12-22T10:05:30Z', crashes: 0, not_responding: 0, evidence: { videos: 1, screenshots: 2, logs: 1 } },
     { name: 'Mobile, VUser 1', session_key: 'Mobile#1', group: 'Mobile', vuser_id: 1, started: false, failure_reason: 'no device available', app_build_unavailable: 'app build not recorded', network_unavailable: 'the session never started', steps: 1, failed_steps: 1, crashes_unavailable: 'the session never started', evidence: { videos: 0, screenshots: 0, logs: 0, unavailable: 'the session never started' } },
   ],
   timings: [
@@ -36,7 +36,8 @@ const experience: RunArchiveDeviceExperience = {
 describe('device experience block', () => {
   it('states every table as the section does, a value with no source as "not available" and why', () => {
     const tables = deviceExperienceTables(experience, 'UTC')
-    expect(tables.devices.rows[0]).toEqual(['Pixel 8', 'Ran', 'local', 'Pixel 8', 'Android 15', 'not available: app build not recorded', 'not available: no network shaping was recorded for the device\'s steps', '10:00:00–10:05:30'])
+    expect(tables.devices.rows[0]).toEqual(['Pixel 8', 'Ran', 'local', 'Pixel 8', 'Android 15', 'com.example.app 4.2.0 (120), from the provider', 'not available: no network shaping was recorded for the device\'s steps', '10:00:00–10:05:30'])
+    expect(tables.devices.rows[1][5]).toBe('not available: app build not recorded')
     // The never-started device: its failure, and in no timing, resource or chart.
     expect(tables.devices.rows[1].slice(0, 3)).toEqual(['Mobile, VUser 1', 'Never started: no device available', '—'])
     expect(tables.outcomes.rows[1]).toEqual(['Mobile, VUser 1', '1', '1', 'not available: the session never started', 'not available: the session never started', 'not available: the session never started'])
@@ -82,6 +83,10 @@ describe('device experience block', () => {
     // A figure that rounds to zero is an unsigned zero, as the server prints it.
     expect(evenFixed(-0.02, 1)).toBe('0.0')
     expect(evenFixed(-0.04, 0)).toBe('0')
+  })
+
+  it('starts its notes with the apps that ran in more than one build', () => {
+    expect(deviceExperienceNotes({ ...experience, app_warnings: ['Two builds ran.'], devices_omitted: 1 })[0]).toBe('Two builds ran.')
   })
 
   it('states the section\'s notes word for word, its bounds first, and lists the evidence files in a table', () => {

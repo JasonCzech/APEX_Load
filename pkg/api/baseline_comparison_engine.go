@@ -78,6 +78,7 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 	sort.SliceStable(summaries, func(i, j int) bool { return summaries[i].Timestamp.Before(summaries[j].Timestamp) })
 	r := &baselineComparisonRun{population: request.Population, originalGroups: map[string]string{}, identity: baselineRunInfo(t), manifest: manifest, transactions: map[baselineTransactionKey]map[int]*baselineTransactionAccumulator{}, resources: map[string]baselineResourceSeries{}}
 	r.identity.ArchiveAvailable = true
+	r.identity.AppVersion, r.identity.AppBuild = runAppVersion(manifest.Provenance.DeviceApps)
 	if warning := controllerFailoverComparisonWarning(manifest.Continuity); warning != "" {
 		r.warnings = append(r.warnings, warning)
 	}
@@ -471,6 +472,9 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 		right = maskRunArchiveProvenance(*b.manifest.InitialProvenance)
 	}
 	result := []BaselineSetupDifference{}
+	// Two app builds are what a comparison is for, not a setup difference.
+	currentRuntime, baselineRuntime := runtimeSettingsWithoutDeviceApp(a.manifest.Provenance.RuntimeSettings), runtimeSettingsWithoutDeviceApp(b.manifest.Provenance.RuntimeSettings)
+	left.RuntimeSettings, right.RuntimeSettings = runtimeSettingsWithoutDeviceApp(left.RuntimeSettings), runtimeSettingsWithoutDeviceApp(right.RuntimeSettings)
 	// addShown compares x with y and, when they differ, displays dx and dy.
 	addShown := func(field string, x, y, dx, dy any, known bool, show bool) {
 		sx, _ := json.Marshal(x)
@@ -525,8 +529,8 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 			fields[prefix+"iterations"] = g.Iterations
 			fields[prefix+"initialization"] = g.Initialization
 			fields[prefix+"generator placement"] = g.Assignment
-			if g.RuntimeSettings != nil {
-				encoded, _ := json.Marshal(g.RuntimeSettings)
+			if runtime := runtimeSettingsWithoutDeviceApp(g.RuntimeSettings); runtime != nil {
+				encoded, _ := json.Marshal(runtime)
 				var values map[string]any
 				_ = json.Unmarshal(encoded, &values)
 				for key, value := range values {
@@ -571,8 +575,8 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 	currentGroups, baselineGroups := maskRunArchiveProvenance(a.manifest.Provenance).Groups, maskRunArchiveProvenance(b.manifest.Provenance).Groups
 	addShown("Current run group configuration changes", groupFields(left.Groups, false), groupFields(currentGroups, false), groupFields(left.Groups, true), groupFields(currentGroups, true), a.manifest.InitialProvenance != nil, true)
 	addShown("Baseline group configuration changes", groupFields(right.Groups, false), groupFields(baselineGroups, false), groupFields(right.Groups, true), groupFields(baselineGroups, true), b.manifest.InitialProvenance != nil, true)
-	add("Current run runtime changes", left.RuntimeSettings, a.manifest.Provenance.RuntimeSettings, a.manifest.InitialProvenance != nil, false)
-	add("Baseline runtime changes", right.RuntimeSettings, b.manifest.Provenance.RuntimeSettings, b.manifest.InitialProvenance != nil, false)
+	add("Current run runtime changes", left.RuntimeSettings, currentRuntime, a.manifest.InitialProvenance != nil, false)
+	add("Baseline runtime changes", right.RuntimeSettings, baselineRuntime, b.manifest.InitialProvenance != nil, false)
 	return result
 }
 

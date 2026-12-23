@@ -227,6 +227,7 @@ var routeClassificationTable = map[string]routeClassSpec{
 	"POST /api/v1/scripts/import/wsdl":                                                                {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/import/{id}/assets/upload":                                                  {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/import/{id}/java-classpath/upload":                                          {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
+	"POST /api/v1/scripts/import/{id}/device-app/upload":                                              {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/import/{id}/java-compile":                                                   {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/secret-bindings/apply":                                                      {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},
 	"POST /api/v1/scripts/secret-references/rebind":                                                   {Class: routeClassPrimary, AuthProfile: routeAuthGeneric},

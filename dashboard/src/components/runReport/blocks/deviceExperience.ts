@@ -1,3 +1,4 @@
+import { appBuildText } from '../../deviceAppText'
 import type { FigureLegendItem } from './captureFigure'
 import type { DeviceExperienceDevice, DeviceExperienceEvidence, DeviceExperienceResource, DeviceExperienceTiming, DeviceExperienceValue, RunArchiveDeviceExperience, RunArchiveReport } from '../../../types'
 import { deviceExperienceReportAvailable } from './availability'
@@ -116,6 +117,16 @@ function identity(device: DeviceExperienceDevice, value: string | undefined, rea
   return (value ?? '').trim() ? value! : notAvailable(reason)
 }
 
+const APP_SOURCES: Record<string, string> = { provider: 'from the provider', device: 'read from the device', declared: 'declared in the script' }
+
+/** The app build a device opened and where its version came from. */
+function appText(device: DeviceExperienceDevice): string {
+  const build = appBuildText(device.app_version, device.app_build)
+  const source = APP_SOURCES[device.app_source ?? '']
+  const text = build ? `${build}${source ? `, ${source}` : ''}` : notAvailable(device.app_build_unavailable)
+  return `${device.app_id ?? ''} ${text}`.trim()
+}
+
 /**
  * The zone a time column names: the IANA zone as given (Etc/UTC stays
  * Etc/UTC, as the server names it), or UTC when there is none.
@@ -162,7 +173,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     identity(device, device.provider, 'not recorded'),
     identity(device, device.model, 'not reported'),
     identity(device, device.os, 'not reported'),
-    notAvailable(device.app_build_unavailable),
+    appText(device),
     device.networks?.length ? device.networks.join(', ') : notAvailable(device.network_unavailable),
     device.first_step_at ? `${clock(device.first_step_at, timeZone)}–${clock(device.last_step_at ?? device.first_step_at, timeZone)}` : notAvailable('no step ran'),
   ])
@@ -207,7 +218,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     sourcesText(resource),
   ])
   return {
-    devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', 'App build', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
+    devices: { caption: 'Devices', columns: columns(['Device', 'Status', 'Provider', 'Model', 'OS', 'App', 'Network', `Active (${zoneName(timeZone)})`], []), rows: deviceRows },
     outcomes: { caption: 'Device outcomes', columns: columns(['Device', 'Steps', 'Failed', 'Crashes', 'Not responding', 'Evidence'], [false, true, true, true, true, false]), rows: outcomeRows },
     timings: { caption: 'Step timings', columns: columns(['Device', 'Step', 'Runs', 'Failed', 'No UI time', 'UI P50 (ms)', 'UI P90 (ms)', 'UI P95 (ms)', 'Within target', 'Target (ms)', 'Launch'], [false, false, true, true, true, true, true, true, true, true, false]), rows: timingRows },
     resources: { caption: 'Device resources', columns: columns(['Device', 'Samples', 'CPU avg (%)', 'CPU max (%)', 'Memory max (MB)', 'Memory growth (MB)', 'Battery drop (points)', 'Janky frames (%)', 'Sources'], [false, true, true, true, true, true, true, true, false]), rows: resourceRows },
@@ -225,7 +236,7 @@ const isAre = (n: number) => n === 1 ? 'is' : 'are'
  * devices, so a block's note bound cuts those.
  */
 export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): string[] {
-  const notes: string[] = []
+  const notes: string[] = [...(experience.app_warnings ?? [])]
   if ((experience.devices_omitted ?? 0) > 0) notes.push(`${countNoun(experience.devices_omitted!, 'more device VUser is', 'more device VUsers are')} not listed (past the report's device bound).`)
   const omittedRuns = experience.timings_omitted_runs ?? 0
   if (omittedRuns > 0) notes.push(`${countNoun(omittedRuns, 'run', 'runs')} of device and step rows past the report's ${MAX_TIMINGS} ${isAre(omittedRuns)} not timed.`)

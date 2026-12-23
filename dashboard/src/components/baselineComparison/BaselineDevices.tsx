@@ -1,4 +1,4 @@
-import { deviceComparisonRows, deviceMeasurementText, deviceRowElementId, type ComparisonSnapshot, type RunIdentity } from './model'
+import { deviceComparisonRows, deviceMeasurementText, deviceRowElementId, runAppSuffix, type ComparisonSnapshot, type RunIdentity } from './model'
 
 // BaselineDevices lists the compared runs' device observers (MP7.2): each device's steps (UI time, or launch time on a
 // launch step) and its whole run (memory maximum, crashes), paired by device label and step name. A device or step only
@@ -8,11 +8,11 @@ import { deviceComparisonRows, deviceMeasurementText, deviceRowElementId, type C
 export default function BaselineDevices({ snapshot }: { snapshot: Pick<ComparisonSnapshot, 'devices' | 'baselines'> & Partial<Pick<ComparisonSnapshot, 'current'>> }) {
   const rows = deviceComparisonRows(snapshot)
   if (!rows.length) return null
-  const columnName = (run: RunIdentity) => run.release_name ? `${run.release_name} · ${run.name || run.id}` : run.name || run.id
+  const columnName = (run: RunIdentity) => `${run.release_name ? `${run.release_name} · ` : ''}${run.name || run.id}${runAppSuffix(run)}`
   return <section className="run-report-panel" aria-label="Device comparison">
     <h2>Devices</h2>
     <p className="run-report-muted">Each device observer's steps and whole run, over each whole run. Rows pair by device label and step (by label, group and VUser when a label is shared); a device or step only one run has, and a row whose VUser drove several devices or that mixes cold and warm launches, is listed but not judged. Acceptance metrics device UI P90 and device launch P90 need 100 UI times on each side.</p>
-    <div className="bc-table-scroll"><table data-table-pagination="off"><thead><tr><th scope="col">Device</th><th scope="col">Step</th><th scope="col">Current</th>{snapshot.baselines.map(run => <th scope="col" key={run.id}>{columnName(run)}</th>)}</tr></thead><tbody>
+    <div className="bc-table-scroll"><table data-table-pagination="off"><thead><tr><th scope="col">Device</th><th scope="col">Step</th><th scope="col">Current{runAppSuffix(snapshot.current)}</th>{snapshot.baselines.map(run => <th scope="col" key={run.id}>{columnName(run)}</th>)}</tr></thead><tbody>
       {rows.map(row => <tr key={row.id} id={deviceRowElementId(row.id)} tabIndex={-1}>
         <th scope="row">{row.device ?? row.group}{row.device && row.group ? <small className="bc-document-tuple">{row.group}</small> : null}</th>
         <td>{row.name}</td>

@@ -92,6 +92,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 	"cell":      func(row BaselineComparisonRow, id string) BaselineComparisonCell { return row.Baselines[id] },
 	"documents": baselineBrowserDocumentRows,
 	"tuple":     baselineBrowserDocumentTuple,
+	"appBuild":  func(run BaselineRunIdentity) string { return deviceAppBuildText(run.AppVersion, run.AppBuild) },
 	"documentChange": func(row protocol.BrowserDocumentComparison) string {
 		if !row.Comparable || row.DeltaP75 == nil {
 			return "Not compared: " + row.Reason
@@ -102,7 +103,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 {{if .Report.BaselineComparison}}{{$c := .Report.BaselineComparison}}<p>Advisory comparison {{$c.ID}} · rule {{$c.RuleVersion}} · {{$c.CreatedAt}}</p>
 {{range javaLines $c}}<p>{{.}}</p>{{end}}
 {{with $c.Verdict}}<p><strong>Regression verdict: {{tokenLabel .Status}}</strong> · {{.Evaluated}} evaluated · {{.Unavailable}} unavailable</p>{{range .Evidence}}<p>{{.Metric}}: {{tokenLabel .Status}} · row {{.RowID}} · baseline {{.BaselineID}} · current {{observed .Current}} / baseline {{observed .Baseline}} · {{.Reason}}</p>{{end}}{{end}}
-<p>Current run: {{$c.Current.Name}} · {{$c.Current.ReleaseName}}</p>
+<p>Current run: {{$c.Current.Name}} · {{$c.Current.ReleaseName}}{{with appBuild $c.Current}} · app {{.}}{{end}}</p>
 {{range $c.Warnings}}<p>{{.}}</p>{{end}}
 <h3>Whole-run telemetry health</h3>{{range $c.Telemetry}}<p>Run {{.RunID}} · retained intervals {{.RetainedIntervals}} · classified {{.HealthIntervals}} · coverage {{observed .HealthCoveragePct}}% · breached classified intervals {{observed .BreachedIntervalPct}}% · peak observed drop counter {{with .DroppedResults}}{{.}}{{else}}Unavailable{{end}} · maximum sample age {{observed .MaxSampleAgeMs}} ms</p>{{range .Warnings}}<p>{{.}}</p>{{end}}{{end}}{{range $c.TelemetryComparisons}}<p>{{telemetryComparisonLine .}}</p>{{end}}
 {{range $c.Findings}}<p><strong>{{tokenLabel .Status}} · {{.Category}}</strong> · baseline {{.BaselineID}}: {{.Message}}</p>{{else}}<p>No configured change threshold exceeded.</p>{{end}}
@@ -113,7 +114,7 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 <p>Minimum evidence: 100 successful samples for mean/P95; 1,000 for P99. Resources: 10 samples and 80% window coverage. Baseline zero: percentage unavailable. Stable windows exclude pauses and the first 30 seconds, with at least 60 seconds remaining.</p>
 {{range $key, $value := $c.Policy.GroupMappings}}<p>Group mapping: {{$key}} → {{$value}}</p>{{end}}
 {{range $c.Policy.ResourceMappings}}<p>Resource mapping: {{.Identity}} · run {{.RunID}} · {{.Kind}} / {{.Unit}} · {{.Aggregation}} over {{len .Keys}} sources · absolute threshold {{.AbsoluteThreshold}}.</p>{{end}}
-{{range $c.Baselines}}{{$id := .ID}}{{$ref := .}}<div style="break-before:page"><h3 class="baseline-reference">Reference: {{.Name}} · {{.ReleaseName}}</h3><p>{{.ID}} · {{.Status}}</p>
+{{range $c.Baselines}}{{$id := .ID}}{{$ref := .}}<div style="break-before:page"><h3 class="baseline-reference">Reference: {{.Name}} · {{.ReleaseName}}{{with appBuild .}} · app {{.}}{{end}}</h3><p>{{.ID}} · {{.Status}}</p>
 <h4>Transactions — successful latency in milliseconds</h4><table><thead><tr><th>Transaction / group / load window</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>
 {{range $c.Transactions}}{{$b := cell . $id}}<tr><td>{{.Name}} / {{.Group}}{{with .Window}} / {{printf "%.0f" .Load}} VUsers, {{printf "%.0f–%.0f s" .StartSeconds .EndSeconds}}{{end}}</td><td>{{transaction .Current}}</td><td>{{transaction $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
 <h4>Resources — recorded means</h4><p>Prometheus means describe settled evaluations on the saved grid. Missing cells reduce coverage; evaluation levels do not reconstruct rates, totals or request percentiles.</p><table><thead><tr><th>Resource</th><th>Current</th><th>Baseline</th><th>Evidence</th></tr></thead><tbody>{{range $c.Resources}}{{$b := cell . $id}}<tr><td>{{.Name}} ({{.Source}}), {{.Unit}}{{with .Provider}} · query {{.QueryID}} · {{.BackendProfile}} · {{.Statistic}} · {{.EvaluationStepSeconds}}s grid · {{.Dimensions}}{{end}}</td><td>{{measurement .Current}}</td><td>{{measurement $b.Measurement}} · {{delta $b}}</td><td>{{join $b.Qualification "; "}}</td></tr>{{end}}</tbody></table>
@@ -121,6 +122,24 @@ var baselineComparisonTemplate = template.Must(template.New("baseline-comparison
 {{with documents $c $id}}<h4>Browser documents — p75 of qualified final document measurements</h4><p>Compared only when algorithm, unit, lifecycle phase, frame scope, engine, device profile and runtime cohort all match; otherwise the first difference is named. Soft navigations: {{$c.BrowserSoftNavigation}} (not measured as navigations). Legacy action summaries are not compared here.</p><table><thead><tr><th>Metric tuple</th><th>Current p75</th><th>Baseline p75</th><th>Comparison</th></tr></thead><tbody>{{range .}}<tr><td>{{tuple .}}</td><td>{{observed .CurrentP75}} · n={{.CurrentFinal}}</td><td>{{observed .BaselineP75}} · n={{.BaselineFinal}}</td><td>{{documentChange .}}</td></tr>{{end}}</tbody></table>{{end}}
 <h4>Setup differences</h4>{{range $c.Setup}}{{if eq .BaselineID $id}}<p><strong>{{.Field}}: {{tokenLabel .Status}}</strong> · current {{.Current}} · baseline {{.Baseline}}</p>{{end}}{{end}}</div>{{end}}
 {{end}}{{else}}<p>No saved baseline comparison selected.</p>{{end}}`))
+
+// baselineAppBuild is one compared run's app build, for the printed exports.
+type baselineAppBuild struct{ label, run, runID, build string }
+
+// baselineAppBuilds lists the compared runs that measured a known app build.
+func baselineAppBuilds(c *BaselineComparisonSnapshot) []baselineAppBuild {
+	var out []baselineAppBuild
+	add := func(label string, run BaselineRunIdentity) {
+		if build := deviceAppBuildText(run.AppVersion, run.AppBuild); build != "" {
+			out = append(out, baselineAppBuild{label: label, run: run.Name, runID: run.ID, build: build})
+		}
+	}
+	add("Current run", c.Current)
+	for _, baseline := range c.Baselines {
+		add("Baseline", baseline)
+	}
+	return out
+}
 
 func baselineComparisonReportRenderer() reportSectionRenderer {
 	return reportSectionRenderer{
@@ -138,6 +157,9 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			}
 			c := d.Report.BaselineComparison
 			*lines = append(*lines, "Snapshot "+c.ID+" / "+c.RuleVersion)
+			for _, line := range baselineAppBuilds(c) {
+				*lines = append(*lines, line.label+" "+line.run+": app "+line.build)
+			}
 			*lines = append(*lines, baselineJavaHTTPReportLines(c)...)
 			if c.Verdict != nil {
 				*lines = append(*lines, "Regression verdict: "+c.Verdict.Status)
@@ -179,6 +201,11 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			c := d.Report.BaselineComparison
 			if c == nil {
 				return write("baseline_comparison", "", "status", "No saved baseline comparison selected")
+			}
+			for _, line := range baselineAppBuilds(c) {
+				if err := write("baseline_comparison", line.runID, "app_build", line.build); err != nil {
+					return err
+				}
 			}
 			if c.Verdict != nil {
 				verdict, _ := json.Marshal(c.Verdict)

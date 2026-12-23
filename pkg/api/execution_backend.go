@@ -132,21 +132,15 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	tr.setStopAtTriggeredLocked(test, false)
 	test.stopAtDurationAdjustFallback = false
 	test.stopAtContinuityDirty = false
-	if test.StopAt != nil && !test.StopAt.IsZero() {
-		if snap, stopErr := recomputeManagedTestDurationForStopAtLocked(test, atMicrosecond(time.Now().UTC())); stopErr != nil {
-			tr.mu.Unlock()
-			tr.failTestBeforeRunAndLog(test, stopErr.Error())
-			return
-		} else if snap.applied && test.Duration != snap.duration {
-			if saveErr := tr.saveManagedTestRecord(test); saveErr != nil {
-				restoreManagedTestDurationSnapshotLocked(test, snap)
-				tr.mu.Unlock()
-				tr.failTestBeforeRunAndLog(test, fmt.Sprintf("persist stop_at duration before startup: %v", saveErr))
-				return
-			}
-		}
-	}
 	tr.mu.Unlock()
+	if err := tr.uploadDeviceApps(executionCtx, test); err != nil {
+		tr.failTestBeforeRunAndLog(test, "device app: "+err.Error())
+		return
+	}
+	if err := tr.settleStopAtDuration(test, "startup"); err != nil {
+		tr.failTestBeforeRunAndLog(test, err.Error())
+		return
+	}
 	// Goal calibration probes the system under test before the load clock
 	// starts; a probe that fails only defers its group.
 	if err := tr.runPreRunGoalCalibration(executionCtx, test, false); err != nil {
@@ -530,6 +524,7 @@ func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, incl
 			provenance.Inputs = maskRunInputsSnapshot(snapshot.initialArchiveProvenance.Inputs)
 		}
 	}
+	provenance.DeviceApps = declaredRunDeviceApps(snapshot)
 	captureBaselineComparisonMetadata(&provenance, snapshot)
 	provenance.BaselinePinned = snapshot.BaselinePinned
 	provenance.BaselinePinnedAt = snapshot.BaselinePinnedAt

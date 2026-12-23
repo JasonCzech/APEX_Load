@@ -588,6 +588,46 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Implications: "The options become capabilities, and what the script writes in `config.appium.capabilities` wins over them. `config.appium.server_url` must be the cloud's own https hub with the account's user name and access key as user info, written as {{secret.NAME}} references: the same credentials read the session's details and recording from the cloud's API, and go to no other host. With `config.appium.evidence.video` on, the cloud's own recording is fetched when the virtual user ends, waiting up to two minutes for all its sessions together; the cloud keeps its copy under its own retention, even when the run withholds it because a secret was typed. A governed run fetches it only when its target policy also allows the cloud's API and download hosts. A script that sets a cloud or an option needs a generator that advertises device_cloud_v1. Both adapters are written from the clouds' public documentation and tested against fake servers only.",
 	},
 	{
+		Path:         "config.appium.app.ref",
+		WhatItDoes:   "Names the app build the device session opens, as `appium:app`. On `browserstack` it is `bs://<id>` or the app's custom id, on `kobiton` `kobiton-store:<app id>` or `kobiton-store:v<version id>`; with `generic` and `local` it is a path or URL the Appium server can read. {{secret.NAME}} is the only reference resolved in it.",
+		Implications: "An app that `config.appium.capabilities` names wins, even when it is another one, so remove it there before you set or override this. A reference the server or cloud no longer has fails the session when it opens, and the error names the reference. The run report shows a URL without its user info and query, and a path as its file name. Not together with `config.appium.app.file`; an override of the reference replaces the script's file for that run. A script that sets any `config.appium.app` key needs a generator that advertises device_app_v1.",
+	},
+	{
+		Path:         "config.appium.app.file.file_name",
+		WhatItDoes:   "An .apk or .ipa of at most 256 MiB uploaded to the project. The controller sends it to the script's device cloud after the run is admitted and before any generator starts, once per account and file however many groups and devices use it, and the sessions open the reference the cloud answers.",
+		Implications: "Only `browserstack` and `kobiton` take uploads; with `generic` or `local`, put the file where the Appium server can read it and use `config.appium.app.ref`. The file goes only to the provider the script names. Its size and SHA-256 are checked as it is sent: a file that changed or is missing fails the run before it starts, as a refused upload does. A governed run needs the cloud's API host in its target policy (and for kobiton the host of the upload link). Uploading follows the clouds' public documentation and is tested against fake servers only.",
+	},
+	{
+		Path:         "config.appium.app.file.storage_ref",
+		WhatItDoes:   "Names the app file in this controller's storage, in the script's own project.",
+		Implications: "The app upload answers it; do not write it by hand. A file of another project is refused.",
+	},
+	{
+		Path:         "config.appium.app.file.sha256",
+		WhatItDoes:   "The app file's SHA-256 in lowercase hex, as the upload answered it.",
+		Implications: "The controller checks it while it sends the file, and the provider never receives the whole of a file that differs. The run's provenance records it.",
+	},
+	{
+		Path:         "config.appium.app.file.size_bytes",
+		WhatItDoes:   "The app file's size in bytes, as the upload answered it.",
+		Implications: "At most 268435456 (256 MiB). Checked with the SHA-256 as the file is sent.",
+	},
+	{
+		Path:         "config.appium.app.id",
+		WhatItDoes:   "The app's bundle id (iOS) or package name (Android), such as com.example.shop.",
+		Implications: "An app launch step without a bundle_id, crash detection and the app metrics use it when the capabilities name no appium:appPackage or appium:bundleId. Plain text only: the run report shows it.",
+	},
+	{
+		Path:         "config.appium.app.version",
+		WhatItDoes:   "The app's version as your pipeline knows it, for the run report and baselines.",
+		Implications: "It is used only when nothing better is found: the device cloud's session details come first, then the version and build the Android device reports with the `local` provider (which needs mobile: shell on that server), then this. The report says which one it was. Plain text only, at most 64 characters.",
+	},
+	{
+		Path:         "config.appium.app.build",
+		WhatItDoes:   "The app's build number as your pipeline knows it, for the run report and baselines.",
+		Implications: "Used with `config.appium.app.version`, under the same rule: a version from the provider or device replaces both.",
+	},
+	{
 		Path:         "config.appium.timing.settle",
 		WhatItDoes:   "How taps and app launches are timed. `auto` times each tap until the next screen is ready: until the element in the step's params.ready is found, or else until the screen changes and stops changing; an app launch only when it names its ready element. `stable` does the same. `none` times the whole step, as before settle timing.",
 		Implications: "A settled step's time is what a person waited for: from sending the command to the first screen read showing the settled state, less one Appium server round trip. Finding the element first, the server round trip and the reads that confirm the screen stayed the same are left out of the step and of the transactions around it. The screen read just before the command is the one the step leaves: it must change before stability counts, so a tap that leaves the screen exactly as it was while it waits on a slow backend is not taken as settled. Any visible change counts as the next screen, though (a button the tap disables, an inline status label, focus or a ticked box), so name the next screen's element in params.ready on any tap that waits on a backend. A step whose screen never changes in its wait fails as a timeout, since a backend slower than the wait must not read as fast: set params.settle none on a step that leaves the screen as it is, such as a tap on the selected tab. A screen that never stops changing (a carousel, a clock, or a spinner with the screenshot probe) never settles and fails the step as a timeout, which is not retried, since the tap was carried out: name the element that shows the screen is ready in params.ready. A spinner APEX recognizes (an Android ProgressBar reporting 0 or an empty level, or an iOS activity indicator not 'Progress halted', the English value) is a loading screen, never the settled one; other loading animations (pull-to-refresh, Lottie, skeleton shimmer, Flutter) look like a still screen and settle the step, so use params.ready on them; a spinner followed by the same screen is timed to that screen's return, whether it was a refresh or a failed request. A progress bar showing a level is screen content, so one that pauses mid-load for the window settles the step; name the loaded screen's element in params.ready for such screens. App launches are timed this way only when they name their ready element; name one only the next screen has. Typing and mobile commands can settle with params.settle; waits, screenshots and closing an app always time the whole step.",

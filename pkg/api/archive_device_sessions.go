@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +27,8 @@ const (
 	// maxDeviceSessionAttempts bounds the Appium VUsers the report follows
 	// while it reads the transactions.
 	maxDeviceSessionAttempts = 1 << 16
+	// maxDeviceSessionBuilds bounds the app builds kept per VUser.
+	maxDeviceSessionBuilds = 8
 )
 
 // DeviceSession is one device observer VUser's latest session record
@@ -48,9 +52,16 @@ type DeviceSession struct {
 	// a SHA-256 over a fixed prefix and the udid the server reported.
 	DeviceTag string `json:"device_tag,omitempty"`
 	// AppPackage is the app the device metrics describe, and AppPackageFrom
-	// where it came from ("capabilities" or "current_package").
+	// where it came from ("capabilities", "app_id" or "current_package").
 	AppPackage     string `json:"app_package,omitempty"`
 	AppPackageFrom string `json:"app_package_from,omitempty"`
+	// AppID, AppVersion and AppBuild name the app build the session opened,
+	// and AppSource where the version and build came from ("provider",
+	// "device", "declared" or "unknown").
+	AppID      string `json:"app_id,omitempty"`
+	AppVersion string `json:"app_version,omitempty"`
+	AppBuild   string `json:"app_build,omitempty"`
+	AppSource  string `json:"app_source,omitempty"`
 	// MetricSources says, per device metric, which source the sampler kept
 	// (and whether the value is the app's or the device's, with any note
 	// and app note), or why the metric is unavailable; nil when metrics
@@ -92,12 +103,64 @@ type deviceSessionKey struct {
 type deviceSessionRow struct {
 	record deviceprovider.SessionRecord
 	at     time.Time
+	// builds are the app builds the VUser's sessions opened: a renewed or
+	// parallel session can open another than the latest record names.
+	builds []deviceSessionBuild
+}
+
+// deviceSessionBuild is the app build one session named. ref is the
+// provider's session id, whose later record replaces an earlier one.
+type deviceSessionBuild struct {
+	provider, ref, appID, version, build, source string
+	at                                           time.Time
+}
+
+func (b deviceSessionBuild) sameBuild(other deviceSessionBuild) bool {
+	return b.provider == other.provider && b.appID == other.appID && b.version == other.version && b.build == other.build && b.source == other.source
+}
+
+// addBuild keeps the build a record names, and reports whether there was
+// room for it.
+func (r *deviceSessionRow) addBuild(record deviceprovider.SessionRecord, at time.Time) bool {
+	if record.AppSource == "" {
+		return true
+	}
+	named := deviceSessionBuild{provider: record.Provider, ref: record.ProviderRef, appID: record.AppID, version: record.AppVersion, build: record.AppBuild, source: record.AppSource, at: at}
+	for i := range r.builds {
+		if have := r.builds[i]; have.ref == named.ref && (named.ref != "" || have.sameBuild(named)) {
+			if !at.Before(have.at) {
+				r.builds[i] = named
+			}
+			return true
+		}
+	}
+	if len(r.builds) >= maxDeviceSessionBuilds {
+		// Sessions of one build need only one place.
+		if slices.ContainsFunc(r.builds, named.sameBuild) {
+			return true
+		}
+		spare := -1
+		for i, have := range r.builds {
+			if slices.ContainsFunc(r.builds[i+1:], have.sameBuild) {
+				spare = i
+				break
+			}
+		}
+		if spare < 0 {
+			return false
+		}
+		r.builds = slices.Delete(r.builds, spare, spare+1)
+	}
+	r.builds = append(r.builds, named)
+	return true
 }
 
 type archiveDeviceSessionAccumulator struct {
 	rows map[deviceSessionKey]deviceSessionRow
 	// omitted counts the VUsers past maxDeviceSessions.
 	omitted map[deviceSessionKey]struct{}
+	// buildsDropped: a listed VUser opened more than maxDeviceSessionBuilds.
+	buildsDropped bool
 	// flushDropped counts the session records flushed at a VUser's end
 	// that a window's device summary left out (past
 	// protocol.MaxDeviceSummarySessions or shed for size on a generator, or
@@ -281,10 +344,40 @@ func (a *archiveDeviceSessionAccumulator) keep(group string, vuser int, at time.
 		}
 		return
 	}
-	if seen && at.Before(existing.at) {
-		return
+	if !existing.addBuild(record, at) {
+		a.buildsDropped = true
 	}
-	a.rows[key] = deviceSessionRow{record: record, at: at}
+	if !seen || !at.Before(existing.at) {
+		existing.record, existing.at = record, at
+	}
+	a.rows[key] = existing
+}
+
+// groupBuild is an app build and the group of the VUser that opened it.
+type groupBuild struct {
+	group string
+	deviceSessionBuild
+}
+
+// appBuilds is each listed VUser's distinct app builds, by group, VUser,
+// then time; incomplete when some sessions' builds are left out.
+func (a *archiveDeviceSessionAccumulator) appBuilds() (builds []groupBuild, incomplete bool) {
+	keys := slices.SortedFunc(maps.Keys(a.rows), func(x, y deviceSessionKey) int {
+		return cmp.Or(strings.Compare(x.group, y.group), cmp.Compare(x.vuser, y.vuser))
+	})
+	for _, key := range keys {
+		var own []deviceSessionBuild
+		for _, build := range a.rows[key].builds {
+			if !slices.ContainsFunc(own, build.sameBuild) {
+				own = append(own, build)
+			}
+		}
+		slices.SortStableFunc(own, func(x, y deviceSessionBuild) int { return x.at.Compare(y.at) })
+		for _, build := range own {
+			builds = append(builds, groupBuild{group: key.group, deviceSessionBuild: build})
+		}
+	}
+	return builds, a.buildsDropped || a.omittedCount() > 0
 }
 
 // omittedCount is how many sessions the report leaves out: the VUsers past
@@ -334,6 +427,7 @@ func (a *archiveDeviceSessionAccumulator) result() []DeviceSession {
 			DeviceLabel: record.DeviceLabel, Platform: record.Platform, PlatformVersion: record.PlatformVersion,
 			Model: record.Model, Manufacturer: record.Manufacturer, Screen: record.Screen, DeviceTag: record.DeviceTag,
 			AppPackage: record.AppPackage, AppPackageFrom: record.AppPackageFrom,
+			AppID: record.AppID, AppVersion: record.AppVersion, AppBuild: record.AppBuild, AppSource: record.AppSource,
 			MetricSources: maps.Clone(record.MetricSources),
 		})
 	}

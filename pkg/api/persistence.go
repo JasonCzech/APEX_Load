@@ -1610,6 +1610,19 @@ func isPreExecutionTestStatus(status string) bool {
 	}
 }
 
+// olderQueueStatus reports a stored status the run left for its current one:
+// it entered the queue, or it left the queue for its review.
+func olderQueueStatus(current, stored string) bool {
+	stored = strings.ToUpper(strings.TrimSpace(stored))
+	switch strings.ToUpper(strings.TrimSpace(current)) {
+	case "PENDING":
+		return stored == "QUEUED" || stored == "SHAKEOUT_REVIEW"
+	case "SHAKEOUT_REVIEW":
+		return stored == "QUEUED" || stored == "PENDING"
+	}
+	return false
+}
+
 func (tr *TestRunner) bumpGrantStateSeqIfGenerationTrackedLocked(
 	test *ManagedTest,
 	prevStatus string,
@@ -1687,9 +1700,7 @@ func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecor
 				if curPS == "in_window" && recPS != "in_window" {
 					return true
 				}
-				if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-					(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) &&
-					curPS == recPS {
+				if olderQueueStatus(test.Status, record.Status) && curPS == recPS {
 					return true
 				}
 			}
@@ -1699,14 +1710,12 @@ func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecor
 			if recPS == "in_window" || recPS == "bound_idle" || recPS == "granted" {
 				return true
 			}
-			if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-				(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) {
+			if olderQueueStatus(test.Status, record.Status) {
 				return true
 			}
 		}
 		if curPS == "bound_idle" && test.durableExecutionGeneration == 0 &&
-			strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-			(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) &&
+			olderQueueStatus(test.Status, record.Status) &&
 			recPS == curPS && record.ExecutionSlot == test.executionSlot {
 			return true
 		}
@@ -2218,6 +2227,7 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 		if next.QueuePosition == 0 && prev.QueuePosition > 0 {
 			next.QueuePosition = prev.QueuePosition
 		}
+		next.recheckDeviceApps = next.recheckDeviceApps || prev.recheckDeviceApps
 		if strings.TrimSpace(next.PendingReason) == "" && strings.TrimSpace(prev.PendingReason) != "" &&
 			!pendingPromotionReasonMustRemainVisible(prev.PendingReason) {
 			next.PendingReason = prev.PendingReason
@@ -2729,6 +2739,12 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	for index := range groups {
 		if index < len(test.Groups) {
 			groups[index].ParameterOverrideSources = cloneParameterOverrideSources(test.Groups[index].ParameterOverrideSources)
+			if groups[index].Name == test.Groups[index].Name {
+				// What a staged run's generators were assigned, and what
+				// saves another upload; it is used only while it is the
+				// script's file.
+				groups[index].DeviceApp = test.Groups[index].DeviceApp
+			}
 		}
 		// The recompile used only protected references. Keep no recovered literal
 		// overlay in process memory; execution must resolve through the governed

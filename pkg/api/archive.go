@@ -369,6 +369,15 @@ type RunArchiveProvenance struct {
 	// for the Aura parity report when the run also has browser observers.
 	AuraHTTPRequests []RunArchiveAuraHTTPRequest `json:"aura_http_requests,omitempty"`
 
+	// DeviceApps are the app builds the run's device sessions opened: the
+	// scripts' own references and declared versions at Start, and what the
+	// sessions reported once the archive is finalized (MP1.2).
+	DeviceApps []RunArchiveDeviceApp `json:"device_apps,omitempty"`
+	// DeviceAppsIncomplete is set when DeviceApps may miss a build: the run
+	// had more device sessions or builds than are followed, or their records
+	// could not be read.
+	DeviceAppsIncomplete bool `json:"device_apps_incomplete,omitempty"`
+
 	// ExecutionGeneration is the HA execution lease generation of the term that
 	// ran the run when this provenance was captured (0 without a durable
 	// execution fence). Orphan recovery matches it to the durable run row.
@@ -1574,6 +1583,10 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 		cloned[i].ReplacedScriptSources = append([]string(nil), groups[i].ReplacedScriptSources...)
 		cloned[i].ReplacedScriptSourceTypes = maps.Clone(groups[i].ReplacedScriptSourceTypes)
 		cloned[i].LinkedDataPools = cloneLinkedDataPoolUses(groups[i].LinkedDataPools)
+		if upload := groups[i].DeviceApp; upload != nil {
+			copied := *upload
+			cloned[i].DeviceApp = &copied
+		}
 		cloned[i].DeclaredLiveTables = append([]DeclaredLiveTableUse(nil), groups[i].DeclaredLiveTables...)
 		cloned[i].runtimeSecretValues = nil
 	}

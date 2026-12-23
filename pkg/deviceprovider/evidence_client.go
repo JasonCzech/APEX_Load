@@ -127,9 +127,13 @@ func (c *evidenceClient) get(ctx context.Context, target *url.URL) (*http.Respon
 // yet, and an API that is busy, down or unreachable, answer ErrArtifactNotReady: the
 // caller asks again until its time runs out.
 func (c *evidenceClient) getJSON(ctx context.Context, path string, out any) error {
+	return c.getJSONFrom(ctx, c.api.JoinPath(path), out)
+}
+
+func (c *evidenceClient) getJSONFrom(ctx context.Context, target *url.URL, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, apiCallTimeout)
 	defer cancel()
-	response, err := c.get(ctx, c.api.JoinPath(path))
+	response, err := c.get(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -141,7 +145,11 @@ func (c *evidenceClient) getJSON(ctx context.Context, path string, out any) erro
 	default:
 		return fmt.Errorf("the device provider's API answered HTTP %d", response.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxAPIResponseBytes+1))
+	return decodeAnswer(response.Body, out)
+}
+
+func decodeAnswer(source io.Reader, out any) error {
+	body, err := io.ReadAll(io.LimitReader(source, maxAPIResponseBytes+1))
 	if err != nil {
 		return ErrArtifactNotReady
 	}
