@@ -7,7 +7,10 @@ import { rcaHypothesisAnnotation, rcaHypothesisFinding, rcaHypothesisNoteDraft }
 import {
   normalizeRcaAssessment,
   rcaErrorPatternAnchor,
+  rcaAnomalyCountText,
   rcaLargestChanges,
+  rcaPathText,
+  rcaReasonText,
   rcaPatternHypotheses,
   rcaSummaryLine,
   rcaTimelineOverlays,
@@ -89,6 +92,47 @@ describe('rcaLargestChanges', () => {
     expect(rcaLargestChanges(a).map(x => x.id)).toEqual(['anomaly-sym', 'anomaly-cpu'])
     expect(rcaLargestChanges(a, 1).map(x => x.id)).toEqual(['anomaly-sym'])
     expect(rcaLargestChanges(a, 0)).toEqual([])
+  })
+})
+
+describe('anomaly roles', () => {
+  // Checkout slowed because its payment did; the payment's own series moved
+  // the most, and its action's twice.
+  const withDetail = (recorded: boolean) => {
+    const a = assessment()
+    const base = a.anomalies[1]
+    const of = (id: string, series: string, role: string, peak_z: number) => ({ ...base, id, series, peak_z, ...(recorded ? { role } : {}) })
+    return { ...a, hypotheses: [], anomalies: [
+      of('act', 'action/POST /pay/p95_ms', 'detail', 90), of('act-2', 'action/POST /pay/p95_ms', 'detail', 80), of('total', 'dependency/http:pay/total_ms', 'detail', 85),
+      of('dep', 'dependency/http:pay/server_ms', 'cause', 40), of('tx', 'transaction/Checkout/p95_ms', 'symptom', 12),
+    ] }
+  }
+  it('leads with the symptom and the cause, and lists a series once', () => {
+    for (const recorded of [true, false]) {
+      expect(rcaLargestChanges(withDetail(recorded)).map(x => x.id)).toEqual(['tx', 'dep', 'act', 'total'])
+      expect(rcaTimelineOverlays(withDetail(recorded), [], 2).filter(o => o.kind === 'anomaly').map(o => o.id)).toEqual(['anomaly-tx', 'anomaly-dep'])
+      expect(rcaAnomalyCountText(withDetail(recorded))).toBe('2 and 3 of detail')
+    }
+    expect(rcaAnomalyCountText(assessment())).toBe('2')
+  })
+  it('judges actions of a run without transactions as symptoms', () => {
+    const a = withDetail(false)
+    expect(rcaLargestChanges({ ...a, anomalies: a.anomalies.filter(x => x.id !== 'tx') })[0].id).toBe('act')
+  })
+})
+
+describe('reason and path text', () => {
+  it('names signatures by their titles', () => {
+    expect(rcaReasonText('a supported cause lies behind this dependency: database_wait, pool_exhaustion')).toBe('A supported cause lies behind this dependency: database wait, pool exhaustion')
+  })
+  it('says a cause is not connected only when the engine did', () => {
+    const a = assessment()
+    const path = (path: string[], reasons: string[] = []) => rcaPathText(a, { path, confidence_reasons: reasons })
+    expect(path(['transaction:Checkout', 'service:SERVICE-1'])).toContain(' → cart-service')
+    expect(path(['service:SERVICE-1'])).toBe('cart-service (measured on it directly)')
+    expect(path([], a.hypotheses[1].confidence_reasons)).toBe('Not connected')
+    expect(path([], ['the run recorded no call from the symptom to any dependency, so nothing connects this one to it'])).toBe('Not connected')
+    expect(path([])).toBe('Not recorded')
   })
 })
 

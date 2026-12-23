@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { useApi } from '../../hooks/useApi'
 import type { RcaAnalysisResponse, ReportRootCauseSummary } from '../../types/rca'
-import { rcaSignatureLabel } from './rcaModel'
+import { rcaChangeCount, rcaSignatureLabel } from './rcaModel'
 
 // A queued or running analysis is polled from every 3 s, backing off to
 // every 15 s.
@@ -29,7 +29,7 @@ export function rcaSummaryWithResponse(summary: ReportRootCauseSummary, response
       validity: a.validity.verdict,
       top_hypothesis: top ? { id: top.id, rank: top.rank, title: rcaSignatureLabel(top.signature), confidence: top.confidence } : undefined,
       hypothesis_count: a.hypotheses.length,
-      anomaly_count: a.anomalies.length,
+      anomaly_count: rcaChangeCount(a),
       completed_at: response.completed_at,
       archive_changed: response.archive_changed,
       latest: undefined,

@@ -2,11 +2,13 @@ import type { RcaAssessment, RcaHypothesis } from '../../../types/rca'
 import {
   formatRcaDuration,
   formatRcaEffect,
+  rcaAnomalyCountText,
+  rcaChangeCount,
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaContributionText,
   rcaErrorDetails,
-  rcaHypothesisPath,
+  rcaPathText,
   rcaOriginLabel,
   rcaOutcomeLabel,
   rcaSeriesLabel,
@@ -42,7 +44,7 @@ export function presentedAssessment(ctx: Pick<BlockContext, 'rootCause'>): RcaAs
 
 /** The panel's line under the outcome: how to read it. */
 function explanation(assessment: RcaAssessment): string {
-  const changes = assessment.anomalies.length
+  const changes = rcaChangeCount(assessment)
   switch (assessment.outcome) {
     case 'supported':
       return `${assessment.hypotheses.length === 1 ? 'One hypothesis is' : `${assessment.hypotheses.length} hypotheses are`} ranked; the first explains the most symptoms. Each says what would disprove it.`
@@ -65,7 +67,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): 
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
     rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded',
-    rcaHypothesisPath(assessment, hypothesis) || 'Not connected',
+    rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
   ]
@@ -98,7 +100,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     snapshotFact('Analysis', `${rcaOriginLabel(response?.origin)} · revision ${response?.revision ?? assessment.revision}`),
     snapshotFact('Run validity', rcaValidityLabel(assessment.validity.verdict), SNAPSHOT_TONE[rcaTone(assessment.validity.verdict)]),
     snapshotFact('Series judged', detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'),
-    snapshotFact('Anomalies', formatNumber(assessment.anomalies.length, 0)),
+    snapshotFact('Anomalies', rcaAnomalyCountText(assessment)),
   ]
   const notes = [explanation(assessment), ...assessment.validity.reasons]
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')

@@ -449,7 +449,7 @@ export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaC
   const failures = anomaly.series.endsWith('/error_rate')
   let name = c.action
   if (!c.node) {
-    if (failures) name = 'Other steps'
+    if (failures) name = 'Other steps, and failures no step reported'
     else name = c.share_pct < 0 ? 'Other steps and overlap between parallel steps' : 'Other steps and time outside requests'
   }
   const errors = Math.round(c.delta_errors ?? 0)
@@ -463,6 +463,13 @@ const SUCCESS_SHIFT_TEXT: Record<string, string> = {
   also_slowed: 'Successful requests slowed too',
   failures_only: 'Successful requests did not slow: the change is in the failed ones',
   insufficient: 'Too few successful requests to say whether they slowed too',
+}
+
+// rcaReasonText states an engine reason for people, naming the signatures it
+// lists by their titles (Go rcaReasonText).
+export function rcaReasonText(reason: string): string {
+  return rcaSentence(reason.replace(/^(a supported cause lies behind this dependency: )(.+)$/,
+    (_match, lead: string, names: string) => lead + names.split(', ').map(name => rcaSignatureLabel(name).toLowerCase()).join(', ')))
 }
 
 // rcaErrorDetails states what failed behind an anomaly, one line each (Go
@@ -487,6 +494,24 @@ export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_fail
 export function rcaHypothesisPath(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'path'>): string {
   const path = hypothesis.path || []
   return path.length > 1 ? path.map(id => rcaGraphNodeLabel(assessment, id)).join(' → ') : ''
+}
+
+// The engine's reasons that say nothing connects a cause to its symptom
+// (pkg/rca Reason*).
+const UNCONNECTED_REASONS = [
+  'no used graph path connects the evidence to the symptom',
+  'the run recorded no call from the symptom to any dependency',
+  'the archive does not say which transaction made every call',
+]
+
+// rcaPathText states a hypothesis's path where one must be stated: a cause
+// measured on the symptom itself is connected without any step between them,
+// and an analysis that stored no path does not say either way.
+export function rcaPathText(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'path' | 'confidence_reasons'>): string {
+  const path = hypothesis.path || []
+  if (path.length > 1) return rcaHypothesisPath(assessment, hypothesis)
+  if (path.length === 1) return `${rcaGraphNodeLabel(assessment, path[0])} (measured on it directly)`
+  return hypothesis.confidence_reasons.some(reason => UNCONNECTED_REASONS.some(known => reason.startsWith(known))) ? 'Not connected' : 'Not recorded'
 }
 
 // rootCauseSourceLabel says where a report's generated root cause came from
@@ -604,12 +629,44 @@ export function rcaSummaryLine(summary?: ReportRootCauseSummary | null): RcaSumm
   }
 }
 
-// rcaLargestChanges are an assessment's strongest anomalies by peak z, the
-// effect measured against each series' own spread, so changes in different
-// units compare; earlier onsets first among equals.
+// rcaAnomalyRole is what an anomaly's series is evidence of. For analyses
+// that did not record it, it follows from what the series measures: actions
+// are detail of transactions wherever a run defined those.
+export function rcaAnomalyRole(assessment: Pick<RcaAssessment, 'anomalies'>, anomaly: Pick<RcaAnomaly, 'role' | 'series'>): string {
+  if (anomaly.role) return anomaly.role
+  if (anomaly.series.startsWith('transaction/')) return 'symptom'
+  if (anomaly.series.startsWith('action/')) return assessment.anomalies.some(a => a.series.startsWith('transaction/')) ? 'detail' : 'symptom'
+  if (anomaly.series.startsWith('dependency/') && /\/(total_ms|throughput)$/.test(anomaly.series)) return 'detail'
+  return 'cause'
+}
+
+const isDetail = (role: string) => role === 'detail' || role === 'context'
+
+// rcaChangeCount counts the anomalies a conclusion can rest on, without the
+// detail that only describes them.
+export const rcaChangeCount = (assessment: Pick<RcaAssessment, 'anomalies'>): number =>
+  assessment.anomalies.filter(a => !isDetail(rcaAnomalyRole(assessment, a))).length
+
+// rcaAnomalyCountText states the anomaly count, the detail apart.
+export function rcaAnomalyCountText(assessment: Pick<RcaAssessment, 'anomalies'>): string {
+  const changes = rcaChangeCount(assessment)
+  const detail = assessment.anomalies.length - changes
+  return `${changes.toLocaleString('en-US')}${detail ? ` and ${detail.toLocaleString('en-US')} of detail` : ''}`
+}
+
+// rcaLargestChanges are an assessment's strongest anomalies: the symptoms,
+// then the causes, then the detail, each series once. Within a role they rank
+// by peak z, the effect measured against each series' own spread, so changes
+// in different units compare; earlier onsets first among equals.
 export function rcaLargestChanges(assessment: RcaAssessment, limit = 5): RcaAnomaly[] {
+  const order = (a: RcaAnomaly) => {
+    const role = rcaAnomalyRole(assessment, a)
+    return role === 'symptom' ? 0 : isDetail(role) ? 2 : 1
+  }
+  const seen = new Set<string>()
   return [...assessment.anomalies]
-    .sort((a, b) => Math.abs(b.peak_z || 0) - Math.abs(a.peak_z || 0) || Date.parse(a.onset) - Date.parse(b.onset))
+    .sort((a, b) => order(a) - order(b) || Math.abs(b.peak_z || 0) - Math.abs(a.peak_z || 0) || Date.parse(a.onset) - Date.parse(b.onset))
+    .filter(a => !seen.has(a.series) && Boolean(seen.add(a.series)))
     .slice(0, Math.max(0, limit))
 }
 
@@ -653,7 +710,7 @@ export function rcaTimelineOverlays(assessment: RcaAssessment, phases: RcaPhaseM
         label: `${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)} (#${h.rank} ${rcaSignatureLabel(h.signature)})`, ref: `hypothesis:${h.id}` })
     }
   }
-  const uncited = rcaLargestChanges({ ...assessment, anomalies: assessment.anomalies.filter(a => !cited.has(a.id)) }, uncitedLimit)
+  const uncited = rcaLargestChanges({ ...assessment, anomalies: assessment.anomalies.filter(a => !cited.has(a.id)).map(a => ({ ...a, role: rcaAnomalyRole(assessment, a) })) }, uncitedLimit)
   for (const anomaly of uncited) {
     const w = rcaAnomalyWindow(anomaly)
     out.push({ id: `anomaly-${anomaly.id}`, kind: 'anomaly', start: Date.parse(anomaly.onset), end: w.end, tone: 'accent',

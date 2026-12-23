@@ -42,6 +42,9 @@ export interface RcaAnomaly {
   peak_z: number
   baseline: { test_id?: string; qualification?: string }
   evidence: RcaEvidenceRef[]
+  // role says what the series is evidence of; analyses before engine v11 have
+  // none (rcaAnomalyRole infers it).
+  role?: 'symptom' | 'cause' | 'context' | 'detail' | string
   // contributions divide a transaction's change between its steps, the
   // largest first and the remainder last.
   contributions?: RcaContribution[]
@@ -382,9 +385,9 @@ export interface ReportRootCause {
   hypotheses: ReportRootCauseHypothesis[]
   coverage?: RcaCoverage[]
   // contributions say which steps account for each transaction's change.
-  contributions?: { change: string; steps: string[] }[]
+  contributions?: { change: string; steps: string[]; hypotheses?: number[] }[]
   // errors say what failed behind each change.
-  errors?: { change: string; details: string[] }[]
+  errors?: { change: string; details: string[]; hypotheses?: number[] }[]
   limitations?: string[]
   next_actions?: string[]
   notes?: string[]

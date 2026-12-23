@@ -15,7 +15,9 @@ import {
   formatRcaTime,
   formatRcaWindow,
   parseRcaWindow,
+  rcaAnomalyCountText,
   rcaAnomalyWindow,
+  rcaChangeCount,
   rcaCollapseLabels,
   rcaContributionText,
   rcaErrorDetails,
@@ -27,6 +29,7 @@ import {
   rcaLimitationText,
   rcaOriginLabel,
   rcaOutcomeLabel,
+  rcaReasonText,
   rcaSentence,
   rcaSeriesLabel,
   rcaSignatureLabel,
@@ -142,7 +145,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
-        <span title={hypothesis.confidence_reasons[0] ? rcaSentence(hypothesis.confidence_reasons[0]) : undefined}><Badge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</Badge></span>
+        <span title={hypothesis.confidence_reasons[0] ? rcaReasonText(hypothesis.confidence_reasons[0]) : undefined}><Badge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</Badge></span>
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
@@ -152,7 +155,7 @@ function HypothesisCard({ assessment, hypothesis, selected, onInvestigate, onClo
       {chain.length > 0 && <ul className="rca-chain" aria-label="Evidence chain">{chain.map(line => <li key={line.key}>{line.text}</li>)}</ul>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
-        <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaSentence(reason)}</li>)}</ul>
+        <ul>{hypothesis.confidence_reasons.map((reason, i) => <li key={i}>{rcaReasonText(reason)}</li>)}</ul>
       </details>
       <p><strong>Contradicting evidence:</strong> {hypothesis.contradicting.length ? hypothesis.contradicting.map((ref, i) => <code key={i} className="rca-locator">{ref.locator}</code>) : 'None found.'}</p>
       {hypothesis.competing.length > 0 && <p><strong>Also supported:</strong> {hypothesis.competing.map(rcaSignatureLabel).join(', ')}</p>}
@@ -289,7 +292,7 @@ function RcaCoverageList({ coverage, monitorEvidenceHref, monitorSourcesHref }: 
 
 // rcaExplanation is the sentence under the outcome that says how to read it.
 function rcaExplanation(assessment: RcaAssessment): string {
-  const changes = assessment.anomalies.length
+  const changes = rcaChangeCount(assessment)
   switch (assessment.outcome) {
     case 'supported':
       return `${assessment.hypotheses.length === 1 ? 'One hypothesis is' : `${assessment.hypotheses.length} hypotheses are`} ranked; the first explains the most symptoms. Each says what would disprove it.`
@@ -397,7 +400,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <div><dt>Analysis</dt><dd>{rcaOriginLabel(response?.origin)} · revision {response?.revision ?? assessment.revision}</dd></div>
           <div><dt>Run validity</dt><dd><Badge tone={rcaTone(assessment.validity.verdict)}>{rcaValidityLabel(assessment.validity.verdict)}</Badge></dd></div>
           <div><dt>Series judged</dt><dd>{detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'}</dd></div>
-          <div><dt>Anomalies</dt><dd>{formatNumber(assessment.anomalies.length, 0)}</dd></div>
+          <div><dt>Anomalies</dt><dd>{rcaAnomalyCountText(assessment)}</dd></div>
         </dl>
         <p className="rca-explanation">{rcaExplanation(assessment)}</p>
         {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul>}
