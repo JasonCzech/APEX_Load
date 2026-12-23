@@ -1426,6 +1426,9 @@ type TestGroup struct {
 	// 0 without a list. It is set when the group is compiled and kept past
 	// terminal compaction.
 	DeviceCount int `json:"device_count,omitempty" openapi:"readonly"`
+	// DeviceProvider is the device provider the group's list runs on, set and
+	// kept like DeviceCount; empty without a list.
+	DeviceProvider string `json:"device_provider,omitempty" openapi:"readonly"`
 	// DeviceAvailability is what the run was told about those devices before
 	// it opened them.
 	DeviceAvailability *GroupDeviceAvailability `json:"device_availability,omitempty" openapi:"readonly"`
@@ -1502,6 +1505,11 @@ type TestGroup struct {
 	// Command Center edits apply the same rule to a run without a plan link,
 	// such as a revised copy of a plan entry run.
 	literalRuntimeIdentities bool
+	// earlyEnd is the TargetDuration a runtime adjustment set a deadline for,
+	// 0 without one. TargetDuration alone does not tell: every group has one
+	// from its creation. It is stored with the group (storedTestGroup), so a
+	// controller that adopts the run sets the deadline again.
+	earlyEnd time.Duration
 }
 
 type GeneratorShardSummary struct {

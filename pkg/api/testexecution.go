@@ -5689,14 +5689,15 @@ func (tr *TestRunner) buildVUserScaleProposalLocked(test *ManagedTest, groupName
 			continue
 		}
 		found = true
+		// Its deadline ends a device group early, and nothing else changes it.
+		deviceGroup := isDeviceGroup(proposal.Groups[i])
+		ending := deviceGroup && proposal.Groups[i].RuntimeState == "stopping" && targetVUsers == 0
 		if barriers, err := dsl.ScriptDistributedRendezvous(proposal.Groups[i].script); err != nil {
 			return nil, err
-		} else if len(barriers) > 0 && targetVUsers != proposal.Groups[i].VUsers {
+		} else if len(barriers) > 0 && targetVUsers != proposal.Groups[i].VUsers && !ending {
 			return nil, fmt.Errorf("distributed rendezvous freezes this group at %d VUsers", proposal.Groups[i].VUsers)
 		}
-		// Its deadline ends a device group early, and nothing else changes it.
-		ending := proposal.Groups[i].RuntimeState == "stopping" && targetVUsers == 0
-		if current := groupCurrentVUsers(proposal.Groups[i]); isDeviceGroup(proposal.Groups[i]) && targetVUsers != current && !ending {
+		if current := groupCurrentVUsers(proposal.Groups[i]); deviceGroup && targetVUsers != current && !ending {
 			return nil, deviceGroupResizeError(groupName, current)
 		}
 		if proposal.Groups[i].script != nil && engine.IsOpenWorkload(proposal.Groups[i].script) {

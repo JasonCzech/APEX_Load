@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -85,15 +86,26 @@ type webdriver struct {
 	answered atomic.Int64
 	// exchanges is what became of the commands sent through call.
 	exchanges exchangeLog
-	// hidden is what no error may repeat of the server's own text.
+	// hidden is what no error may repeat of the server's own text; group
+	// adds the udids hidden in every error of the virtual user's group.
 	hidden deviceText
+	group  *deviceprovider.OpenDevices
 }
 
 // apart is a client of the same server that keeps its own counts, for a
 // command that can still run while the virtual user takes its steps.
 func (d *webdriver) apart() *webdriver {
-	return &webdriver{base: d.base, client: d.client, hidden: d.hidden}
+	return &webdriver{base: d.base, client: d.client, hidden: d.hidden, group: d.group}
 }
+
+// hiddenIn is what of the text no error may repeat.
+func (d *webdriver) hiddenIn(text string) deviceText {
+	return d.hidden.withUDIDs(d.group.HiddenIn(text))
+}
+
+func (d *webdriver) mask(text string) string { return d.hiddenIn(text).mask(text) }
+
+func (d *webdriver) maskError(err error) error { return d.hiddenIn(err.Error()).maskError(err) }
 
 // FeatureDeviceNoAnswerV1 is the runtime feature of marking a failed step
 // whose last command got no usable answer (protocol.DeviceStepNoAnswerKey).
@@ -268,7 +280,7 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("appium %s %s: %w", method, path, d.hidden.maskError(redactUserInfo(err)))
+		return false, fmt.Errorf("appium %s %s: %w", method, path, d.maskError(redactUserInfo(err)))
 	}
 	d.answered.Add(1)
 	defer resp.Body.Close()
@@ -316,7 +328,7 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 // before the message is cut, or part of one could be left.
 func (d *webdriver) answeredError(status int, code, message string) *webdriverError {
 	failure := &webdriverError{status: status, code: code, message: firstLine(message)}
-	if shownCode, shown := d.hidden.mask(code), d.hidden.mask(message); shownCode != code || shown != message {
+	if shownCode, shown := d.mask(code), d.mask(message); shownCode != code || shown != message {
 		failure.masked = (&webdriverError{status: status, code: shownCode, message: firstLine(shown)}).Error()
 	}
 	return failure
@@ -544,7 +556,7 @@ func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("appium %s %s: %w", method, path, d.hidden.maskError(redactUserInfo(err)))
+		return 0, fmt.Errorf("appium %s %s: %w", method, path, d.maskError(redactUserInfo(err)))
 	}
 	d.answered.Add(1)
 	defer resp.Body.Close()

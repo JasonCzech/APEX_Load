@@ -4027,6 +4027,7 @@ func storedGroupsForLockedMarshal(groups []TestGroup) any {
 			SharedDataSources:         group.sharedDataSources,
 			RedactionRules:            group.redactionRules,
 			LiteralRuntimeIdentities:  group.literalRuntimeIdentities,
+			EarlyEnd:                  group.earlyEnd,
 		})
 	}
 	return stored

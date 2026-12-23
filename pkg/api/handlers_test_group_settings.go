@@ -527,6 +527,7 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 	testName := test.Name
 	groupRuntimeSettings := cloneRuntimeSettings(group.RuntimeSettings)
 	testRuntimeSettings := cloneRuntimeSettings(test.RuntimeSettings)
+	testDeviceProvider := runDeviceProvider(test.Groups)
 	baseScript := group.baseScript
 	compiledScript := group.script
 	readDurableScripts := locked && test.terminalGroupRuntimeTrimmed && isTerminalTestStatus(status) &&
@@ -559,13 +560,13 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 		Revision:            revision,
 		EditableReason:      testGroupSettingsEditableReason(status),
 		EditableFields:      commandCenterEditableFieldList(),
-		RuntimeSettings:     maskGroupRuntimeSettings(groupRuntimeSettings, compiledScript),
-		TestRuntimeSettings: maskRuntimeSettings(testRuntimeSettings),
+		RuntimeSettings:     maskRuntimeSettingsOn(groupRuntimeSettings, group.DeviceProvider),
+		TestRuntimeSettings: maskRuntimeSettingsOn(testRuntimeSettings, testDeviceProvider),
 		ProjectID:           projectID,
 		TestName:            testName,
 	}
 	if baseScript != nil {
-		view.ScriptSettings = maskRuntimeSettings(runtimeSettingsFromScriptConfig(baseScript.Config))
+		view.ScriptSettings = maskRuntimeSettingsOn(runtimeSettingsFromScriptConfig(baseScript.Config), scriptLayerProvider(baseScript.Config.Appium.Provider.Name, group.DeviceProvider))
 	}
 	if compiledScript != nil {
 		effective := runtimeSettingsFromScriptConfig(compiledScript.Config)
@@ -700,7 +701,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	merged := replaceRuntimeFields(storedSettings, incoming, normalizedFields)
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
-	report := &runtimeReconcileReport{inheritedDevices: dsl.AppiumDevices(oldGroup.script)}
+	report := &runtimeReconcileReport{inheritedDevices: inheritedDeviceLists(&oldGroup, test.RuntimeSettings)}
 	merged = reconcileGroupRuntimeSecretsReporting(merged, storedSettings, report)
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err
@@ -718,14 +719,14 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	// Compare what is stored and applied: a partial row keeps only the values
 	// at its listed paths (the recompile drops the rest), so an unlisted value
 	// the client sent is not a change.
-	changes := runtimeSettingsFieldChanges(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields)
+	changes := runtimeSettingsFieldChanges(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields, "", "")
 	if len(changes) == 0 {
 		return &TestGroupRuntimeSettingsUpdateResult{
 			TestID:          test.ID,
 			Group:           oldGroup.Name,
 			Fields:          []string{},
 			NoChanges:       true,
-			RuntimeSettings: maskGroupRuntimeSettings(oldGroup.RuntimeSettings, oldGroup.script),
+			RuntimeSettings: maskRuntimeSettingsOn(oldGroup.RuntimeSettings, oldGroup.DeviceProvider),
 			Revision:        currentRevision,
 			ProjectID:       test.ProjectID,
 			TestName:        test.Name,
@@ -789,11 +790,17 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if err != nil {
 		return nil, err
 	}
+	if oldGroup.DeviceProvider != "" || newGroup.DeviceProvider != "" {
+		// The edit may change the provider, which decides how a device name
+		// is shown, so only the compiled group knows it.
+		changes = runtimeSettingsFieldChanges(runtimeSettingsAsApplied(storedSettings), runtimeSettingsAsApplied(merged), normalizedFields, oldGroup.DeviceProvider, newGroup.DeviceProvider)
+	}
 	// Creation fills the group's schedule bookkeeping after the compile; a
 	// runtime-settings edit changes none of it.
 	newGroup.TargetDuration = oldGroup.TargetDuration
 	newGroup.EffectiveEndAt = cloneTimePtr(oldGroup.EffectiveEndAt)
 	newGroup.RuntimeState = oldGroup.RuntimeState
+	newGroup.earlyEnd = oldGroup.earlyEnd
 	newGroup.EndedAt = cloneTimePtr(oldGroup.EndedAt)
 	newGroup.deviceStagesDropped = newGroup.deviceStagesDropped || (oldGroup.deviceStagesDropped && isDeviceGroup(newGroup))
 	if scriptDeviceAppSource(newGroup.script) == scriptDeviceAppSource(oldGroup.script) {
@@ -905,7 +912,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		Group:           newGroup.Name,
 		Fields:          changedFields,
 		Changes:         changes,
-		RuntimeSettings: maskGroupRuntimeSettings(newGroup.RuntimeSettings, newGroup.script),
+		RuntimeSettings: maskRuntimeSettingsOn(newGroup.RuntimeSettings, newGroup.DeviceProvider),
 		ReviewStatus:    reviewStatus,
 		Revision:        newRevision,
 		ProjectID:       test.ProjectID,
@@ -2131,10 +2138,11 @@ func runtimeSettingsAsApplied(settings *RuntimeSettingsOverride) *RuntimeSetting
 // edit (stored protected reference vs new plaintext) into the same redaction
 // sentinel on both sides and silently swallow the update as a no-op. Only the
 // emitted from/to payload is masked; a project-secret reference is a name, so
-// the audit says which secret a credential bound before and after.
-func runtimeSettingsFieldChanges(before, after *RuntimeSettingsOverride, fields []string) map[string]any {
-	maskedBefore := maskRuntimeSettingsPortable(cloneRuntimeSettings(before))
-	maskedAfter := maskRuntimeSettingsPortable(cloneRuntimeSettings(after))
+// the audit says which secret a credential bound before and after. The
+// providers are the group's DeviceProvider before and after the edit.
+func runtimeSettingsFieldChanges(before, after *RuntimeSettingsOverride, fields []string, providerBefore, providerAfter string) map[string]any {
+	maskedBefore := maskDevicesOn(maskRuntimeSettingsPortable(cloneRuntimeSettings(before)), before, providerBefore)
+	maskedAfter := maskDevicesOn(maskRuntimeSettingsPortable(cloneRuntimeSettings(after)), after, providerAfter)
 	changes := map[string]any{}
 	for _, field := range fields {
 		// Under partial semantics the listed paths decide what applies, so

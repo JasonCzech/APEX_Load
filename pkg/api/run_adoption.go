@@ -2552,6 +2552,14 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 	test.remoteControlGeneration++
 	bumpRemoteScaleTopologyEpochLocked(test)
 	syncGen := test.executionGeneration
+	if !stopping {
+		for index := range test.Groups {
+			// The lost controller had begun to end it; its deadline does so again.
+			if test.Groups[index].RuntimeState == "stopping" {
+				test.Groups[index].RuntimeState = "running"
+			}
+		}
+	}
 	eventSnapshot := cloneManagedTestFieldsLocked(test)
 	tr.mu.Unlock()
 
@@ -2592,6 +2600,7 @@ func (tr *TestRunner) resumeAdoptedRun(test *ManagedTest) {
 		}()
 	} else if !stopping {
 		tr.armStopAtSupervisor(executionCtx, test)
+		tr.scheduleAdoptedGroupDeadlines(eventSnapshot)
 		go b.observeGeneratorClocks(lifecycleCtx, tr, test)
 		preBaseline, _ := testexec.ResourceBaselineWindows(test.ResourceBaseline)
 		preBaseline += testexec.StartDelayWindow(test.StartDelay)

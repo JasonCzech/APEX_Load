@@ -5,42 +5,86 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
 
-// deviceText is what the script wrote to choose its device and no error may
-// repeat: an Appium server quotes the udid it was asked for in its answers.
-// The zero value hides nothing.
+// deviceText is what names a device of the script's list and no error may
+// repeat: an Appium server quotes the udid it was asked for in its answers,
+// and may list the other devices it has. The zero value hides nothing.
 type deviceText struct {
-	texts   []string
+	// texts are in the order they are tried: the longer first, since one can
+	// be part of another.
+	texts   []hiddenText
 	pattern *regexp.Regexp
 }
 
-// newDeviceText hides the entry's udid, and its name where that is often a
-// serial number: on any provider but a device cloud.
-func newDeviceText(entry deviceprovider.DeviceEntry, provider string) deviceText {
-	texts := []string{entry.UDID}
-	if !deviceprovider.IsCloud(provider) {
-		texts = append(texts, entry.Name)
-	}
+type hiddenText struct {
+	text string
+	// at matches the text, however it is cased, at the start of a string.
+	at    *regexp.Regexp
+	where hiddenWhere
+}
+
+// hiddenWhere is where a text stands for the device. A short text or a plain
+// word ("phone") is part of ordinary messages too.
+type hiddenWhere int
+
+const (
+	hiddenAnywhere hiddenWhere = iota
+	// hiddenAsWord: with no letter or digit on either side.
+	hiddenAsWord
+	// hiddenInQuotes: only where the server quotes it, as it does a name.
+	hiddenInQuotes
+)
+
+// minHiddenRunes is the shortest text that is no part of a word by chance.
+const minHiddenRunes = 4
+
+// newDeviceText hides the devices' udids, and their names where those are
+// often serial numbers: on any provider but a device cloud.
+func newDeviceText(provider string, devices ...deviceprovider.DeviceSelector) deviceText {
 	hidden := deviceText{}
-	for _, text := range texts {
-		if text = strings.TrimSpace(text); text != "" {
-			hidden.texts = append(hidden.texts, text)
+	for _, device := range devices {
+		hidden = hidden.withUDIDs([]string{device.UDID})
+		if name := strings.TrimSpace(device.Name); !deviceprovider.IsCloud(provider) {
+			where := hiddenAsWord
+			if utf8.RuneCountInString(name) < minHiddenRunes || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsLetter(r) }) < 0 {
+				where = hiddenInQuotes
+			}
+			hidden = hidden.with(name, where)
 		}
 	}
-	if len(hidden.texts) == 0 {
-		return hidden
-	}
-	// The longer first: one can be part of the other.
-	slices.SortFunc(hidden.texts, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	quoted := make([]string, len(hidden.texts))
-	for index, text := range hidden.texts {
-		quoted[index] = regexp.QuoteMeta(text)
-	}
-	hidden.pattern = regexp.MustCompile("(?i)" + strings.Join(quoted, "|"))
 	return hidden
+}
+
+// withUDIDs hides these udids too.
+func (h deviceText) withUDIDs(udids []string) deviceText {
+	for _, udid := range udids {
+		where := hiddenAnywhere
+		if udid = strings.TrimSpace(udid); utf8.RuneCountInString(udid) < minHiddenRunes {
+			where = hiddenAsWord
+		}
+		h = h.with(udid, where)
+	}
+	return h
+}
+
+func (h deviceText) with(text string, where hiddenWhere) deviceText {
+	if text == "" || slices.ContainsFunc(h.texts, func(known hiddenText) bool { return known.text == text && known.where <= where }) {
+		return h
+	}
+	texts := append(slices.Clone(h.texts), hiddenText{text: text, at: regexp.MustCompile("(?i)^" + regexp.QuoteMeta(text)), where: where})
+	slices.SortStableFunc(texts, func(a, b hiddenText) int {
+		return cmp.Or(cmp.Compare(len(b.text), len(a.text)), cmp.Compare(a.where, b.where))
+	})
+	quoted := make([]string, len(texts))
+	for index, hidden := range texts {
+		quoted[index] = regexp.QuoteMeta(hidden.text)
+	}
+	return deviceText{texts: texts, pattern: regexp.MustCompile("(?i)" + strings.Join(quoted, "|"))}
 }
 
 // mask puts each hidden text's tag in its place, however it is cased.
@@ -48,14 +92,52 @@ func (h deviceText) mask(text string) string {
 	if h.pattern == nil {
 		return text
 	}
-	return h.pattern.ReplaceAllStringFunc(text, func(found string) string {
-		for _, hidden := range h.texts {
-			if strings.EqualFold(hidden, found) {
-				return deviceprovider.MaskDeviceText(hidden)
-			}
+	var out strings.Builder
+	written := 0
+	for next := 0; next < len(text); {
+		found := h.pattern.FindStringIndex(text[next:])
+		if found == nil {
+			break
 		}
-		return "[REDACTED]"
-	})
+		start := next + found[0]
+		hidden, end := h.hiddenAt(text, start)
+		if end == start {
+			_, size := utf8.DecodeRuneInString(text[start:])
+			next = start + size
+			continue
+		}
+		out.WriteString(text[written:start])
+		out.WriteString(deviceprovider.MaskDeviceText(hidden))
+		next, written = end, end
+	}
+	out.WriteString(text[written:])
+	return out.String()
+}
+
+// hiddenAt is the hidden text that stands for a device at start, and where
+// it ends: at start when none does.
+func (h deviceText) hiddenAt(text string, start int) (hidden string, end int) {
+	for _, candidate := range h.texts {
+		if found := candidate.at.FindStringIndex(text[start:]); found != nil && candidate.where.holds(text[:start], text[start+found[1]:]) {
+			return candidate.text, start + found[1]
+		}
+	}
+	return "", start
+}
+
+// holds reports whether a text between before and after stands for the
+// device.
+func (w hiddenWhere) holds(before, after string) bool {
+	previous, _ := utf8.DecodeLastRuneInString(before)
+	following, _ := utf8.DecodeRuneInString(after)
+	switch w {
+	case hiddenAsWord:
+		inWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+		return !inWord(previous) && !inWord(following)
+	case hiddenInQuotes:
+		return before != "" && after != "" && strings.ContainsRune("'\"`‘“", previous) && strings.ContainsRune("'\"`’”", following)
+	}
+	return true
 }
 
 // maskError is mask for an error, which stays the error it was.

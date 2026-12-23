@@ -151,6 +151,9 @@ func TestValidateDevices(t *testing.T) {
 		{name: "deviceName in bstack:options", provider: BrowserStack, devices: twice, capabilities: map[string]any{"bstack:options": map[string]any{"deviceName": "Pixel 8"}}, want: "capability deviceName names one device"},
 		{name: "prefixed deviceName in bstack:options", provider: BrowserStack, devices: twice, capabilities: map[string]any{"bstack:options": map[string]any{"appium:deviceName": "Pixel 8"}}, want: "capability deviceName names one device"},
 		{name: "device in bstack:options", provider: BrowserStack, devices: twice, capabilities: map[string]any{"bstack:options": map[string]any{"device": "Pixel 8"}}, want: "capability device names one device"},
+		{name: "deviceName in another cloud's options", devices: twice, capabilities: map[string]any{"lt:options": map[string]any{"deviceName": "Galaxy S21"}}, want: "capability deviceName names one device"},
+		{name: "udid in options of another case", devices: twice, capabilities: map[string]any{"LT:Options": map[string]any{"appium:udid": writtenUDID}}, want: "capability udid names one device"},
+		{name: "a version in another cloud's options", devices: twice, capabilities: map[string]any{"sauce:options": map[string]any{"platformVersion": "15"}}},
 		{name: "device option", provider: Kobiton, devices: twice, options: map[string]any{"device": "Pixel 8", "os_version": "16"}, want: "provider option device names one device"},
 	} {
 		text := ""
@@ -162,6 +165,36 @@ func TestValidateDevices(t *testing.T) {
 		}
 		if strings.Contains(text, writtenUDID) {
 			t.Errorf("%s: the udid is in the error: %s", tc.name, text)
+		}
+	}
+}
+
+// A plain Appium server opens the first attached Android phone for an entry
+// without a udid, so a local list of several needs one on each.
+func TestLocalAndroidListNeedsUDIDs(t *testing.T) {
+	const want = "device 2: the entry has no udid, and Appium would open the first attached phone for it"
+	mixed := []DeviceSelector{{UDID: writtenUDID}, {Name: "Pixel 8", PlatformVersion: "16"}}
+	android := map[string]any{"platformName": "android"}
+	for _, tc := range []struct {
+		name         string
+		provider     string
+		devices      []DeviceSelector
+		capabilities map[string]any
+		refused      bool
+	}{
+		{"android", Local, mixed, android, true},
+		{"in appium:options", Local, mixed, map[string]any{"appium:options": map[string]any{"platformName": "Android"}}, true},
+		{"uiautomator2", Local, mixed, map[string]any{"appium:automationName": "UiAutomator2"}, true},
+		{"espresso", Local, mixed, map[string]any{"automationName": "espresso"}, true},
+		{"ios", Local, mixed, map[string]any{"platformName": "iOS", "appium:automationName": "XCUITest"}, false},
+		{"one entry", Local, mixed[1:], android, false},
+		{"a udid each", Local, []DeviceSelector{{UDID: writtenUDID}, {UDID: "{{secret.U}}"}}, android, false},
+		{"generic", Generic, mixed, android, false},
+		{"kobiton", Kobiton, mixed, android, false},
+	} {
+		issues := ValidateDevices(tc.provider, tc.devices, tc.capabilities, nil)
+		if tc.refused != (len(issues) == 1) || len(issues) > 1 || (tc.refused && !strings.HasPrefix(issues[0].Error(), want)) {
+			t.Errorf("%s: %v", tc.name, issues)
 		}
 	}
 }
@@ -304,7 +337,7 @@ func TestRecordCarriesTheDeviceIndex(t *testing.T) {
 			t.Fatalf("a listless record has %s", key)
 		}
 	}
-	listed := record.WithDeviceEntry(DeviceEntry{Index: 2, Count: 3})
+	listed := record.WithDeviceEntry(DeviceEntry{Index: 2, Count: 3}, nil)
 	if back, ok := RecordFromEvidence(listed.Evidence()); !ok || !back.Equal(listed) || back.DeviceIndex != 2 || back.DeviceCount != 3 || listed.Equal(record) {
 		t.Fatalf("back = %#v, %v", back, ok)
 	}

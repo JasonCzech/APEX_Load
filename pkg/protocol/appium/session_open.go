@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
 
 const (
@@ -49,6 +51,17 @@ func (a *Appium) requestSession(ctx context.Context) (string, map[string]any, er
 		return opened.id, opened.capabilities, opened.err
 	case <-ctx.Done():
 	}
+	a.settleLate(func() {
+		if late := <-answers; late.err == nil {
+			driver.deleteLateSession(background, late.id)
+		}
+	})
+	return "", nil, sessionNotAwaited(ctx.Err())
+}
+
+// settleLate runs what gets rid of a session nobody uses in the background;
+// awaitLateSessions waits for it.
+func (a *Appium) settleLate(settle func()) {
 	a.lateSessions = slices.DeleteFunc(a.lateSessions, func(done chan struct{}) bool {
 		select {
 		case <-done:
@@ -61,11 +74,36 @@ func (a *Appium) requestSession(ctx context.Context) (string, map[string]any, er
 	a.lateSessions = append(a.lateSessions, done)
 	go func() {
 		defer close(done)
-		if late := <-answers; late.err == nil {
-			driver.deleteLateSession(background, late.id)
-		}
+		settle()
 	}()
-	return "", nil, sessionNotAwaited(ctx.Err())
+}
+
+// claimDevice takes the device a session of a script with a device list got,
+// and hides its udid in the errors of the whole group that follow. A session
+// on a device that another virtual user of the group has is deleted and
+// refused. A virtual user keeps its device while it renews a lost session:
+// its session may be lost because this one took the device. Only when both
+// renew a lost session can they trade devices. The first emulator of every host
+// has one serial, so behind a generic URL, which may be a grid, that serial
+// is no claim.
+func (a *Appium) claimDevice(ctx context.Context, session string, capabilities map[string]any) error {
+	if a.device.Index == 0 {
+		return nil
+	}
+	reported := deviceprovider.ReportedUDIDs(capabilities)
+	a.driver.hidden = a.driver.hidden.withUDIDs(reported)
+	a.driver.group.Hide(reported...)
+	udid := deviceprovider.ReportedUDID(capabilities)
+	if a.provider.Name() != deviceprovider.Local && deviceprovider.IsEmulatorSerial(udid) {
+		udid = ""
+	}
+	holder, ok := a.openDevices.Claim(a.device.Index, udid)
+	if ok {
+		return nil
+	}
+	driver, background := a.driver.apart(), context.WithoutCancel(ctx)
+	a.settleLate(func() { driver.deleteLateSession(background, session) })
+	return fmt.Errorf("the server opened the device that device %d of the device list already runs on (%s), so the session was closed: give each entry the udid of its own device", holder, deviceprovider.DeviceTag(udid))
 }
 
 func sessionNotAwaited(err error) error {

@@ -118933,6 +118933,9 @@ paths:
                               type: integer
                               format: int64
                               readOnly: true
+                            device_provider:
+                              type: string
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -128511,6 +128514,9 @@ paths:
                               type: integer
                               format: int64
                               readOnly: true
+                            device_provider:
+                              type: string
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -138083,6 +138089,9 @@ paths:
                             device_count:
                               type: integer
                               format: int64
+                              readOnly: true
+                            device_provider:
+                              type: string
                               readOnly: true
                             effective_end_at:
                               type: string
@@ -147669,6 +147678,9 @@ paths:
                               type: integer
                               format: int64
                               readOnly: true
+                            device_provider:
+                              type: string
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -157253,6 +157265,9 @@ paths:
                             device_count:
                               type: integer
                               format: int64
+                              readOnly: true
+                            device_provider:
+                              type: string
                               readOnly: true
                             effective_end_at:
                               type: string
@@ -166839,6 +166854,9 @@ paths:
                               type: integer
                               format: int64
                               readOnly: true
+                            device_provider:
+                              type: string
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -176423,6 +176441,9 @@ paths:
                             device_count:
                               type: integer
                               format: int64
+                              readOnly: true
+                            device_provider:
+                              type: string
                               readOnly: true
                             effective_end_at:
                               type: string
@@ -496113,6 +496134,9 @@ paths:
                           type: integer
                           format: int64
                           readOnly: true
+                        device_provider:
+                          type: string
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -520601,6 +520625,9 @@ paths:
                         device_count:
                           type: integer
                           format: int64
+                          readOnly: true
+                        device_provider:
+                          type: string
                           readOnly: true
                         effective_end_at:
                           type: string
@@ -549076,6 +549103,9 @@ paths:
                               type: integer
                               format: int64
                               readOnly: true
+                            device_provider:
+                              type: string
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -553126,6 +553156,9 @@ paths:
                             device_count:
                               type: integer
                               format: int64
+                              readOnly: true
+                            device_provider:
+                              type: string
                               readOnly: true
                             effective_end_at:
                               type: string
@@ -578809,6 +578842,9 @@ paths:
                                   type: integer
                                   format: int64
                                   readOnly: true
+                                device_provider:
+                                  type: string
+                                  readOnly: true
                                 effective_end_at:
                                   type: string
                                   format: date-time
@@ -580818,6 +580854,9 @@ paths:
                                 device_count:
                                   type: integer
                                   format: int64
+                                  readOnly: true
+                                device_provider:
+                                  type: string
                                   readOnly: true
                                 effective_end_at:
                                   type: string
@@ -612786,6 +612825,9 @@ paths:
                           type: integer
                           format: int64
                           readOnly: true
+                        device_provider:
+                          type: string
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -637113,6 +637155,9 @@ paths:
                         device_count:
                           type: integer
                           format: int64
+                          readOnly: true
+                        device_provider:
+                          type: string
                           readOnly: true
                         effective_end_at:
                           type: string
@@ -671281,6 +671326,9 @@ paths:
                           type: integer
                           format: int64
                           readOnly: true
+                        device_provider:
+                          type: string
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -692470,6 +692518,9 @@ paths:
                               type: integer
                               format: int64
                               readOnly: true
+                            device_provider:
+                              type: string
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -694676,6 +694727,9 @@ paths:
                             device_count:
                               type: integer
                               format: int64
+                              readOnly: true
+                            device_provider:
+                              type: string
                               readOnly: true
                             effective_end_at:
                               type: string
@@ -697008,6 +697062,8 @@ paths:
                             - scenario_value
                             - source
                           nullable: true
+                        device_provider:
+                          type: string
                         group_name:
                           type: string
                         initialization:
@@ -729626,6 +729682,9 @@ paths:
                           type: integer
                           format: int64
                           readOnly: true
+                        device_provider:
+                          type: string
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -732928,6 +732987,9 @@ paths:
                             device_count:
                               type: integer
                               format: int64
+                              readOnly: true
+                            device_provider:
+                              type: string
                               readOnly: true
                             effective_end_at:
                               type: string

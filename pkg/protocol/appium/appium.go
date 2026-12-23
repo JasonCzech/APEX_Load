@@ -91,8 +91,12 @@ type Appium struct {
 	// device is the virtual user's entry of config.appium.devices, the same
 	// for every session it opens; the zero value without a list.
 	device deviceprovider.DeviceEntry
-	// lateSessions are the session requests given up on that may still
-	// bring a session (requestSession); each closes when that is settled.
+	// openDevices is the devices the group's virtual users run on
+	// (claimDevice); nil when two may report one udid.
+	openDevices *deviceprovider.OpenDevices
+	// lateSessions are the sessions being deleted in the background, or that
+	// a request given up on may still bring (requestSession); each closes
+	// when that is settled.
 	lateSessions []chan struct{}
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
@@ -228,7 +232,12 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	if err := protocol.ValidateTargetURL(serverURL, policyHosts); err != nil {
 		return err
 	}
-	driver.hidden = newDeviceText(a.device, provider.Name())
+	driver.hidden = newDeviceText(provider.Name(), append(deviceprovider.DevicesFromConfig(config), a.device.DeviceSelector)...)
+	driver.group, _ = config[deviceprovider.ConfigOpenDevicesKey].(*deviceprovider.OpenDevices)
+	a.openDevices = driver.group
+	if deviceprovider.IsCloud(provider.Name()) {
+		a.openDevices = nil
+	}
 	a.driver = driver
 	a.capabilities = plan.Capabilities
 	if len(a.capabilities) == 0 {
@@ -338,6 +347,9 @@ func (a *Appium) openSession(ctx context.Context) error {
 		}
 		return fmt.Errorf("start the appium session: %w", err)
 	}
+	if err := a.claimDevice(ctx, session, capabilities); err != nil {
+		return fmt.Errorf("start the appium session: %w", err)
+	}
 	a.session = session
 	a.sessionCapabilities = capabilities
 	a.lost = false
@@ -348,7 +360,7 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.beginDeviceLog(requested)
 	if a.provider != nil {
 		previous := a.record
-		a.record = a.provider.Describe(session, capabilities).WithDeviceEntry(a.device)
+		a.record = a.provider.Describe(session, capabilities).WithDeviceEntry(a.device, capabilities)
 		// The device's metric sources are found once per session; a
 		// provider's metrics API reads the new record.
 		a.probeMetrics(ctx, &a.record)
@@ -890,6 +902,7 @@ func (a *Appium) markSessionLost(cause error) {
 	a.session = ""
 	a.sessionCapabilities = nil
 	a.lost = true
+	a.openDevices.Lose(a.device.Index)
 	// The recording went with the session.
 	if a.evidence != nil && a.evidence.active != nil {
 		a.evidence.active = nil
@@ -962,6 +975,7 @@ func (a *Appium) Teardown(ctx context.Context) error {
 		}
 	}
 	a.abandoned = nil
+	a.openDevices.Release(a.device.Index)
 	// Only now is the evidence handed off. A device cloud's own video is
 	// ready only some time after the session went: it is left for
 	// CollectDeviceVideos, so waiting holds no teardown.

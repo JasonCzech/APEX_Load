@@ -525,7 +525,7 @@ func buildRunArchiveProvenanceFromSnapshotWithInputs(snapshot *ManagedTest, incl
 	provenance.GoalConfig = cloneGoalConfig(snapshot.GoalConfig)
 	provenance.TrafficProfile = cloneTrafficProfile(snapshot.TrafficProfile)
 	provenance.JointEvidence = snapshot.JointEvidence.Clone()
-	provenance.RuntimeSettings = maskRuntimeSettings(snapshot.RuntimeSettings)
+	provenance.RuntimeSettings = maskRuntimeSettingsOn(snapshot.RuntimeSettings, runDeviceProvider(snapshot.Groups))
 	provenance.ELKCapture = cloneELKCaptureConfig(snapshot.ELKCapture)
 	provenance.DynatraceCapture = cloneDynatraceCaptureConfig(snapshot.DynatraceCapture)
 	provenance.RuntimeSettingsReview = cloneRuntimeSettingsReview(snapshot.RuntimeSettingsReview)

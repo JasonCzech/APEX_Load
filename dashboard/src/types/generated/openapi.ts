@@ -50394,6 +50394,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -61613,6 +61614,7 @@ export interface operations {
                 "state": string;
               }) | null;
               "device_count"?: number;
+              "device_provider"?: string;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -77390,6 +77392,7 @@ export interface operations {
                 "state": string;
               }) | null;
               "device_count"?: number;
+              "device_provider"?: string;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -98046,6 +98049,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -102885,6 +102889,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -104240,6 +104245,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -111787,6 +111793,7 @@ export interface operations {
                   "device_app"?: (Record<string, unknown>) | null;
                   "device_availability"?: (Record<string, unknown>) | null;
                   "device_count"?: number;
+                  "device_provider"?: string;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -112415,6 +112422,7 @@ export interface operations {
                   "device_app"?: (Record<string, unknown>) | null;
                   "device_availability"?: (Record<string, unknown>) | null;
                   "device_count"?: number;
+                  "device_provider"?: string;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -123957,6 +123965,7 @@ export interface operations {
                 "state": string;
               }) | null;
               "device_count"?: number;
+              "device_provider"?: string;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -132826,6 +132835,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -133583,6 +133593,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -134372,6 +134383,7 @@ export interface operations {
                 "scenario_value": boolean;
                 "source": string;
               }) | null;
+              "device_provider"?: string;
               "group_name": string;
               "initialization"?: string;
               "iterations"?: (number) | null;
@@ -137930,6 +137942,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -157941,6 +157954,7 @@ export interface operations {
                 "state": string;
               }) | null;
               "device_count"?: number;
+              "device_provider"?: string;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -181044,6 +181058,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -184089,6 +184104,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -187134,6 +187150,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -190179,6 +190196,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -193224,6 +193242,7 @@ export interface operations {
                   "state": string;
                 }) | null;
                 "device_count"?: number;
+                "device_provider"?: string;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -200207,6 +200226,7 @@ export interface operations {
                 "state": string;
               }) | null;
               "device_count"?: number;
+              "device_provider"?: string;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -242529,6 +242549,7 @@ export interface operations {
                 "state": string;
               }) | null;
               "device_count"?: number;
+              "device_provider"?: string;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;

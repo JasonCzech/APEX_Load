@@ -32,7 +32,7 @@ func TestDeviceObserverRecordSurvivesEvidenceScrubbing(t *testing.T) {
 // in the device list.
 func TestDeviceListEvidenceSurvivesScrubbing(t *testing.T) {
 	entry := deviceprovider.DeviceEntry{DeviceSelector: deviceprovider.DeviceSelector{Name: "Galaxy S24", PlatformVersion: "14"}, Index: 2, Count: 3}
-	record := deviceprovider.SessionRecord{Provider: deviceprovider.Kobiton, DeviceIndex: 2, DeviceCount: 3}
+	record := deviceprovider.SessionRecord{Provider: deviceprovider.Kobiton, DeviceIndex: 2, DeviceCount: 3, DeviceEmulator: true}
 	result := &protocol.Result{ProtocolEvidence: map[string]any{
 		deviceprovider.SelectorEvidenceKey: entry.Evidence(deviceprovider.Kobiton),
 		deviceprovider.EvidenceKey:         record.Evidence(),
@@ -41,7 +41,7 @@ func TestDeviceListEvidenceSurvivesScrubbing(t *testing.T) {
 	if got, ok := deviceprovider.DeviceEntryFromEvidence(result.ProtocolEvidence[deviceprovider.SelectorEvidenceKey]); !ok || got != entry {
 		t.Fatalf("scrubbed entry = %#v, %v", got, ok)
 	}
-	if got, ok := deviceprovider.RecordFromEvidence(result.ProtocolEvidence[deviceprovider.EvidenceKey]); !ok || got.DeviceIndex != 2 || got.DeviceCount != 3 {
+	if got, ok := deviceprovider.RecordFromEvidence(result.ProtocolEvidence[deviceprovider.EvidenceKey]); !ok || got.DeviceIndex != 2 || got.DeviceCount != 3 || !got.DeviceEmulator {
 		t.Fatalf("scrubbed record = %#v, %v", got, ok)
 	}
 }

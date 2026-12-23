@@ -43,8 +43,7 @@ func TestMaskedDeviceListByProvider(t *testing.T) {
 	if shown := maskRuntimeSettingsForEditor(row).Appium.Devices; !reflect.DeepEqual(shown, devices) {
 		t.Fatalf("the scenario editor shows %+v", shown)
 	}
-	cloud := cloudDeviceGroup("Phones", testKobitonHub, devices...)
-	if shown := maskGroupRuntimeSettings(row, cloud.script).Appium.Devices[0]; shown.Name != "Galaxy S24" || shown.UDID != tag {
+	if shown := maskRuntimeSettingsOn(row, "kobiton").Appium.Devices[0]; shown.Name != "Galaxy S24" || shown.UDID != tag {
 		t.Fatalf("a cloud group's row shows %+v", shown)
 	}
 	row.Appium.Provider.Name = "kobiton"
@@ -56,7 +55,7 @@ func TestMaskedDeviceListByProvider(t *testing.T) {
 // A run records its script's config; a script read still shows the udid.
 func TestRecordedScriptConfigMasksTheDeviceList(t *testing.T) {
 	script := deviceListScript("phones", "Phones", dsl.AppiumDevice{UDID: markerUDID})
-	for name, config := range map[string]*dsl.ScriptConfig{"recorded": newGroupScriptRuntime(script).Config, "shown": maskGroupScriptRuntimeConfig("appium", &script.Config)} {
+	for name, config := range map[string]*dsl.ScriptConfig{"recorded": newGroupScriptRuntime(script).Config, "shown": maskGroupScriptRuntimeConfig("appium", "", &script.Config)} {
 		if got := config.Appium.Devices[0].UDID; got != deviceprovider.MaskDeviceText(markerUDID) {
 			t.Errorf("%s: %q", name, got)
 		}
@@ -170,6 +169,314 @@ func TestMaskedUDIDWithTwoCandidatesIsRefused(t *testing.T) {
 	got = reconcileGroupRuntimeSecretsReporting(masked, devicesOverride(dsl.AppiumDevice{UDID: first}, dsl.AppiumDevice{UDID: first, PlatformVersion: "14"}), report)
 	if err := report.err("run"); err != nil || got.Appium.Devices[0].UDID != first {
 		t.Fatalf("one udid named twice: %q, %v", got.Appium.Devices[0].UDID, err)
+	}
+}
+
+// A reset row takes over the list of the layer below it, which the group's own
+// list hid.
+func TestMaskedUDIDIsRestoredFromTheHiddenLayers(t *testing.T) {
+	mask := deviceprovider.MaskDeviceText
+	server, _ := newAuditTestServer(t)
+	runner := server.runner
+	runner.StoreScript(deviceListScript("phones", "Phones", dsl.AppiumDevice{UDID: "SCRIPTPHONE1"}))
+	test, err := runner.CreateTest(CreateTestRequest{Name: "Device matrix", Duration: "5m", RuntimeSettings: devicesOverride(dsl.AppiumDevice{UDID: "RUNPHONE0001"}),
+		Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "phones", RuntimeSettings: devicesOverride(dsl.AppiumDevice{UDID: "GROUPPHONE01"})}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := 0
+	for _, udid := range []string{"SCRIPTPHONE1", "RUNPHONE0001", "GROUPPHONE01"} {
+		row := devicesOverride(dsl.AppiumDevice{UDID: mask(udid), PlatformVersion: "17"})
+		runner.mu.RLock()
+		source := *runner.tests[test.ID]
+		source.Groups = slices.Clone(source.Groups)
+		runner.mu.RUnlock()
+		resolved := createTestRequestFromScenarioRevision(CreateTestRequest{Name: "Revised", Duration: "5m", RevisionSourceTestID: test.ID, Groups: []CreateGroupEntry{{Name: "Phones", ScriptID: "phones", RevisionSourceGroupIndex: &index, RuntimeSettings: row}}}, nil, &source)
+		if got := resolved.Groups[0].RuntimeSettings.Appium.Devices[0].UDID; resolved.runtimeSecretReconcileErr != nil || got != udid {
+			t.Errorf("revised to %s: %q, %v", udid, got, resolved.runtimeSecretReconcileErr)
+		}
+		// Each edit replaces the group's list, so start from the same one.
+		edit := func(device dsl.AppiumDevice) error {
+			_, err := runner.UpdateTestGroupRuntimeSettings(test.ID, "Phones", mustGroupSettingsRevision(t, runner, test.ID, "Phones"), devicesOverride(device), []string{"appium"})
+			return err
+		}
+		if err := edit(row.Appium.Devices[0]); err != nil {
+			t.Errorf("edited to %s: %v", udid, err)
+			continue
+		}
+		managed, _ := runner.GetTest(test.ID)
+		if got := dsl.AppiumDevices(managed.Groups[0].script)[0].UDID; got != udid {
+			t.Errorf("edited to %s: the run uses %q", udid, got)
+		}
+		if err := edit(dsl.AppiumDevice{UDID: "GROUPPHONE01"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A group the revision adds inherits the run-level list only.
+	added := func(udid string) CreateTestRequest {
+		managed, _ := runner.GetTest(test.ID)
+		return createTestRequestFromScenarioRevision(CreateTestRequest{Name: "Revised", Duration: "5m", RevisionSourceTestID: test.ID, Groups: []CreateGroupEntry{{Name: "New", ScriptID: "phones", RevisionNewGroup: true, RuntimeSettings: devicesOverride(dsl.AppiumDevice{UDID: mask(udid)})}}}, nil, managed)
+	}
+	if got := added("RUNPHONE0001"); got.runtimeSecretReconcileErr != nil || got.Groups[0].RuntimeSettings.Appium.Devices[0].UDID != "RUNPHONE0001" {
+		t.Errorf("a new group: %+v, %v", got.Groups[0].RuntimeSettings.Appium.Devices, got.runtimeSecretReconcileErr)
+	}
+	requireErrorSays(t, added("GROUPPHONE01").runtimeSecretReconcileErr, "matches no saved device")
+}
+
+// A cloud's device names stay readable in every row of the run, also in one
+// that leaves the provider out, before and after compaction and a restart.
+func TestCloudDeviceNamesStayReadableForTheRun(t *testing.T) {
+	for provider, readable := range map[string]bool{"kobiton": true, "local": false} {
+		t.Run(provider, func(t *testing.T) {
+			server, store := newAuditTestServer(t)
+			runner := server.runner
+			script := deviceListScript("phones", "Phones", dsl.AppiumDevice{Name: "Script phone"})
+			script.Config.Appium.Provider.Name = provider
+			script.Config.Appium.ServerURL = "https://user:{{secret.hub_key}}@api.kobiton.com/wd/hub"
+			runner.StoreScript(script)
+			created, err := runner.CreateTest(CreateTestRequest{Name: "Device matrix", Duration: "5m", ProjectID: storage.DefaultProjectID,
+				RuntimeSettings: devicesOverride(dsl.AppiumDevice{Name: "Run phone", UDID: markerUDID}),
+				Groups:          []CreateGroupEntry{{Name: "Phones", ScriptID: "phones", RuntimeSettings: devicesOverride(dsl.AppiumDevice{Name: "Group phone", UDID: otherUDID})}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(where string, shown any, names ...string) {
+				t.Helper()
+				text, err := json.Marshal(shown)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range names {
+					if bytes.Contains(text, []byte(name)) != readable {
+						t.Errorf("%s: %q readable = %v, want %v: %s", where, name, !readable, readable, text)
+					}
+				}
+				if bytes.Contains(text, []byte(markerUDID)) || bytes.Contains(text, []byte(otherUDID)) {
+					t.Errorf("%s holds a udid: %s", where, text)
+				}
+			}
+			both := []string{"Run phone", "Group phone"}
+			everywhere := func(when string, test *ManagedTest) {
+				t.Helper()
+				check(when+" test", maskManagedTest(test), both...)
+				configuration := manifestConfigurationFromManagedTest(test)
+				check(when+" manifest", configuration, both...)
+				check(when+" manifest read", maskTestRunManifestConfiguration(configuration), both...)
+				scripts := TestRunManifest{Scripts: manifestScriptsFromGroups(test.Groups)}
+				check(when+" manifest scripts", maskTestRunManifest(&scripts).Scripts, both[1])
+				provenance := maskRunArchiveProvenance(RunArchiveProvenance{RuntimeSettings: test.RuntimeSettings, Groups: test.Groups})
+				text, _ := json.Marshal(provenance)
+				var stored RunArchiveProvenance
+				if err := json.Unmarshal(text, &stored); err != nil {
+					t.Fatal(err)
+				}
+				check(when+" archive read", maskRunArchiveProvenance(stored), both...)
+			}
+			managed, _ := runner.GetTest(created.ID)
+			everywhere("queued", managed)
+			view, err := runner.GetTestGroupRuntimeSettingsView(created.ID, "Phones")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("dialog", view, both...)
+			result, err := runner.UpdateTestGroupRuntimeSettings(created.ID, "Phones", view.Revision, devicesOverride(dsl.AppiumDevice{Name: "Next phone", UDID: otherUDID}), []string{"appium"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("audit", result.Changes, "Group phone", "Next phone")
+			both[1] = "Next phone"
+
+			record, err := store.GetTest(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("manifest of the stored row", manifestConfigurationFromTestRecord(record), both...)
+			managed, _ = runner.GetTest(created.ID)
+			for when, test := range map[string]*ManagedTest{"compacted": managed, "restarted": managedTestFromRecord(record)} {
+				ended := *test
+				ended.Groups = slices.Clone(test.Groups)
+				ended.Status = "COMPLETE"
+				trimTerminalManagedTestRuntime(&ended)
+				everywhere(when, &ended)
+			}
+		})
+	}
+}
+
+// The script's own list shows its names by the provider the group runs on,
+// which an override may choose, in the dialog and in the run's manifest.
+func TestScriptDeviceListIsMaskedForTheGroupsProvider(t *testing.T) {
+	const udid = "00008112-001A2B3C4D5E6F70"
+	listed := []dsl.AppiumDevice{{Name: "iPad Pro 11", UDID: udid}, {Name: "iPad Air", UDID: markerUDID}}
+	for _, tc := range []struct {
+		script, group string
+		readable      bool
+	}{{"", "kobiton", true}, {"kobiton", "local", false}, {"local", "kobiton", false}} {
+		t.Run(tc.script+" to "+tc.group, func(t *testing.T) {
+			server, store := newAuditTestServer(t)
+			runner := server.runner
+			script := deviceListScript("ipads", "iPads", listed...)
+			script.Config.Appium.Provider.Name = tc.script
+			script.Config.Appium.ServerURL = "https://user:{{secret.hub_key}}@api.kobiton.com/wd/hub"
+			runner.StoreScript(script)
+			row := func(devices []dsl.AppiumDevice) *RuntimeSettingsOverride {
+				settings := &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{}, OverrideFields: []string{"appium.provider.name"}}
+				settings.Appium.Provider.Name = tc.group
+				if devices != nil {
+					settings.Appium.Devices, settings.OverrideFields = devices, append(settings.OverrideFields, "appium.devices")
+				}
+				return settings
+			}
+			created, err := runner.CreateTest(CreateTestRequest{Name: "Device matrix", Duration: "5m", ProjectID: storage.DefaultProjectID,
+				Groups: []CreateGroupEntry{{Name: "iPads", ScriptID: "ipads", RuntimeSettings: row(nil)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := maskedDevices(listed, map[bool]string{true: "kobiton", false: "local"}[tc.readable])
+			if (want[0].Name == listed[0].Name) != tc.readable || want[0].UDID == udid {
+				t.Fatalf("want = %+v", want)
+			}
+			record, err := store.GetTest(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			managed, _ := runner.GetTest(created.ID)
+			for where, groups := range map[string][]TestGroup{"run": managed.Groups, "stored row": decodeStoredGroups(record.Groups)} {
+				if got := groups[0].scriptRuntime.Config.Appium.Devices; !reflect.DeepEqual(got, want) {
+					t.Errorf("%s keeps %+v, want %+v", where, got, want)
+				}
+				manifest := maskTestRunManifest(&TestRunManifest{Scripts: manifestScriptsFromGroups(groups)})
+				if got := manifest.Scripts[0].ScriptConfig.Appium.Devices; !reflect.DeepEqual(got, want) {
+					t.Errorf("manifest of the %s shows %+v, want %+v", where, got, want)
+				}
+			}
+
+			// Sent back as shown, or with the names as tags, in another order.
+			for _, sent := range [][]dsl.AppiumDevice{nil, maskedDevices(listed, "local")} {
+				view, err := runner.GetTestGroupRuntimeSettingsView(created.ID, "iPads")
+				if err != nil {
+					t.Fatal(err)
+				}
+				shown := view.ScriptSettings.Appium.Devices
+				if !reflect.DeepEqual(shown, want) {
+					t.Fatalf("the dialog shows the script's list as %+v, want %+v", shown, want)
+				}
+				if sent == nil {
+					sent = shown
+				}
+				if _, err := runner.UpdateTestGroupRuntimeSettings(created.ID, "iPads", view.Revision, row([]dsl.AppiumDevice{sent[1], sent[0]}), []string{"appium"}); err != nil {
+					t.Fatal(err)
+				}
+				managed, _ := runner.GetTest(created.ID)
+				if got := dsl.AppiumDevices(managed.Groups[0].script); !reflect.DeepEqual(got, []dsl.AppiumDevice{listed[1], listed[0]}) {
+					t.Fatalf("sent %+v, the run opens %+v", sent, got)
+				}
+				if got := managed.Groups[0].scriptRuntime.Config.Appium.Devices; !reflect.DeepEqual(got, want) {
+					t.Errorf("after the edit the run keeps %+v, want %+v", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRunDeviceProviderIsACloudOnlyWhenEveryGroupIsOnOne(t *testing.T) {
+	groups := func(providers ...string) (out []TestGroup) {
+		for _, provider := range providers {
+			out = append(out, TestGroup{DeviceProvider: provider})
+		}
+		return out
+	}
+	for want, cases := range map[string][][]TestGroup{
+		"":        {nil, groups("", "")},
+		"kobiton": {groups("kobiton"), groups("", "kobiton", "")},
+		"local":   {groups("kobiton", "local"), groups("local", "kobiton")},
+	} {
+		for _, groups := range cases {
+			if got := runDeviceProvider(groups); got != want {
+				t.Errorf("runDeviceProvider(%+v) = %q, want %q", groups, got, want)
+			}
+		}
+	}
+	if got := scriptDeviceProvider(deviceListScript("a", "A", namedDevices(1)...)); got != deviceprovider.Generic {
+		t.Errorf("a list without a provider runs on %q", got)
+	}
+	if got := scriptDeviceProvider(deviceListScript("a", "A")); got != "" {
+		t.Errorf("a script without a list names %q", got)
+	}
+}
+
+// A plan is authored, so it shows the udid it holds; its runs do not.
+func TestPlanRunMasksTheDeviceList(t *testing.T) {
+	server, store := newTimeslotServer(t)
+	row := json.RawMessage(`{"override_fields":["appium.devices"],"Appium":{"devices":[{"UDID":"` + markerUDID + `","name":"Galaxy S24","platform_version":"14"},{"udid":"{{secret.phone}}"}]}}`)
+	plan := legacyExecutionPlanWithRow(t, server, store, row)
+	now := time.Now().UTC()
+	run := &storage.ExecutionPlanRun{ID: "run-devices", PlanID: plan.ID, ProjectID: plan.ProjectID, RunMode: "sequential", Status: "completed", CreatedAt: now, UpdatedAt: now, CompletedAt: &now,
+		Entries: []storage.ExecutionPlanRunEntry{{ScenarioID: "scn-1", TestID: "plan-test", Status: "complete", RuntimeOverrides: row}}}
+	if err := store.SaveExecutionPlanRun(run); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/execution-plans/" + plan.ID
+	read := func(path string) string {
+		t.Helper()
+		response := timeslotRequest(t, server, http.MethodGet, path, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, response.Code, response.Body)
+		}
+		return response.Body.String()
+	}
+	if body := read(base); !strings.Contains(body, markerUDID) {
+		t.Errorf("the plan hides the udid its editor must save again: %s", body)
+	}
+	for _, provider := range []string{"", "local", "kobiton"} {
+		server.runner.mu.Lock()
+		server.runner.tests["plan-test"] = &ManagedTest{ID: "plan-test", ProjectID: plan.ProjectID, Status: "COMPLETE", CreatedAt: now, Groups: []TestGroup{{Name: "Phones", Protocol: "appium", DeviceProvider: provider}}}
+		server.runner.mu.Unlock()
+		for _, path := range []string{base + "/runs", base + "/runs/" + run.ID} {
+			body := read(path)
+			if strings.Contains(body, markerUDID) || !strings.Contains(body, deviceprovider.MaskDeviceText(markerUDID)) || !strings.Contains(body, "{{secret.phone}}") || !strings.Contains(body, `"platform_version":"14"`) {
+				t.Errorf("GET %s = %s", path, body)
+			}
+			if strings.Contains(body, "Galaxy S24") != (provider == "kobiton") {
+				t.Errorf("GET %s on provider %q = %s", path, provider, body)
+			}
+		}
+	}
+	if got := mustGetPlanRun(t, store, run.ID).Entries[0].RuntimeOverrides; !strings.Contains(string(got), markerUDID) {
+		t.Fatalf("the stored snapshot a resume replays was masked: %s", got)
+	}
+	plain := json.RawMessage(`{ "appium": {"devices": [{"platform_version": "14"}]}, "iterations": 9007199254740993 }`)
+	if got := maskExecutionPlanRowDevices(plain, ""); !bytes.Equal(got, plain) {
+		t.Errorf("a row without a udid was rewritten: %s", got)
+	}
+}
+
+func TestPlanEntryRefusesAMaskedUDID(t *testing.T) {
+	masked := deviceprovider.MaskDeviceText(markerUDID)
+	for row, want := range map[string]string{
+		`{"override_fields":["appium.devices"],"appium":{"devices":[{"platform_version":"14"},{"udid":"` + masked + `"}]}}`: "appium.devices.1.udid came back masked from a run; enter the udid or name again",
+		`{"override_fields":["appium.devices"],"appium":{"devices":[{"name":"` + masked + `"}]}}`:                           "appium.devices.0.name came back masked",
+		`{"override_fields":["appium.devices"],"appium":{"devices":[{"udid":"[REDACTED]"}]}}`:                               "appium.devices.0.udid came back masked",
+		`{"override_fields":["appium.devices"],"appium":{"devices":[{"udid":"` + markerUDID + `"}]}}`:                       "",
+		`{"env":{"NOTE":"` + masked + `"}}`: "",
+	} {
+		err := validateExecutionPlanRuntimeOverrideRedactions(json.RawMessage(row))
+		if want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", row, err)
+			}
+			continue
+		}
+		requireErrorSays(t, err, want)
+	}
+	server, _ := newTimeslotServer(t)
+	response := timeslotRequest(t, server, http.MethodPost, "/api/v1/execution-plans", map[string]any{
+		"project_id": "proj-a", "name": "masked", "run_mode": "sequential",
+		"entries": []map[string]any{{"order": 0, "scenario_id": "scn-1", "runtime_overrides": devicesOverride(dsl.AppiumDevice{UDID: masked})}},
+	})
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "enter the udid or name again") {
+		t.Fatalf("save = %d %s", response.Code, response.Body)
 	}
 }
 

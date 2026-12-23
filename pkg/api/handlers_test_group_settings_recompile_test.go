@@ -42,6 +42,9 @@ func TestUpdateTestGroupRuntimeSettingsKeepsGroupSchedule(t *testing.T) {
 		managed := server.runner.tests[test.ID]
 		return managed.Groups[0], managed.groupSpecs[0].StartOffset.String()
 	}
+	server.runner.mu.Lock()
+	server.runner.tests[test.ID].Groups[0].earlyEnd = time.Minute
+	server.runner.mu.Unlock()
 	before, beforeSpec := snapshot()
 	if before.StartOffset != "1m" || before.TargetDuration == "" || before.RuntimeState == "" {
 		t.Fatalf("precondition: start_offset=%q target_duration=%q runtime_state=%q", before.StartOffset, before.TargetDuration, before.RuntimeState)
@@ -53,8 +56,8 @@ func TestUpdateTestGroupRuntimeSettingsKeepsGroupSchedule(t *testing.T) {
 	if after.StartOffset != before.StartOffset || afterSpec != beforeSpec {
 		t.Fatalf("start offset changed: group %q -> %q, spec %s -> %s", before.StartOffset, after.StartOffset, beforeSpec, afterSpec)
 	}
-	if after.TargetDuration != before.TargetDuration || after.RuntimeState != before.RuntimeState {
-		t.Fatalf("schedule bookkeeping changed: target_duration %q -> %q, runtime_state %q -> %q", before.TargetDuration, after.TargetDuration, before.RuntimeState, after.RuntimeState)
+	if after.TargetDuration != before.TargetDuration || after.RuntimeState != before.RuntimeState || after.earlyEnd != before.earlyEnd {
+		t.Fatalf("schedule bookkeeping changed: target_duration %q -> %q, runtime_state %q -> %q, early end %s -> %s", before.TargetDuration, after.TargetDuration, before.RuntimeState, after.RuntimeState, before.earlyEnd, after.earlyEnd)
 	}
 	if after.script.Config.Pacing.DelayMs != 2000 {
 		t.Fatalf("pacing edit not applied: %+v", after.script.Config.Pacing)

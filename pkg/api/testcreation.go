@@ -2666,10 +2666,7 @@ func createTestRequestFromScenarioRevisionWithDurationFallback(req CreateTestReq
 			if req.clientAuthoredRuntime && req.runtimeSecretReconcileErr == nil {
 				req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, prior)
 			}
-			report := &runtimeReconcileReport{}
-			if source := existingManagedTestGroup(revisionSource, req.Groups[i]); source != nil {
-				report.inheritedDevices = dsl.AppiumDevices(source.script)
-			}
+			report := &runtimeReconcileReport{inheritedDevices: inheritedDeviceLists(existingManagedTestGroup(revisionSource, req.Groups[i]), rootRuntime)}
 			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, prior, report)
 			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
 				req.runtimeSecretReconcileErr = err
@@ -3502,17 +3499,8 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, err
 	}
-	if vusers <= 0 && derivedVUsers > 0 {
-		vusers = derivedVUsers
-	}
 	if vusers <= 0 {
-		vusers = 10
-		if role == GroupRoleObserver {
-			vusers = observerDefaultVUsers
-		}
-		if len(devices) > 0 {
-			vusers = len(devices)
-		}
+		vusers = groupVUsersWithoutCount(len(devices), derivedVUsers, role)
 	}
 	if err := deviceGroupCountError(index, name, len(devices), vusers); err != nil {
 		return TestGroup{}, engine.GroupConfig{}, err
@@ -3667,7 +3655,8 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	// the revision's immutable base), before any override reaches its copy. A
 	// revision that reuses its compiled script keeps the layer it recorded.
 	var scriptRuntime *groupScriptRuntime
-	if runtimeAlreadyApplied && revisionGroup != nil {
+	keepsScriptRuntime := runtimeAlreadyApplied && revisionGroup != nil
+	if keepsScriptRuntime {
 		scriptRuntime = cloneGroupScriptRuntime(revisionGroup.scriptRuntime)
 	} else {
 		scriptRuntime = newGroupScriptRuntime(script.Script)
@@ -4085,6 +4074,10 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	testGroup.script = &scriptCopy
 	testGroup.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(&scriptCopy)
 	testGroup.DeviceCount = len(dsl.AppiumDevices(&scriptCopy))
+	testGroup.DeviceProvider = scriptDeviceProvider(&scriptCopy)
+	if !keepsScriptRuntime {
+		scriptRuntime.maskDeviceList(script.Script, testGroup.DeviceProvider)
+	}
 	// Shard validation and the archive report read the goals the group will
 	// execute, so snapshot them after runtime overrides and schedule authority.
 	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)
