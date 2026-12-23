@@ -83,7 +83,7 @@
 
 .device-iteration {
   opacity: 0.55;
-  outline: 1px dashed var(--border-strong, var(--border));
+  outline: 1px dashed var(--border);
 }
 
 .device-step:focus-visible,
@@ -152,7 +152,7 @@
 }
 
 .device-event-list button.device-event-crash {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .device-network-segment {
@@ -203,11 +203,11 @@
 }
 
 .device-step-outcome-failed {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .device-step-outcome-crashed {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .device-step-timings {
@@ -255,7 +255,7 @@
   margin: 8px 0 0;
   padding: 8px;
   border-radius: 4px;
-  background: var(--bg-subtle, var(--surface-muted, transparent));
+  background: var(--bg-secondary);
   font-size: 11px;
   white-space: pre-wrap;
 }
@@ -344,7 +344,7 @@
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--bg-subtle, var(--surface-muted, transparent));
+  background: var(--bg-secondary);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
 }
@@ -379,7 +379,7 @@
   border: 0;
   padding: 0 4px 0 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
 }
@@ -391,7 +391,7 @@
   height: 20px;
   box-sizing: border-box;
   z-index: 1;
-  background: var(--surface, var(--bg, Canvas));
+  background: var(--bg-secondary);
   color: var(--text-secondary);
   font-weight: 600;
   border-bottom: 1px solid var(--border);
@@ -401,15 +401,15 @@
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
   text-decoration: underline dotted;
 }
 
-.device-log-level-W .device-log-level { color: var(--warning); }
+.device-log-level-W .device-log-level { color: var(--warning-text); }
 .device-log-level-E .device-log-level,
-.device-log-level-F .device-log-level { color: var(--danger); font-weight: 600; }
+.device-log-level-F .device-log-level { color: var(--danger-text); font-weight: 600; }
 
 .device-log-crash {
   box-shadow: inset 3px 0 0 var(--danger);
@@ -418,8 +418,8 @@
 .device-log-marker {
   color: var(--text-secondary);
   font-style: italic;
-  border-top: 1px dashed var(--border-strong, var(--border));
-  border-bottom: 1px dashed var(--border-strong, var(--border));
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
 }
 
 .device-log-target {

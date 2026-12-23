@@ -101,7 +101,7 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
       </div>
       {fetchFirst && asked !== artifact && (
         <p className="device-video-note">
-          <button type="button" className="btn btn-sm" onClick={() => setAsked(artifact)}>Load video</button>
+          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAsked(artifact)}>Load video</button>
           {' '}A segment loads when you ask for it or play a step from it.
         </p>
       )}
@@ -121,6 +121,8 @@ export default function DeviceVideoPlayer({ testId, laneLabel, segments, canDown
           src={source.src}
           crossOrigin={deviceArtifactCrossOrigin()}
           controls
+          // Screen recordings have no sound, so there is nothing to caption.
+          muted
           preload="metadata"
           playsInline
           aria-label={`Screen video of ${laneLabel}`}
