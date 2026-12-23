@@ -1101,9 +1101,11 @@ func (a *Appium) FlushDeviceSamples() *protocol.DeviceMetrics {
 	a.busy.Lock()
 	defer a.busy.Unlock()
 	a.completeLateRecord()
-	a.readEndThermal()
 	// A crash after the last step is counted, though no step names it.
 	a.flushCrashes()
+	// After the crash check: Appium answers one command at a time, so a slow
+	// answer would hold that up.
+	a.readEndThermal()
 	var carrier protocol.Result
 	a.attachDeviceSamples(&carrier, 0, false)
 	a.attachCrashCounts(&carrier)

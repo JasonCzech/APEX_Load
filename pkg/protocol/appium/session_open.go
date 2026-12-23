@@ -112,9 +112,17 @@ func (a *Appium) claimDevice(ctx context.Context, session string, capabilities m
 	return fmt.Errorf("the server opened the device that device %d of the device list already runs on (%s), so the session was closed: give each entry the udid of its own device", holder, deviceprovider.DeviceTag(udid))
 }
 
-func sessionNotAwaited(err error) error {
-	return fmt.Errorf("appium %s /session: %w", http.MethodPost, err)
+// sessionNotAwaitedError is the end of a wait for a session that the server
+// never answered: no error of the connection to it is one.
+type sessionNotAwaitedError struct{ err error }
+
+func (e sessionNotAwaitedError) Error() string {
+	return fmt.Sprintf("appium %s /session: %v", http.MethodPost, e.err)
 }
+
+func (e sessionNotAwaitedError) Unwrap() error { return e.err }
+
+func sessionNotAwaited(err error) error { return sessionNotAwaitedError{err: err} }
 
 func (d *webdriver) deleteLateSession(ctx context.Context, session string) {
 	for try := range lateDeleteTries {

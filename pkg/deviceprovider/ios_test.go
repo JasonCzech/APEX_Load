@@ -38,7 +38,11 @@ func TestLocalIOSNeedsUDID(t *testing.T) {
 		"simulator":             {Local, nil, with(xcuitest, map[string]any{"appium:udid": "3F2B1C0D-1111-4222-8333-0123456789AB"}), ""},
 		"secret":                {Local, nil, with(xcuitest, map[string]any{"appium:udid": "{{ secret.IPAD }}"}), ""},
 		"unresolved":            {Local, nil, with(xcuitest, map[string]any{"appium:udid": "{{udid}}"}), "only {{secret.NAME}} is"},
-		"masked":                {Local, nil, with(xcuitest, map[string]any{"appium:udid": MaskDeviceText(iPadUDID)}), "is masked"},
+		"list and a port":       {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"appium:wdaLocalPort": 65534.0}), ""},
+		"list past the ports":   {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"appium:options": map[string]any{"wdaLocalPort": 65535.0}}), "from 1 to 65534"},
+		"list, not a port":      {Generic, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"wdaLocalPort": "any"}), "from 1 to 65534"},
+		"list, port by secret":  {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, with(xcuitest, map[string]any{"wdaLocalPort": "{{secret.PORT}}"}), ""},
+		"list of one, odd port": {Local, []DeviceSelector{{UDID: iPadUDID}}, with(xcuitest, map[string]any{"wdaLocalPort": 65536.0}), ""},
 		"list":                  {Local, []DeviceSelector{{UDID: iPadUDID}, {UDID: secondIPad}}, xcuitest, ""},
 		"list with a gap":       {Local, []DeviceSelector{{UDID: iPadUDID}, {Name: "iPad Air"}}, xcuitest, "device 2: the entry has no udid"},
 		"list of one":           {Local, []DeviceSelector{{PlatformVersion: "27"}}, xcuitest, "device 1: the entry has no udid"},
@@ -142,6 +146,11 @@ func TestAppWithoutNoResetWarns(t *testing.T) {
 		"noReset":             {App{}, map[string]any{"appium:app": "/a.ipa", "noReset": true}, ""},
 		"fullReset":           {App{}, map[string]any{"appium:bundleId": "com.example.app", "appium:fullReset": true}, "fullReset"},
 		"fullReset and keeps": {App{}, map[string]any{"appium:app": "/a.ipa", "appium:noReset": true, "fullReset": true}, "fullReset"},
+		"upgrade only":        {App{}, map[string]any{"appium:app": "/a.ipa", "appium:options": map[string]any{"enforceAppInstall": false}}, "normally keeps"},
+		"upgrade, text":       {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": "false"}, "normally keeps"},
+		"enforced":            {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": true}, "first removes"},
+		"upgrade, fullReset":  {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": false, "fullReset": true}, "fullReset"},
+		"upgrade, noReset":    {App{}, map[string]any{"appium:app": "/a.ipa", "enforceAppInstall": false, "noReset": true}, ""},
 		"bundle id only":      {App{ID: "com.example.app"}, map[string]any{"appium:bundleId": "com.example.app"}, ""},
 	} {
 		for _, provider := range []string{Local, Generic} {
@@ -160,7 +169,7 @@ func TestAppWithoutNoResetWarns(t *testing.T) {
 // older one has none of the fields, and nothing else may pass as one.
 func TestIOSRecordTravels(t *testing.T) {
 	real := false
-	record := SessionRecord{Provider: Local, Platform: "iOS", DeviceTag: DeviceTag(iPadUDID)}.WithIOSDevice(
+	record := SessionRecord{Provider: Local, DeviceLabel: "iOS · " + DeviceTag(iPadUDID), Platform: "iOS", DeviceTag: DeviceTag(iPadUDID)}.WithIOSDevice(
 		IOSDevice{Simulator: &real, Model: "iPad15,3", Version: "27.3", Width: 1180, Height: 820, Orientation: "LANDSCAPE", Thermal: "nominal"}, iPadUDID, SessionRecord{})
 	record.ThermalEnd = "critical"
 	read, ok := RecordFromEvidence(record.Evidence())
@@ -183,19 +192,111 @@ func TestIOSRecordTravels(t *testing.T) {
 	}
 }
 
-// A renewal that gets no answer keeps what the last session on the same
-// device said, so the device keeps its label; another device does not.
-func TestIOSDeviceKeepsItsLabelOverARenewal(t *testing.T) {
+// The label is what the session's capabilities say, whether or not the device
+// answers: results of two runs are matched by it. A renewal that gets no
+// answer keeps what the last session on the same device said; another device
+// does not.
+func TestIOSDeviceKeepsItsLabel(t *testing.T) {
 	real := false
 	answer := map[string]any{"platformName": "iOS", "platformVersion": "27", "udid": iPadUDID}
+	want := "iOS 27 · " + DeviceTag(iPadUDID)
+	silent := DescribeDevice(answer).WithIOSDevice(IOSDevice{}, iPadUDID, SessionRecord{})
 	first := DescribeDevice(answer).WithIOSDevice(IOSDevice{Simulator: &real, Model: "iPad15,3", Version: "27.3", Thermal: "fair"}, iPadUDID, SessionRecord{})
 	again := DescribeDevice(answer).WithIOSDevice(IOSDevice{}, iPadUDID, first)
-	if again.DeviceLabel != first.DeviceLabel || again.DeviceKind != DeviceKindReal || again.ThermalStart != "" {
+	for name, record := range map[string]SessionRecord{"no answer": silent, "answered": first, "renewed": again, "at the end": silent.WithIOSDeviceAtEnd(IOSDevice{Model: "iPad15,3", Version: "27.3"})} {
+		if record.DeviceLabel != want {
+			t.Errorf("%s: label %q, want %q", name, record.DeviceLabel, want)
+		}
+		record.Provider = Local
+		if read, ok := RecordFromEvidence(record.Evidence()); !ok || !reflect.DeepEqual(read, record) {
+			t.Errorf("%s: read back %+v, sent %+v", name, read, record)
+		}
+	}
+	if again.Model != "iPad15,3" || again.PlatformVersion != "27.3" || again.DeviceKind != DeviceKindReal {
 		t.Errorf("after a renewal %+v, first %+v", again, first)
 	}
-	other := DescribeDevice(map[string]any{"platformName": "iOS", "udid": secondIPad}).WithIOSDevice(IOSDevice{}, secondIPad, first)
-	if other.Model != "" || other.DeviceKind != DeviceKindUnconfirmed {
+	other := DescribeDevice(map[string]any{"platformName": "iOS", "udid": "another-ipad"}).WithIOSDevice(IOSDevice{}, "another-ipad", first)
+	if other.Model != "" || other.DeviceKind != DeviceKindUnconfirmed || other.ThermalStart != "" {
 		t.Errorf("another iPad took over %+v", other)
+	}
+	// A label that was not sent, or is another device's, is not taken.
+	first.Provider = Local
+	evidence := first.Evidence()
+	for _, label := range []any{nil, "", "Jane's iPad", "iOS 27 · 0a1b2c", " · " + first.DeviceTag} {
+		evidence["device_label"] = label
+		if read, _ := RecordFromEvidence(evidence); read.DeviceLabel != "iPad15,3 · iOS 27.3 · "+first.DeviceTag {
+			t.Errorf("sent label %v: %q", label, read.DeviceLabel)
+		}
+	}
+}
+
+func TestThermalStartOverARenewal(t *testing.T) {
+	for _, test := range []struct{ first, renewed, want string }{
+		{"serious", "fair", "serious"},
+		{"nominal", "fair", "nominal"},
+		{"nominal", "", "nominal"},
+		{"", "fair", "fair"},
+		{"", "", ""},
+		{"fair", "serious", "serious"},
+		{"serious", "critical", "critical"},
+		{"critical", "serious", "critical"},
+	} {
+		described := DescribeDevice(map[string]any{"platformName": "iOS", "udid": iPadUDID})
+		previous := described.WithIOSDevice(IOSDevice{Thermal: test.first}, iPadUDID, SessionRecord{})
+		previous.ThermalEnd = "critical"
+		if got := described.WithIOSDevice(IOSDevice{Thermal: test.renewed}, iPadUDID, previous); got.ThermalStart != test.want || got.ThermalEnd != "" {
+			t.Errorf("%q, renewed at %q: start %q, end %q, want %q", test.first, test.renewed, got.ThermalStart, got.ThermalEnd, test.want)
+		}
+		// Nothing says that a device without a tag is the same one.
+		untagged := DescribeDevice(map[string]any{"platformName": "iOS"})
+		if got := untagged.WithIOSDevice(IOSDevice{Thermal: test.renewed}, "", previous); got.ThermalStart != test.renewed {
+			t.Errorf("without a tag: start %q, want %q", got.ThermalStart, test.renewed)
+		}
+	}
+}
+
+func TestDeviceKindByUDID(t *testing.T) {
+	simulator, real := true, false
+	for _, test := range []struct {
+		said *bool
+		udid string
+		want DeviceKind
+	}{
+		{nil, iPadUDID, DeviceKindReal},
+		{nil, " " + strings.ToLower(iPadUDID) + " ", DeviceKindReal},
+		{nil, strings.Repeat("a1", 20), DeviceKindReal},
+		{nil, "x-" + iPadUDID, DeviceKindUnconfirmed},
+		{nil, iPadUDID + "-1", DeviceKindUnconfirmed},
+		{nil, strings.Repeat("a1", 20) + " 2", DeviceKindUnconfirmed},
+		{nil, "3F2B1C0D-1111-4222-8333-0123456789AB", DeviceKindSimulator},
+		{nil, "", DeviceKindUnconfirmed},
+		{&simulator, iPadUDID, DeviceKindSimulator},
+		{&real, "3F2B1C0D-1111-4222-8333-0123456789AB", DeviceKindReal},
+	} {
+		if got := (SessionRecord{}).WithIOSDevice(IOSDevice{Simulator: test.said}, test.udid, SessionRecord{}).DeviceKind; got != test.want {
+			t.Errorf("%q: %q, want %q", test.udid, got, test.want)
+		}
+	}
+}
+
+func TestMaskedCapabilitiesAreRefused(t *testing.T) {
+	for name, test := range map[string]struct {
+		capabilities map[string]any
+		want         []string
+	}{
+		"android udid": {map[string]any{"platformName": "Android", "appium:udid": MaskDeviceText("R5CT10ABCDE")}, []string{"capability udid is masked: enter the udid again"}},
+		"both": {map[string]any{"udid": MaskDeviceText(iPadUDID), "appium:udid": "[REDACTED]", "appium:options": map[string]any{"deviceName": MaskDeviceText("Jane's iPad")}},
+			[]string{"capability udid is masked: enter the udid again", "capability deviceName is masked: enter the deviceName again"}},
+		"vendor options": {map[string]any{"bstack:options": map[string]any{"deviceName": "[REDACTED]"}}, []string{"capability deviceName is masked: enter the deviceName again"}},
+		"readable":       {map[string]any{"udid": iPadUDID, "deviceName": "iPad", "other": "[REDACTED]"}, nil},
+	} {
+		var got []string
+		for _, issue := range ValidateUnmasked(test.capabilities) {
+			got = append(got, issue.Error())
+		}
+		if !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s: %q, want %q", name, got, test.want)
+		}
 	}
 }
 

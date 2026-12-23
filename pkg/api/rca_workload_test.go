@@ -174,6 +174,67 @@ func TestWorkloadRuntimeDigestFollowsGroupMappings(t *testing.T) {
 	}
 }
 
+// A run archived before the capabilities' device was masked is compared with
+// one archived since: the same setup shows no difference.
+func TestCapabilityDeviceInAnOlderArchiveIsNoDifference(t *testing.T) {
+	capabilities := func(udid string) *RuntimeSettingsOverride {
+		named := ipadCapabilities()
+		named["udid"], named["appium:options"] = udid, map[string]any{"udid": udid}
+		return &RuntimeSettingsOverride{Appium: &dsl.AppiumConfig{Capabilities: named}, OverrideFields: []string{"appium.capabilities"}}
+	}
+	script := &dsl.Script{Protocol: "appium", Config: dsl.ScriptConfig{Appium: dsl.AppiumConfig{Capabilities: ipadCapabilities()}}}
+	run := func(id, udid, provider string) *baselineComparisonRun {
+		provenance := RunArchiveProvenance{
+			ScenarioID: "s", RuntimeSettings: capabilities(udid),
+			Groups: []TestGroup{{Name: "iPads", Protocol: "appium", VUsers: 1, DeviceProvider: provider, RuntimeSettings: capabilities(udid)}},
+		}
+		initial := provenance
+		// An archive without the provider is older than the mask.
+		if provider != "" {
+			provenance, initial = maskRunArchiveProvenance(provenance), maskRunArchiveProvenance(provenance)
+		}
+		return &baselineComparisonRun{identity: BaselineRunIdentity{ID: id}, manifest: &RunArchiveManifest{Provenance: provenance, InitialProvenance: &initial}}
+	}
+	digest := func(r *baselineComparisonRun) string {
+		return comparisonWorkloadKey(r, nil, "transaction").RuntimeDigest
+	}
+	runtimeFields := func(a, b *baselineComparisonRun) []string {
+		var fields []string
+		for _, difference := range baselineSetupDifferences(a, b) {
+			if strings.Contains(strings.ToLower(difference.Field), "runtime") || strings.Contains(difference.Field, "configuration changes") {
+				fields = append(fields, difference.Field)
+			}
+		}
+		return fields
+	}
+	now, older := run("now", markerUDID, "generic"), run("older", markerUDID, "")
+	if digest(now) != digest(older) {
+		t.Error("the same setup has two runtime digests")
+	}
+	if fields := runtimeFields(now, older); len(fields) != 0 {
+		t.Errorf("the same setup differs in %q", fields)
+	}
+	other := run("other", "00008120-000C1D2E3F4A5B6C", "generic")
+	if digest(other) == digest(older) || len(runtimeFields(other, older)) == 0 {
+		t.Error("another iPad is no difference")
+	}
+
+	fingerprint := func(provider string, devices int) string {
+		p := RunArchiveProvenance{Groups: []TestGroup{{Name: "iPads", Protocol: "appium", VUsers: 1, DeviceCount: devices, DeviceProvider: provider}}}
+		captureBaselineComparisonMetadata(&p, &ManagedTest{Groups: []TestGroup{{Name: "iPads", script: script}}})
+		if p.Groups[0].DeviceProvider != provider {
+			t.Fatalf("the record lost its provider: %+v", p.Groups[0])
+		}
+		return p.ComparisonFingerprint
+	}
+	if fingerprint("local", 0) != fingerprint("", 0) {
+		t.Error("the provider of a group without a list changes the fingerprint")
+	}
+	if fingerprint("local", 1) == fingerprint("", 1) {
+		t.Error("the provider of a device list left the fingerprint")
+	}
+}
+
 func slicesContains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {

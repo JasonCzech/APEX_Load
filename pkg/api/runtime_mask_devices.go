@@ -154,7 +154,7 @@ func restoreAppiumCapabilities(section *dsl.AppiumConfig, prior *RuntimeSettings
 	restored, unknown := deviceprovider.RestoreCapabilities(section.Capabilities, sources...)
 	section.Capabilities = restored
 	if unknown != "" && report != nil {
-		report.unknownDevices = append(report.unknownDevices, "the capability "+unknown)
+		report.unknownDevices = append(report.unknownDevices, "appium.capabilities: the "+unknown)
 	}
 }
 
@@ -270,7 +270,7 @@ func restoreAppiumDevices(devices []dsl.AppiumDevice, prior *RuntimeSettingsOver
 			if saved, found := textWithDeviceTag(tag, sources, field.of); found {
 				*text = saved
 			} else if report != nil {
-				report.unknownDevices = append(report.unknownDevices, fmt.Sprintf("the %s of device %d", field.name, i+1))
+				report.unknownDevices = append(report.unknownDevices, fmt.Sprintf("appium.devices: the %s of device %d", field.name, i+1))
 			}
 		}
 	}
@@ -295,6 +295,7 @@ func textWithDeviceTag(tag string, sources [][]dsl.AppiumDevice, field func(*dsl
 	return "", false
 }
 
+// unknownDevicesError names each masked text by the setting it is in.
 func unknownDevicesError(owner string, unknown []string) error {
-	return fmt.Errorf("%s runtime override appium.devices: %s came back masked and matches no saved device; enter it again", owner, strings.Join(unknown, " and "))
+	return fmt.Errorf("%s runtime override %s came back masked and matches no saved device; enter it again", owner, strings.Join(unknown, " and "))
 }

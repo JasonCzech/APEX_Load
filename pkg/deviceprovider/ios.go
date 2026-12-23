@@ -1,6 +1,7 @@
 package deviceprovider
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -59,7 +60,7 @@ func ValidateIOSDevice(provider string, devices []DeviceSelector, capabilities m
 				issues = append(issues, fmt.Errorf("device %d: the entry has no udid, and Appium may open a simulator for it: give every entry of an iOS list its udid", index+1))
 			}
 		}
-		return issues
+		return append(issues, listWDAPortIssues(capabilities, len(devices))...)
 	}
 	named := false
 	for _, place := range capabilityPlaces(capabilities, selectorUDID) {
@@ -71,8 +72,6 @@ func ValidateIOSDevice(provider string, devices []DeviceSelector, capabilities m
 		switch {
 		case !isText:
 			return []error{errors.New("capability udid must be text")}
-		case strings.Contains(udid, "[REDACTED"):
-			return []error{errors.New("capability udid is masked: enter the udid again")}
 		case templated(secretReference.ReplaceAllString(udid, "")):
 			return []error{errors.New("capability udid holds a reference that is not resolved here: only {{secret.NAME}} is")}
 		case !templated(udid) && DeviceTag(udid) == "":
@@ -83,6 +82,22 @@ func ValidateIOSDevice(provider string, devices []DeviceSelector, capabilities m
 		return []error{errors.New("the capabilities name no udid, and Appium would open a simulator: " + writeUDID)}
 	}
 	return nil
+}
+
+// ValidateUnmasked refuses a udid or device name in the capabilities that was
+// shown masked and copied into a script: on every provider and platform it
+// would be sent as it is written. A device list's own are ValidateDevices'.
+func ValidateUnmasked(capabilities map[string]any) []error {
+	var issues []error
+	for _, name := range []string{selectorUDID, "deviceName"} {
+		if slices.ContainsFunc(capabilityPlaces(capabilities, name), func(place capabilityPlace) bool {
+			text, _ := place.in[place.key].(string)
+			return strings.Contains(text, "[REDACTED")
+		}) {
+			issues = append(issues, fmt.Errorf("capability %s is masked: enter the %s again", name, name))
+		}
+	}
+	return issues
 }
 
 // UnnamedIOSDevice says what a generic provider may open for an iOS script
@@ -126,17 +141,29 @@ func CheckIOSDevice(provider string, request SessionRequest) error {
 	return nil
 }
 
-// NamedUDID is the udid the script itself chose the session's device by:
-// its list entry's, or the capabilities' without a list. Empty for none.
-func NamedUDID(request SessionRequest) string {
-	udid := requestedText(request.Capabilities, selectorUDID)
+// NamedUDIDs are the udids the script itself chose the session's device by:
+// its list entry's, or the capabilities' without a list. Those can hold
+// several, of which the driver reads one.
+func NamedUDIDs(request SessionRequest) []string {
+	named := NamedDevice(request.Capabilities)
 	if request.Device.Index > 0 {
-		udid = strings.TrimSpace(request.Device.UDID)
+		named = []DeviceSelector{request.Device.DeviceSelector}
 	}
-	if DeviceTag(udid) == "" {
-		return ""
+	var udids []string
+	for _, device := range named {
+		if DeviceTag(device.UDID) != "" {
+			udids = append(udids, strings.TrimSpace(device.UDID))
+		}
 	}
-	return udid
+	return udids
+}
+
+// NamedUDID is the first of NamedUDIDs, or empty.
+func NamedUDID(request SessionRequest) string {
+	if udids := NamedUDIDs(request); len(udids) > 0 {
+		return udids[0]
+	}
+	return ""
 }
 
 // NamedDevice is the device a script without a list names in its
@@ -163,6 +190,93 @@ func iosDefaults(capabilities map[string]any) map[string]any {
 		return nil
 	}
 	return map[string]any{"appium:" + newCommandTimeoutCapability: DefaultIOSNewCommandTimeout}
+}
+
+// withoutBlankUDIDs is the capabilities without the udids written blank.
+// Appium puts what appium:options holds over the udid beside it, a blank one
+// too, and then chooses a device itself.
+func withoutBlankUDIDs(capabilities map[string]any) map[string]any {
+	blank := func(place capabilityPlace) bool {
+		_, present := place.in[place.key]
+		return present && !place.written()
+	}
+	if !slices.ContainsFunc(capabilityPlaces(capabilities, selectorUDID), blank) {
+		return capabilities
+	}
+	capabilities = cloneCapabilities(capabilities)
+	for _, place := range capabilityPlaces(capabilities, selectorUDID) {
+		if blank(place) {
+			delete(place.in, place.key)
+		}
+	}
+	return capabilities
+}
+
+const (
+	// WDALocalPort is the capability that holds WebDriverAgent's port on the
+	// Appium host.
+	WDALocalPort = "wdaLocalPort"
+	maxPort      = 65535
+)
+
+// listWDAPortIssues checks the wdaLocalPort that a script with a list of
+// count devices writes; one that a reference still hides is checked as the
+// session opens.
+func listWDAPortIssues(capabilities map[string]any, count int) []error {
+	for _, place := range capabilityPlaces(capabilities, WDALocalPort) {
+		if text, _ := place.in[place.key].(string); !place.written() || templated(text) {
+			continue
+		}
+		if _, err := firstWDAPort(place, count); err != nil {
+			return []error{err}
+		}
+	}
+	return nil
+}
+
+// firstWDAPort is the port written in a place for the first of count devices.
+func firstWDAPort(place capabilityPlace, count int) (int, error) {
+	port, ok := wholeNumber(place.in[place.key])
+	if last := maxPort - count + 1; count > 1 && (!ok || port < 1 || port > last) {
+		return 0, fmt.Errorf("capability %s is the port of the list's first device, and each next device uses the next port: write a whole number from 1 to %d", WDALocalPort, last)
+	}
+	if !ok || port < 1 || port > maxPort {
+		// One device's is sent as it is written, for the server to refuse.
+		return 0, nil
+	}
+	return port, nil
+}
+
+// WrittenWDAPorts gives a session its own port out of the wdaLocalPort its
+// script writes: entry n of a device list gets the port n-1 after it, in the
+// place where the script wrote it. ports are all the ports of the list, empty
+// when the script writes none. The script's own maps are not written to.
+func WrittenWDAPorts(capabilities map[string]any, entry DeviceEntry) (planned map[string]any, ports []int, err error) {
+	count := max(entry.Count, 1)
+	if count > 1 && CapabilityWritten(capabilities, WDALocalPort) {
+		capabilities = cloneCapabilities(capabilities)
+	}
+	for _, place := range capabilityPlaces(capabilities, WDALocalPort) {
+		if !place.written() {
+			continue
+		}
+		first, err := firstWDAPort(place, count)
+		if err != nil {
+			return nil, nil, err
+		}
+		if first == 0 {
+			continue
+		}
+		if count > 1 {
+			place.in[place.key] = first + entry.Index - 1
+		}
+		for port := first; port < first+count; port++ {
+			if !slices.Contains(ports, port) {
+				ports = append(ports, port)
+			}
+		}
+	}
+	return capabilities, ports, nil
 }
 
 // CapabilityWritten reports a capability the script wrote, bare, with the
@@ -218,6 +332,9 @@ func IOSAppDataWarning(provider string, app App, capabilities map[string]any) st
 	}
 	installs := CapabilityWritten(capabilities, "app") || app.Ref != ""
 	if installs && !switchedOn(capabilities, "noReset") {
+		if switchedOff(capabilities, "enforceAppInstall") {
+			return "The session installs the app. A real iPad normally keeps the installed app or updates it in place. But the app is removed with its data, the sign-in too, when its version cannot be read or its signature differs. Set appium:noReset to true to avoid this, or name only the app's bundle id."
+		}
 		return "The session installs the app. On a real iPad this first removes the installed app and its data, the sign-in too. Set appium:noReset to true to keep them, or name only the app's bundle id."
 	}
 	return ""
@@ -227,6 +344,14 @@ func switchedOn(capabilities map[string]any, name string) bool {
 	return slices.ContainsFunc(capabilityPlaces(capabilities, name), func(place capabilityPlace) bool {
 		on, _ := switchValue(place.in[place.key])
 		return on
+	})
+}
+
+// switchedOff reports a switch that is written as false and nowhere as true.
+func switchedOff(capabilities map[string]any, name string) bool {
+	return !switchedOn(capabilities, name) && slices.ContainsFunc(capabilityPlaces(capabilities, name), func(place capabilityPlace) bool {
+		_, written := switchValue(place.in[place.key])
+		return written
 	})
 }
 
@@ -241,9 +366,31 @@ const (
 	DeviceKindUnconfirmed DeviceKind = "not_confirmed"
 )
 
-// simulatorUDID is the shape of a simulator's udid; a real device's is
-// another (00008103-..., or 40 hex digits).
-var simulatorUDID = regexp.MustCompile(`(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+// simulatorUDID is the shape of a simulator's udid, and realUDID that of a
+// real device's (00008103-..., or 40 hex digits).
+var (
+	simulatorUDID = regexp.MustCompile(`(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	realUDID      = regexp.MustCompile(`(?i)^(` + realUDIDShape + `)$`)
+)
+
+const realUDIDShape = `[0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40}`
+
+// kindOf is what a device is by its own answer, or by its udid's shape when
+// it did not say.
+func kindOf(device IOSDevice, udid string) DeviceKind {
+	udid = strings.TrimSpace(udid)
+	switch {
+	case device.Simulator != nil && *device.Simulator:
+		return DeviceKindSimulator
+	case device.Simulator != nil:
+		return DeviceKindReal
+	case simulatorUDID.MatchString(udid):
+		return DeviceKindSimulator
+	case realUDID.MatchString(udid):
+		return DeviceKindReal
+	}
+	return DeviceKindUnconfirmed
+}
 
 // thermalStates are iOS's ProcessInfo.ThermalState values, by number.
 var thermalStates = []string{"nominal", "fair", "serious", "critical"}
@@ -278,40 +425,49 @@ type IOSDevice struct {
 
 // WithIOSDevice adds the device's own answers to the record. previous is the
 // virtual user's last session: what this one could not answer again is taken
-// from it when it had the same device, so one device keeps one label.
+// from it when it had the same device. The label stays the one the session's
+// capabilities gave: the device may answer in one run and not in the next,
+// and results are matched by it.
 func (r SessionRecord) WithIOSDevice(device IOSDevice, udid string, previous SessionRecord) SessionRecord {
-	switch {
-	case device.Simulator != nil && *device.Simulator, device.Simulator == nil && simulatorUDID.MatchString(strings.TrimSpace(udid)):
-		r.DeviceKind = DeviceKindSimulator
-	case device.Simulator != nil:
-		r.DeviceKind = DeviceKindReal
-	default:
-		r.DeviceKind = DeviceKindUnconfirmed
-	}
-	if version := cleanField(device.Version); version != "" {
-		// The capability may only repeat what the script asked for.
-		r.PlatformVersion = version
-	}
-	if model := cleanField(device.Model); model != "" {
-		r.Model = model
-	}
-	if device.Simulator == nil && r.DeviceTag != "" && r.DeviceTag == previous.DeviceTag && previous.DeviceKind != "" {
-		if r.DeviceKind == DeviceKindUnconfirmed {
+	sameDevice := r.DeviceTag != "" && r.DeviceTag == previous.DeviceTag
+	r.DeviceKind = kindOf(device, udid)
+	// The capability may only repeat what the script asked for.
+	version, model := cleanField(device.Version), cleanField(device.Model)
+	r.ThermalStart, r.ThermalEnd = thermalState(device.Thermal), ""
+	if sameDevice {
+		if r.DeviceKind == DeviceKindUnconfirmed && previous.DeviceKind != "" {
 			r.DeviceKind = previous.DeviceKind
 		}
-		if device.Model == "" && previous.Model != "" {
-			r.Model = previous.Model
-		}
-		if previous.PlatformVersion != "" {
-			r.PlatformVersion = previous.PlatformVersion
-		}
+		version, model = cmp.Or(version, previous.PlatformVersion), cmp.Or(model, previous.Model)
+		r.ThermalStart = thermalStart(previous.ThermalStart, r.ThermalStart)
 	}
+	r.PlatformVersion, r.Model = cmp.Or(version, r.PlatformVersion), cmp.Or(model, r.Model)
 	if device.Width >= 1 && device.Height >= 1 {
 		r.WindowSize = windowSize(fmt.Sprintf("%.0fx%.0f", device.Width, device.Height))
 	}
 	r.Orientation = orientation(device.Orientation)
-	r.ThermalStart, r.ThermalEnd = thermalState(device.Thermal), ""
-	r.DeviceLabel = deviceLabel(r)
+	return r
+}
+
+// thermalStart is the start reading after a renewal on the same device: the
+// first one known, unless the device was hot, and hotter, at the renewal.
+func thermalStart(first, renewed string) string {
+	was, is := slices.Index(thermalStates, first), slices.Index(thermalStates, renewed)
+	if was < 0 || is > was && is >= slices.Index(thermalStates, "serious") {
+		return renewed
+	}
+	return first
+}
+
+// WithIOSDeviceAtEnd adds what the device answered as its virtual user ended:
+// the end temperature, and what it could not say when the session opened.
+func (r SessionRecord) WithIOSDeviceAtEnd(device IOSDevice) SessionRecord {
+	if device.Simulator != nil {
+		r.DeviceKind = kindOf(device, "")
+	}
+	r.PlatformVersion = cmp.Or(cleanField(device.Version), r.PlatformVersion)
+	r.Model = cmp.Or(r.Model, cleanField(device.Model))
+	r.ThermalEnd = cmp.Or(thermalState(device.Thermal), r.ThermalEnd)
 	return r
 }
 
@@ -343,7 +499,7 @@ func deviceKind(text string) DeviceKind {
 
 // RealDeviceUDID finds what has the shape of a real iPad's or iPhone's udid,
 // for hiding one that a server's text names although the script did not.
-var RealDeviceUDID = regexp.MustCompile(`(?i)\b([0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})\b`)
+var RealDeviceUDID = regexp.MustCompile(`(?i)\b(` + realUDIDShape + `)\b`)
 
 // MaskCapabilities is a script's capabilities as a projection may show them:
 // each udid, and off the device clouds each device name, as MaskDeviceText

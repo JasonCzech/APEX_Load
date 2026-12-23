@@ -130,12 +130,12 @@ func DeviceEntryFromConfig(config map[string]any) (DeviceEntry, error) {
 	if selector.IsZero() {
 		return DeviceEntry{}, fmt.Errorf("device %d of the device list names no device", index)
 	}
-	return DeviceEntry{DeviceSelector: selector, Index: index, Count: count, Platform: requestedPlatform(config)}, nil
+	return DeviceEntry{DeviceSelector: selector, Index: index, Count: count, Platform: RequestedPlatform(config)}, nil
 }
 
-// requestedPlatform is the platformName of a protocol config's capabilities,
+// RequestedPlatform is the platformName of a protocol config's capabilities,
 // as a session record writes it.
-func requestedPlatform(config map[string]any) string {
+func RequestedPlatform(config map[string]any) string {
 	capabilities, _ := config["appium_capabilities"].(map[string]any)
 	return platformLabel(cleanField(requestedText(capabilities, "platformName")))
 }

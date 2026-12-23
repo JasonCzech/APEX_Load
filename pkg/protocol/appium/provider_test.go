@@ -26,6 +26,7 @@ func TestAppiumCarriesTheDeviceSessionRecord(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(device.freeWDAPort)
 	first := run(t, device, protocol.Action{Name: "Status", Type: "appium_screenshot"})
 	record, ok := deviceprovider.RecordFromEvidence(first.ProtocolEvidence[deviceprovider.EvidenceKey])
 	if !ok || record.Provider != "generic" || record.DeviceLabel != "iPad (10th generation) · iOS 18.2" {

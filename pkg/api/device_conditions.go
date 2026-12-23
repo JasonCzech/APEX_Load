@@ -139,7 +139,9 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (setup
 	if deviceNoun(current.Model) != "iPad" {
 		system = "iOS version"
 	}
-	setup = append(setup, differ(system, version(current), version(baseline))...)
+	if !sameVersionAsFarAsKnown(version(current), version(baseline)) {
+		setup = append(setup, differ(system, version(current), version(baseline))...)
+	}
 	setup = append(setup, differ("window size", current.WindowSize, baseline.WindowSize)...)
 	setup = append(setup, differ("orientation", current.Orientation, baseline.Orientation)...)
 	if simulator := string(deviceprovider.DeviceKindSimulator); current.DeviceKind == simulator || baseline.DeviceKind == simulator {
@@ -148,6 +150,15 @@ func deviceConditionDifferences(current, baseline DeviceExperienceDevice) (setup
 	thermal = append(thermal, differ("thermal state at the start", current.ThermalStart, baseline.ThermalStart)...)
 	thermal = append(thermal, differ("thermal state at the end", current.ThermalEnd, baseline.ThermalEnd)...)
 	return setup, thermal
+}
+
+// sameVersionAsFarAsKnown compares the parts both versions have: a session
+// that iPadOS did not answer has the version of its capabilities, which
+// Appium cuts to two parts ("27.3" for 27.3.1).
+func sameVersionAsFarAsKnown(a, b string) bool {
+	left, right := strings.Split(a, "."), strings.Split(b, ".")
+	known := min(len(left), len(right))
+	return slices.Equal(left[:known], right[:known])
 }
 
 // baselineDeviceConditionsQualification limits a pair of rows whose times
@@ -191,8 +202,8 @@ func baselineDeviceNotes(current *baselineComparisonRun, baselines []*baselineCo
 }
 
 // pairIOSDevices pairs two runs' iOS devices by their tag, and the rest by
-// group and VUser: a device label holds the model and the iPadOS version, so
-// the rows of a device that changed one do not pair.
+// group and VUser: a device label holds the iPadOS version, and in older
+// archives the model, so the rows of a device that changed one do not pair.
 func pairIOSDevices(current, baseline []baselineDeviceEntry) [][2]DeviceExperienceDevice {
 	// Only the whole-run entries: one per device.
 	devices := func(entries []baselineDeviceEntry) []baselineDeviceEntry {

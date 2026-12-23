@@ -41,6 +41,31 @@ func TestLocalIOSNeedsUDID(t *testing.T) {
 	if issues := validateAppiumScriptIssues(list); len(issues) != 0 {
 		t.Errorf("a whole list: %q", issues)
 	}
+	list.Config.Appium.Capabilities["appium:wdaLocalPort"] = 65535.0
+	if issues := validateAppiumScriptIssues(list); len(issues) != 1 || !strings.Contains(issues[0], "wdaLocalPort") {
+		t.Errorf("a list whose ports pass the last one: %q", issues)
+	}
+}
+
+// A device text copied from a run's masked settings is refused once, whatever
+// the provider and platform.
+func TestMaskedDeviceCapabilityIsRefused(t *testing.T) {
+	for _, provider := range []string{"", "local", "kobiton"} {
+		for _, name := range []string{"udid", "deviceName"} {
+			script := ipadScript(provider, map[string]any{"appium:udid": testIPad})
+			script.Config.Appium.ServerURL = "https://{{secret.USER}}:{{secret.KEY}}@api.kobiton.com/wd/hub"
+			script.Config.Appium.Capabilities["appium:"+name] = "[REDACTED:a1b2c3]"
+			want := []string{"config.appium.capabilities: capability " + name + " is masked: enter the " + name + " again"}
+			if issues := validateAppiumScriptIssues(script); !slices.Equal(issues, want) {
+				t.Errorf("iOS on %q: %q, want %q", provider, issues, want)
+			}
+			script.Config.Appium.Capabilities["platformName"] = "Android"
+			script.Config.Appium.Capabilities["appium:automationName"] = "UiAutomator2"
+			if issues := validateAppiumScriptIssues(script); !slices.Equal(issues, want) {
+				t.Errorf("Android on %q: %q, want %q", provider, issues, want)
+			}
+		}
+	}
 }
 
 func TestIOSWarningsAreForOwnServersOnly(t *testing.T) {

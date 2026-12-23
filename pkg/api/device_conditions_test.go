@@ -111,7 +111,7 @@ func deviceRunReport(t *testing.T, observer map[string]any) *RunArchiveReport {
 func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 	const hot = "the iPad was hot; it may have slowed itself down"
 	record := func(model string, more map[string]any) map[string]any {
-		observer := map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "model": model, "device_tag": "0a1b2c", "device_label": model + " · iOS 27.3 · 0a1b2c", "app_version": "4.2.0", "app_source": "declared"}
+		observer := map[string]any{"provider": "local", "platform": "iOS", "platform_version": "27.3", "model": model, "device_tag": "0a1b2c", "device_label": "iOS 27.3 · 0a1b2c", "app_version": "4.2.0", "app_source": "declared"}
 		for key, value := range more {
 			observer[key] = value
 		}
@@ -124,12 +124,12 @@ func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 	}{
 		"simulator": {
 			record("iPad", map[string]any{"device_kind": "simulator", "window_size": "820x1180", "orientation": "portrait", "thermal_start": "serious"}),
-			[]string{"iPad (simulator, not iPad performance)", "iPad · iOS 27.3 · 0a1b2c: simulator, not iPad performance.", "820x1180 portrait", "iOS 27.3", "4.2.0"},
+			[]string{"iPad (simulator, not iPad performance)", "iOS 27.3 · 0a1b2c: simulator, not iPad performance.", "820x1180 portrait", "iOS 27.3", "4.2.0"},
 			[]string{deviceNotConfirmedText, hot},
 		},
 		"not confirmed": {
 			record("iPad", map[string]any{"device_kind": "not_confirmed"}),
-			[]string{"iPad (device not confirmed)", "iPad · iOS 27.3 · 0a1b2c: device not confirmed. It may have been a simulator."},
+			[]string{"iPad (device not confirmed)", "iOS 27.3 · 0a1b2c: device not confirmed. It may have been a simulator."},
 			[]string{deviceSimulatorText, hot, "Window (points)"},
 		},
 		"real": {
@@ -139,7 +139,7 @@ func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 		},
 		"real and hot": {
 			record("iPad15,3", map[string]any{"device_kind": "real", "thermal_start": "fair", "thermal_end": "serious"}),
-			[]string{"iPad15,3 · iOS 27.3 · 0a1b2c (fair at the start, serious at the end): " + hot + "."},
+			[]string{"iPad15,3", "iOS 27.3 · 0a1b2c (fair at the start, serious at the end): " + hot + "."},
 			[]string{deviceSimulatorText, deviceNotConfirmedText, "Window (points)"},
 		},
 		"hot, end not known": {
@@ -149,7 +149,7 @@ func TestDeviceKindIsLabelledInEveryExport(t *testing.T) {
 		},
 		"old archive": {
 			record("iPad", nil),
-			[]string{"iPad · iOS 27.3 · 0a1b2c", "iOS 27.3"},
+			[]string{"iPad", "iOS 27.3 · 0a1b2c"},
 			[]string{deviceSimulatorText, deviceNotConfirmedText, hot, "Window (points)", "device_kind", "device_notes", "thermal"},
 		},
 	} {
@@ -217,6 +217,7 @@ func TestThermalStateDifferenceIsFlagged(t *testing.T) {
 		"hot":         {func(d *DeviceExperienceDevice) { d.ThermalEnd = "serious" }, note + "thermal state at the end nominal in the current run, serious in the baseline.", false},
 		"model":       {func(d *DeviceExperienceDevice) { d.Model = "iPad14,8" }, note + "model iPad15,3 in the current run, iPad14,8 in the baseline.", false},
 		"version":     {func(d *DeviceExperienceDevice) { d.OS = "iOS 26.2" }, note + "iPadOS version 26.1 in the current run, 26.2 in the baseline.", false},
+		"patch cut":   {func(d *DeviceExperienceDevice) { d.OS = "iOS 26.1.1" }, "", true},
 		"window":      {func(d *DeviceExperienceDevice) { d.WindowSize = "410x1180" }, note + "window size 820x1180 in the current run, 410x1180 in the baseline.", false},
 		"orientation": {func(d *DeviceExperienceDevice) { d.Orientation = "landscape" }, note + "orientation portrait in the current run, landscape in the baseline.", false},
 		"simulator":   {func(d *DeviceExperienceDevice) { d.DeviceKind, d.Model, d.ThermalEnd = "simulator", "iPad", "critical" }, note + "it was a real device in the current run, a simulator in the baseline.", false},
@@ -285,17 +286,33 @@ func TestBaselineComparisonLabelsSimulators(t *testing.T) {
 	}
 }
 
+// One run may have only the version its capabilities name, cut to two parts:
+// what is missing is no difference.
+func TestShortenedIPadOSVersionIsNoDifference(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{{"27.3", "27.3.1", true}, {"27", "27.3.1", true}, {"27.3.1", "27.3.1", true}, {"27.3.1", "27.3.2", false}, {"27.3", "27.30.1", false}, {"26.3", "27.3.1", false}, {"27.4", "27.3.1", false}} {
+		for _, pair := range [][2]string{{tc.a, tc.b}, {tc.b, tc.a}} {
+			setup, _ := deviceConditionDifferences(DeviceExperienceDevice{DeviceKind: "real", OS: "iOS " + pair[0]}, DeviceExperienceDevice{DeviceKind: "real", OS: "iOS " + pair[1]})
+			if (len(setup) == 0) != tc.same {
+				t.Errorf("%s against %s: %q", pair[0], pair[1], setup)
+			}
+		}
+	}
+}
+
 // A device whose label changed with its iPadOS version is still compared for
 // its conditions: by its tag, or by its group and VUser without one.
 func TestDevicePairsAcrossLabels(t *testing.T) {
 	for _, tag := range []string{"0a1b2c", ""} {
 		run := func(id, version string) *baselineComparisonRun {
 			return iPadComparisonRun(id, iPadExperience(600, func(d *DeviceExperienceDevice) {
-				d.DeviceTag, d.OS, d.Name, d.DeviceLabel = tag, "iOS "+version, "iPad15,3 · iOS "+version, "iPad15,3 · iOS "+version
+				d.DeviceTag, d.OS, d.Name, d.DeviceLabel = tag, "iOS "+version, "iOS "+version+" · 0a1b2c", "iOS "+version+" · 0a1b2c"
 			}))
 		}
 		notes := baselineDeviceNotes(run("current", "26.2"), []*baselineComparisonRun{run("baseline", "26.1")})
-		if want := []string{"Run baseline: iPad15,3 · iOS 26.2: not in the same conditions in both runs: iPadOS version 26.2 in the current run, 26.1 in the baseline."}; !slices.Equal(notes, want) {
+		if want := []string{"Run baseline: iOS 26.2 · 0a1b2c: not in the same conditions in both runs: iPadOS version 26.2 in the current run, 26.1 in the baseline."}; !slices.Equal(notes, want) {
 			t.Errorf("tag %q: notes %q", tag, notes)
 		}
 	}

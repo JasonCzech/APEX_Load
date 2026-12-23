@@ -499,7 +499,10 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 // they can contain credential references. A runtime difference is listed with
 // the placeholder baselineRecordedSetupValue instead of its values.
 func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDifference {
-	left, right := maskRunArchiveProvenance(a.manifest.Provenance), maskRunArchiveProvenance(b.manifest.Provenance)
+	// An older archive holds a device that its runtime rows name as it was
+	// written, so every side is compared as it is shown now.
+	currentFinal, baselineFinal := maskRunArchiveProvenance(a.manifest.Provenance), maskRunArchiveProvenance(b.manifest.Provenance)
+	left, right := currentFinal, baselineFinal
 	if a.manifest.InitialProvenance != nil {
 		left = maskRunArchiveProvenance(*a.manifest.InitialProvenance)
 	}
@@ -508,7 +511,7 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 	}
 	result := []BaselineSetupDifference{}
 	// Two app builds are what a comparison is for, not a setup difference.
-	currentRuntime, baselineRuntime := runtimeSettingsWithoutDeviceApp(a.manifest.Provenance.RuntimeSettings), runtimeSettingsWithoutDeviceApp(b.manifest.Provenance.RuntimeSettings)
+	currentRuntime, baselineRuntime := runtimeSettingsWithoutDeviceApp(currentFinal.RuntimeSettings), runtimeSettingsWithoutDeviceApp(baselineFinal.RuntimeSettings)
 	left.RuntimeSettings, right.RuntimeSettings = runtimeSettingsWithoutDeviceApp(left.RuntimeSettings), runtimeSettingsWithoutDeviceApp(right.RuntimeSettings)
 	// addShown compares x with y and, when they differ, displays dx and dy.
 	addShown := func(field string, x, y, dx, dy any, known bool, show bool) {
@@ -607,7 +610,7 @@ func baselineSetupDifferences(a, b *baselineComparisonRun) []BaselineSetupDiffer
 	add("Generator capacity and versions", a.manifest.Provenance.GeneratorInventory, b.manifest.Provenance.GeneratorInventory, len(a.manifest.Provenance.GeneratorInventory) > 0 && len(b.manifest.Provenance.GeneratorInventory) > 0, false)
 	add("Execution configuration fingerprint", left.ComparisonFingerprint, right.ComparisonFingerprint, left.ComparisonFingerprint != "" && right.ComparisonFingerprint != "", true)
 	add("Environment", left.ControllerEnv["APEXLOAD_ENV"], right.ControllerEnv["APEXLOAD_ENV"], left.ControllerEnv["APEXLOAD_ENV"] != "" && right.ControllerEnv["APEXLOAD_ENV"] != "", true)
-	currentGroups, baselineGroups := maskRunArchiveProvenance(a.manifest.Provenance).Groups, maskRunArchiveProvenance(b.manifest.Provenance).Groups
+	currentGroups, baselineGroups := currentFinal.Groups, baselineFinal.Groups
 	addShown("Current run group configuration changes", groupFields(left.Groups, false), groupFields(currentGroups, false), groupFields(left.Groups, true), groupFields(currentGroups, true), a.manifest.InitialProvenance != nil, true)
 	addShown("Baseline group configuration changes", groupFields(right.Groups, false), groupFields(baselineGroups, false), groupFields(right.Groups, true), groupFields(baselineGroups, true), b.manifest.InitialProvenance != nil, true)
 	add("Current run runtime changes", left.RuntimeSettings, currentRuntime, a.manifest.InitialProvenance != nil, false)

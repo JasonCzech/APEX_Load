@@ -114,7 +114,7 @@ func TestServerErrorsNameTheDeviceByItsTag(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		driver.hidden = newDeviceText(tc.provider, tc.selector)
+		driver.hidden = newDeviceText(tc.provider, "Android", tc.selector)
 		_, streamed := driver.callStreamingBase64(context.Background(), http.MethodPost, "/video", tc.message, io.Discard, 10)
 		for command, err := range map[string]error{"call": driver.call(context.Background(), http.MethodPost, "/x", tc.message, nil), "stream": streamed} {
 			var failure *webdriverError
@@ -133,7 +133,7 @@ func TestServerErrorsNameTheDeviceByItsTag(t *testing.T) {
 		}
 	}
 	cause := fmt.Errorf("dial %s: %w", writtenUDID, context.DeadlineExceeded)
-	if err := newDeviceText("", deviceprovider.DeviceSelector{UDID: writtenUDID}).maskError(cause); err.Error() != "dial "+tag+": context deadline exceeded" || !errors.Is(err, context.DeadlineExceeded) {
+	if err := newDeviceText("", "Android", deviceprovider.DeviceSelector{UDID: writtenUDID}).maskError(cause); err.Error() != "dial "+tag+": context deadline exceeded" || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestServerErrorsNameTheDeviceByItsTag(t *testing.T) {
 // part of them hides nothing from the adapter, only from the error's text.
 func TestHiddenDeviceNameDoesNotChangeWhatAnErrorMeans(t *testing.T) {
 	const name = "socket hang up"
-	driver := &webdriver{hidden: newDeviceText(deviceprovider.Generic, deviceprovider.DeviceSelector{Name: name})}
+	driver := &webdriver{hidden: newDeviceText(deviceprovider.Generic, "Android", deviceprovider.DeviceSelector{Name: name})}
 	failure := driver.answeredError(500, "unknown error", "Error: "+name)
 	if !failure.deviceUnreachable() || strings.Contains(failure.Error(), name) || !strings.Contains(failure.Error(), deviceprovider.MaskDeviceText(name)) {
 		t.Errorf("the error reads %q", failure)
@@ -161,6 +161,9 @@ func TestHiddenDeviceTextLeavesOrdinaryWords(t *testing.T) {
 	}{
 		{"a word", deviceprovider.DeviceSelector{Name: "device"}, "Device 'emulator-5554' not found by the device farm", "Device 'emulator-5554' not found by the device farm"},
 		{"a quoted word", deviceprovider.DeviceSelector{Name: "Phone"}, `no phone "Phone" or 'phone'`, `no phone "<>" or '<>'`},
+		{"a filler", deviceprovider.DeviceSelector{Name: "iPad"}, `no driver for "ipad" on "iPad"`, `no driver for "ipad" on "iPad"`},
+		{"two filler words", deviceprovider.DeviceSelector{Name: "Android Emulator"}, "Android Emulator is off", "Android Emulator is off"},
+		{"the platform", deviceprovider.DeviceSelector{Name: "tizen"}, "no driver for platformName 'Tizen'", "no driver for platformName 'Tizen'"},
 		{"a letter", deviceprovider.DeviceSelector{Name: "a"}, "a tap at a point of 'a'", "a tap at a point of '<>'"},
 		{"a short model", deviceprovider.DeviceSelector{Name: "S24"}, "S24 of S245 'S24'", "S24 of S245 '<>'"},
 		{"within a word", deviceprovider.DeviceSelector{Name: "Pixel 8"}, "Pixel 8a, xPixel 8, Pixel 8", "Pixel 8a, xPixel 8, <>"},
@@ -169,7 +172,7 @@ func TestHiddenDeviceTextLeavesOrdinaryWords(t *testing.T) {
 		{"a short udid", deviceprovider.DeviceSelector{UDID: "a1"}, "a1 a12", "<> a12"},
 		{"a udid as the name", deviceprovider.DeviceSelector{Name: writtenUDID, UDID: writtenUDID}, "x" + writtenUDID, "x<>"},
 	} {
-		hidden := newDeviceText(deviceprovider.Local, tc.selector)
+		hidden := newDeviceText(deviceprovider.Local, "Tizen", tc.selector)
 		text := tc.selector.UDID
 		if text == "" {
 			text = tc.selector.Name
@@ -179,7 +182,7 @@ func TestHiddenDeviceTextLeavesOrdinaryWords(t *testing.T) {
 		}
 	}
 	// A name rejected as part of a word does not hide the udid inside it.
-	hidden := newDeviceText(deviceprovider.Local, deviceprovider.DeviceSelector{Name: "R5CT-1234"}, deviceprovider.DeviceSelector{UDID: "1234"})
+	hidden := newDeviceText(deviceprovider.Local, "Android", deviceprovider.DeviceSelector{Name: "R5CT-1234"}, deviceprovider.DeviceSelector{UDID: "1234"})
 	if got := hidden.mask("R5CT-12345"); got != "R5CT-"+deviceprovider.MaskDeviceText("1234")+"5" {
 		t.Errorf("got %q", got)
 	}

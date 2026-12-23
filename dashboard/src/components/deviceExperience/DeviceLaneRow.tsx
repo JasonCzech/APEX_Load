@@ -4,7 +4,7 @@ import { ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis
 import type { DeviceSessionSteps, MetricsHistoryPoint } from '../../types'
 import { chartTooltipContentStyle, chartTooltipLabelStyle } from '../chartTooltipTheme'
 import { appBuildText } from '../deviceAppText'
-import { deviceHeatText, deviceModelText, deviceWindowText } from '../deviceConditions'
+import { deviceHeatText, deviceModelText, deviceSystemName, deviceWindowText } from '../deviceConditions'
 import { deviceSeriesKey } from '../deviceHistorySeries'
 import { reportTime } from '../runReport/metricVocabulary'
 import { nearestTimelineTick } from '../runReport/timelineSampling'
@@ -90,7 +90,7 @@ function DeviceLaneRow({ lane, state, points, from, to, origin, clock = false, l
   // An iOS session says what it ran on; the lane's label need not hold it.
   const conditions = session?.device_kind ? [
     deviceModelText(session.model ?? '', session.device_kind),
-    session.platform_version && `${/^iphone/i.test(session.model ?? '') ? 'iOS' : 'iPadOS'} ${session.platform_version}`,
+    session.platform_version && `${deviceSystemName(session.model)} ${session.platform_version}`,
     appBuildText(session.app_version, session.app_build) && `app ${appBuildText(session.app_version, session.app_build)}`,
     deviceWindowText(session),
   ].filter(Boolean).join(' · ') : ''

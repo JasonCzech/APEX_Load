@@ -26,11 +26,18 @@ export function deviceWindowText(device: Pick<DeviceConditions, 'window_size' | 
   return [device.window_size, device.orientation].filter(Boolean).join(' ')
 }
 
+const isIPad = (model: string | undefined) => /^ipad/i.test(model ?? '')
+
+/** What an iOS session's system is called: iPadOS only on a model that is an iPad. */
+export function deviceSystemName(model: string | undefined): string {
+  return isIPad(model) ? 'iPadOS' : 'iOS'
+}
+
 const hot = (state: string | undefined) => state === 'serious' || state === 'critical'
 
 /** Says that a device was hot, with both readings; '' when it was not, or for a simulator, whose thermal state is not a device's. */
 export function deviceHeatText(device: DeviceConditions): string {
   if (device.device_kind === 'simulator' || (!hot(device.thermal_start) && !hot(device.thermal_end))) return ''
-  const noun = /^iphone/i.test(device.model ?? '') ? 'iPhone' : 'iPad'
+  const noun = isIPad(device.model) ? 'iPad' : /^iphone/i.test(device.model ?? '') ? 'iPhone' : 'device'
   return `the ${noun} was hot; it may have slowed itself down (thermal state: ${device.thermal_start || 'not known'} at the start, ${device.thermal_end || 'not known'} at the end)`
 }

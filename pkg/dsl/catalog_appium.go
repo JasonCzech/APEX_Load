@@ -389,7 +389,7 @@ func validateAppiumScriptIssues(script *Script) []string {
 		}
 	}
 	issues = append(issues, appiumDeviceIssues(script)...)
-	issues = append(issues, appiumIOSDeviceIssues(cfg)...)
+	issues = append(issues, appiumNamedDeviceIssues(cfg)...)
 	if seconds := cfg.Evidence.VideoSegmentSeconds; seconds != 0 && (seconds < minAppiumVideoSegmentSeconds || seconds > maxAppiumVideoSegmentSeconds) {
 		issues = append(issues, fmt.Sprintf("config.appium.evidence.video_segment_seconds must be from %d to %d (Android's screen recorder stops by itself at 180)", minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds))
 	}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
@@ -28,13 +30,22 @@ const (
 )
 
 // iosDeviceInfo is what is read of mobile: deviceInfo. The answer also holds
-// the device's udid, its owner's name for it and its network addresses, so
-// only these fields are decoded.
+// the device's udid and its network addresses, so only these fields are
+// decoded. The two names are what its owner calls it: they are only hidden in
+// later errors, and never kept.
 type iosDeviceInfo struct {
 	IsSimulator  any             `json:"isSimulator"`
 	Model        any             `json:"model"`
 	ThermalState any             `json:"thermalState"`
+	Name         any             `json:"name"`
 	Lockdown     json.RawMessage `json:"lockdownInfo"`
+}
+
+// iosLockdownInfo is what a real device adds; its model names the hardware.
+type iosLockdownInfo struct {
+	ProductType    any `json:"ProductType"`
+	ProductVersion any `json:"ProductVersion"`
+	DeviceName     any `json:"DeviceName"`
 }
 
 // askIOSDevice asks a new iOS session what it runs on. It asks nothing of
@@ -44,24 +55,7 @@ func (a *Appium) askIOSDevice(ctx context.Context, session string) deviceprovide
 	if !a.ownIOS {
 		return device
 	}
-	if info, ok := a.iosDeviceInfo(ctx, session, deviceInfoTimeout); ok {
-		if simulator, answered := info.IsSimulator.(bool); answered {
-			device.Simulator = &simulator
-		}
-		device.Model, _ = info.Model.(string)
-		device.Thermal = deviceprovider.ThermalState(info.ThermalState)
-		// Only a real device has these; its model names the hardware.
-		var lockdown struct {
-			ProductType    any `json:"ProductType"`
-			ProductVersion any `json:"ProductVersion"`
-		}
-		if json.Unmarshal(info.Lockdown, &lockdown) == nil {
-			if model, _ := lockdown.ProductType.(string); model != "" {
-				device.Model = model
-			}
-			device.Version, _ = lockdown.ProductVersion.(string)
-		}
-	}
+	device, _ = a.iosDeviceInfo(ctx, session, deviceInfoTimeout)
 	windowCtx, cancel := context.WithTimeout(ctx, windowTimeout)
 	defer cancel()
 	path := "/session/" + url.PathEscape(session)
@@ -76,19 +70,54 @@ func (a *Appium) askIOSDevice(ctx context.Context, session string) deviceprovide
 	return device
 }
 
-func (a *Appium) iosDeviceInfo(ctx context.Context, session string, limit time.Duration) (info iosDeviceInfo, ok bool) {
+func (a *Appium) iosDeviceInfo(ctx context.Context, session string, limit time.Duration) (device deviceprovider.IOSDevice, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	err := a.driver.execute(ctx, session, "mobile: deviceInfo", nil, &info)
-	return info, err == nil
+	var info iosDeviceInfo
+	if a.driver.execute(ctx, session, "mobile: deviceInfo", nil, &info) != nil {
+		return device, false
+	}
+	var lockdown iosLockdownInfo
+	if json.Unmarshal(info.Lockdown, &lockdown) != nil {
+		lockdown = iosLockdownInfo{}
+	}
+	for _, answer := range []any{info.Name, lockdown.DeviceName} {
+		name, _ := answer.(string)
+		a.driver.hidden = a.driver.hidden.withName(name)
+	}
+	if simulator, answered := info.IsSimulator.(bool); answered {
+		device.Simulator = &simulator
+	}
+	device.Model, _ = info.Model.(string)
+	if model, _ := lockdown.ProductType.(string); model != "" {
+		device.Model = model
+	}
+	device.Version, _ = lockdown.ProductVersion.(string)
+	device.Thermal = deviceprovider.ThermalState(info.ThermalState)
+	return device, true
+}
+
+// sessionUDID is the udid of the session's device: what the server says or,
+// when it says none, what the script asked for.
+func (a *Appium) sessionUDID(capabilities map[string]any) string {
+	if udid := deviceprovider.ReportedUDID(capabilities); udid != "" || len(a.namedUDIDs) == 0 {
+		return udid
+	}
+	return a.namedUDIDs[0]
+}
+
+// onNamedDevice reports a session on a device that the script names by udid.
+func (a *Appium) onNamedDevice(capabilities map[string]any) bool {
+	udid := a.sessionUDID(capabilities)
+	return slices.ContainsFunc(a.namedUDIDs, func(named string) bool { return strings.EqualFold(named, udid) })
 }
 
 // refuseSimulator closes a session on a simulator that the script did not
 // name: Appium chose it for want of an iPad, and its times are not an iPad's.
 // The next session would be the same, so none is asked for (reopenSession).
 func (a *Appium) refuseSimulator(ctx context.Context, session string, capabilities map[string]any, device deviceprovider.IOSDevice) error {
-	if !a.ownIOS || a.namedUDID != "" ||
-		!(deviceprovider.SessionRecord{}).WithIOSDevice(device, deviceprovider.ReportedUDID(capabilities), deviceprovider.SessionRecord{}).IsSimulator() {
+	if !a.ownIOS || a.onNamedDevice(capabilities) ||
+		!(deviceprovider.SessionRecord{}).WithIOSDevice(device, a.sessionUDID(capabilities), deviceprovider.SessionRecord{}).IsSimulator() {
 		return nil
 	}
 	driver, background := a.driver.apart(), context.WithoutCancel(ctx)
@@ -106,17 +135,19 @@ func (a *Appium) refuseSimulator(ctx context.Context, session string, capabiliti
 }
 
 // explainNoSession adds the usual causes to the error of an iOS session that
-// did not open in time: the server itself is silent then.
+// did not open in time: the server itself is silent then. One that cannot be
+// reached has another cause.
 func (a *Appium) explainNoSession(ctx context.Context, requested time.Time, err error) error {
-	if !a.ownIOS || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+	var notAwaited sessionNotAwaitedError
+	if !a.ownIOS || !errors.As(err, &notAwaited) || ctx.Err() != nil {
 		return err
 	}
 	return fmt.Errorf("%w: no session after %s. The usual causes: the iPad is locked or does not trust the Mac, the first build of WebDriverAgent is still running, or xcodebuild -showBuildSettings hangs on the Mac (the Appium log shows which)", err, time.Since(requested).Round(time.Second))
 }
 
-// readEndThermal reads the device's thermal state once more as the virtual
-// user ends. A lost session, a server that stopped answering and a hard stop
-// are not asked.
+// readEndThermal asks the device once more as the virtual user ends, for its
+// thermal state and for what it did not say as the session opened. A lost
+// session, a server that stopped answering and a hard stop are not asked.
 func (a *Appium) readEndThermal() {
 	if !a.ownIOS || a.session == "" || a.lost || a.record.Provider == "" || a.driver.exchanges.snapshot().failed {
 		return
@@ -128,11 +159,11 @@ func (a *Appium) readEndThermal() {
 	if parent.Err() != nil {
 		return
 	}
-	info, ok := a.iosDeviceInfo(parent, a.session, endThermalTimeout)
+	device, ok := a.iosDeviceInfo(parent, a.session, endThermalTimeout)
 	if !ok {
 		return
 	}
-	if state := deviceprovider.ThermalState(info.ThermalState); state != "" && state != a.record.ThermalEnd {
-		a.record.ThermalEnd, a.recordPending = state, true
+	if record := a.record.WithIOSDeviceAtEnd(device); !record.Equal(a.record) {
+		a.record, a.recordPending = record, true
 	}
 }

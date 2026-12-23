@@ -313,6 +313,7 @@ func TestAppiumTextWaitThatRunsOutMidCommandIsATimeout(t *testing.T) {
 	if err := device.Init(context.Background(), map[string]any{"appium_server_url": slow.URL, "appium_capabilities": map[string]any{"platformName": "iOS"}}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(device.freeWDAPort)
 	result := run(t, device, protocol.Action{Name: "Results", Type: "appium_wait", Target: "results", Params: map[string]any{"text": "3 results", "timeout_ms": float64(700)}})
 	if result.Success || !strings.HasPrefix(result.ErrorMessage, timeoutPrefix) || strings.Contains(result.ErrorMessage, "context deadline exceeded") && !strings.Contains(result.ErrorMessage, "could not be read") {
 		t.Fatalf("a wait that ran out mid-command = %q", result.ErrorMessage)

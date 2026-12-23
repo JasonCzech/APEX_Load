@@ -80,7 +80,8 @@ func iPadServer(t *testing.T, refuses bool) *httptest.Server {
 
 // The timing marks of an iPad session keep their names from the Appium
 // protocol through the engine to the archive's step rows, its SLA verdict
-// and the run report. Its exports say what the device was, never which one.
+// and the run report. Its exports say what the device was, never which one,
+// and call it a real one also when it does not answer.
 func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 	for name, refuses := range map[string]bool{"settings and short read": false, "refused": true} {
 		t.Run(name, func(t *testing.T) {
@@ -177,8 +178,10 @@ func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 				t.Fatalf("findings %+v", report.Completeness.Findings)
 			}
 			want := []string{"iPad15,3", "iOS 26.1", "820x1180 portrait", "(serious at the start, serious at the end): the iPad was hot; it may have slowed itself down."}
+			absent := []string{iPadServerUDID, "Jane", iPadServerWiFi, deviceNotConfirmedText, deviceSimulatorText}
 			if refuses {
-				want = []string{deviceNotConfirmedText}
+				// The udid has the shape of a real device's.
+				want = nil
 			}
 			for format, text := range deviceReportExports(t, report) {
 				for _, part := range want {
@@ -186,9 +189,9 @@ func TestIPadTimingMarksReachTheArchive(t *testing.T) {
 						t.Errorf("%s lacks %q", format, part)
 					}
 				}
-				for _, private := range []string{iPadServerUDID, "Jane", iPadServerWiFi} {
-					if strings.Contains(strings.ToLower(text), strings.ToLower(private)) {
-						t.Errorf("%s has %q", format, private)
+				for _, part := range absent {
+					if strings.Contains(strings.ToLower(text), strings.ToLower(part)) {
+						t.Errorf("%s has %q", format, part)
 					}
 				}
 			}

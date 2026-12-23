@@ -575,6 +575,8 @@ func (tr *TestRunner) PreflightLaunch(req LaunchPreflightRequest) (*LaunchPrefli
 	warnings = append(warnings, observerIdentityOverlapLaunchWarnings(preview.Groups)...)
 	warnings = append(warnings, appiumLoadGroupLaunchWarnings(preview)...)
 	warnings = append(warnings, deviceGroupGeneratorLossLaunchWarnings(preview)...)
+	warnings = append(warnings, iosScriptLaunchWarnings(preview)...)
+	warnings = append(warnings, buildSnapshot.iosWDAPortLaunchWarnings(preview)...)
 
 	// Durable occurrence/reservation reads can block on another transaction.
 	// Keep them completely outside the global runner lock, then evaluate the

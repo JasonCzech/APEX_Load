@@ -7,7 +7,6 @@
 package appium
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -93,13 +92,13 @@ type Appium struct {
 	// for every session it opens; the zero value without a list.
 	device deviceprovider.DeviceEntry
 	// ownIOS: an iOS session on the script's own Appium server, not on a
-	// device cloud (ios_device.go). namedUDID is the udid the script chose
+	// device cloud (ios_device.go). namedUDIDs are the udids the script chose
 	// the device by, empty for none; refused is why no further session is
 	// asked for; wdaPort is WebDriverAgent's local port (wda_port.go).
-	ownIOS    bool
-	namedUDID string
-	refused   error
-	wdaPort   wdaPort
+	ownIOS     bool
+	namedUDIDs []string
+	refused    error
+	wdaPort    wdaPort
 	// openDevices is the devices the group's virtual users run on
 	// (claimDevice); nil when two may report one udid.
 	openDevices *deviceprovider.OpenDevices
@@ -237,6 +236,9 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 	if err != nil {
 		return err
 	}
+	if issues := deviceprovider.ValidateUnmasked(plan.Capabilities); len(issues) > 0 {
+		return issues[0]
+	}
 	serverURL := plan.ServerURL
 	policyHosts := protocol.TargetPolicyHosts(config)
 	if binder, ok := provider.(deviceprovider.Binder); ok {
@@ -256,7 +258,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 		return err
 	}
 	named := append(deviceprovider.DevicesFromConfig(config), a.device.DeviceSelector)
-	driver.hidden = newDeviceText(provider.Name(), append(named, deviceprovider.NamedDevice(request.Capabilities)...)...)
+	driver.hidden = newDeviceText(provider.Name(), deviceprovider.RequestedPlatform(config), append(named, deviceprovider.NamedDevice(request.Capabilities)...)...)
 	driver.group, _ = config[deviceprovider.ConfigOpenDevicesKey].(*deviceprovider.OpenDevices)
 	a.openDevices = driver.group
 	if deviceprovider.IsCloud(provider.Name()) {
@@ -268,7 +270,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) (err error) {
 		return fmt.Errorf("appium capabilities are required (platformName and the app at least)")
 	}
 	a.ownIOS = !deviceprovider.IsCloud(provider.Name()) && deviceprovider.AsksForIOS(a.capabilities)
-	a.namedUDID, a.refused = deviceprovider.NamedUDID(request), nil
+	a.namedUDIDs, a.refused = deviceprovider.NamedUDIDs(request), nil
 	driver.hidden.udidShapes = a.ownIOS
 	if err := a.takeWDAPort(); err != nil {
 		return err
@@ -400,7 +402,7 @@ func (a *Appium) openSession(ctx context.Context) error {
 		previous := a.record
 		a.record = a.provider.Describe(session, capabilities).WithDeviceEntry(a.device, capabilities)
 		if a.ownIOS {
-			a.record = a.record.WithIOSDevice(device, cmp.Or(deviceprovider.ReportedUDID(capabilities), a.namedUDID), previous)
+			a.record = a.record.WithIOSDevice(device, a.sessionUDID(capabilities), previous)
 		}
 		// The device's metric sources are found once per session; a
 		// provider's metrics API reads the new record.

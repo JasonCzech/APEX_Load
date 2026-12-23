@@ -17,14 +17,21 @@ func appiumSelectors(cfg AppiumConfig) []deviceprovider.DeviceSelector {
 	return devices
 }
 
-// appiumIOSDeviceIssues checks that a script on its own Appium server names
-// its iPad, with or without a device list (deviceprovider.ValidateIOSDevice).
-func appiumIOSDeviceIssues(cfg AppiumConfig) []string {
+// appiumNamedDeviceIssues checks how the capabilities name the device: with
+// no masked text, and on its own Appium server an iPad by its udid, with or
+// without a device list (deviceprovider.ValidateIOSDevice).
+func appiumNamedDeviceIssues(cfg AppiumConfig) []string {
 	field := "config.appium.capabilities: "
 	if len(cfg.Devices) > 0 {
 		field = "config.appium.devices: "
 	}
 	var issues []string
+	if len(cfg.Devices) == 0 {
+		// Beside a list ValidateDevices refuses them whatever they hold.
+		for _, err := range deviceprovider.ValidateUnmasked(cfg.Capabilities) {
+			issues = append(issues, field+err.Error())
+		}
+	}
 	for _, err := range deviceprovider.ValidateIOSDevice(cfg.Provider.Name, appiumSelectors(cfg), cfg.Capabilities) {
 		issues = append(issues, field+err.Error())
 	}

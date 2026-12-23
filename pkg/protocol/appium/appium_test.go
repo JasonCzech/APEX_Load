@@ -474,6 +474,8 @@ func startAppiumOn(t *testing.T, fake *fakeAppium, device *Appium, capabilities 
 	}
 	maps.Copy(config, extra)
 	err := device.Init(context.Background(), config)
+	// Few of these tests end their session, and its port counts in the next.
+	t.Cleanup(device.freeWDAPort)
 	return device, err
 }
 

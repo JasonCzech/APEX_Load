@@ -54,7 +54,8 @@ type SessionRecord struct {
 	// from what the server reported, a missing part left out, then DeviceTag
 	// when there is one, so two devices of one model and OS version (two
 	// emulators of one image, two phones of one model) keep apart; with
-	// none of model, platform and version reported it starts "device".
+	// none of model, platform and version reported it starts "device". What
+	// an iOS device answers later (Model, PlatformVersion) does not change it.
 	DeviceLabel     string `json:"device_label,omitempty"`
 	Platform        string `json:"platform,omitempty"`
 	PlatformVersion string `json:"platform_version,omitempty"`
@@ -131,8 +132,10 @@ type SessionRecord struct {
 	WindowSize  string `json:"window_size,omitempty"`
 	Orientation string `json:"orientation,omitempty"`
 	// ThermalStart and ThermalEnd are the device's thermal state ("nominal",
-	// "fair", "serious" or "critical") as the session opened and as its
-	// virtual user ended. A session that was lost has no end reading.
+	// "fair", "serious" or "critical") at the start and the end of its
+	// virtual user. After a renewal on the same device the first known start
+	// stays, unless the device was serious or critical, and hotter, at the
+	// renewal. A session that was lost has no end reading.
 	ThermalStart string `json:"thermal_start,omitempty"`
 	ThermalEnd   string `json:"thermal_end,omitempty"`
 }
@@ -302,6 +305,13 @@ func deviceLabel(record SessionRecord) string {
 		parts = append(parts, "device")
 	}
 	label := strings.Join(parts, " · ")
+	suffix := labelSuffix(record)
+	return truncateRunes(label, maxLabelRunes-utf8.RuneCountInString(suffix)) + suffix
+}
+
+// labelSuffix is the end of a device label that tells one device from
+// another: its tag, and its entry's position where the tag does not.
+func labelSuffix(record SessionRecord) string {
 	suffix := ""
 	if record.DeviceTag != "" {
 		suffix = " · " + record.DeviceTag
@@ -309,7 +319,7 @@ func deviceLabel(record SessionRecord) string {
 	if record.DeviceCount > 1 && (record.DeviceTag == "" || record.DeviceEmulator) {
 		suffix += fmt.Sprintf(" · #%d", record.DeviceIndex)
 	}
-	return truncateRunes(label, maxLabelRunes-utf8.RuneCountInString(suffix)) + suffix
+	return suffix
 }
 
 func platformLabel(name string) string {
@@ -505,7 +515,21 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 		record.DeviceEmulator, _ = fields["device_emulator"].(bool)
 	}
 	record.DeviceLabel = deviceLabel(record)
+	if label, _ := fields["device_label"].(string); record.DeviceKind != "" {
+		record.DeviceLabel = labelFromEvidence(record, label)
+	}
 	return record, true
+}
+
+// labelFromEvidence is the label an iOS record was sent with, which its own
+// fields do not give: they hold what the device answered after it was named.
+// One that does not end as this record's label does is not taken.
+func labelFromEvidence(record SessionRecord, sent string) string {
+	sent = cleanFieldTo(sent, maxLabelRunes)
+	if suffix := labelSuffix(record); sent != "" && strings.HasSuffix(sent, suffix) && len(sent) > len(suffix) {
+		return sent
+	}
+	return record.DeviceLabel
 }
 
 // safeDashboardURL accepts a bounded https link to the provider with a host

@@ -2157,15 +2157,25 @@ Apple's rules, so expect to adjust them, and check the first results with care.
 
 **The Mac, once.**
 
-1. In Xcode › Settings › Accounts, sign in with your Apple Developer account and note
-   the team ID. A paid team is strongly preferred: with a free one the signing ends
-   after 7 days.
-2. Turn sleep off and keep the Mac on power.
-3. Start Appium with `appium --address 127.0.0.1`. By default it listens on every
-   network address, so anyone nearby could use it.
-4. Run the APEX controller or a load generator on this same Mac, and give the iPad's
-   group to it.
-5. Use a private Wi-Fi for the iPad and the Mac. WebDriverAgent, the helper app that
+1. Install an Xcode version that supports the iPad's iPadOS version. Open it once and let
+   it install its iOS platform.
+2. In Xcode › Settings › Accounts, sign in with your Apple Developer account. Note the
+   team ID: for a paid team it is under **Membership details** in your account on
+   developer.apple.com. A paid team is strongly preferred: with a free one the signing
+   ends after 7 days.
+3. Install Node.js: version 20.19 or a later 20, 22.12 or a later 22, or 24 or newer, with
+   npm 10 or newer. `node --version` and `npm --version` show what you have.
+4. Install Appium 3 with `npm install -g appium@3`, then its driver for iPads with
+   `appium driver install xcuitest`.
+5. Check the Mac with `appium driver doctor xcuitest`. The required checks must pass. The
+   optional ones are not needed for these steps.
+6. Turn sleep off and keep the Mac on power.
+7. Start Appium with `appium --address 127.0.0.1` and leave its window open. By default it
+   listens on every network address, so anyone nearby could use it.
+8. Run the APEX controller or a load generator on this same Mac, and give the iPad's
+   group to it. The first session below is a replay, which the controller runs, so for
+   that one the controller must be on this Mac.
+9. Use a private Wi-Fi for the iPad and the Mac. WebDriverAgent, the helper app that
    Appium installs on the iPad, listens on the iPad's network addresses without a
    sign-in, and APEX does not close it off.
 
@@ -2173,36 +2183,37 @@ Apple's rules, so expect to adjust them, and check the first results with care.
 Mode; ask first.
 
 1. Connect it by USB, unlock it, tap **Trust** and enter the passcode.
-2. Turn on Settings › Privacy & Security › **Developer Mode**. Restart and confirm.
-3. Open Xcode's device window and wait until the iPad is prepared.
+2. Turn on Settings › Privacy & Security › **Developer Mode**. Restart and confirm. If it
+   is not in the list, do step 3 first: it may appear only after Xcode has seen the iPad.
+3. In Xcode, open Window › **Devices and Simulators** and wait until the iPad is prepared.
+   Note its udid: the window shows it as **Identifier**. With the iPad connected,
+   `appium driver run xcuitest list-real-devices` shows it too.
 4. Turn on Settings › Developer › **Enable UI Automation**.
 5. Set Auto-Lock to **Never**. Keep the iPad on power and unlocked, turn notifications
    and automatic updates off, and keep the app in full screen and in one orientation.
 6. Leave Reduce Motion as your users have it. Changing it changes what is measured.
-7. Start the first session with the capabilities below. It builds and signs
-   WebDriverAgent, which takes minutes.
-8. If the iPad asks, trust the developer under Settings › General › VPN & Device
-   Management.
-9. Open the app by hand, sign in, and answer all its permission questions. APEX does not
-   need the password. Do not turn on automatic accepting of alerts: it can press
-   "Don't Allow".
-10. For later runs set `appium:usePrebuiltWDA` to `true` and remove
-    `appium:showXcodeLog`.
+7. Install your app, open it by hand, sign in, and answer all its permission questions.
+   APEX does not need the password. Do not turn on automatic accepting of alerts: it can
+   press "Don't Allow".
+8. Find the app's bundle ID. Ask its developers, or run
+   `xcrun devicectl device info apps --include-all-apps --device` followed by the udid: it
+   lists the installed apps with their bundle IDs.
 
-| Capability | Value |
-| --- | --- |
-| `appium:udid` | the iPad's; `{{secret.NAME}}` works too |
-| `appium:bundleId` | the app's. Do not use `appium:app`: on a real iPad Appium may first remove the installed app and its data |
-| `appium:noReset` | `true`: keeps the app and its sign-in between sessions |
-| `appium:xcodeOrgId` | your team ID |
-| `appium:xcodeSigningId` | `Apple Development` |
-| `appium:updatedWDABundleId` | a bundle ID of your own for WebDriverAgent |
-| `appium:derivedDataPath` | a fixed folder on the Mac |
-| `appium:allowProvisioningDeviceRegistration` | `true`. **This can add the iPad to your Apple team.** Leave it out if the iPad is registered already |
-| `appium:wdaLaunchTimeout` | `150000`. Keep it below the script's session start timeout, 3 minutes by default |
-| `appium:showXcodeLog` | `true`, for the first start only |
+**The first session.**
 
-A script for one held iPad:
+1. Save the udid as a project secret, for example `IPAD_UDID`, under
+   [Shared assets → Secrets](#/shared-assets?section=secrets).
+2. Create a script, open its **DSL** tab, choose **Edit in Full Script JSON**, paste the
+   example below and replace its placeholders. Choose **Apply changes** and save.
+3. Keep the iPad unlocked and choose **Debug > Run a single iteration**. Appium now builds
+   WebDriverAgent, signs it and installs it on the iPad, which takes minutes. The example
+   lets the session take 10 minutes to start, the longest that is allowed.
+4. If the iPad asks, trust the developer under Settings › General › VPN & Device
+   Management. Then start the replay again.
+5. When the replay passes, change the script for later runs (see **After the first
+   session** below), and give it a group of its own in a scenario.
+
+The example is complete for this first session:
 
 ```json
 {
@@ -2211,21 +2222,72 @@ A script for one held iPad:
   "config": {
     "appium": {
       "server_url": "http://127.0.0.1:4723",
+      "session_timeout_ms": 600000,
       "provider": { "name": "local" },
       "capabilities": {
         "platformName": "iOS",
         "appium:automationName": "XCUITest",
         "appium:udid": "{{secret.IPAD_UDID}}",
         "appium:bundleId": "com.example.shop",
-        "appium:noReset": true
+        "appium:noReset": true,
+        "appium:xcodeOrgId": "YOUR_TEAM_ID",
+        "appium:xcodeSigningId": "Apple Development",
+        "appium:updatedWDABundleId": "com.example.webdriveragent",
+        "appium:derivedDataPath": "/Users/YOUR_MAC_ACCOUNT/apex-webdriveragent",
+        "appium:allowProvisioningDeviceRegistration": true,
+        "appium:wdaLaunchTimeout": 240000,
+        "appium:showXcodeLog": true
       }
-    }
+    },
+    "run_logic": { "auto_transactions": "per_action" }
   },
   "actions": [
+    { "name": "Open the app", "type": "appium_launch_app", "target": "Shop home", "params": { "mode": "cold" } },
     { "name": "Open the cart", "type": "appium_tap", "target": "Cart", "params": { "ready": "Cart items" } }
   ]
 }
 ```
+
+Replace `YOUR_TEAM_ID`, `YOUR_MAC_ACCOUNT`, both `com.example` bundle IDs and the three
+element names. `Shop home` stands for an element of the app's start screen, `Cart` for the
+button to tap, and `Cart items` for an element that only the next screen has. These names
+are accessibility ids: ask the app's developers, or look them up with Appium Inspector, a
+separate app of the Appium project.
+
+The first step closes the app and opens it again, so every iteration begins on the start
+screen. The app keeps its sign-in.
+
+| Capability | Value |
+| --- | --- |
+| `appium:udid` | the iPad's; `{{secret.NAME}}` works too |
+| `appium:bundleId` | the app's. Do not use `appium:app`: on a real iPad Appium may first remove the installed app and its data |
+| `appium:noReset` | `true`: keeps the app and its sign-in between sessions. The app also stays on its last screen, so begin each iteration from a known one |
+| `appium:xcodeOrgId` | your team ID. It counts only together with `appium:xcodeSigningId` |
+| `appium:xcodeSigningId` | `Apple Development` |
+| `appium:updatedWDABundleId` | a bundle ID of your own for WebDriverAgent, which no other app has |
+| `appium:derivedDataPath` | a fixed folder on the Mac, for the built WebDriverAgent |
+| `appium:allowProvisioningDeviceRegistration` | `true` for the first start: it lets Xcode create the signing profile. **It can also add the iPad to your Apple team.** For an iPad that is registered already it adds nothing, but Xcode still needs it to create the profile |
+| `appium:wdaLaunchTimeout` | how long the driver waits for WebDriverAgent, its build included. It can really wait twice this value or longer, so keep twice the value below the session start timeout: `240000` with the example's 10 minutes, `80000` with the default of 3 minutes |
+| `appium:showXcodeLog` | `true`, for the first start only: the Appium window then shows why a build failed |
+
+If you may not use `appium:allowProvisioningDeviceRegistration`, run
+`appium driver run xcuitest open-wda`. In Xcode, choose your team and the same bundle ID
+for **WebDriverAgentRunner**, and build it for the iPad once.
+
+**After the first session**, change the script for all later runs:
+
+- Set `appium:usePrebuiltWDA` to `true`. Appium then starts the WebDriverAgent it has
+  built, so keep `appium:derivedDataPath` as it is.
+- Remove `appium:allowProvisioningDeviceRegistration` and `appium:showXcodeLog`.
+- Set `appium:wdaLaunchTimeout` to `80000` and remove `session_timeout_ms`.
+
+Go back to the values of the first session, without `appium:usePrebuiltWDA`, for one start
+after an update of Xcode, iPadOS or the Appium driver, and when the signing has ended.
+
+With several iPads, start each one alone once before you run them together. Their builds
+wait for each other, and the first can take longer than the next iPad's session may take
+to start. Keep them on the same iPadOS version: WebDriverAgent is built for the version of
+the iPad it was started on.
 
 **What APEX checks and sets by itself** on an Appium server of your own (the Local and
 Generic providers). What you write yourself always wins.
@@ -2238,10 +2300,20 @@ Generic providers). What you write yourself always wins.
   think time or the pacing can be longer. Appium ends a session that gets no command for
   that long.
 - **The sign-in.** APEX warns when `appium:app` is set without `appium:noReset` true, and
-  when `appium:fullReset` is on.
-- **Several iPads in one list.** Each session gets its own WebDriverAgent port on the Mac,
-  from 8110 to 8199. Two scripts on two load generators cannot see each other's ports:
-  write a different `appium:wdaLocalPort` in each.
+  when `appium:fullReset` is on. With `appium:enforceAppInstall` false the iPad normally
+  keeps the app and its data, but not always, so APEX still warns.
+- **Again at launch.** The launch check gives these warnings for each group, with the
+  scenario's and the group's own settings in place. It also warns when two groups open iOS
+  devices on one Appium host without an `appium:wdaLocalPort` of their own and may run on
+  different load generators. A warning never blocks the launch.
+- **Several iPads on one Mac.** Each session gets its own WebDriverAgent port on the Mac.
+  The first session without a device list keeps Appium's default, 8100. Every other
+  session, of a list or of another group, gets one from 8110 to 8199.
+- **Several load generators on one Mac.** They cannot see each other's ports: write a
+  different `appium:wdaLocalPort` in each script, outside 8100 and 8110 to 8199. In a
+  script with a device list it is the first of as many ports as the list has devices: with
+  8010 and three iPads, the session of the first uses 8010, the next 8011 and the last
+  8012. The ranges of different generators must not overlap.
 - **No session.** APEX stops waiting after the session start timeout, and the error names
   the usual causes. Look at the Mac first: a hanging `xcodebuild` was the cause in our
   tests. Restarting the Mac is the simple thing to try.
@@ -2250,15 +2322,17 @@ Generic providers). What you write yourself always wins.
 timeline show the model, the iPadOS version, the app version, the window size and the
 orientation, each only when known.
 
-- A session on a simulator is marked **simulator, not iPad performance**. When Appium did
-  not say what the device is, it is marked **device not confirmed**. Runs from before this
-  was recorded, Android devices and device clouds have no mark.
+- A session on a simulator is marked **simulator, not iPad performance**. When neither
+  Appium nor the udid says what the device is, it is marked **device not confirmed**. Runs
+  from before this was recorded, Android devices and device clouds have no mark.
 - When iPadOS reported the thermal state `serious` or `critical` at the start or the end
   of the session, the report says "the iPad was hot; it may have slowed itself down". Let
-  it cool and repeat the run. Each device shows its latest session, so after a renewal an
-  earlier hot reading is not shown.
-- The iPad's udid, serial number and name are never in a result: only the 6-character
-  device tag is.
+  it cool and repeat the run. When a lost session is renewed on the same iPad, the start
+  reading stays the first one, unless the iPad is `serious` or `critical`, and hotter, at
+  the renewal.
+- APEX does not write the iPad's udid, serial number or name into a result, only the
+  6-character device tag. What the app itself shows or logs can still hold them, in a
+  screenshot or a video for example: see **Where a udid is shown** below.
 
 **What a simulator can and cannot show.** It is good for writing and checking a script:
 its steps, its `ready` elements and how the results look. It cannot show how fast the iPad
@@ -2457,7 +2531,8 @@ generator opened, stays readable there.
   branch would open another session.
 - **Several iPads on one Appium server.** Each session of a list gets its own
   WebDriverAgent port. Scripts on different load generators must write their own
-  `appium:wdaLocalPort` (see [Held iPads](#held-ipads)).
+  `appium:wdaLocalPort`: the first port of the list, whose range must not overlap another
+  generator's (see [Held iPads](#held-ipads)).
 
 The BrowserStack and Kobiton paths, the check included, are built from the clouds' public
 documentation and tested against fake servers. They have not been run against a live

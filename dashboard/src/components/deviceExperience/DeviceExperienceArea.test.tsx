@@ -122,7 +122,7 @@ describe('DeviceExperienceArea', () => {
       return container.querySelector('[data-testid="device-lane"] .run-report-lane-label')?.textContent ?? ''
     }
     expect(await lane({ device_kind: 'simulator', window_size: '820x1180', orientation: 'portrait' })).toContain('iPad (simulator, not iPad performance) · iPadOS 26.1 · app 4.2.0 (120) · 820x1180 portrait')
-    expect(await lane({ device_kind: 'not_confirmed', model: '' })).toContain('device not confirmed · iPadOS 26.1')
+    expect(await lane({ device_kind: 'not_confirmed', model: '' })).toContain('device not confirmed · iOS 26.1')
     const hot = await lane({ device_kind: 'real', model: 'iPad15,3', thermal_start: 'serious', thermal_end: 'serious' })
     expect(hot).toContain('iPad15,3 · iPadOS 26.1')
     expect(hot).toContain('the iPad was hot; it may have slowed itself down')

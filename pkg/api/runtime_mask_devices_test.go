@@ -814,7 +814,12 @@ func TestMaskedCapabilityUDIDIsRestored(t *testing.T) {
 	}
 	report := &runtimeReconcileReport{}
 	reconcileGroupRuntimeSecretsReporting(cloneRuntimeSettings(masked), nil, report)
-	requireErrorSays(t, report.err(`group "Phones"`), "the capability udid came back masked and matches no saved device; enter it again")
+	requireErrorSays(t, report.err(`group "Phones"`), `group "Phones" runtime override appium.capabilities: the udid came back masked and matches no saved device; enter it again`)
+
+	masked.Appium.Devices = []dsl.AppiumDevice{{UDID: "[REDACTED:a1b2c3]"}}
+	report = &runtimeReconcileReport{}
+	reconcileGroupRuntimeSecretsReporting(cloneRuntimeSettings(masked), nil, report)
+	requireErrorSays(t, report.err(`group "Phones"`), "appium.capabilities: the udid", "appium.devices: the udid of device 1")
 }
 
 func TestPlanRowMasksTheCapabilityDevice(t *testing.T) {

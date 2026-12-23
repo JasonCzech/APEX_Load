@@ -162,6 +162,9 @@ func (p appiumServer) Plan(request SessionRequest) (SessionPlan, error) {
 	if err != nil {
 		return SessionPlan{}, err
 	}
+	if AsksForIOS(request.Capabilities) {
+		request.Capabilities = withoutBlankUDIDs(request.Capabilities)
+	}
 	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(mergeDefaults(iosDefaults(request.Capabilities), planApp(request)), request.Capabilities)}, nil
 }
 
