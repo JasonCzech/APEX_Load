@@ -182,7 +182,7 @@ export function deviceExperienceTables(experience: RunArchiveDeviceExperience, t
     count(device.steps),
     count(device.failed_steps),
     typeof device.crashes === 'number' ? count(device.crashes) : notAvailable(device.crashes_unavailable),
-    typeof device.not_responding === 'number' ? count(device.not_responding) : notAvailable(device.crashes_unavailable),
+    typeof device.not_responding === 'number' ? count(device.not_responding) : notAvailable(device.not_responding_unavailable || device.crashes_unavailable),
     evidenceText(device.evidence),
   ])
   // The runs whose screen was already there before the command have a column of their own when the run has any.

@@ -346,6 +346,9 @@ func previewDeviceMetricSLA(sla analysis.ResolvedMetricSLA, observers int) Scena
 		} else {
 			preview.Message += " A device without a source for this metric (an iOS device samples only battery) is not judged."
 		}
+		if sla.Metric == analysis.DeviceSLAMetricAppNotResponding {
+			preview.Message += " A frozen app is not detected on iOS, so this SLA never passes for an iOS device."
+		}
 	case deviceObserverAbsent:
 		preview.Applicability = metricSLAApplicabilityNotApplicable
 		preview.Message = "This scenario has no device observer (Appium) group."

@@ -326,6 +326,8 @@ func baselineDeviceMeasurementText(m *BaselineMeasurement) string {
 		}
 		if d.NotResponding != nil {
 			parts = append(parts, fmt.Sprintf("%d not responding", *d.NotResponding))
+		} else if d.NotRespondingUnavailable != "" {
+			parts = append(parts, "not responding "+d.NotRespondingUnavailable)
 		}
 		if len(parts) == 0 {
 			return cmp.Or(d.Unavailable, "No figures")

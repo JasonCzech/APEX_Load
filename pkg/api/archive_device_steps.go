@@ -39,6 +39,8 @@ const (
 	maxDeviceStepCrashExcerpts = 500
 	// maxDeviceStepErrorRunes bounds a step's error message.
 	maxDeviceStepErrorRunes = 512
+	// maxDeviceStepAppStateRunes bounds what a step says of the app's state.
+	maxDeviceStepAppStateRunes = 128
 	// deviceStepsClockGenerator names the clock a step's start is on.
 	deviceStepsClockGenerator = "generator"
 )
@@ -140,6 +142,10 @@ type DeviceStepRow struct {
 	// ScreenRead is "full" when the server refused the quick screen read
 	// and the session read whole screens.
 	ScreenRead string `json:"screen_read,omitempty"`
+	// AppState says that the app was not in front after the step though it
+	// had not crashed: it left the front, ended in the background, or was
+	// not running (iOS).
+	AppState string `json:"app_state,omitempty"`
 	// SentOffsetMs is the time from the step's start to its command being
 	// sent (the element lookup, a launch's preparation): ui_ms, and a
 	// launch's time, count from there. Absent in archives written before it
@@ -173,7 +179,8 @@ type DeviceStepRow struct {
 }
 
 // DeviceStepCrash is a step's crash excerpt as the observer kept it. Its
-// timestamp is the device log's, on the device clock.
+// timestamp is the device log's, on the device clock; with source app_state
+// it is when the observer found the crash, on the generator's.
 type DeviceStepCrash struct {
 	Kind               string   `json:"kind,omitempty"`
 	Source             string   `json:"source,omitempty"`
@@ -565,6 +572,9 @@ func deviceStepRowOf(tx *TransactionEvent) DeviceStepRow {
 		row.IdleWaitIncluded, _ = timing[protocol.DeviceStepIdleWaitIncludedKey].(bool)
 		if read, _ := timing[protocol.DeviceStepScreenReadKey].(string); read == protocol.DeviceScreenReadFull {
 			row.ScreenRead = read
+		}
+		if state, _ := timing[protocol.DeviceStepAppStateKey].(string); state != "" {
+			row.AppState = truncateRunes(state, maxDeviceStepAppStateRunes)
 		}
 		if row.ReadyBeforeTap {
 			// Nothing was timed, whatever the evidence also carries.

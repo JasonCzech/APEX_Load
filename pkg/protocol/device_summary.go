@@ -118,11 +118,15 @@ type DeviceLabelSummary struct {
 	// CrashWatch says a device observer watched this device for crashes in
 	// the window, so zero crashes means none was detected rather than none
 	// looked for. AppCrashes and AppNotResponding are the window's counts.
-	CrashWatch       bool                            `json:"crash_watch,omitempty"`
-	AppCrashes       int64                           `json:"app_crashes,omitempty"`
-	AppNotResponding int64                           `json:"app_not_responding,omitempty"`
-	LastAt           time.Time                       `json:"last_at,omitzero"`
-	Metrics          map[string]*DeviceMetricSummary `json:"metrics,omitempty"`
+	CrashWatch       bool  `json:"crash_watch,omitempty"`
+	AppCrashes       int64 `json:"app_crashes,omitempty"`
+	AppNotResponding int64 `json:"app_not_responding,omitempty"`
+	// NoHangWatch says an observer that watched this device cannot detect a
+	// frozen app (DeviceMetrics.NoHangWatch): zero not-responding events
+	// then means none was looked for (HangMeasured).
+	NoHangWatch bool                            `json:"no_hang_watch,omitempty"`
+	LastAt      time.Time                       `json:"last_at,omitzero"`
+	Metrics     map[string]*DeviceMetricSummary `json:"metrics,omitempty"`
 }
 
 // DeviceMetricSummary is one metric of one device: how many samples had
@@ -277,9 +281,26 @@ func (s *DeviceSummary) AddCounters(label string, skipped, dropped int64) {
 	device.DroppedSamples += dropped
 }
 
+// DeviceNotRespondingNotMeasured is why a device has no count of
+// not-responding events (NoHangWatch).
+const DeviceNotRespondingNotMeasured = "not measured on iOS"
+
+// CrashMeasured reports that the device's crash count says something: it
+// was watched for crashes, or an event was counted.
+func (d *DeviceLabelSummary) CrashMeasured() bool {
+	return d != nil && (d.CrashWatch || d.AppCrashes > 0 || d.AppNotResponding > 0)
+}
+
+// HangMeasured reports the same for its not-responding count, which an
+// observer that cannot detect a frozen app leaves unmeasured.
+func (d *DeviceLabelSummary) HangMeasured() bool {
+	return d != nil && (d.AppNotResponding > 0 || d.CrashMeasured() && !d.NoHangWatch)
+}
+
 // AddCrashCounts adds a device's crashes and not-responding events (the
-// window's, never running totals) and notes that it was watched.
-func (s *DeviceSummary) AddCrashCounts(label string, watched bool, crashes, notResponding int64) {
+// window's, never running totals) and notes that it was watched, and
+// whether its observer cannot detect a frozen app (noHangWatch).
+func (s *DeviceSummary) AddCrashCounts(label string, watched, noHangWatch bool, crashes, notResponding int64) {
 	crashes, notResponding = max(crashes, 0), max(notResponding, 0)
 	if s == nil || (!watched && crashes == 0 && notResponding == 0) {
 		return
@@ -292,6 +313,7 @@ func (s *DeviceSummary) AddCrashCounts(label string, watched bool, crashes, notR
 	}
 	device := s.device(label)
 	device.CrashWatch = device.CrashWatch || watched || crashes > 0 || notResponding > 0
+	device.NoHangWatch = device.NoHangWatch || watched && noHangWatch
 	s.AppCrashes += crashes
 	s.AppNotResponding += notResponding
 	device.AppCrashes += crashes
@@ -347,6 +369,7 @@ func MergeDeviceSummaries(dst **DeviceSummary, src *DeviceSummary) {
 		to.SkippedTicks += max(from.SkippedTicks, 0)
 		to.DroppedSamples += max(from.DroppedSamples, 0)
 		to.CrashWatch = to.CrashWatch || from.CrashWatch
+		to.NoHangWatch = to.NoHangWatch || from.NoHangWatch
 		to.AppCrashes += max(from.AppCrashes, 0)
 		to.AppNotResponding += max(from.AppNotResponding, 0)
 		if from.LastAt.After(to.LastAt) {
@@ -597,6 +620,7 @@ func CompactDeviceMetrics(d *DeviceMetrics) *DeviceMetrics {
 		CrashWatch:       d.CrashWatch,
 		AppCrashes:       d.AppCrashes,
 		AppNotResponding: d.AppNotResponding,
+		NoHangWatch:      d.NoHangWatch,
 		DeviceLabel:      boundDeviceSummaryLabel(d.DeviceLabel),
 		AppPackage:       boundDeviceSummaryText(d.AppPackage),
 		SessionRecord:    cloneEvidenceMap(d.SessionRecord),
@@ -697,7 +721,7 @@ func deviceCrashCounts(windows []*DeviceSummary, running bool) []map[string]Devi
 		}
 		if window != nil {
 			for label, device := range window.Devices {
-				if device == nil || (!device.CrashWatch && device.AppCrashes <= 0 && device.AppNotResponding <= 0) {
+				if !device.CrashMeasured() {
 					continue
 				}
 				total := totals[label]

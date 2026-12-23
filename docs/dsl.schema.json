@@ -1058,7 +1058,7 @@
                     "type": "string"
                   },
                   "bundle_id": {
-                    "description": "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found.",
+                    "description": "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; on Android with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found. On iOS appium:app alone does not name the app: set appium:bundleId or config.appium.app.id.",
                     "type": "string"
                   },
                   "mode": {

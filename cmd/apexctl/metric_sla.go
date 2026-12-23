@@ -118,6 +118,9 @@ func metricSLAResultLines(results []analysis.MetricSLAResult) []string {
 		if result.Legacy {
 			line += " (provider-pinned)"
 		}
+		if result.Status == analysis.MetricSLAStatusNotEvaluated && result.Message != "" {
+			line += ": " + cliSafeText(result.Message, 512)
+		}
 		lines = append(lines, line)
 	}
 	return lines

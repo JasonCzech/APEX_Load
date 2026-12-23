@@ -47,6 +47,7 @@ function timings(row: DeviceStepRow): Array<[string, string]> {
   if (typeof row.sent_offset_ms === 'number') rows.push(['Before the command', ms(row.sent_offset_ms)])
   if (row.settle && !row.ready_before_tap) rows.push(['Timed', SETTLE_TEXT[row.settle] ?? row.settle])
   if (row.screen_read === 'full') rows.push(['Screen read', 'Whole screen (the server refused the quicker read)'])
+  if (row.app_state) rows.push(['After the step', row.app_state.charAt(0).toUpperCase() + row.app_state.slice(1)])
   if (row.transition && row.transition !== 'not_timed') rows.push(['Transition', row.transition === 'multiple' ? 'Several screen changes' : 'One screen change'])
   if (row.network_profile) rows.push(['Network profile', row.network_profile])
   if (row.launch) {
@@ -143,7 +144,9 @@ export default function DeviceStepPanel({ testId, laneLabel, step, origin, clock
                 {crash.process && crash.process !== crash.app && <div><dt>Process</dt><dd>{crash.process}</dd></div>}
                 {crash.exception && <div><dt>Exception</dt><dd className="cell-mono">{crash.exception}</dd></div>}
                 {(crash.message || crash.reason) && <div><dt>Message</dt><dd>{crash.message || crash.reason}</dd></div>}
-                {crash.timestamp && <div><dt>Device log time</dt><dd>{crash.timestamp} (the device&apos;s clock; the lane&apos;s device log, when kept, maps it onto the generator clock)</dd></div>}
+                {crash.note && <div><dt>Note</dt><dd>{crash.note}</dd></div>}
+                {crash.timestamp && crash.source === 'app_state' && <div><dt>Found at</dt><dd>{crash.timestamp} (the generator&apos;s clock)</dd></div>}
+                {crash.timestamp && crash.source !== 'app_state' && <div><dt>Device log time</dt><dd>{crash.timestamp} (the device&apos;s clock; the lane&apos;s device log, when kept, maps it onto the generator clock)</dd></div>}
                 {crash.detected_before_step && <div><dt>Found</dt><dd>Before the step began</dd></div>}
                 {crash.events && crash.events > 1 && <div><dt>Events</dt><dd>{crash.events} in this step</dd></div>}
               </dl>

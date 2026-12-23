@@ -137,6 +137,7 @@ it('lists baseline device rows with unmatched ones qualified', async () => {
   const measurement = (device: Record<string, unknown>) => ({ samples: 150, successes: 150, errors: 0, mean: 0, min: 0, max: 0, p50: 0, p90: 800, p95: 0, p99: 0, throughput: 0, successful_throughput: 0, error_pct: 0, coverage_pct: 100, instances: 1, device: { device: 'pixel-7', ...device } })
   expect(deviceMeasurementText(measurement({ step: 'Launch app', launch: true, launch_p90_ms: 1500, ui_samples: 120 }))).toBe('launch P90 1500 ms · 120 samples')
   expect(deviceMeasurementText(measurement({ memory_max_mb: 412, crashes: 1 }))).toBe('memory max 412.0 MiB · 1 crash')
+  expect(deviceMeasurementText(measurement({ crashes: 0, not_responding_unavailable: 'not measured on iOS' }))).toBe('0 crashes · not responding not measured on iOS')
   // A missing crash count says why, beside the figures the row has; a shared label's memory says what it covers.
   expect(deviceMeasurementText(measurement({ memory_max_mb: 74.4, unavailable: 'crash detection was off' }))).toBe('memory max 74.4 MiB · crashes not available: crash detection was off')
   expect(deviceMeasurementText(measurement({ memory_max_mb: 97.9, memory_label_shared: true, crashes: 0 }))).toBe('memory max 97.9 MiB (over every VUser on this device label) · 0 crashes')

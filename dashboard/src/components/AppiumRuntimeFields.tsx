@@ -226,7 +226,7 @@ export default function AppiumRuntimeFields({
               name="Capabilities"
               rows={7}
               value={current.capabilities}
-              hint="platformName, appium:automationName, appium:deviceName or appium:udid, and appium:app or appium:bundleId."
+              hint="platformName, appium:automationName, appium:deviceName or appium:udid, and appium:app or appium:bundleId. An app launch step on iOS needs appium:bundleId or the App ID above: appium:app alone does not name the app."
               onChange={capabilities => onChange({ ...current, capabilities })}
             />
             {capabilityReferences.length > 0 && (

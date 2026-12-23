@@ -575,6 +575,53 @@ func TestDeviceExperienceCrashesFromMetrics(t *testing.T) {
 	}
 }
 
+// A device whose observer cannot detect a frozen app (iOS) has a crash
+// count and no not-responding count, with why, in the report, its table and
+// CSV, and the baseline comparison; an Android device keeps its zero.
+func TestDeviceExperienceNotRespondingNotMeasuredOnIOS(t *testing.T) {
+	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	acc := newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "Mobile", Protocol: "appium"}}, nil)
+	labels := []string{"iPad Air", "Pixel 8"}
+	metrics := &protocol.DeviceSummary{}
+	var sessions []DeviceSession
+	for vuser, label := range labels {
+		device := &protocol.DeviceMetrics{DeviceLabel: label, CrashWatch: true, NoHangWatch: vuser == 0}
+		row := deviceExperienceStep(vuser, "Open", at, true, map[string]any{"ui_ms": 100.0}, device)
+		acc.merge(&row)
+		sessions = append(sessions, DeviceSession{Group: "Mobile", VUserID: vuser, Provider: "local", DeviceLabel: label})
+		// A crash found after the last step is still added.
+		metrics.AddCrashCounts(label, true, device.NoHangWatch, 1, 0)
+	}
+	out := acc.result(deviceExperienceInputs{sessions: sessions, metrics: metrics})
+	ipad, pixel := out.Devices[0], out.Devices[1]
+	if ipad.Crashes == nil || *ipad.Crashes != 1 || ipad.NotResponding != nil || ipad.NotRespondingUnavailable != "not measured on iOS" {
+		t.Fatalf("iPad: %+v", ipad)
+	}
+	if pixel.Crashes == nil || *pixel.Crashes != 1 || pixel.NotResponding == nil || *pixel.NotResponding != 0 || pixel.NotRespondingUnavailable != "" {
+		t.Fatalf("Android: %+v", pixel)
+	}
+	view := buildDeviceExperienceView(&RunArchiveReport{DeviceExperience: out})
+	rows := view.Outcomes.TextRows()
+	if rows[0][3] != "1" || rows[0][4] != "not available: not measured on iOS" || rows[1][4] != "0" {
+		t.Fatalf("outcomes: %q", rows)
+	}
+	if !slices.Contains(view.CSV, [4]string{"device_experience_device", ipad.Name, "not_responding", "not available: not measured on iOS"}) {
+		t.Fatalf("CSV: %q", view.CSV)
+	}
+	for _, entry := range baselineDeviceMeasurements(out, nil) {
+		if entry.m.Device.Step != "" {
+			continue
+		}
+		want := "1 crashes · 0 not responding"
+		if entry.label == "iPad Air" {
+			want = "1 crashes · not responding not measured on iOS"
+		}
+		if got := baselineDeviceMeasurementText(entry.m); got != want {
+			t.Errorf("%s: %q, want %q", entry.label, got, want)
+		}
+	}
+}
+
 // A stretch with no step is a gap in every format: the SVG breaks its line
 // there (a point alone is a dot), never drawing 0 ms, and the PNG draws
 // the same dot.

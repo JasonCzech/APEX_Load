@@ -106,8 +106,10 @@ type crashEvent struct {
 	// beforeStep: found before the step that names it began (between
 	// iterations).
 	beforeStep bool
-	// note explains an app-state detection.
-	note string
+	// note explains an app-state detection. lastFront is when an app that
+	// stopped on iOS was last seen in front (app_state.go).
+	note      string
+	lastFront time.Time
 	// front: the event was of the app in front when it was detected
 	// (stamped by count), so it fails the step that names it.
 	front bool
@@ -171,18 +173,22 @@ type crashWatch struct {
 	announced      bool
 	announcedWatch bool
 	changed        bool
+	// stateRefused: the server of this iOS session does not know the
+	// app-state command, so nothing can show that the app stopped.
+	stateRefused bool
 }
 
 // detects reports whether the watch can find a crash in this session at
 // all. Both detections need a watched app: a readable log's lines count
-// only when their process is a watched app, and without a log (always on
-// iOS, whose syslog is not read) the failed-step app-state check asks
-// about the app expected in front. With no app watched (no capability app,
-// none found as the session opened, none a step brought forward) nothing
-// is looked for, so the session claims no crash_watch and its zero is no
-// measured zero.
+// only when their process is a watched app, and without a log the app-state
+// check asks about the app expected in front (on iOS, whose syslog is not
+// read, after every step: app_state.go; else after a failed one). With no
+// app watched (no capability app, none found as the session opened, none a
+// step brought forward), or on iOS a server without the app-state command,
+// nothing is looked for, so the session claims no crash_watch and its zero
+// is no measured zero.
 func (w *crashWatch) detects() bool {
-	return w.app != ""
+	return w.app != "" && !w.stateRefused
 }
 
 // watchedApp is one app crash detection watches, and where it came from.
@@ -287,6 +293,7 @@ func (a *Appium) setupCrashWatch(ctx context.Context) {
 	clear(w.closed)
 	w.pending = nil
 	a.probeLog(ctx)
+	a.startAppState(ctx)
 	// The session's record takes the watch's view; openSession decides
 	// whether the record changed.
 	a.copyCrashRecord()
@@ -324,7 +331,7 @@ func (a *Appium) probeLog(ctx context.Context) {
 			a.noteDeviceLogUnreadable()
 		}
 	case "ios":
-		w.unavailable = "iOS crash logs are not parsed yet (unverified), so the syslog is not read; only a failed step's app state can show a crash"
+		w.unavailable = "iOS crash logs are not parsed yet (unverified), so the syslog is not read; the app's state shows that it stopped, not why"
 	default:
 		w.unavailable = "the platform is unknown, so no device log is read"
 	}
@@ -660,6 +667,9 @@ func (a *Appium) watchBetweenIterations(ctx context.Context) {
 		return
 	}
 	events := a.readCrashLog(ctx)
+	// A session that ended is found by the next step.
+	stopped, _ := a.appStopped(ctx)
+	events = append(events, stopped...)
 	w.count(events)
 	for i := range events {
 		events[i].beforeStep = true
@@ -709,7 +719,8 @@ func (a *Appium) appNotRunning(ctx context.Context, app string) bool {
 // not-responding event of a watched app was found fails with app_crash: or
 // app_not_responding: and carries the event; an event found before it
 // began (between iterations) is named by it too, marked as found before the
-// step. Only when the session has no device log does a failed step that
+// step. On iOS the app's state shows it instead of a log (app_state.go).
+// Elsewhere, only when the session has no device log does a failed step that
 // needed the app ask whether it is still running (two reads agreeing it is
 // not): with a readable log that shows nothing, the step keeps its own
 // error. commandErr is the step's command's own error (before any settle),
@@ -730,12 +741,23 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 	events := w.pending
 	w.pending = nil
 	found := a.readCrashLog(ctx)
+	stopped, gone := a.appStopped(ctx)
+	if gone != nil {
+		// WebDriverAgent is gone. A lookup hides that ("no such element"),
+		// and a step can pass just before it.
+		if err != nil {
+			return fmt.Errorf("%w; the step's own error: %w", gone, err), crashCheck{found: true}
+		}
+		result.NotRetryable = true
+		return gone, crashCheck{found: true, untagged: true}
+	}
+	found = append(found, stopped...)
 	// On the step whose re-probe made the log readable again, a crash in
 	// the blind gap went with the discarded backlog: a failed step still
 	// gets the app-state check.
 	recovered := w.recoveredNow
 	w.recoveredNow = false
-	if len(found) == 0 && err != nil && (w.logType == "" || recovered) && w.app != "" && !w.down[w.app] && !w.closed[w.app] &&
+	if len(found) == 0 && err != nil && !a.xcuitest() && (w.logType == "" || recovered) && w.app != "" && !w.down[w.app] && !w.closed[w.app] &&
 		a.appStateCheckApplies(action, launch) && a.appNotRunning(ctx, w.app) {
 		note := "the device log is unavailable"
 		if w.unavailable != "" {
@@ -779,6 +801,7 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 			// The app answered a step that needed it: it is up.
 			w.down[w.app] = false
 		}
+		a.noteAppState(result)
 		return err, crashCheck{}
 	}
 	if result.ProtocolEvidence == nil {
@@ -797,7 +820,7 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 	if len(events) > 1 {
 		message += fmt.Sprintf(" (and %d more crash or not-responding events)", len(events)-1)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, errAppStopped) {
 		message += "; the step's own error: " + err.Error()
 	}
 	return errors.New(message), crashCheck{found: true, untagged: err == nil || pending}
@@ -824,6 +847,20 @@ func (a *Appium) noteScriptAppControl(action *protocol.Action, commandErr error,
 			return ""
 		}
 		bundle = strings.TrimSpace(stringParam(action, "bundle_id"))
+	case "appium_execute":
+		// Followed on iOS only, where a stop is judged by the app's state
+		// and not by a crash in the log.
+		if !a.xcuitest() || commandErr != nil {
+			return ""
+		}
+		var control appControl
+		switch control, bundle = executedAppControl(action); control {
+		case appOpens:
+		case appCloses:
+			kind = "appium_terminate_app"
+		default:
+			return ""
+		}
 	default:
 		return ""
 	}
@@ -856,6 +893,8 @@ func crashMessage(event crashEvent) string {
 		if event.reason != "" {
 			message += ": " + boundReason(event.reason)
 		}
+	case !event.lastFront.IsZero():
+		message = fmt.Sprintf("%s %s stopped: it was not running (app state %d, read twice), last seen in front %s before; %s", protocol.AppCrashPrefix, event.app, appStateNotRunning, event.at.Sub(event.lastFront).Round(100*time.Millisecond), event.note)
 	case event.source == crashSourceAppState:
 		message = fmt.Sprintf("%s %s was not running after the step failed (app state %d); %s", protocol.AppCrashPrefix, event.app, appStateNotRunning, event.note)
 	default:
@@ -891,6 +930,9 @@ func crashExcerpt(events []crashEvent, extra map[string]any) map[string]any {
 	set("note", event.note)
 	if !event.at.IsZero() {
 		out["timestamp"] = event.at.UTC().Format(time.RFC3339Nano)
+	}
+	if !event.lastFront.IsZero() {
+		out["last_in_front"] = event.lastFront.UTC().Format(time.RFC3339Nano)
 	}
 	if event.beforeStep {
 		out["detected_before_step"] = true
@@ -981,7 +1023,10 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 		// The crash is logged before the process dies (`am crash` returns
 		// before it does): activating the app now brings the dying process
 		// forward, which then dies. Wait, at most launchWait, for it to go.
-		state, err := a.waitAppState(relaunchCtx, app, func(state int) bool { return state <= appStateNotRunning })
+		state, err := a.waitAppState(relaunchCtx, app, func(state int) bool {
+			// On iOS 0 is unknown, not gone.
+			return state == appStateNotRunning || state == appStateNotInstalled && !a.xcuitest()
+		})
 		evidence["wait_ms"] = milliseconds(time.Since(started))
 		if err == nil && state > appStateNotRunning {
 			evidence["app_state_before"] = state
@@ -994,6 +1039,9 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 		evidence["error"] = boundReason(err.Error())
 	} else {
 		w.down[app], w.closed[app] = false, false
+		if a.checksAppState() {
+			a.expectedApp().opened()
+		}
 	}
 	return took, evidence
 }
@@ -1041,11 +1089,14 @@ func (a *Appium) attachCrashCounts(result *protocol.Result) {
 	device.CrashWatch = watch
 	device.AppCrashes = w.crashes
 	device.AppNotResponding = w.notResponding
+	// A frozen app answers "in front" on iOS, so its zero is not measured.
+	device.NoHangWatch = watch && a.xcuitest()
 	w.announced, w.announcedWatch, w.changed = true, watch, false
 }
 
-// flushCrashes reads the log once more when the virtual user ends: a crash
-// after its last step is counted, though no step names it.
+// flushCrashes reads the log (on iOS the app's state) once more when the
+// virtual user ends: a crash after its last step is counted, though no step
+// names it.
 func (a *Appium) flushCrashes() {
 	w := a.crash
 	if w == nil || a.lost {
@@ -1054,6 +1105,8 @@ func (a *Appium) flushCrashes() {
 	ctx, cancel := context.WithTimeout(context.Background(), crashLogReadTimeout)
 	defer cancel()
 	w.count(a.readCrashLog(ctx))
+	stopped, _ := a.appStopped(ctx)
+	w.count(stopped)
 	w.pending = nil
 }
 

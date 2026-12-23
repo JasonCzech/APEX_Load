@@ -33,7 +33,7 @@ func TestRCADeviceAppCrashHypothesisFromTheArchive(t *testing.T) {
 			// The windows from 30 s and from 200 s each counted a crash.
 			crashes = 1
 		}
-		device.AddCrashCounts("Pixel 8", true, crashes, 0)
+		device.AddCrashCounts("Pixel 8", true, false, crashes, 0)
 		summaries = append(summaries, IntervalSummaryRecord{Timestamp: exemplarFixtureStart.Add(time.Duration(i) * 10 * time.Second), SampleWindowSeconds: 10, ActiveVUsers: 5, Device: device})
 	}
 	writeArchiveSidecar(t, record, "interval_summaries.jsonl", summaries, func(*RunArchiveManifest) {})
@@ -65,5 +65,27 @@ func TestRCADeviceAppCrashHypothesisFromTheArchive(t *testing.T) {
 	}
 	if !covered {
 		t.Fatalf("coverage %+v", assessment.Coverage)
+	}
+}
+
+// An iPad's not-responding events are not measured, so it gives no series of
+// zeros for them; an Android device beside it does.
+func TestRCAHasNoNotRespondingSeriesOnIOS(t *testing.T) {
+	var summaries []IntervalSummaryRecord
+	for i := 1; i <= 3; i++ {
+		device := &protocol.DeviceSummary{}
+		device.AddCrashCounts("iPad Air", true, i > 1, 0, 0)
+		device.AddCrashCounts("Pixel 8", true, false, 0, 0)
+		summaries = append(summaries, IntervalSummaryRecord{Timestamp: exemplarFixtureStart.Add(time.Duration(i) * 10 * time.Second), SampleWindowSeconds: 10, Device: device})
+	}
+	reader := newRCASeriesReader(-1, 100)
+	addDeviceCrashSeries(reader, nil, summaries)
+	for id, want := range map[string]bool{
+		"device/iPad Air/app_crashes": true, "device/iPad Air/app_not_responding": false,
+		"device/Pixel 8/app_crashes": true, "device/Pixel 8/app_not_responding": true,
+	} {
+		if got := reader.series[id] != nil; got != want {
+			t.Errorf("series %s: %v, want %v", id, got, want)
+		}
 	}
 }

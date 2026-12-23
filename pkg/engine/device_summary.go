@@ -136,7 +136,7 @@ func (mc *MetricsCollector) addDeviceSamples(summary **protocol.DeviceSummary, r
 	// reported in (window counts, which merge across generators); the run
 	// total is the merged run summary's, and the running totals per
 	// window are derived after the merge (protocol.DeviceCrashRunningTotals).
-	(*summary).AddCrashCounts(device.DeviceLabel, device.CrashWatch, delta.crashes, delta.notResponding)
+	(*summary).AddCrashCounts(device.DeviceLabel, device.CrashWatch, device.NoHangWatch, delta.crashes, delta.notResponding)
 }
 
 // evictDeviceCounters makes room for new sessions: it forgets the least

@@ -62,7 +62,8 @@ const (
 )
 
 // App states, as mobile: queryAppState answers them (the same numbers on
-// iOS and Android).
+// iOS and Android, but on iOS 0 is an unknown state, and an app that is not
+// installed answers 1).
 const (
 	appStateNotInstalled = 0
 	appStateNotRunning   = 1
@@ -202,9 +203,9 @@ func (a *Appium) sessionApp() string {
 // only installs one (appium:app or kobiton:app, nothing names its package or bundle id) opened with, for
 // a script with a launch step: the package the device sampler resolved
 // (a.record.AppPackage), else the app in front just after the session
-// opened (mobile: getCurrentPackage on Android, mobile: activeAppInfo on
-// iOS), which is the installed app. It runs before any step could close the
-// app (after which the launcher is in front). A system app (the launcher,
+// opened (mobile: getCurrentPackage), which is the installed app. Android
+// only: an iOS script with a launch step names its app. It runs before any
+// step could close the app (after which the launcher is in front). A system app (the launcher,
 // the system UI, a permission dialog) is not kept; until an app is found it
 // is looked for again as each later session opens, and once found it is
 // kept for the virtual user's sessions.
@@ -213,26 +214,18 @@ func (a *Appium) resolveOpenedApp(ctx context.Context) {
 		a.capabilityString("appium:appPackage", "appPackage", "appium:bundleId", "bundleId") != "" {
 		return
 	}
-	platform := a.launchPlatform()
-	if platform == "android" && mayBeTheInstalledApp(a.record.AppPackage) {
+	if a.launchPlatform() != "android" {
+		return
+	}
+	if mayBeTheInstalledApp(a.record.AppPackage) {
 		a.openedApp = strings.TrimSpace(a.record.AppPackage)
 		return
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
 	defer cancel()
-	switch platform {
-	case "android":
-		var current string
-		if err := a.driver.execute(probeCtx, a.session, "mobile: getCurrentPackage", nil, &current); err == nil && mayBeTheInstalledApp(current) {
-			a.openedApp = strings.TrimSpace(current)
-		}
-	case "ios":
-		var info map[string]any
-		if err := a.driver.execute(probeCtx, a.session, "mobile: activeAppInfo", nil, &info); err == nil {
-			if bundle, _ := info["bundleId"].(string); strings.TrimSpace(bundle) != "" && !strings.EqualFold(strings.TrimSpace(bundle), "com.apple.springboard") {
-				a.openedApp = strings.TrimSpace(bundle)
-			}
-		}
+	var current string
+	if err := a.driver.execute(probeCtx, a.session, "mobile: getCurrentPackage", nil, &current); err == nil && mayBeTheInstalledApp(current) {
+		a.openedApp = strings.TrimSpace(current)
 	}
 }
 
@@ -387,11 +380,11 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 	} else if activity := stringParam(action, "activity"); strings.TrimSpace(activity) != "" {
 		return fmt.Errorf("%s: params.activity applies to Android only", action.Type)
 	}
-	state, err := a.appState(ctx, outcome.bundle)
+	state, err := a.launchState(ctx, outcome.bundle)
 	if err != nil {
 		return fmt.Errorf("read the state of %s before the launch: %w", outcome.bundle, err)
 	}
-	if state == appStateNotInstalled {
+	if state == appStateNotInstalled && !a.xcuitest() || a.missingOnIOS(ctx, outcome.bundle, state) {
 		a.forgetOpenedApp(action, outcome.bundle)
 		return fmt.Errorf("%s is not installed on the device", outcome.bundle)
 	}
@@ -413,6 +406,11 @@ func (a *Appium) launchApp(ctx context.Context, action *protocol.Action, result 
 				// mismatch warning.
 				outcome.restarted = true
 			case appStateNotInstalled:
+				if a.xcuitest() {
+					// Unknown: the close was answered, so the launch goes on,
+					// counted as the mode asked for.
+					break
+				}
 				outcome.unmet = state
 				a.forgetOpenedApp(action, outcome.bundle)
 				return fmt.Errorf("%s: %s is not installed on the device (app state %d after mobile: terminateApp)", ErrorLaunchPreconditionUnmet, outcome.bundle, state)
@@ -500,6 +498,22 @@ func (a *Appium) appState(ctx context.Context, bundle string) (int, error) {
 	return appStateUnknown, fmt.Errorf("mobile: queryAppState answered %v", state)
 }
 
+// launchState is the app's state for a launch or a relaunch. An XCUITest
+// session that does not answer for it in time leaves it unknown (0 on iOS),
+// which does not hold the launch back.
+func (a *Appium) launchState(ctx context.Context, bundle string) (int, error) {
+	if !a.xcuitest() {
+		return a.appState(ctx, bundle)
+	}
+	askCtx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
+	defer cancel()
+	state, err := a.appState(askCtx, bundle)
+	if err != nil && ctx.Err() == nil && !isSessionGone(err) && !wdaUnreachable(err) {
+		return 0, nil
+	}
+	return state, err
+}
+
 // launchWait bounds a launch's wait for the app's state (launchStateWait
 // unless a test set launchStateLimit).
 func (a *Appium) launchWait() time.Duration {
@@ -514,7 +528,7 @@ func (a *Appium) launchWait() time.Duration {
 func (a *Appium) waitAppState(ctx context.Context, bundle string, done func(int) bool) (int, error) {
 	deadline := time.Now().Add(a.launchWait())
 	for {
-		state, err := a.appState(ctx, bundle)
+		state, err := a.launchState(ctx, bundle)
 		if err != nil || done(state) || time.Now().Add(launchStatePoll).After(deadline) {
 			return state, err
 		}

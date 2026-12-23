@@ -57,6 +57,17 @@ func TestWaitForTestFailsIncompleteDeviceSLA(t *testing.T) {
 	}
 }
 
+// A gate on not-responding events, which iOS does not tell, prints why it
+// was not judged, and never a zero.
+func TestNotRespondingSLALineSaysNotMeasured(t *testing.T) {
+	sla := analysis.MetricSLA{ID: "no-hangs", Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricAppNotResponding, Unit: "count", Statistic: "max", Comparator: "eq", Severity: "fail", Enabled: true}
+	result := analysis.MetricSLAResult{SLA: analysis.ResolvedMetricSLA{MetricSLA: sla}, Unit: "count", Status: analysis.MetricSLAStatusNotEvaluated, SeriesNotEvaluated: 1, Message: "1 device: not measured on iOS"}
+	lines := metricSLAResultLines([]analysis.MetricSLAResult{result})
+	if len(lines) != 1 || !strings.Contains(lines[0], "observed n/a") || !strings.HasSuffix(lines[0], "[not evaluated]: 1 device: not measured on iOS") {
+		t.Fatalf("lines = %q", lines)
+	}
+}
+
 func TestMetricSLASentenceNamesDeviceMetrics(t *testing.T) {
 	sla := analysis.MetricSLA{ID: "memory", Family: analysis.MetricSLAFamilyDevice, Metric: analysis.DeviceSLAMetricMemPSS, Unit: "MiB", Statistic: "max", Comparator: "lte", Threshold: 400, Severity: "fail", Enabled: true, Dimensions: map[string]string{analysis.DeviceMetricSLADimension: "pixel-7"}}
 	if got := metricSLASentence(sla); !strings.Contains(got, "device app memory (PSS)") {

@@ -106,7 +106,7 @@ func appiumActionSpecs() []ActionSpec {
 				{Name: "params.mode", Required: true, Kind: FieldKindEnum, Enum: appiumprotocol.LaunchModes, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, Doc: "cold (close the app first, so the launch starts its process) or warm (send it to the background first, so the launch brings it back)."},
 				{Name: "target", Required: true, Kind: FieldKindString, Doc: "The element that shows the app is ready to use; the launch is timed until it is found. Its accessibility id unless params.using names another locator."},
 				{Name: "params.using", Kind: FieldKindEnum, Enum: appiumprotocol.Locators, SchemaEnum: true, EnumCaseFold: true, EnumTrimSpace: true, EnumAllowBlank: true, Doc: "Locator strategy for the target; defaults to accessibility id."},
-				{Name: "params.bundle_id", Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found."},
+				{Name: "params.bundle_id", Kind: FieldKindString, Doc: "The app's bundle id (iOS) or package (Android); defaults to the session's appium:bundleId or appium:appPackage capability (also inside appium:options), then config.appium.app.id. Required when neither the capabilities (appium:appPackage, appium:bundleId or appium:app) nor config.appium.app name the app, and when appium:app comes with appium:autoLaunch false; on Android with appium:app alone the launch uses the app in front as the session opened (never the launcher or a system app), looked for again as each later session opens until found. On iOS appium:app alone does not name the app: set appium:bundleId or config.appium.app.id."},
 				{Name: "params.activity", Kind: FieldKindString, Doc: "Android only: the activity to start (\".Main\", a full class name, or package/class, the package being the launched app's); defaults to the session's appium:appActivity when the app is the session's (one a launch may not start leaves the app activated, with a note). On a UiAutomator2 session the activity is started with am start -W and the launch reports the OS's launch time (os_launch_ms); otherwise the app is activated and the OS reports none."},
 				{Name: "params.timeout_ms", Kind: FieldKindInt, Doc: "How long to wait for the target after the start command, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds)."},
 			},
@@ -271,8 +271,8 @@ func appiumAutoLaunchOff(capabilities map[string]any) bool {
 
 // appiumLaunchAppIssues checks each app launch against the session's
 // capabilities: the launch names its app, or the capabilities do
-// (appPackage, bundleId or app, also inside appium:options); an activity
-// is the launched app's own, and only on Android.
+// (appPackage, bundleId or, on Android, app, also inside appium:options);
+// an activity is the launched app's own, and only on Android.
 func appiumLaunchAppIssues(script *Script) []string {
 	capabilities, app := script.Config.Appium.Capabilities, script.Config.Appium.App
 	appID := strings.TrimSpace(app.ID)
@@ -281,13 +281,19 @@ func appiumLaunchAppIssues(script *Script) []string {
 	// found in front as it opens: not with appium:autoLaunch false, which
 	// opens it without starting the app.
 	installed := (appiumCapability(capabilities, "appium:app", "app", "kobiton:app") != "" || strings.TrimSpace(app.Ref) != "" || !app.File.IsZero()) && !appiumAutoLaunchOff(capabilities)
-	sessionApp := named || installed
 	appPackage := appiumCapability(capabilities, "appium:appPackage", "appPackage")
 	platform := strings.ToLower(appiumCapability(capabilities, "platformName", "appium:platformName"))
 	if appPackage == "" && platform != "ios" {
 		appPackage = appID
 	}
 	ios := platform == "ios" || (platform == "" && appPackage == "" && appiumCapability(capabilities, "appium:bundleId", "bundleId") != "")
+	if ios {
+		// An iOS session is not asked which app it opened with (mobile:
+		// activeAppInfo can take longer than a session open allows), and an
+		// Android package names no iOS app.
+		named, installed = appID != "" || appiumCapability(capabilities, "appium:bundleId", "bundleId") != "", false
+	}
+	sessionApp := named || installed
 	var issues []string
 	visitScriptActions(script, func(path string, action Action) {
 		if !strings.EqualFold(strings.TrimSpace(action.Type), "appium_launch_app") {
@@ -296,7 +302,11 @@ func appiumLaunchAppIssues(script *Script) []string {
 		label := fmt.Sprintf("%s %q", path, action.Name)
 		bundle, _ := action.Params["bundle_id"].(string)
 		bundle = strings.TrimSpace(bundle)
-		if bundle == "" && !sessionApp {
+		switch {
+		case bundle != "" || sessionApp:
+		case ios:
+			issues = append(issues, label+": appium_launch_app on iOS needs the app's bundle id: set appium:bundleId in config.appium.capabilities, config.appium.app.id, or params.bundle_id (appium:app alone does not name the app)")
+		default:
 			issues = append(issues, label+": appium_launch_app needs params.bundle_id, or config.appium.capabilities naming the app (appium:appPackage, appium:bundleId, or appium:app without appium:autoLaunch false) or config.appium.app.id")
 		}
 		activity, _ := action.Params["activity"].(string)

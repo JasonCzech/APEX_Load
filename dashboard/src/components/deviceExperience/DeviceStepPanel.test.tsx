@@ -42,6 +42,15 @@ describe('DeviceStepPanel timing notes', () => {
     expect(shown).toContain('One screen change')
   })
 
+  it('says where the app was when it was not in front, and why a stop has no reason', async () => {
+    expect(await text({ ui_ms: 900, app_state: 'the app left the front' })).toContain('After the stepThe app left the front')
+    const shown = await text({ success: false, has_crash: true, crash: { kind: 'app_crash', source: 'app_state', app: 'com.example.shop', timestamp: '2026-12-23T10:00:01Z', note: 'iOS gives no reason for the stop' } })
+    expect(shown).toContain('NoteiOS gives no reason for the stop')
+    expect(shown).toContain('Found at2026-12-23T10:00:01Z (the generator')
+    expect(shown).not.toContain('Device log time')
+    expect(shown).not.toContain('After the step')
+  })
+
   it('adds no note to an ordinary step', async () => {
     await text({ ui_ms: 900 })
     expect(container.querySelectorAll('[data-testid="device-step-timing-note"]')).toHaveLength(0)

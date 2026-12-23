@@ -59,7 +59,7 @@ export interface DeviceMeasurement {
   /** The launches behind the P90, by the mode that happened. */
   launch_cold?: number; launch_warm?: number
   /** memory_label_shared: several device observer VUsers used the label, so the maximum is over all of them. */
-  memory_max_mb?: number; memory_label_shared?: boolean; crashes?: number; not_responding?: number; unavailable?: string
+  memory_max_mb?: number; memory_label_shared?: boolean; crashes?: number; not_responding?: number; not_responding_unavailable?: string; unavailable?: string
 }
 export interface ComparisonCell { measurement?: Measurement; window?: LoadWindow; qualification: string[]; approximate: boolean; delta?: number; delta_pct?: number }
 export interface ComparisonRow {
@@ -364,6 +364,7 @@ export function deviceMeasurementText(measurement: Measurement | undefined, run?
     if (device.memory_max_mb !== undefined) parts.push(`memory max ${device.memory_max_mb.toFixed(1)} MiB${device.memory_label_shared ? ' (over every VUser on this device label)' : ''}`)
     if (device.crashes !== undefined) parts.push(`${device.crashes} crash${device.crashes === 1 ? '' : 'es'}`)
     if (device.not_responding !== undefined) parts.push(`${device.not_responding} not responding`)
+    else if (device.not_responding_unavailable) parts.push(`not responding ${device.not_responding_unavailable}`)
     if (!parts.length) return device.unavailable || 'No figures'
     if (device.crashes === undefined && device.unavailable) parts.push(`crashes not available: ${device.unavailable}`)
     return parts.join(' · ')

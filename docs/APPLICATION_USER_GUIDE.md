@@ -1753,8 +1753,9 @@ needs to be turned on, but the script needs a generator that advertises
 `device_crash_v1` and `device_no_answer_v1` (it marks steps the device server left
 unanswered, which device SLAs read).
 
-- **How it finds them.** After every step, in the gap before the next one, APEX
-  reads the device log lines written since the previous step (Android logcat)
+- **How it finds them.** This item is about Android; an iPad works differently
+  (see **App stopped or frozen on an iPad** below). After every step, in the gap
+  before the next one, APEX reads the device log lines written since the previous step (Android logcat)
   and looks for a fatal exception, a native crash or an ANR that names the
   app's process. The read takes a few milliseconds and is left out of the
   step's time and of the transactions around it. Crashes logged before the
@@ -1801,6 +1802,44 @@ unanswered, which device SLAs read).
   log** (`config.appium.evidence.device_log`, off by default) to keep each
   device session's whole log, from every process, in the run archive (see
   **Device logs** below).
+
+**App stopped or frozen on an iPad.** iOS gives APEX no device log to read, so on an
+iPad or iPhone APEX asks the device where the app is: after every step, before a
+step that waits for a still screen ends, about every 2 seconds while a step waits,
+and between iterations. The check after a step is not part of the step's time.
+
+- **What counts as stopped.** The app was in front, the script did not close it, and
+  two answers at least 300 ms apart say it is not running. The step ends at once
+  instead of waiting out its time, fails with `app_crash:` and counts as an app
+  crash, also when its own tap had passed. The text says that the app *stopped*, and
+  when it was last seen in front. It does not say why: a crash, a memory limit and an
+  app that quit by itself look the same. The crash reports on the iPad may tell. The
+  next step starts the app again, as on Android.
+- **What does not count.** An app that the script closed. An app that never ran in the
+  session, such as one that is not installed. An app that iPadOS ended while it was in
+  the background, which it does normally to free memory: the step's detail then says
+  "The app ended in the background".
+- **The app left the front.** When another app or the Home screen is in front after a
+  step, such as a browser that a link opened, the step's detail says "The app left
+  the front". The step does not fail for that.
+- **A freeze is not detected.** A frozen app still answers that it runs in front. APEX
+  shows its not-responding count as "not measured on iOS", never as 0, in the run
+  report, in a baseline comparison and in SLAs, and an SLA on `app_not_responding`
+  never passes for that device. A step on a frozen app fails when its wait runs out,
+  as on a slow backend; the failure screenshot and the step's video may help you tell
+  them apart.
+- **The helper app stopped.** Appium drives the device through WebDriverAgent, a
+  helper app that it installs there. When two answers at least one second apart say it
+  cannot be reached, the step fails with "WebDriverAgent stopped answering", classed
+  **session_lost**, and APEX opens a new session before the next iteration. It is not
+  counted as an app crash. A single failed answer, or none within 5 seconds, changes
+  nothing.
+- **Name the app.** Set `appium:bundleId` or the script's **App ID**
+  (`config.appium.app.id`), so that APEX knows which app to watch. A script with an
+  **appium_launch_app** step that names no app is refused.
+
+These checks were built from tests on the iPad simulator. They have not been run on a
+real iPad yet.
 
 **Device video and screenshots.** Turn on Protocol behavior & session ›
 **Record the device screen** (`config.appium.evidence.video`) to keep a
@@ -1902,7 +1941,8 @@ video of each device session in the run archive.
   yet.
 
 - **Limits.** iOS logs are not read yet (the crash format is unverified), so
-  only the "app not running after a failed step" check applies there. If the
+  only the check of the app's state applies there (**App stopped or frozen on an
+  iPad**). If an Android
   device cloud blocks the log command, the session record says the log is
   unavailable and only the app-state check applies. A crash that takes the
   Appium session down with it is reported as a lost session, not counted as a
@@ -1983,10 +2023,12 @@ background first and confirms it left the front), and name in `target` (with
 `params.using` for its locator, accessibility id by default) an element that proves the
 app is usable, such as its main list or toolbar. The app is `params.bundle_id`, or the
 session's `appium:appPackage` (Android) or `appium:bundleId` (iOS), also inside
-`appium:options`. A script whose capabilities only install an app file or cloud upload
-(`appium:app`) passes validation and launches the app the session opened with (the app in
-front as the session opened, never the launcher or a system dialog; looked for again as
-each later session opens until found, then kept for that virtual user); name
+`appium:options`, or the script's **App ID** (`config.appium.app.id`). On an iPad or iPhone
+one of these must name the app: an app file or cloud upload (`appium:app`) alone does not,
+and validation refuses the script. On Android, a script whose capabilities only install an
+app file or cloud upload passes validation and launches the app the session opened with
+(the app in front as the session opened, never the launcher or a system dialog; looked for
+again as each later session opens until found, then kept for that virtual user); name
 `params.bundle_id` if the step says it cannot tell which app to launch. Validation asks
 for `params.bundle_id` when such a session sets `appium:autoLaunch` false. On Android with
 UiAutomator2 the step starts the app's activity (`params.activity`, which must belong to
@@ -2061,7 +2103,7 @@ When a step fails, its error class says why:
   time, or a command ran out of time;
 - **connection**: the Appium server could not be reached;
 - **session_lost**: the device's session ended (the server or the cloud closed it, or
-  the automation server on the device crashed). The iteration stops there. Before the
+  the automation server on the device crashed; on an iPad that is WebDriverAgent). The iteration stops there. Before the
   next one, APEX Load opens a new session and runs the script's init steps again, so the
   app is back where the iteration starts. If the new session cannot be opened, that is
   recorded as a session_lost error on a "session renewal" row and the iteration is
@@ -2289,7 +2331,7 @@ The metrics:
 | Metric | Unit | What it judges |
 | --- | --- | --- |
 | `app_crashes` | count | App crashes found by crash detection, as a running total from the start of the SLA window |
-| `app_not_responding` | count | Not-responding (ANR) events, as a running total |
+| `app_not_responding` | count | Not-responding (ANR) events, as a running total. Not measured on an iPad or iPhone (see **App stopped or frozen on an iPad**) |
 | `mem_pss_mb` | MiB | The app's memory (PSS) |
 | `mem_pss_growth_mb` | MiB | Memory growth: each reporting interval's memory minus the device's base level, the lower of the average and the last sample of its first interval in the window (the lower sample, when the interval held two) |
 | `cpu_pct` | percent | The app's CPU use, as a share of the whole device (100 = every core busy) |
@@ -2346,6 +2388,12 @@ the run is **Inconclusive**. The cases:
   crash gate, or a metric the device cannot sample: an iOS device samples only battery):
   a scenario's own **Fail the run** SLA counts that device as unjudged; a warning or a
   default leaves the device out (**Not applicable** when no device has the metric).
+- `app_not_responding` on an iPad or iPhone. A frozen app is not detected there, so no
+  events does not mean no freeze: the SLA reads "not measured on iOS" and never passes for
+  that device. A scenario's own **Fail the run** SLA counts the device as unjudged, so the
+  run is **Inconclusive**; a warning or a default leaves it out. In a scenario with both
+  kinds of device, name an Android device in the `device_label` filter. Results
+  recorded before APEX marked such devices keep the answer they had.
 - A filter naming a device label that never reported: a scenario's own SLA is not
   evaluated; a default is **Not applicable**.
 - Growth and drop are not derived for a label two virtual users share, nor for

@@ -306,7 +306,7 @@ func TestLaunchAppValidatesModeAndReadyTarget(t *testing.T) {
 	// inside appium:options.
 	for name, capabilities := range map[string]map[string]any{
 		"app file":       {"platformName": "Android", "appium:app": "/apps/contacts.apk"},
-		"cloud upload":   {"platformName": "iOS", "appium:app": "bs://c700ce60cf13ae8ed97705a55b8e022f13c5827c"},
+		"cloud upload":   {"platformName": "Android", "appium:app": "bs://c700ce60cf13ae8ed97705a55b8e022f13c5827c"},
 		"options":        {"platformName": "Android", "appium:options": map[string]any{"appPackage": "com.example"}},
 		"options bundle": {"platformName": "iOS", "appium:options": map[string]any{"bundleId": "com.example"}},
 	} {
@@ -563,6 +563,46 @@ func TestAppiumAppIssues(t *testing.T) {
 		if issues := validateAppiumScriptIssues(script); len(issues) != 1 || !strings.HasPrefix(issues[0], tc.want) {
 			t.Errorf("%s: issues = %v", tc.name, issues)
 		}
+	}
+}
+
+// On iOS an app file or upload does not name the app a launch starts: the
+// script says it, as a capability, as config.appium.app.id or on the step.
+func TestIOSLaunchNeedsBundleID(t *testing.T) {
+	const want = "appium_launch_app on iOS needs the app's bundle id"
+	script := func(capabilities map[string]any) *Script {
+		script := appiumLaunchScript(map[string]any{"mode": "cold"}, "ready")
+		script.Config.Appium.Capabilities = capabilities
+		return script
+	}
+	upload := map[string]any{"platformName": "iOS", "appium:app": "bs://c700ce60cf13ae8ed97705a55b8e022f13c5827c"}
+	for name, capabilities := range map[string]map[string]any{
+		"upload":          upload,
+		"app in options":  {"platformName": "ios", "appium:options": map[string]any{"app": "/apps/Shop.ipa"}},
+		"no app":          {"platformName": "iOS"},
+		"android package": {"platformName": "iOS", "appium:appPackage": "com.example.shop"},
+	} {
+		if issues := strings.Join(ValidateScriptIssues(script(capabilities)), "\n"); !strings.Contains(issues, want) || !strings.Contains(issues, "config.appium.app.id") {
+			t.Errorf("%s: issues = %q", name, issues)
+		}
+	}
+	byStep, byApp := script(upload), script(upload)
+	byStep.Actions[0].Params["bundle_id"] = "com.example.shop"
+	byApp.Config.Appium.App.ID = "com.example.shop"
+	for name, named := range map[string]*Script{
+		"bundle capability": script(map[string]any{"platformName": "iOS", "appium:app": "/apps/Shop.ipa", "appium:bundleId": "com.example.shop"}),
+		"step":              byStep,
+		"config app id":     byApp,
+	} {
+		if issues := ValidateScriptIssues(named); len(issues) != 0 {
+			t.Errorf("%s: %v", name, issues)
+		}
+	}
+	// A script without a launch step does not need it.
+	tap := script(upload)
+	tap.Actions[0].Type, tap.Actions[0].Params = "appium_tap", nil
+	if issues := ValidateScriptIssues(tap); len(issues) != 0 {
+		t.Errorf("no launch step: %v", issues)
 	}
 }
 

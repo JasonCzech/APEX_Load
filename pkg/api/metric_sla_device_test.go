@@ -31,6 +31,7 @@ type deviceLabel struct {
 	watch   bool
 	crashes int64
 	anrs    int64
+	noHang  bool
 	metrics map[string]float64
 }
 
@@ -40,7 +41,7 @@ func deviceIntervalRow(at time.Time, labels ...deviceLabel) metricSLADeviceRow {
 	}
 	summary := &protocol.DeviceSummary{Devices: map[string]*protocol.DeviceLabelSummary{}}
 	for _, l := range labels {
-		device := &protocol.DeviceLabelSummary{DeviceLabel: l.label, CrashWatch: l.watch, AppCrashes: l.crashes, AppNotResponding: l.anrs, LastAt: at, Metrics: map[string]*protocol.DeviceMetricSummary{}}
+		device := &protocol.DeviceLabelSummary{DeviceLabel: l.label, CrashWatch: l.watch, AppCrashes: l.crashes, AppNotResponding: l.anrs, NoHangWatch: l.noHang, LastAt: at, Metrics: map[string]*protocol.DeviceMetricSummary{}}
 		for name, v := range l.metrics {
 			device.Metrics[name] = &protocol.DeviceMetricSummary{Count: 1, Avg: v, Max: v, Last: v, LastAt: at}
 			device.SampleCount++
@@ -274,6 +275,87 @@ func TestUnjudgedFailDeviceSLAMakesRunIncomplete(t *testing.T) {
 	})
 }
 
+func hangGate(id string) analysis.MetricSLA {
+	return deviceSLA(id, analysis.DeviceSLAMetricAppNotResponding, "max", "eq", 0)
+}
+
+// iOS does not tell a frozen app: a not-responding SLA is not measured
+// there, never 0 and never a pass, while the crash gate is still judged.
+func TestNotRespondingSLAIsNotMeasuredOnIOS(t *testing.T) {
+	const want = "not measured on iOS"
+	atMostFive := deviceSLA("at-most-five", analysis.DeviceSLAMetricAppNotResponding, "max", "lte", 5)
+	warn := hangGate("warn")
+	warn.Severity = analysis.MetricSLASeverityWarning
+	evaluate := func(rows func(i int, at time.Time) metricSLADeviceRow) ([]analysis.MetricSLAResult, *RunArchiveManifest) {
+		archive := newMetricSLAArchive(t, 10*time.Minute, resolved(hangGate("own"), "scenario"), resolved(warn, "scenario"), resolved(hangGate("default"), "system_default"),
+			resolved(atMostFive, "scenario"), resolved(crashGate("no-crashes"), "scenario"))
+		archive.deviceRows(everyTenSeconds(rows)...)
+		return archive.evaluate(), archive.manifest
+	}
+	results, manifest := evaluate(func(i int, at time.Time) metricSLADeviceRow {
+		// Only some of the intervals carry the mark (a session of an older
+		// generator beside this one): it holds for the whole run.
+		return deviceIntervalRow(at, deviceLabel{label: "iPad Air", watch: true, noHang: i >= 30})
+	})
+	for _, i := range []int{0, 3} {
+		got := results[i]
+		if got.Status != "not_evaluated" || got.Observed != nil || !strings.Contains(got.Message, want) || len(got.Series) != 1 || got.Series[0].Observed != nil || !strings.Contains(got.Series[0].Message, want) {
+			t.Fatalf("a scenario's own SLA on an iPad: %+v", got)
+		}
+	}
+	for _, i := range []int{1, 2} {
+		if got := results[i]; got.Status == "pass" || got.Observed != nil || !strings.Contains(got.Message, want) {
+			t.Fatalf("a warning or default on an iPad: %+v", got)
+		}
+	}
+	if results[4].Status != "pass" {
+		t.Fatalf("crashes are still judged: %+v", results[4])
+	}
+	if !metricSLAAcceptanceIncomplete(manifest) {
+		t.Fatal("an unmeasured fail SLA makes the run incomplete")
+	}
+	// Beside an Android device: the scenario's own SLA does not pass, and a
+	// default that judges the Android device says the iPad was left out.
+	results, _ = evaluate(func(_ int, at time.Time) metricSLADeviceRow {
+		return deviceIntervalRow(at, deviceLabel{label: "iPad Air", watch: true, noHang: true}, deviceLabel{label: "pixel-7", watch: true})
+	})
+	if got := results[0]; got.Status != "not_evaluated" || got.SeriesEvaluated != 1 || got.SeriesNotEvaluated != 1 || !strings.Contains(got.Message, want) {
+		t.Fatalf("own SLA over both devices: %+v", got)
+	}
+	if got := results[2]; got.Status != "pass" || len(got.Series) != 1 || !strings.Contains(got.Message, "1 device left out: "+want) {
+		t.Fatalf("default over both devices: %+v", got)
+	}
+	// An event counted under such a label fails the gate, and one within
+	// the limit is still not a pass.
+	results, _ = evaluate(func(i int, at time.Time) metricSLADeviceRow {
+		shared := deviceLabel{label: "shared", watch: true, noHang: true}
+		if i == 10 {
+			shared.anrs = 1
+		}
+		return deviceIntervalRow(at, shared)
+	})
+	if results[0].Status != "fail" || results[3].Status != "not_evaluated" {
+		t.Fatalf("a counted event: %+v / %+v", results[0], results[3])
+	}
+}
+
+// A result without the mark (Android, and any archive from before it) keeps
+// its meaning: no not-responding event is a measured zero.
+func TestOldAndroidCrashWatchKeepsItsMeaning(t *testing.T) {
+	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(hangGate("own"), "scenario"))
+	archive.deviceRows(everyTenSeconds(func(_ int, at time.Time) metricSLADeviceRow {
+		var row metricSLADeviceRow
+		if err := json.Unmarshal([]byte(`{"device":{"sample_count":0,"devices":{"pixel-7":{"device_label":"pixel-7","sample_count":0,"crash_watch":true}}}}`), &row); err != nil {
+			t.Fatal(err)
+		}
+		row.Timestamp = at
+		return row
+	})...)
+	if got := archive.evaluate()[0]; got.Status != "pass" || got.Observed == nil || *got.Observed != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestDeviceSLAOtherLabelHasNoDerivedSeries(t *testing.T) {
 	growth := deviceSLA("growth", analysis.DeviceSLAMetricMemPSSGrowth, "max", "lte", 50)
 	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(growth, "scenario"))
@@ -399,6 +481,9 @@ func TestPreviewDeviceMetricSLA(t *testing.T) {
 	}
 	if got := previewDeviceMetricSLA(def, deviceObserverPresent); got.Applicability != metricSLAApplicabilityApplies || strings.Contains(got.Message, "Inconclusive") || !strings.Contains(got.Message, "not judged") {
 		t.Fatalf("a default ignores a device without a source: %+v", got)
+	}
+	if got := previewDeviceMetricSLA(resolved(hangGate("no-hangs"), analysis.MetricSLAProvenanceScenario), deviceObserverPresent); !strings.Contains(got.Message, "never passes for an iOS device") {
+		t.Fatalf("a not-responding gate: %+v", got)
 	}
 	if got := previewDeviceMetricSLA(def, deviceObserverUnknown); got.Applicability != metricSLAApplicabilityUnknown {
 		t.Fatalf("unknown scripts: %+v", got)

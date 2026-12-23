@@ -1,0 +1,397 @@
+package appium
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
+)
+
+// The app-state checks of an XCUITest session. Its device log is not read,
+// so the app's state (mobile: queryAppState) is what shows that the app
+// stopped, and the same command shows that WebDriverAgent did, which a
+// lookup hides: the driver answers any failed lookup as "no such element".
+//
+// The state is asked after every step, before a stable step settles, and
+// about every 2 s while a step waits. A check during a wait runs inside the
+// pause between two looks, so it holds the next look back only when it
+// takes longer than the pause, and one that gets no answer leaves the wait
+// the time to look again; the others run after the step's time is taken. A
+// frozen app still answers "in front": no check finds it.
+const (
+	// appStateEvery is the time between two checks while a step waits; a
+	// slow answer makes it longer, so checks take a tenth of a wait at most.
+	appStateEvery = 2 * time.Second
+	// appStateLag is how long after a command the first check of a settle
+	// comes: a crashed app still answered "in front" at 22 ms and no longer
+	// at 0.7 s in the lab, and a check before that only delays the looks for
+	// a quick screen.
+	appStateLag = time.Second
+	// wdaRecheck is how far apart two failed answers must be to show that
+	// WebDriverAgent stopped.
+	wdaRecheck = time.Second
+	// closingApp is how long an app the script closed may still answer that
+	// it runs.
+	closingApp = 2 * time.Second
+	// maxAppStateAsks bounds one check that needs a second answer.
+	maxAppStateAsks = 4
+	// iosHomeScreen is the app of the Home screen, asked about when the
+	// session's own app is not known.
+	iosHomeScreen = "com.apple.springboard"
+
+	// What protocol.DeviceStepAppStateKey says on a step.
+	AppLeftFront         = "the app left the front"
+	AppEndedInBackground = "the app ended in the background"
+	AppNotRunning        = "the app was not running"
+)
+
+var (
+	// errAppStopped ends the wait of a step whose app stopped.
+	errAppStopped = errors.New("the app stopped")
+	// errWDAStopped is a session whose WebDriverAgent is gone: no command on
+	// it can succeed, and only a new session recovers.
+	errWDAStopped = errors.New("WebDriverAgent stopped answering")
+)
+
+// iosApp is what the checks know of the app expected in front
+// (crashWatch.app). It starts again with each session and each app.
+type iosApp struct {
+	name string
+	// state is the last state that counts: appStateUnknown until one was
+	// answered, not running once the script closed the app.
+	state int
+	// answered: the latest check was answered with a state.
+	answered bool
+	// frontAt is when the app was last seen in front, closedAt when the
+	// script closed it (zero once it runs again).
+	frontAt, closedAt time.Time
+	// ended: it stopped while it was in the background.
+	ended bool
+	// goneAt is a first "not running" that a second answer has to confirm;
+	// silentAt the first of the failed answers in a row that say
+	// WebDriverAgent could not be reached.
+	goneAt, silentAt time.Time
+	// due is when a waiting step asks next.
+	due time.Time
+	// stopped is a stop found and not yet counted.
+	stopped *crashEvent
+}
+
+func (s *iosApp) opened() {
+	*s = iosApp{name: s.name, state: appStateForeground, frontAt: time.Now()}
+}
+
+func (s *iosApp) closed() {
+	*s = iosApp{name: s.name, state: appStateNotRunning, frontAt: s.frontAt, closedAt: time.Now()}
+}
+
+// checksAppState reports a session whose app's state is asked.
+func (a *Appium) checksAppState() bool {
+	return a.crash != nil && !a.crash.stateRefused && a.xcuitest() && !a.lost && a.session != "" && a.driver != nil
+}
+
+// expectedApp is what the checks know of the app expected in front now.
+func (a *Appium) expectedApp() *iosApp {
+	if a.ios.name != a.crash.app {
+		a.ios = iosApp{name: a.crash.app, state: appStateUnknown}
+	}
+	return &a.ios
+}
+
+// startAppState asks for the app's state as a session opens: only an app
+// that was seen running can stop (one that is not installed answers "not
+// running" too).
+func (a *Appium) startAppState(ctx context.Context) {
+	a.ios = iosApp{name: a.crash.app, state: appStateUnknown}
+	a.crash.stateRefused = false
+	if a.checksAppState() && a.crash.app != "" {
+		_, _ = a.askAppState(ctx, hubProbeTimeout)
+	}
+}
+
+// askAppState asks once, for at most limit, for the state of the app
+// expected in front. again means that the answer counts only with a second
+// one, at expectedApp().due. The error is errAppStopped, or one that ends
+// the session; no answer in time shows nothing and is no error.
+func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bool, err error) {
+	s, app := a.expectedApp(), a.crash.app
+	if app == "" {
+		app = iosHomeScreen
+	}
+	asked := time.Now()
+	askCtx, cancel := context.WithTimeout(ctx, limit)
+	state, err := a.appState(askCtx, app)
+	cancel()
+	now := time.Now()
+	s.due = now.Add(max(appStateEvery, 10*now.Sub(asked)))
+	s.answered = false
+	switch {
+	case wdaUnreachable(err):
+		s.goneAt = time.Time{}
+		if s.silentAt.IsZero() {
+			s.silentAt = now
+		} else if now.Sub(s.silentAt) >= wdaRecheck {
+			return false, fmt.Errorf("%w: %w", errWDAStopped, err)
+		}
+		s.due = s.silentAt.Add(wdaRecheck)
+		return true, nil
+	case err != nil && isSessionGone(err):
+		return false, err
+	case unknownCommand(err):
+		// Nothing can show a stop in this session.
+		a.crash.stateRefused = true
+		a.crash.appReason = "the server does not know mobile: queryAppState, so nothing shows that the app stopped"
+		a.noteCrashRecord()
+		return false, nil
+	case err != nil:
+		s.goneAt = time.Time{}
+		return false, nil
+	}
+	s.silentAt = time.Time{}
+	if s.name == "" {
+		return false, nil
+	}
+	return s.note(state, now)
+}
+
+// note judges one answered state.
+func (s *iosApp) note(state int, now time.Time) (again bool, err error) {
+	s.answered = state >= appStateNotRunning
+	running := state >= appStateSuspended
+	if state != appStateNotRunning {
+		s.goneAt = time.Time{}
+	}
+	switch {
+	case state < appStateNotRunning:
+		// 0 is "unknown" on iOS.
+		return false, nil
+	case running && !s.closedAt.IsZero() && now.Sub(s.closedAt) < closingApp:
+		return false, nil
+	case running:
+		s.state, s.closedAt, s.ended = state, time.Time{}, false
+		if state == appStateForeground {
+			s.frontAt = now
+		}
+		return false, nil
+	case s.state < appStateSuspended:
+		// It was not seen running, or is known to have stopped.
+		s.state = appStateNotRunning
+		return false, nil
+	case s.goneAt.IsZero():
+		s.goneAt = now
+	}
+	if now.Sub(s.goneAt) < appStateRecheck {
+		s.due = s.goneAt.Add(appStateRecheck)
+		return true, nil
+	}
+	s.goneAt = time.Time{}
+	front := s.state == appStateForeground
+	s.state = appStateNotRunning
+	if !front {
+		// iPadOS ends apps in the background as it needs their memory.
+		s.ended = true
+		return false, nil
+	}
+	s.stopped = &crashEvent{kind: crashKindCrash, app: s.name, at: now.UTC(), source: crashSourceAppState, lastFront: s.frontAt,
+		note: "iOS does not say why"}
+	return false, errAppStopped
+}
+
+// confirmAppState asks for the app's state until the answer counts.
+func (a *Appium) confirmAppState(ctx context.Context) error {
+	if !a.checksAppState() {
+		return nil
+	}
+	for range maxAppStateAsks {
+		again, err := a.askAppState(ctx, hubProbeTimeout)
+		if err != nil || !again || pause(ctx, time.Until(a.ios.due)) != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkAppIfDue asks for the app's state during a wait when it is time to.
+// Where ctx ends with the wait, an answer that does not come leaves half of
+// what is left of it: the check after the step asks again.
+func (a *Appium) checkAppIfDue(ctx context.Context) error {
+	if !a.checksAppState() || time.Now().Before(a.expectedApp().due) {
+		return nil
+	}
+	limit := hubProbeTimeout
+	if end, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(end)/2)
+	}
+	if limit < elementPollInterval {
+		return nil
+	}
+	_, err := a.askAppState(ctx, limit)
+	return err
+}
+
+// deferAppCheck leaves the moments after a step's command to the looks for
+// its screen.
+func (a *Appium) deferAppCheck(sent time.Time) {
+	if !a.checksAppState() {
+		return
+	}
+	if s, first := a.expectedApp(), sent.Add(appStateLag); s.due.Before(first) {
+		s.due = first
+	}
+}
+
+// pauseWatching pauses between two looks of a wait, with a check of the
+// app's state in the pause when one is due.
+func (a *Appium) pauseWatching(ctx context.Context, d time.Duration) error {
+	until := time.Now().Add(d)
+	if err := a.checkAppIfDue(ctx); err != nil {
+		return err
+	}
+	return pause(ctx, time.Until(until))
+}
+
+// appStopped returns the stop of the app that a wait found, or that a check
+// finds now. The error ends the session.
+func (a *Appium) appStopped(ctx context.Context) ([]crashEvent, error) {
+	if !a.checksAppState() {
+		return nil, nil
+	}
+	s := a.expectedApp()
+	if s.stopped == nil {
+		if err := a.confirmAppState(ctx); err != nil && !errors.Is(err, errAppStopped) {
+			return nil, err
+		}
+	}
+	if s.stopped == nil {
+		return nil, nil
+	}
+	event := *s.stopped
+	s.stopped = nil
+	return []crashEvent{event}, nil
+}
+
+// noteAppState says on the step that the app is not in front.
+func (a *Appium) noteAppState(result *protocol.Result) {
+	if !a.checksAppState() || !a.ios.answered {
+		return
+	}
+	switch s := &a.ios; {
+	case s.state == appStateSuspended || s.state == appStateBackground:
+		mergeStepEvidence(result, protocol.DeviceStepAppStateKey, AppLeftFront)
+	case s.ended:
+		mergeStepEvidence(result, protocol.DeviceStepAppStateKey, AppEndedInBackground)
+	case s.state == appStateNotRunning && s.closedAt.IsZero():
+		mergeStepEvidence(result, protocol.DeviceStepAppStateKey, AppNotRunning)
+	}
+}
+
+// followAppControl notes, before the step settles, that its command opened,
+// closed or hid the app: an app the script closed has not stopped by itself.
+func (a *Appium) followAppControl(action *protocol.Action, commandErr error, launch *launchOutcome) {
+	if action == nil || !a.checksAppState() {
+		return
+	}
+	brought := a.noteScriptAppControl(action, commandErr, launch)
+	s := a.expectedApp()
+	switch {
+	case s.name == "":
+	case brought == s.name:
+		s.opened()
+	case brought != "" || hidesApp(action):
+		if s.state == appStateForeground {
+			s.state = appStateBackground
+		}
+	case a.closesApp(action, launch) == s.name:
+		// Also when the command failed: its answer may be lost. An app it
+		// left running is seen running again.
+		s.closed()
+	}
+}
+
+// closesApp is the app a step closed or tried to; "" for none.
+func (a *Appium) closesApp(action *protocol.Action, launch *launchOutcome) string {
+	switch strings.ToLower(strings.TrimSpace(action.Type)) {
+	case "appium_terminate_app":
+		return strings.TrimSpace(stringParam(action, "bundle_id"))
+	case launchStep:
+		if launch != nil && !launch.startedOK {
+			return launch.bundle
+		}
+	case "appium_execute":
+		if control, bundle := executedAppControl(action); control == appCloses {
+			if bundle == "" {
+				return a.crash.app
+			}
+			return bundle
+		}
+	}
+	return ""
+}
+
+func hidesApp(action *protocol.Action) bool {
+	control, _ := executedAppControl(action)
+	return control == appHides
+}
+
+// What a mobile: command does to an app.
+type appControl int
+
+const (
+	appUntouched appControl = iota
+	appOpens
+	appCloses
+	appHides
+)
+
+// executedAppControl is what an appium_execute step's command does to an
+// app, and the app it names. Installing over an app and changing its
+// permissions end it too.
+func executedAppControl(action *protocol.Action) (appControl, string) {
+	if !strings.EqualFold(strings.TrimSpace(action.Type), "appium_execute") {
+		return appUntouched, ""
+	}
+	args, _ := action.Params["args"].(map[string]any)
+	bundle, _ := args["bundleId"].(string)
+	bundle = strings.TrimSpace(bundle)
+	switch strings.TrimSpace(stringParam(action, "script")) {
+	case "mobile: launchApp", "mobile: activateApp", "mobile: deepLink":
+		return appOpens, bundle
+	case "mobile: terminateApp", "mobile: killApp", "mobile: removeApp", "mobile: clearApp", "mobile: installApp", "mobile: setPermission", "mobile: resetPermission":
+		return appCloses, bundle
+	case "mobile: backgroundApp":
+		return appHides, bundle
+	}
+	return appUntouched, ""
+}
+
+// missingOnIOS reports, before an iOS launch, that the app is not
+// installed. Its state does not say so: it answers "not running". It is
+// asked only for an app not seen running yet; a server that does not answer
+// leaves the launch to show it.
+func (a *Appium) missingOnIOS(ctx context.Context, bundle string, state int) bool {
+	if !a.xcuitest() || state > appStateNotRunning || a.ios.name == bundle && !a.ios.frontAt.IsZero() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, hubProbeTimeout)
+	defer cancel()
+	installed := true
+	err := a.driver.execute(ctx, a.session, "mobile: isAppInstalled", appArgs(bundle), &installed)
+	return err == nil && !installed
+}
+
+// wdaUnreachable reports Appium saying that it could not reach
+// WebDriverAgent.
+func wdaUnreachable(err error) bool {
+	var failure *webdriverError
+	return errors.As(err, &failure) && failure.code == "unknown error" &&
+		strings.Contains(failure.message, "Could not proxy command to the remote server")
+}
+
+// appNotRunning reports WebDriverAgent refusing a command because the app it
+// started is not running. Asking again gets the same answer.
+func (e *webdriverError) appNotRunning() bool {
+	return strings.Contains(e.message, "is not running, possibly crashed")
+}

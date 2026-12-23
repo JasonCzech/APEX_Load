@@ -672,8 +672,8 @@ func TestUnknownLogFormatDetectsNothing(t *testing.T) {
 }
 
 // crash_watch is claimed only while something can detect a crash. An iOS
-// session (its log is never read) whose app is named still has the
-// failed-step app-state check, so it is watched; an iOS session with no
+// session (its log is never read) whose app is named has the app-state
+// check, so it is watched; an iOS session with no
 // known app, and an Android session that found none, have neither
 // detection, so their results claim no crash_watch (their zero is no
 // measured zero) until a step brings an app forward.
@@ -684,9 +684,9 @@ func TestCrashWatchOnlyWhereACrashCanBeDetected(t *testing.T) {
 	tap := protocol.Action{Name: "Open search", Type: "appium_tap", Target: "Search"}
 	missing := protocol.Action{Name: "Missing", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(200)}}
 
-	// iOS, app named: watched through the app-state check, which finds a
-	// crash after a failed step.
-	ios := &fakeAppium{appStates: []float64{appStateNotRunning}}
+	// iOS, app named: watched through the app-state check, which finds that
+	// an app seen in front stopped.
+	ios := &fakeAppium{appStates: []float64{appStateForeground}}
 	device, err := startAppiumWith(t, ios, map[string]any{"platformName": "iOS", "appium:bundleId": "com.example.searchauth"}, noHubCorrection)
 	if err != nil {
 		t.Fatal(err)
@@ -694,6 +694,9 @@ func TestCrashWatchOnlyWhereACrashCanBeDetected(t *testing.T) {
 	if result := run(t, device, tap); !result.Success || !watched(result) {
 		t.Fatalf("iOS with its app: %q, %+v", result.ErrorMessage, result.ClientMetrics)
 	}
+	ios.mu.Lock()
+	ios.appStates = []float64{appStateNotRunning}
+	ios.mu.Unlock()
 	if result := run(t, device, missing); !strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || !watched(result) || result.ClientMetrics.Device.AppCrashes != 1 {
 		t.Fatalf("iOS app-state crash: %q, %+v", result.ErrorMessage, result.ClientMetrics)
 	}

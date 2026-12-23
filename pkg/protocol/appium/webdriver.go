@@ -69,6 +69,9 @@ func elementNotReady(err error) bool {
 	if !errors.As(err, &failure) {
 		return false
 	}
+	if failure.appNotRunning() {
+		return false
+	}
 	switch failure.code {
 	case "invalid element state", "element not interactable", "element click intercepted", "stale element reference":
 		return true
@@ -186,8 +189,7 @@ func (l *exchangeLog) noAnswerSince(before exchangeState, start time.Time, hungA
 // WebDriver error at all (a gateway's), or Appium's report that it could not
 // reach the device or its automation server. Appium answers "unknown error"
 // for a command that ran and failed too, so only its connection texts count.
-// The iOS texts (a dead WebDriverAgent) are Appium's own, not seen in our
-// lab.
+// "could not proxy command" is its text for a dead WebDriverAgent on iOS.
 func (e *webdriverError) deviceUnreachable() bool {
 	if e.code == "error" {
 		return true
@@ -413,12 +415,13 @@ func (d *webdriver) findElement(ctx context.Context, session, using, value strin
 
 // waitForElement polls for an element until it appears or timeout passes.
 func (d *webdriver) waitForElement(ctx context.Context, session, using, value string, timeout, poll time.Duration) (string, error) {
-	return d.waitForElementUntil(ctx, session, using, value, time.Now().Add(timeout), timeout, poll)
+	return d.waitForElementUntil(ctx, session, using, value, time.Now().Add(timeout), timeout, poll, pause)
 }
 
 // waitForElementUntil polls for an element until it appears or deadline
-// passes; timeout is the step's whole wait, which the error names.
-func (d *webdriver) waitForElementUntil(ctx context.Context, session, using, value string, deadline time.Time, timeout, poll time.Duration) (string, error) {
+// passes; timeout is the step's whole wait, which the error names. wait
+// pauses between two looks, and ends the wait with its error.
+func (d *webdriver) waitForElementUntil(ctx context.Context, session, using, value string, deadline time.Time, timeout, poll time.Duration, wait func(context.Context, time.Duration) error) (string, error) {
 	for {
 		id, err := d.findElement(ctx, session, using, value)
 		if err == nil || !errors.Is(err, errNoSuchElement) {
@@ -427,10 +430,8 @@ func (d *webdriver) waitForElementUntil(ctx context.Context, session, using, val
 		if time.Now().Add(poll).After(deadline) {
 			return "", fmt.Errorf("%s no element matched %s %q within %s", timeoutPrefix, using, value, timeout)
 		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(poll):
+		if err := wait(ctx, poll); err != nil {
+			return "", err
 		}
 	}
 }

@@ -508,7 +508,9 @@ connect time and `probe_total_ms` the whole probe), `monitor` (any metric a moni
 may be empty when the collector reports none) or `device` (a device observer's series, one per
 `device_label`: `app_crashes` and `app_not_responding` in `count`, `mem_pss_mb` and
 `mem_pss_growth_mb` in `MiB`, `cpu_pct`, `battery_drop_pct` and `janky_frames_pct` in `percent`;
-`avg` or `max` only, default minimum coverage 60). `statistic` is `avg`, `min` or `max`;
+`avg` or `max` only, default minimum coverage 60; `app_not_responding` is never a pass on an
+iOS device, where a frozen app is not detected: a scenario's own SLA is `not_evaluated`
+there). `statistic` is `avg`, `min` or `max`;
 `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`; `severity` is `fail` or
 `warning`. `dimensions` filters series: a series matches when it carries every pair.
 `id` is required on an additional SLA (1 to 64 characters of `a-z`, `0-9`, `_` or `-`)

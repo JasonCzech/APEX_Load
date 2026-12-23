@@ -30,9 +30,13 @@ func TestDeviceStepRowCarriesTheTimingMarks(t *testing.T) {
 	if row := deviceStepRowOf(&marked); row.UIMs == nil || !row.ReadyAtFirstLook || !row.IdleWaitIncluded || row.ScreenRead != "full" || row.ReadyBeforeTap {
 		t.Fatalf("marks: %+v", row)
 	}
+	left := deviceExperienceStep(1, "Open link", time.Now(), true, map[string]any{"settle": "stable", "ui_ms": 900.0, "app_state": "the app left the front"}, nil)
+	if row := deviceStepRowOf(&left); row.AppState != "the app left the front" || row.HasCrash {
+		t.Fatalf("app state: %+v", row)
+	}
 	plain := deviceExperienceStep(1, "Tap", time.Now(), true, map[string]any{"settle": "ready", "ui_ms": 900.0}, nil)
 	data, err := json.Marshal(deviceStepRowOf(&plain))
-	if err != nil || strings.Contains(string(data), "ready_") || strings.Contains(string(data), "idle_wait") || strings.Contains(string(data), "screen_read") {
+	if err != nil || strings.Contains(string(data), "ready_") || strings.Contains(string(data), "app_state") || strings.Contains(string(data), "idle_wait") || strings.Contains(string(data), "screen_read") {
 		t.Fatalf("an unmarked step names a mark: %s %v", data, err)
 	}
 }

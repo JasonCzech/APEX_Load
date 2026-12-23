@@ -47,7 +47,8 @@ export function deviceLabelText(label: string): string {
 /**
  * An interval's device summary as history point values: each label's window
  * average per metric, its crash and not-responding counts when it was
- * watched for them (an unwatched label has no count, not 0), and the
+ * watched for them (an unwatched label has no count, not 0, and neither has
+ * a not-responding count that cannot be measured, as on iOS), and the
  * sampling ticks it skipped while the device was busy with a step.
  */
 export function deviceHistoryValues(summary: DeviceSummary | undefined): Record<string, number> {
@@ -61,7 +62,7 @@ export function deviceHistoryValues(summary: DeviceSummary | undefined): Record<
     if (device.skipped_ticks && device.skipped_ticks > 0) values[deviceSeriesKey('skipped_ticks', device.device_label)] = device.skipped_ticks
     if (device.crash_watch) {
       values[deviceSeriesKey('app_crashes', device.device_label)] = device.app_crashes ?? 0
-      values[deviceSeriesKey('app_not_responding', device.device_label)] = device.app_not_responding ?? 0
+      if (!device.no_hang_watch || device.app_not_responding) values[deviceSeriesKey('app_not_responding', device.device_label)] = device.app_not_responding ?? 0
     }
   }
   return values

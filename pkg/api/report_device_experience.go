@@ -301,7 +301,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		view.Devices.Rows = append(view.Devices.Rows, []deviceExperienceCell{
 			text(device.Name), text(status), provider, text(model), text(osName), text(appBuild), text(network), text(active),
 		})
-		crashes, notResponding := deviceExperienceNotAvailable(device.CrashesUnavailable), deviceExperienceNotAvailable(device.CrashesUnavailable)
+		crashes, notResponding := deviceExperienceNotAvailable(device.CrashesUnavailable), deviceExperienceNotAvailable(cmp.Or(device.NotRespondingUnavailable, device.CrashesUnavailable))
 		if device.Crashes != nil {
 			crashes = formatReportCount(*device.Crashes)
 		}
@@ -354,7 +354,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		csv(section, key, "steps", formatCSVInt(device.Steps))
 		csv(section, key, "failed_steps", formatCSVInt(device.FailedSteps))
 		csv(section, key, "crashes", deviceExperienceCSVCount(device.Crashes, device.CrashesUnavailable))
-		csv(section, key, "not_responding", deviceExperienceCSVCount(device.NotResponding, device.CrashesUnavailable))
+		csv(section, key, "not_responding", deviceExperienceCSVCount(device.NotResponding, cmp.Or(device.NotRespondingUnavailable, device.CrashesUnavailable)))
 		csv(section, key, "evidence", evidence)
 		if len(device.Evidence.Files) > 0 {
 			csv(section, key, "evidence_files", deviceExperienceFilesText(device.Evidence.Files, device.Evidence.FilesOmitted))

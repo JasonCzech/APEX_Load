@@ -145,6 +145,9 @@ type Appium struct {
 	// crash watches the app for crashes and not-responding events
 	// (crash.go); always set once Init ran.
 	crash *crashWatch
+	// ios is what the app-state checks of an XCUITest session know
+	// (app_state.go).
+	ios iosApp
 	// crashCheckTook is how long the last step's crash check took (left
 	// out of the step).
 	crashCheckTook time.Duration
@@ -521,6 +524,7 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// activated was started.
 	commandErr := err
 	a.step = nil
+	a.followAppControl(action, commandErr, timing.launch)
 	// ended is when the step's own work stopped: the command's answer, or
 	// the settle giving up; a failed launch is timed to it.
 	ended := time.Now()
@@ -813,6 +817,10 @@ func (a *Appium) waitForText(ctx context.Context, action *protocol.Action) (stri
 			pending = fmt.Errorf("%s element %q shows %q, not %q within %s", timeoutPrefix, action.Target, firstLine(text), want, a.waitTimeout(action))
 		}
 		timer := time.NewTimer(elementPollInterval)
+		if err := a.checkAppIfDue(waitCtx); err != nil {
+			timer.Stop()
+			return text, err
+		}
 		select {
 		case <-waitCtx.Done():
 			timer.Stop()
@@ -847,10 +855,8 @@ func (a *Appium) onElement(ctx context.Context, action *protocol.Action, act fun
 		if time.Now().Add(elementPollInterval).After(deadline) {
 			return fmt.Errorf("%s element %q was not ready for %s within %s: %w", timeoutPrefix, action.Target, action.Type, timeout, err)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(elementPollInterval):
+		if err := a.pauseWatching(ctx, elementPollInterval); err != nil {
+			return err
 		}
 	}
 }
@@ -903,7 +909,7 @@ func (a *Appium) findUntil(ctx context.Context, action *protocol.Action, deadlin
 	if err != nil {
 		return "", err
 	}
-	return a.driver.waitForElementUntil(ctx, a.session, using, action.Target, deadline, timeout, elementPollInterval)
+	return a.driver.waitForElementUntil(ctx, a.session, using, action.Target, deadline, timeout, elementPollInterval, a.pauseWatching)
 }
 
 // markSessionLost forgets a session the server ended. It is not deleted: the
@@ -937,9 +943,13 @@ func isSessionGone(err error) bool {
 // isAutomationServerGone reports a session the server still holds whose
 // device-side automation server died, so no command on it can succeed: a
 // real Appium with UiAutomator2 answers every command with "unknown error
-// ... the instrumentation process is not running (probably crashed)". Only a
-// new session recovers.
+// ... the instrumentation process is not running (probably crashed)". On iOS
+// one such answer may be a lost connection, so errWDAStopped says it after
+// two (app_state.go). Only a new session recovers.
 func isAutomationServerGone(err error) bool {
+	if errors.Is(err, errWDAStopped) {
+		return true
+	}
 	var failure *webdriverError
 	return errors.As(err, &failure) && failure.code == "unknown error" &&
 		strings.Contains(failure.message, "instrumentation process is not running")

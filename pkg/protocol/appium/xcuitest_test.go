@@ -55,6 +55,11 @@ type fakeXCUITest struct {
 	// "gone", or "fails", an error after failedLook. None leaves the looks to
 	// readyAfter.
 	readyAnswers []string
+	// app answers for the app's state and for WebDriverAgent
+	// (app_state_test.go).
+	app fakeIOSApp
+	// scripts are the mobile: commands sent on any session, Android's too.
+	scripts []string
 }
 
 // failedLook is how long a look that fails takes.
@@ -70,6 +75,12 @@ var (
 func (f *fakeAppium) answerXCUITest(method, path string, body map[string]any, reply func(int, any)) bool {
 	x := &f.xcui
 	script, _ := body["script"].(string)
+	if script != "" {
+		x.scripts = append(x.scripts, script)
+	}
+	if f.answerIOSApp(method, path, script, body, reply) {
+		return true
+	}
 	switch {
 	case x.waits != nil && path == "/session/s1/appium/settings":
 		f.answerSettings(method, body, reply)

@@ -3226,6 +3226,8 @@ export interface DeviceExperienceDevice {
   crashes?: number
   not_responding?: number
   crashes_unavailable?: string
+  /** Why only not_responding is missing (iOS does not tell a frozen app). */
+  not_responding_unavailable?: string
   /** The part of the counts no step named, taken from the device metrics. */
   crashes_from_metrics?: number
   not_responding_from_metrics?: number
@@ -3386,7 +3388,8 @@ export interface DeviceStepCrash {
   message?: string
   reason?: string
   note?: string
-  // The device log's time, on the device clock.
+  // The device log's time, on the device clock; when the app's state showed
+  // the crash (source app_state), when it was found, on the generator's.
   timestamp?: string
   detected_before_step?: boolean
   events?: number
@@ -3426,6 +3429,9 @@ export interface DeviceStepRow {
   idle_wait_included?: boolean
   // 'full' when the server refused the quick screen read.
   screen_read?: 'full' | string
+  // Says that the app was not in front after the step though it had not
+  // crashed (iOS), such as "the app left the front".
+  app_state?: string
   recording?: string
   step?: number
   success: boolean
@@ -3568,6 +3574,9 @@ export interface DeviceLabelSummary {
   crash_watch?: boolean
   app_crashes?: number
   app_not_responding?: number
+  // no_hang_watch: a frozen app cannot be detected on the device (iOS), so
+  // no not-responding events means not measured, not 0.
+  no_hang_watch?: boolean
   last_at?: string
   // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
   // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,

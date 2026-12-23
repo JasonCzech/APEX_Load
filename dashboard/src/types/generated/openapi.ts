@@ -6134,6 +6134,7 @@ export interface operations {
                 "networks"?: Array<string>;
                 "not_responding"?: (number) | null;
                 "not_responding_from_metrics"?: number;
+                "not_responding_unavailable"?: string;
                 "os"?: string;
                 "other_labels"?: Array<string>;
                 "parallel_labels"?: Array<string>;
@@ -6204,6 +6205,7 @@ export interface operations {
                 "dropped_samples"?: number;
                 "last_at"?: string;
                 "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "no_hang_watch"?: boolean;
                 "sample_count"?: number;
                 "skipped_ticks"?: number;
               }) | null>;
@@ -42768,6 +42770,7 @@ export interface operations {
                   "memory_label_shared"?: boolean;
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
+                  "not_responding_unavailable"?: string;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -43293,6 +43296,7 @@ export interface operations {
                   "memory_label_shared"?: boolean;
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
+                  "not_responding_unavailable"?: string;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -43951,6 +43955,7 @@ export interface operations {
                   "memory_label_shared"?: boolean;
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
+                  "not_responding_unavailable"?: string;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -64218,6 +64223,7 @@ export interface operations {
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
                 }) | null>;
@@ -84425,6 +84431,7 @@ export interface operations {
                   "memory_label_shared"?: boolean;
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
+                  "not_responding_unavailable"?: string;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -84950,6 +84957,7 @@ export interface operations {
                   "memory_label_shared"?: boolean;
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
+                  "not_responding_unavailable"?: string;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -85608,6 +85616,7 @@ export interface operations {
                   "memory_label_shared"?: boolean;
                   "memory_max_mb"?: (number) | null;
                   "not_responding"?: (number) | null;
+                  "not_responding_unavailable"?: string;
                   "runs"?: number;
                   "step"?: string;
                   "ui_p90_ms"?: (number) | null;
@@ -92193,6 +92202,7 @@ export interface operations {
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
                 }) | null>;
@@ -101777,6 +101787,7 @@ export interface operations {
             "group": string;
             "session_key": string;
             "steps": Array<{
+              "app_state"?: string;
               "background_crash"?: string;
               "command_ms"?: (number) | null;
               "crash"?: ({
@@ -110630,6 +110641,7 @@ export interface operations {
                 "networks"?: Array<string>;
                 "not_responding"?: (number) | null;
                 "not_responding_from_metrics"?: number;
+                "not_responding_unavailable"?: string;
                 "os"?: string;
                 "other_labels"?: Array<string>;
                 "parallel_labels"?: Array<string>;
@@ -110718,6 +110730,7 @@ export interface operations {
                 "dropped_samples"?: number;
                 "last_at"?: string;
                 "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                "no_hang_watch"?: boolean;
                 "sample_count": number;
                 "skipped_ticks"?: number;
               }) | null>;
@@ -126643,6 +126656,7 @@ export interface operations {
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
                 }) | null>;
@@ -160640,6 +160654,7 @@ export interface operations {
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
                 }) | null>;
@@ -202936,6 +202951,7 @@ export interface operations {
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
                 }) | null>;
@@ -245263,6 +245279,7 @@ export interface operations {
                   "dropped_samples"?: number;
                   "last_at"?: string;
                   "metrics"?: Record<string, (Record<string, unknown>) | null>;
+                  "no_hang_watch"?: boolean;
                   "sample_count": number;
                   "skipped_ticks"?: number;
                 }) | null>;

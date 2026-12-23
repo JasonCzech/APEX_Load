@@ -84,6 +84,17 @@ func TestCarryKeepsABackgroundCrash(t *testing.T) {
 	}
 }
 
+// A retried attempt's mark that a frozen app is not detected goes to the
+// later attempt with its crash counts.
+func TestCarryKeepsNoHangWatch(t *testing.T) {
+	result := func(device *DeviceMetrics) *Result { return &Result{ClientMetrics: &ClientMetrics{Device: device}} }
+	later := result(&DeviceMetrics{})
+	CarryDeviceSamples(result(&DeviceMetrics{CrashWatch: true, NoHangWatch: true}), later)
+	if device := later.ClientMetrics.Device; !device.CrashWatch || !device.NoHangWatch {
+		t.Fatalf("%+v", device)
+	}
+}
+
 // A retried attempt's device record and sample-timeout warning go to the
 // later attempt, which keeps its own record if it has one.
 func TestCarryKeepsTheDeviceRecordAndWarning(t *testing.T) {

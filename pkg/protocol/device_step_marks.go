@@ -18,6 +18,9 @@ const (
 	// refused the quick screen read, so the session read whole screens.
 	DeviceStepScreenReadKey = "screen_read"
 	DeviceScreenReadFull    = "full"
+	// DeviceStepAppStateKey says in words that the app was not in front
+	// after the step though it had not crashed (iOS).
+	DeviceStepAppStateKey = "app_state"
 )
 
 // WarningIdleWaitIncluded marks a step with DeviceStepIdleWaitIncludedKey.

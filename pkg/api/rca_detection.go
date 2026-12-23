@@ -267,11 +267,20 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 	}
 	device := make([]*protocol.DeviceSummary, len(windows))
 	watched := false
+	// hangs and noHangs are the labels that counted a not-responding event
+	// and those whose observer cannot detect one (iOS): a label only in
+	// noHangs has no not-responding series, as its zeros were not measured.
+	hangs, noHangs := map[string]bool{}, map[string]bool{}
 	for i, w := range windows {
 		device[i] = summaries[w.summary].Device
 		if device[i] != nil {
-			for _, label := range device[i].Devices {
-				watched = watched || (label != nil && label.CrashWatch)
+			for name, label := range device[i].Devices {
+				if label == nil {
+					continue
+				}
+				watched = watched || label.CrashWatch
+				hangs[name] = hangs[name] || label.AppNotResponding > 0
+				noHangs[name] = noHangs[name] || label.NoHangWatch
 			}
 		}
 	}
@@ -301,6 +310,9 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 		for _, label := range slices.Sorted(maps.Keys(counts[i])) {
 			count := counts[i][label]
 			reader.add(series(label, protocol.DeviceCounterAppCrashes), rca.SeriesPoint{At: w.start, Value: float64(count.AppCrashes), Valid: true})
+			if noHangs[label] && !hangs[label] {
+				continue
+			}
 			reader.add(series(label, protocol.DeviceCounterAppNotResponding), rca.SeriesPoint{At: w.start, Value: float64(count.AppNotResponding), Valid: true})
 		}
 	}

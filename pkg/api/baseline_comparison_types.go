@@ -223,13 +223,16 @@ type BaselineDeviceMeasurement struct {
 	LaunchWarm int64 `json:"launch_warm,omitempty"`
 	// MemoryMaxMB, Crashes and NotResponding are whole-run figures (the
 	// whole-run row only): memory in MiB, absent when not sampled; crash
-	// counts absent when crash detection was off.
+	// counts absent when crash detection was off, NotResponding also on a
+	// device it cannot be measured on (NotRespondingUnavailable says so).
 	MemoryMaxMB *float64 `json:"memory_max_mb,omitempty"`
 	// MemoryLabelShared is set when several device observer VUsers used the
 	// row's device label: MemoryMaxMB is then the maximum over all of them.
 	MemoryLabelShared bool   `json:"memory_label_shared,omitempty"`
 	Crashes           *int64 `json:"crashes,omitempty"`
 	NotResponding     *int64 `json:"not_responding,omitempty"`
+
+	NotRespondingUnavailable string `json:"not_responding_unavailable,omitempty"`
 	// Unavailable says why a figure is missing (a step with no UI time, a
 	// device whose session never opened).
 	Unavailable string `json:"unavailable,omitempty"`

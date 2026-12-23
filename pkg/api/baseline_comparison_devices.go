@@ -167,6 +167,7 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 			v := *d.NotResponding
 			device.NotResponding = &v
 		}
+		device.NotRespondingUnavailable = d.NotRespondingUnavailable
 		if !d.Started {
 			device.Unavailable = "the device session never opened"
 			if d.FailureReason != "" {

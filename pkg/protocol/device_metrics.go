@@ -132,6 +132,12 @@ type DeviceMetrics struct {
 	CrashWatch       bool `json:"crash_watch,omitempty"`
 	AppCrashes       int  `json:"app_crashes,omitempty"`
 	AppNotResponding int  `json:"app_not_responding,omitempty"`
+	// NoHangWatch says the observer cannot detect a frozen app on this
+	// device (iOS: XCUITest reports a frozen app as running in front), so
+	// AppNotResponding is not measured, whatever CrashWatch says. Set only
+	// with CrashWatch. A result without it, an older generator's included,
+	// keeps CrashWatch's meaning for both counts.
+	NoHangWatch bool `json:"no_hang_watch,omitempty"`
 	// SessionRecord is the device session record (its protocol evidence)
 	// when it changed after the last step: only a flush at the end of the
 	// virtual user carries it (DeviceSampleFlusher), since no step result
@@ -268,6 +274,7 @@ func CarryDeviceSamples(earlier, later *Result) {
 	to.CrashWatch = to.CrashWatch || from.CrashWatch
 	to.AppCrashes = max(to.AppCrashes, from.AppCrashes)
 	to.AppNotResponding = max(to.AppNotResponding, from.AppNotResponding)
+	to.NoHangWatch = to.NoHangWatch || from.NoHangWatch
 }
 
 // HasBrowserMetrics reports client metrics that hold any browser measure:

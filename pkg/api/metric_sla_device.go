@@ -308,6 +308,15 @@ type metricSLADeviceEvidence struct {
 // metricSLADeviceCrashWatch is the sourced key of the crash counters.
 const metricSLADeviceCrashWatch = "\x00crash_watch"
 
+// metricSLADeviceNoHangWatch is the sourced key of the labels whose
+// observer cannot detect a frozen app (protocol.DeviceLabelSummary
+// NoHangWatch): their not-responding count is not measured.
+const metricSLADeviceNoHangWatch = "\x00no_hang_watch"
+
+// metricSLADeviceHangNotMeasured is an unjudged not-responding series of
+// such a label.
+const metricSLADeviceHangNotMeasured = protocol.DeviceNotRespondingNotMeasured + ": a frozen app is not detected there, so zero events prove nothing; limit the SLA to an Android device with device_label"
+
 // metricSLADeviceLabelBound bounds the device labels the reader remembers
 // (a summary keeps 64 plus the overflow label; renewals onto other devices
 // can add more over a run).
@@ -421,8 +430,11 @@ func (e *metricSLADeviceEvidence) addRow(row metricSLADeviceRow) {
 				continue
 			}
 			e.notePresent(label, at)
-			if device.CrashWatch || device.AppCrashes > 0 || device.AppNotResponding > 0 {
+			if device.CrashMeasured() {
 				e.noteSourced(metricSLADeviceCrashWatch, label)
+			}
+			if device.NoHangWatch {
+				e.noteSourced(metricSLADeviceNoHangWatch, label)
 			}
 			for name, metric := range device.Metrics {
 				if metric != nil && metric.Count > 0 {
@@ -443,7 +455,7 @@ func (e *metricSLADeviceEvidence) addRow(row metricSLADeviceRow) {
 				continue
 			}
 			if counter {
-				if !device.CrashWatch && device.AppCrashes <= 0 && device.AppNotResponding <= 0 {
+				if !device.CrashMeasured() {
 					continue
 				}
 				// A device watched before the window opens has a series
@@ -591,6 +603,9 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	// skipped is why an SLA that ignores what it cannot judge left the last
 	// device out.
 	skipped := ""
+	// notMeasured counts the devices whose not-responding events the
+	// observer cannot detect.
+	notMeasured := 0
 	for _, label := range matching {
 		dimensions := map[string]string{analysis.DeviceMetricSLADimension: label}
 		s := e.series[i][label]
@@ -626,7 +641,12 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 			acc = acc.WithUntil(until)
 		}
 		unjudged := ""
+		// Such a device still fails on events counted on it (its label's
+		// other sessions may detect them), but never passes.
+		noHangWatch := sla.Metric == analysis.DeviceSLAMetricAppNotResponding && e.sourced[metricSLADeviceNoHangWatch][label]
 		switch {
+		case noHangWatch && s.total == 0:
+			unjudged = metricSLADeviceHangNotMeasured
 		case s.acc.Samples() == 0:
 			// A device first watched after the window closed.
 			unjudged = metricSLADeviceNoSamples
@@ -640,6 +660,12 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 			unjudged = "the device reported this metric in one interval only, so there is no change to measure"
 		default:
 			result = analysis.JudgeMetricSLASamples(sla.MetricSLA, acc)
+			if noHangWatch && result.Status == analysis.MetricSLAStatusPass {
+				unjudged = metricSLADeviceHangNotMeasured
+			}
+		}
+		if unjudged == metricSLADeviceHangNotMeasured {
+			notMeasured++
 		}
 		if unjudged != "" {
 			if !strict {
@@ -679,7 +705,16 @@ func (e *metricSLADeviceEvidence) result(i int, sla analysis.ResolvedMetricSLA, 
 	if skipped != "" {
 		emptyMessage = fmt.Sprintf("no device in this run could be judged for %s: %s", sla.Metric, skipped)
 	}
-	return analysis.FoldMetricSLAResult(sla, series, analysis.MetricSLAStatusNotApplicable, emptyMessage)
+	result := analysis.FoldMetricSLAResult(sla, series, analysis.MetricSLAStatusNotApplicable, emptyMessage)
+	switch {
+	case notMeasured == 0:
+	case result.Status == analysis.MetricSLAStatusNotEvaluated && result.SeriesNotEvaluated == notMeasured:
+		result.Message = fmt.Sprintf("%s: %s", reportCountNoun(int64(notMeasured), "device", "devices"), metricSLADeviceHangNotMeasured)
+	case result.Status == analysis.MetricSLAStatusPass:
+		// Only a warning or a default leaves such a device out of the rest.
+		result.Message += fmt.Sprintf("; %s left out: %s", reportCountNoun(int64(notMeasured), "device", "devices"), protocol.DeviceNotRespondingNotMeasured)
+	}
+	return result
 }
 
 // metricSLADeviceNoSamples is a device series with nothing in the window.

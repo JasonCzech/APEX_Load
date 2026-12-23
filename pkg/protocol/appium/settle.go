@@ -271,10 +271,11 @@ type settled struct {
 }
 
 // transientObservation reports a failed screen read worth reading again
-// before the step's wait runs out: not one that ends the session, and not
-// the step's own context ending.
+// before the step's wait runs out: not one that ends the session, not one
+// that says the app is not running, and not the step's own context ending.
 func transientObservation(ctx context.Context, err error) bool {
-	return ctx.Err() == nil && !isSessionGone(err)
+	var failure *webdriverError
+	return ctx.Err() == nil && !isSessionGone(err) && !(errors.As(err, &failure) && failure.appNotRunning())
 }
 
 // settle observes the screen after the step's command until it is settled
@@ -301,6 +302,7 @@ func (a *Appium) settle(ctx context.Context, action *protocol.Action, mode strin
 	}
 	waitCtx, cancel := context.WithDeadline(ctx, deadline.Add(defaultCommandTimeout))
 	defer cancel()
+	a.deferAppCheck(timing.sent)
 	switch mode {
 	case SettleReady:
 		return a.settleReady(waitCtx, action, deadline, timeout, timing)
@@ -375,7 +377,7 @@ func (a *Appium) settleReady(ctx context.Context, action *protocol.Action, deadl
 			}
 			return settled{}, fmt.Errorf("%s the next screen was not ready: no element matched %s %q within %s of the %s", timeoutPrefix, using, target, timeout, action.Type)
 		}
-		if err := pause(ctx, settlePollPause); err != nil {
+		if err := a.pauseWatching(ctx, settlePollPause); err != nil {
 			return settled{}, err
 		}
 	}
@@ -443,6 +445,10 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 			case turning:
 				seen, pending, loading, refreshed = false, observed, true, true
 			default:
+				// The Home screen after a crash holds still too.
+				if stopErr := a.confirmAppState(ctx); stopErr != nil {
+					return settled{}, stopErr
+				}
 				return settled{at: firstSeen, lastPending: pending}, nil
 			}
 		}
@@ -468,8 +474,14 @@ func (a *Appium) settleStable(ctx context.Context, action *protocol.Action, dead
 			}
 			return settled{}, fmt.Errorf("%s the screen did not settle within %s of the %s (it never stayed the same for %s); name the element that shows the next screen is ready in params.ready", timeoutPrefix, timeout, action.Type, a.timing.stable)
 		}
-		if err := pause(ctx, settlePollPause); err != nil {
+		paused := time.Now()
+		if err := a.pauseWatching(ctx, settlePollPause); err != nil {
 			return settled{}, err
+		}
+		if a.xcuitest() {
+			// The new screen has to be read twice: a slow answer about the
+			// app's state does not use up the time for that.
+			deadline = deadline.Add(max(0, time.Since(paused)-settlePollPause))
 		}
 	}
 }

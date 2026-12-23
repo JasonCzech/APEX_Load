@@ -175,13 +175,16 @@ type DeviceExperienceDevice struct {
 	LastStepAt     time.Time `json:"last_step_at,omitzero"`
 	// Crashes and NotResponding are the app crashes and not-responding
 	// events crash detection found; CrashesUnavailable says why there are
-	// no counts (detection was off). CrashesFromMetrics and
+	// no counts (detection was off), NotRespondingUnavailable why only
+	// NotResponding is missing (iOS does not tell a frozen app).
+	// CrashesFromMetrics and
 	// NotRespondingFromMetrics are the part of them no step named (found
 	// after the last step or between sessions), taken from the device
 	// metrics of the device only this row used.
 	Crashes                  *int64                   `json:"crashes,omitempty"`
 	NotResponding            *int64                   `json:"not_responding,omitempty"`
 	CrashesUnavailable       string                   `json:"crashes_unavailable,omitempty"`
+	NotRespondingUnavailable string                   `json:"not_responding_unavailable,omitempty"`
 	CrashesFromMetrics       int64                    `json:"crashes_from_metrics,omitempty"`
 	NotRespondingFromMetrics int64                    `json:"not_responding_from_metrics,omitempty"`
 	Evidence                 DeviceExperienceEvidence `json:"evidence"`
@@ -193,6 +196,9 @@ type DeviceExperienceDevice struct {
 	// deviceExperienceMaxCrashLabels and some went uncounted by label.
 	labelCrashes        map[string]deviceExperienceCrashCount
 	labelCrashesPartial bool
+	// noHangWatch withdraws a NotResponding of zero once the device metrics
+	// are reconciled.
+	noHangWatch bool
 }
 
 // deviceExperienceCrashCount is a count of crashes and not-responding
@@ -401,6 +407,9 @@ type deviceExperienceSessionAcc struct {
 	first, last   time.Time
 	networks      []string
 	crashWatch    bool
+	// noHangWatch is set when an observer of the VUser cannot detect a
+	// frozen app: zero not-responding events are then not measured.
+	noHangWatch bool
 	// crashes and notResponding count the events of each of the VUser's
 	// device sessions (recordings): the events its first row names, then
 	// what its observer's running totals grew by. The totals belong to the
@@ -549,6 +558,7 @@ func (a *archiveDeviceExperienceAccumulator) merge(tx *TransactionEvent) {
 		}
 		if device.CrashWatch {
 			session.crashWatch = true
+			session.noHangWatch = session.noHangWatch || device.NoHangWatch
 			crashes, notResponding := int64(device.AppCrashes), int64(device.AppNotResponding)
 			var added deviceExperienceCrashCount
 			if !recording.seen {
@@ -1012,6 +1022,7 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		case acc.crashWatch:
 			crashes, notResponding := acc.crashes, acc.notResponding
 			device.Crashes, device.NotResponding = &crashes, &notResponding
+			device.noHangWatch = acc.noHangWatch
 			device.labelCrashes, device.labelCrashesPartial = maps.Clone(acc.labelCrashes), acc.labelCrashesPartial
 		default:
 			reason := ""
@@ -1028,6 +1039,11 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 	}
 
 	out.UnattributedCrashes = reconcileDeviceExperienceCrashes(out.Devices, in.metrics, a.usedByUnlisted)
+	for i := range out.Devices {
+		if device := &out.Devices[i]; device.noHangWatch && device.NotResponding != nil && *device.NotResponding == 0 {
+			device.NotResponding, device.NotRespondingUnavailable = nil, protocol.DeviceNotRespondingNotMeasured
+		}
+	}
 	out.Timings, out.TimingsOmittedRuns = a.timingRows(names, in.unopened), a.timingsOmitted
 	out.TimingNotes = a.timingNotes()
 	out.IdleWaitSteps = a.idleSettled

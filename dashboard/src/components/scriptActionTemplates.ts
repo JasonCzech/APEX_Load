@@ -57,7 +57,8 @@ export const EMPTY_APPIUM_ACTION: Action = {
 // Measures one app launch: cold closes the app first, warm sends it to the
 // background. The target is the element that shows the app is ready (located
 // by accessibility id unless params.using names another, as in the catalog);
-// the app defaults to the session's appium:appPackage / appium:bundleId.
+// the app defaults to the session's appium:appPackage / appium:bundleId (on
+// iOS one of them, config.appium.app.id or params.bundle_id must name it).
 export const APPIUM_LAUNCH_APP_ACTION: Action = {
   name: 'Cold launch', type: 'appium_launch_app', target: '', headers: {}, body: '',
   params: { mode: 'cold' }, metadata: {}, extractors: [], assertions: [],

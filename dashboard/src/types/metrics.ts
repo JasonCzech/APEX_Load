@@ -46,6 +46,8 @@ export interface DeviceMetrics {
   crash_watch?: boolean
   app_crashes?: number
   app_not_responding?: number
+  /** A frozen app cannot be detected on the device (iOS): app_not_responding is not measured. */
+  no_hang_watch?: boolean
 }
 
 /**

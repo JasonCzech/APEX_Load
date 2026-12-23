@@ -95,6 +95,11 @@ describe('device experience block', () => {
     expect(notes[2]).toContain('not listed (past the report\'s device bound)')
   })
 
+  it('says a not-responding count is not measured on iOS, never 0', () => {
+    const ipad = { ...experience.devices[0], name: 'iPad Air', crashes: 1, not_responding: undefined, not_responding_unavailable: 'not measured on iOS' }
+    expect(deviceExperienceTables({ ...experience, devices: [ipad] }, 'UTC').outcomes.rows[0].slice(3, 5)).toEqual(['1', 'not available: not measured on iOS'])
+  })
+
   it('counts the runs whose screen was already there in a column of their own, only when the run has any', async () => {
     const timing = { ...experience.timings![0], no_ui_time: 3, ready_before_tap: 2 }
     const ctx = context({ device_experience: { ...experience, timings: [timing], timing_notes: ['2 step runs were not timed.'] } })

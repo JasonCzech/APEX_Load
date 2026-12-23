@@ -27,6 +27,13 @@ describe('device history series', () => {
     expect(deviceHistoryValues(undefined)).toEqual({})
   })
 
+  it('has no not-responding count on a device where a frozen app is not detected', () => {
+    const device = { device_label: 'iPad Air', sample_count: 0, crash_watch: true, no_hang_watch: true }
+    expect(deviceHistoryValues({ sample_count: 0, devices: { a: device } })).toEqual({ [deviceSeriesKey('app_crashes', 'iPad Air')]: 0 })
+    // An event counted under the label is still shown.
+    expect(deviceHistoryValues({ sample_count: 0, devices: { a: { ...device, app_not_responding: 1 } } })).toMatchObject({ [deviceSeriesKey('app_not_responding', 'iPad Air')]: 1 })
+  })
+
   it('lists the labels with a value, other devices last', () => {
     const points = [
       { time: '1', [deviceSeriesKey('cpu_pct', '__other__')]: 4, [deviceSeriesKey('cpu_pct', PIXEL)]: 30 },

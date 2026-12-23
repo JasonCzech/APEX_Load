@@ -365,6 +365,37 @@ func TestDeviceCrashCountsAreWindowCountsWithRunningTotals(t *testing.T) {
 	}
 }
 
+// An observer that cannot detect a frozen app says so in the window's
+// summary, and the mark survives the compaction, the wire and the merge; a
+// device without it (Android, an older generator) keeps a measured zero.
+func TestNoHangWatchReachesTheMergedSummary(t *testing.T) {
+	mc := NewMetricsCollector(16)
+	ipad := crashResult(1, "iPad Air", 1, 0)
+	ipad.ClientMetrics.Device.NoHangWatch = true
+	snap := mc.computeSnapshot(compactAll([]*protocol.Result{ipad, crashResult(2, "Pixel 8", 0, 0)}), time.Second)
+	raw, version := protocol.EncodeDeviceSummary(snap.Device)
+	var run *protocol.DeviceSummary
+	protocol.MergeDeviceSummaries(&run, protocol.DecodeDeviceSummary(raw, version))
+	// A later window without the mark does not take it back.
+	later := &protocol.DeviceSummary{}
+	later.AddCrashCounts("iPad Air", true, false, 0, 0)
+	protocol.MergeDeviceSummaries(&run, later)
+	for label, want := range map[string]struct {
+		noHang, hangMeasured bool
+		crashes              int64
+	}{"iPad Air": {true, false, 1}, "Pixel 8": {false, true, 0}} {
+		device := run.Devices[label]
+		if device == nil || device.NoHangWatch != want.noHang || device.HangMeasured() != want.hangMeasured || !device.CrashMeasured() || device.AppCrashes != want.crashes {
+			t.Errorf("%s: %+v", label, device)
+		}
+	}
+	// An event counted on such a label is still an event.
+	run.AddCrashCounts("iPad Air", true, true, 0, 1)
+	if !run.Devices["iPad Air"].HangMeasured() {
+		t.Error("a counted not-responding event reads as not measured")
+	}
+}
+
 // Past maxDeviceCounterSessions the collector evicts the least recently
 // updated sessions. A brand-new session's first reading counts its crashes;
 // an evicted session that reports again continues from its evicted crash

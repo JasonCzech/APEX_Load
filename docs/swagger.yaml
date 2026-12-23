@@ -16984,6 +16984,8 @@ paths:
                               not_responding_from_metrics:
                                 type: integer
                                 format: int64
+                              not_responding_unavailable:
+                                type: string
                               os:
                                 type: string
                               other_labels:
@@ -17189,6 +17191,8 @@ paths:
                                   description: 'Go type: DeviceMetricSummary'
                                   additionalProperties: true
                                   nullable: true
+                              no_hang_watch:
+                                type: boolean
                               sample_count:
                                 type: integer
                                 format: int64
@@ -504736,6 +504740,8 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_watch:
+                                  type: boolean
                                 sample_count:
                                   type: integer
                                   format: int64
@@ -529240,6 +529246,8 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_watch:
+                                  type: boolean
                                 sample_count:
                                   type: integer
                                   format: int64
@@ -545719,6 +545727,8 @@ paths:
                     items:
                       type: object
                       properties:
+                        app_state:
+                          type: string
                         background_crash:
                           type: string
                         command_ms:
@@ -575221,6 +575231,8 @@ paths:
                             not_responding_from_metrics:
                               type: integer
                               format: int64
+                            not_responding_unavailable:
+                              type: string
                             os:
                               type: string
                             other_labels:
@@ -575483,6 +575495,8 @@ paths:
                                 type: object
                                 additionalProperties: true
                                 nullable: true
+                            no_hang_watch:
+                              type: boolean
                             sample_count:
                               type: integer
                               format: int64
@@ -597335,6 +597349,8 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                not_responding_unavailable:
+                                  type: string
                                 runs:
                                   type: integer
                                   format: int64
@@ -599147,6 +599163,8 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                not_responding_unavailable:
+                                  type: string
                                 runs:
                                   type: integer
                                   format: int64
@@ -601340,6 +601358,8 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                not_responding_unavailable:
+                                  type: string
                                 runs:
                                   type: integer
                                   format: int64
@@ -603238,6 +603258,8 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                not_responding_unavailable:
+                                  type: string
                                 runs:
                                   type: integer
                                   format: int64
@@ -605050,6 +605072,8 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                not_responding_unavailable:
+                                  type: string
                                 runs:
                                   type: integer
                                   format: int64
@@ -607243,6 +607267,8 @@ paths:
                                   type: integer
                                   format: int64
                                   nullable: true
+                                not_responding_unavailable:
+                                  type: string
                                 runs:
                                   type: integer
                                   format: int64
@@ -621640,6 +621666,8 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_watch:
+                                  type: boolean
                                 sample_count:
                                   type: integer
                                   format: int64
@@ -645983,6 +646011,8 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_watch:
+                                  type: boolean
                                 sample_count:
                                   type: integer
                                   format: int64
@@ -680165,6 +680195,8 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_watch:
+                                  type: boolean
                                 sample_count:
                                   type: integer
                                   format: int64
@@ -707308,6 +707340,8 @@ paths:
                                     description: 'Go type: DeviceMetricSummary'
                                     additionalProperties: true
                                     nullable: true
+                                no_hang_watch:
+                                  type: boolean
                                 sample_count:
                                   type: integer
                                   format: int64
