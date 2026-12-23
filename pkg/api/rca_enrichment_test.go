@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dynatrace"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -175,6 +176,42 @@ func TestRCAEnrichmentProviderFailure(t *testing.T) {
 	if analysis.ID == first.AnalysisID || !rcaLimitation(payload.Assessment, limitationEnrichmentUnavailable) || payload.Assessment.Outcome != first.Outcome || len(payload.Assessment.Hypotheses) != len(first.Hypotheses) ||
 		!server.enrichmentToldNothingNew(store, analysis, payload) {
 		t.Fatalf("%+v", payload.Assessment)
+	}
+}
+
+// A source that answered part of the first question is asked about the other
+// windows.
+func TestRCAEnrichmentKeepsAskingASourceThatAnsweredInPart(t *testing.T) {
+	var calls, problems atomic.Int64
+	shop := shopTenant(&calls)
+	server, _, job := enrichmentServer(t, dynatraceRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/v2/entities":
+			return dynatraceReply(403, `{}`)
+		case "/api/v2/problems":
+			problems.Add(1)
+		}
+		return shop(r)
+	}))
+	plan := rcaEnrichmentPlan{Of: "first", Windows: []rcaEnrichmentWindow{{From: eventAt(60), To: eventAt(300)}, {From: eventAt(400), To: eventAt(500)}}}
+	got := server.pullRCAEnrichment(context.Background(), "second", plan, []storage.RunMonitorJob{job})
+	if got.Sources[0].State != enrichmentPartial || got.Sources[0].Reason == "" || problems.Load() != 2 || len(got.Diagnostics) != 1 {
+		t.Fatalf("%d %+v", problems.Load(), got)
+	}
+}
+
+// What the providers answered is known again once it was stored, whatever it
+// holds.
+func TestRCAEnrichmentDigestSurvivesStorage(t *testing.T) {
+	long := strings.Repeat("a", 1023) + "遅い"
+	if cut := scrubTextBounded(long, 1024); cut != long[:1023] {
+		t.Errorf("cut within a character: %q", cut[1020:])
+	}
+	kept := &rcaEnrichment{Schema: rcaEnrichmentSchema, Diagnostics: []RunMonitorDiagnostic{{SourceID: "dt", Diagnostic: monitorprovider.Diagnostic{ID: "p", Summary: long[:1024]}}}}
+	body, err := json.Marshal(kept)
+	var read rcaEnrichment
+	if err != nil || json.Unmarshal(body, &read) != nil || read.digest() != kept.digest() {
+		t.Fatalf("%v: %s, not %s", err, read.digest(), kept.digest())
 	}
 }
 

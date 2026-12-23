@@ -110,7 +110,13 @@ func (e *rcaEnrichment) digest() string {
 	if e == nil {
 		return ""
 	}
+	// Of what is read back, not of what was kept: a string that is not valid
+	// UTF-8 is another one once stored.
 	body, _ := json.Marshal(e)
+	var kept rcaEnrichment
+	if json.Unmarshal(body, &kept) == nil {
+		body, _ = json.Marshal(kept)
+	}
 	return sha256BytesHex(body)
 }
 
@@ -367,7 +373,8 @@ func (s *Server) pullRCAEnrichment(parent context.Context, analysisID string, pl
 				out.Stopped, state.State = "requests", enrichmentPartial
 			case ctx.Err() != nil:
 				out.Stopped, state.State = "time", enrichmentPartial
-			case source.covered == 1:
+			case source.covered == 1 && len(answer.Diagnostics) == 0 && len(answer.Topology) == 0:
+				// One that answered some of it is asked about the other windows.
 				state.State, state.Reason = enrichmentUnavailable, scrubTextBounded(err.Error(), 200)
 			default:
 				state.State, state.Reason = enrichmentPartial, scrubTextBounded(err.Error(), 200)

@@ -36768,6 +36768,11 @@ export interface operations {
             }) | null;
             "origin"?: string;
             "presented": boolean;
+            "request"?: ({
+              "baseline_test_id"?: string;
+              "browser_symptoms"?: boolean;
+              "enrich": boolean;
+            }) | null;
             "revision"?: number;
             "state": string;
             "telemetry_acceptance"?: ({
@@ -95156,6 +95161,11 @@ export interface operations {
             }) | null;
             "origin"?: string;
             "presented": boolean;
+            "request"?: ({
+              "baseline_test_id"?: string;
+              "browser_symptoms"?: boolean;
+              "enrich": boolean;
+            }) | null;
             "revision"?: number;
             "state": string;
             "telemetry_acceptance"?: ({
@@ -95721,6 +95731,11 @@ export interface operations {
             }) | null;
             "origin"?: string;
             "presented": boolean;
+            "request"?: ({
+              "baseline_test_id"?: string;
+              "browser_symptoms"?: boolean;
+              "enrich": boolean;
+            }) | null;
             "revision"?: number;
             "state": string;
             "telemetry_acceptance"?: ({
@@ -176243,6 +176258,7 @@ export interface operations {
                 "baseline_test_id"?: string;
                 "browser_symptoms"?: boolean;
                 "completed_at"?: (string) | null;
+                "enrich"?: boolean;
                 "gain": number;
                 "impact"?: Array<Record<string, unknown>>;
                 "test_id": string;

@@ -617,7 +617,9 @@ evidence.
   second of throughput, 0.01 of layout shift score (`score_floor`), device
   event series are judged by count (`event_floor` 0.1 scales their peak z;
   `detect.v4`), and for
-  providers the unit's latency or percentage floor. A rate or mean of
+  providers the unit's latency or percentage floor. For a cache's hit ratio the
+  5% are of its hits or its misses, whichever are fewer; one more evicted pod,
+  or a twentieth of a session waiting in a database, is a change. A rate or mean of
   requests also has a scale of at least two standard errors of the bucket
   (`sampling_errors`), and its baseline and level are means over all the
   requests, not medians of buckets: at 1% retries most one-second buckets hold
@@ -873,7 +875,9 @@ decisions frozen into the evidence revision.
   since an approval would hide a rejection beside it. A PUT or DELETE against a
   revision that has changed answers 409 too. Where a project decided a pair
   twice before that was refused, the approval is in force and either row can
-  still be revised or deleted.
+  still be revised or deleted. The list keeps a deleted decision's last revision
+  with `deleted: true`: it decides nothing, its pair is undecided and takes a
+  new POST, and the dashboard and `apexctl` leave it out.
 - **Mapping opportunities.** Last of its stages, the engine judges the
   hypotheses again for each mapping awaiting a decision, with that one edge
   used as if approved, and records what changes: `mapping_opportunities`, each
@@ -882,7 +886,10 @@ decisions frozen into the evidence revision.
   (`before`, `after`, `connects`). `gain` is the most levels of confidence any
   hypothesis would add (from none to low, medium and high); the largest gain
   comes first. A hypothesis lists the ones that would help it in
-  `mapping_opportunity_ids`. A gain says what approval would do, not that the
+  `mapping_opportunity_ids`. Evidence an approval connects can join a hypothesis
+  and change its ID: one of the same signature that shares a symptom and some of
+  its evidence is still that hypothesis, listed by the ID it has now.
+  A gain says what approval would do, not that the
   match is right. The stage costs one pass over the hypotheses for each mapping
   that leads to something judged, and at most 50 are judged, those that lead
   to a change first (`mapping_opportunities_truncated`). The budget is checked
@@ -892,7 +899,8 @@ decisions frozen into the evidence revision.
   the project does not compute root-cause analyses) gathers the opportunities
   of the newest completed analysis of each of the 50 most recently analyzed
   runs: at most 200, by gain and then by the number of runs, each naming up to
-  10 runs with their impact and the baseline their analysis used. Analyses keep
+  10 runs with their impact (those approval changes something in first) and the
+  baseline, `browser_symptoms` and `enrich` their analysis was asked with. Analyses keep
   the evidence they froze, so pairs decided since, and every candidate of a
   dependency approved since, are left out. `analyses_unjudged` counts analyses
   with undecided mappings that do not say what they would do, because an older
@@ -903,7 +911,9 @@ decisions frozen into the evidence revision.
   mappings (project administrators) list the candidates, those of one
   dependency together, and the decisions made. Approving or rejecting revises
   the pair's decision, or makes its first, and offers the affected runs for
-  analysis again with the baseline they had. `apexctl rca mappings` and the MCP
+  analysis again as they were asked before. **Review mapping** on a run too old
+  for the candidates offers the mapping from that run's own analysis (an
+  analysis response carries its `request`). `apexctl rca mappings` and the MCP
   `rca_mapping_*` tools do the same.
 - **Freezing.** An evidence revision freezes the project's decisions and
   their digest, which is the analysis's `mapping` input. A decision changed
@@ -1058,7 +1068,9 @@ errors, or falling throughput, on a transaction or action series.
   none. Suggestions come from the metric semantics table and the sources, with
   their queries, that the run's archive froze: a project source the run did not
   use is not known here. A provider asked for its events that answered without
-  any is not a gap. The Root cause panel lists them under **Evidence
+  any is not a gap. One that refused some of them is (`check_source`, with what
+  it answered), and so are node conditions where a kubernetes source does not
+  read the namespace `default`, which holds the events of nodes. The Root cause panel lists them under **Evidence
   coverage**, and the report model carries them as `coverage_guidance`. They
   are cut right after the coverage's source lists when an assessment is too
   large.
@@ -1108,15 +1120,18 @@ errors, or falling throughput, on a transaction or action series.
   before, so ten replicas do not outweigh one decisive series. A cold start scores higher when the symptom
   began at a load step.
 - **Containers and hosts.** Each explains latency, errors and throughput.
-  - `cpu_throttling`: a CPU limit held a container back. CPU that was flat or
-    rose beside it agrees; CPU that fell counts against it by 0.5. Competes
+  - `cpu_throttling`: a CPU limit held a container back. The same
+    container's (or pod's) CPU, flat or up beside it, agrees; its CPU falling
+    counts against it by 0.5, and another host's is not read. Throttled in
+    under 10% of its periods as the symptom began, it is `low`. Competes
     with `resource_pressure`, for which throttling is no evidence; wrong if
     raising the CPU limit leaves latency unchanged.
-  - `disk_io_saturation`: a disk's busy time or queue rose. Competes with
+  - `disk_io_saturation`: a disk's busy time or queue rose. A disk still idle
+    half the time as the symptom began is `low` evidence. Competes with
     `slow_query` and `database_wait`; wrong if disk wait stays flat in the window.
   - `network_loss`: the target's hosts or pods dropped packets or sent TCP
     segments again. Competes with `network_phase` and `retries`; wrong if
-    connect and download times stay flat.
+    drops and retransmitted segments stay flat while the symptom holds.
   - `thread_exhaustion`: threads in use rose to at least 90% of their bound as
     the symptom began, or work waiting for one grew. Below that idle threads
     remained, which is a reason against it; a count without a declared or
@@ -1124,30 +1139,38 @@ errors, or falling throughput, on a transaction or action series.
     with `pool_exhaustion` and `garbage_collection`; wrong if idle threads
     remained.
 
-  The Prometheus presets that measure them are `pod_cpu_throttled_percent`,
+  A busy time or throttling whose bound is not known is `medium` at most: how
+  near it came is not known either. The Prometheus presets that measure them are `pod_cpu_throttled_percent`,
   `host_disk_busy_percent`, `host_disk_queue`, `host_tcp_retransmits`,
   `host_network_receive_drops`, `pod_network_receive_drops`,
   `tomcat_threads_busy_percent` and `executor_queued_tasks`.
 - **Databases and caches.** All but `circuit_breaker` explain latency, errors
   and throughput.
-  - `cache_miss_storm`: a cache's hit ratio fell. Competes with `slow_query`
+  - `cache_miss_storm`: a cache's hit ratio fell. The change is judged against
+    the smaller of its hits and its misses, so 99% falling to 97% is a
+    trebling of the misses, not 2% of the hits. Competes with `slow_query`
     and `cold_start`; wrong if the backend call rate did not rise, which
     nothing measures for it: check it.
   - `slow_query`: a database's mean statement time rose. That time includes
-    waiting, so when database waits rose too it costs 0.5, and when they were
-    not measured through the symptom's window the reasons say it cannot be told
-    apart from `database_wait` and it is `medium` at most. Competes with
+    waiting, so the waits of the same database (a graph node both name, or one
+    source where neither names one) decide. When they rose too it costs 0.5.
+    When they were not measured through the symptom's window, or only counted,
+    the reasons say it cannot be told apart from `database_wait` and it is
+    `medium` at most: a few long waits, or a lock held without a deadlock,
+    leave a count of waits or deadlocks flat. For the same reason a flat count
+    is no evidence against `database_wait`; a flat time is. Competes with
     `database_wait` and `disk_io_saturation`; wrong if statement time matches
     the baseline.
-  - `replication_lag`: a database's replicas fell behind. Competes with
+  - `replication_lag`: a database's replicas fell behind. Under a second
+    behind as the symptom began is `low`. Competes with
     `slow_query` and `disk_io_saturation`; wrong if affected reads used the
     primary.
   - `circuit_breaker`: a breaker opened. It explains errors only. Competes with
     `retries` and `rate_limited`; wrong if calls still reached the dependency.
 
   Their presets are `redis_cache_hit_percent`, `postgres_statement_time_ms`,
-  `mysql_statement_time_ms`, `mysql_row_lock_waits` (the waits that tell a
-  MySQL `slow_query` apart), `postgres_replication_lag_seconds`,
+  `mysql_statement_time_ms`, `mysql_row_lock_time` (the waits that tell a
+  MySQL `slow_query` apart), `mysql_row_lock_waits` (their count), `postgres_replication_lag_seconds`,
   `mysql_replication_lag_seconds` and `circuit_breaker_open_percent`.
 - **Nodes, scaling and deployments.** Each explains latency, errors and
   throughput, and also feeds a symptom already under way: evidence that only
@@ -1173,7 +1196,8 @@ errors, or falling throughput, on a transaction or action series.
     if the previous version shows the same symptom.
 
   Their presets are `node_condition_pressure` and `node_condition_not_ready`
-  (cluster-wide: they leave out the namespace), `pod_evicted_percent`,
+  (cluster-wide: they leave out the namespace), `pods_evicted`
+  (a count, since a share of the pods rises as healthy ones are scaled away),
   `deployment_replicas_desired` with `deployment_replicas_available`, and
   `deployment_rollout_percent` (the replicas not yet on the newest version; a
   rollout that ends between two scrapes is not seen).
@@ -1194,8 +1218,9 @@ errors, or falling throughput, on a transaction or action series.
   contradicted signature into a hypothesis, and is cited as `time_anatomy`
   supporting evidence, with the transaction and numbers in the confidence
   reasons: download for `payload_growth`, connect for `network_phase` and `pool_exhaustion` (a client pool,
-  SNAT or port exhaustion) and `node_pressure`, DNS and TLS for `network_phase`, connect, TLS and
-  download for `network_loss`, server for
+  SNAT or port exhaustion) and `node_pressure`, DNS and TLS for `network_phase`, connect, TLS, server and
+  download for `network_loss` (on an open connection a lost segment delays the
+  first byte), server for
   `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`,
   `pool_exhaustion`, `cpu_throttling`, `disk_io_saturation`,
   `thread_exhaustion`, `cache_miss_storm`, `slow_query`, `replication_lag`,
@@ -1508,7 +1533,9 @@ returning v1.
   Only sources the controller queries directly can be asked: Dynatrace answers
   with problems, events and classic topology, within the source's selectors.
   A collector's source is `enrichment_provider_unavailable`, as is one whose
-  connection was changed, disabled or removed since the run, or that refused.
+  connection was changed, disabled or removed since the run, or that refused. One
+  that answers only some of what it is asked is `enrichment_partial` and is
+  still asked about the other times.
   `enrichment_partial` says that the requests or the time ran out, or that more
   was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. A provider
   whose retention has passed answers with nothing, which is not told from

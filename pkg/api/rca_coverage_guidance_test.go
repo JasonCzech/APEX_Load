@@ -7,6 +7,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dynatrace"
 	"github.com/jasonczech/apexload/pkg/metricsemantics"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/prometheus"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -130,6 +131,43 @@ func TestRCAGuidanceOnProviderEvents(t *testing.T) {
 	source.Batches = 0
 	if got := guideKinds([]RunMonitorCoverage{source}, nil, signatures.KindProviderEvent); len(got) == 0 || got[0].Action != rca.SuggestCheckSource {
 		t.Fatalf("%s", suggestionTexts(got))
+	}
+}
+
+// A refusal is not an answer of none.
+func TestRCAGuidanceChecksASourceRefusedItsEvents(t *testing.T) {
+	read := func(status map[string]string) map[string]monitorprovider.Coverage {
+		out := map[string]monitorprovider.Coverage{}
+		for key, s := range status {
+			row := monitorprovider.Coverage{Status: s}
+			if s == "unavailable" {
+				row.Message = "the token may not list events in this namespace"
+			}
+			out[key] = row
+		}
+		return out
+	}
+	kubernetes := func(status map[string]string) RunMonitorCoverage {
+		return RunMonitorCoverage{SourceID: "k8s", SourceName: "cluster", Pack: monitorprovider.PackKubernetes, Batches: 9, ProviderCoverage: read(status)}
+	}
+	events := RunMonitorCoverage{SourceID: "dt", SourceName: "Shop", Pack: "dynatrace", Batches: 9, Dynatrace: &dynatrace.Selection{Problems: true, Events: true},
+		ProviderCoverage: read(map[string]string{"problems": "complete", "events": "permission_denied", "topology": "complete"})}
+	kinds := []string{signatures.KindNodeCondition, signatures.KindEviction}
+	for name, c := range map[string]struct {
+		source RunMonitorCoverage
+		kinds  []string
+		want   string
+	}{
+		"refused":                  {kubernetes(map[string]string{"events:shop": "unavailable", "events:default": "unavailable"}), kinds, `Check the kubernetes source "cluster": node pressure or not ready could not be read (the token may not list events in this namespace).`},
+		"refused one namespace":    {kubernetes(map[string]string{"events:shop": "unavailable", "events:default": "complete"}), []string{signatures.KindDeployEvent}, "could not be read (the token may not list events in this namespace)."},
+		"answered":                 {kubernetes(map[string]string{"events:shop": "complete", "events:default": "partial"}), kinds, ""},
+		"does not watch the nodes": {kubernetes(map[string]string{"events:shop": "complete"}), kinds[:1], `Have the kubernetes source "cluster" read the namespace default, where a cluster records its nodes' events.`},
+		"lacks the events scope":   {events, []string{signatures.KindDeployEvent}, `Check the dynatrace source "Shop": `},
+	} {
+		got := suggestionTexts(guideKinds([]RunMonitorCoverage{c.source}, nil, c.kinds...))
+		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }
 

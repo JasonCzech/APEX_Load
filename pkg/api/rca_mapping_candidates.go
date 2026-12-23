@@ -58,6 +58,7 @@ type RCAMappingCandidateRun struct {
 	CompletedAt     *time.Time          `json:"completed_at,omitempty"`
 	BaselineTestID  string              `json:"baseline_test_id,omitempty"`
 	BrowserSymptoms bool                `json:"browser_symptoms,omitempty"`
+	Enrich          bool                `json:"enrich,omitempty"`
 	Gain            int                 `json:"gain"`
 	Impact          []rca.MappingImpact `json:"impact,omitempty"`
 }
@@ -204,7 +205,7 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 			candidate.Gain = max(candidate.Gain, offer.Gain)
 			candidate.RunCount++
 			candidate.Runs = append(candidate.Runs, RCAMappingCandidateRun{TestID: analysis.TestID, AnalysisID: analysis.ID, CompletedAt: analysis.CompletedAt,
-				BaselineTestID: offers.Request.BaselineTestID, BrowserSymptoms: offers.Request.BrowserSymptoms, Gain: offer.Gain, Impact: offer.Impact})
+				BaselineTestID: offers.Request.BaselineTestID, BrowserSymptoms: offers.Request.BrowserSymptoms, Enrich: offers.Request.Enrich, Gain: offer.Gain, Impact: offer.Impact})
 		}
 	}
 	response.Candidates = make([]RCAMappingCandidate, 0, len(found))
@@ -220,7 +221,11 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 	names := map[string]string{}
 	for i := range response.Candidates {
 		runs := response.Candidates[i].Runs
-		slices.SortStableFunc(runs, func(x, y RCAMappingCandidateRun) int { return cmp.Compare(y.Gain, x.Gain) })
+		// One where approval changes something without a gain comes before
+		// those where it changes nothing.
+		slices.SortStableFunc(runs, func(x, y RCAMappingCandidateRun) int {
+			return cmp.Or(cmp.Compare(y.Gain, x.Gain), cmp.Compare(min(len(y.Impact), 1), min(len(x.Impact), 1)))
+		})
 		runs = runs[:min(len(runs), maxRCAMappingCandidateRuns)]
 		for j := range runs {
 			name, known := names[runs[j].TestID]

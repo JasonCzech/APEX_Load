@@ -139,6 +139,62 @@ func TestRCAMappingCandidatesLeadToTheDecisionThatHelpsMost(t *testing.T) {
 	}
 }
 
+// A deleted decision leaves its pair undecided, and the pair can be decided
+// again. The list still has it, marked.
+func TestRCAMappingDeletedDecisionDecidesNothing(t *testing.T) {
+	server := rcaMappingServer(t)
+	completedRCAAssessment(t, server, "rca-run", map[string]any{})
+	definition := map[string]any{"dependency": "http:api.shop.local", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved}
+	saved := saveRCAMapping(t, server, definition)
+	if got := rcaMappingCandidates(t, server); len(got.Candidates) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if reply := timeslotRequest(t, server, http.MethodDelete, strings.Replace(rcaMappingsPath, "?", "/"+saved.ID+"?revision=1&", 1), nil); reply.Code != http.StatusOK {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	if got := rcaMappingCandidates(t, server); len(got.Candidates) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	var rows []storage.AnalysisDefinition
+	if reply := timeslotRequest(t, server, http.MethodGet, rcaMappingsPath, nil); json.Unmarshal(reply.Body.Bytes(), &rows) != nil || len(rows) != 1 || !rows[0].Deleted {
+		t.Fatalf("%s", reply.Body.String())
+	}
+	if again := saveRCAMapping(t, server, definition); again.ID == saved.ID || again.Revision != 1 {
+		t.Fatalf("%+v", again)
+	}
+}
+
+// A candidate's runs ask again as they were asked, and one where approval
+// changes something comes before those where it changes nothing.
+func TestRCAMappingCandidateRunsAskTheSameAgain(t *testing.T) {
+	server := rcaMappingServer(t)
+	store := server.store.(*storage.SQLiteStore)
+	complete := func(run, payload string, at time.Time) {
+		created, _, err := store.CreateRCAAnalysis(storage.DefaultProjectID, run, sha256BytesHex([]byte(payload)), []byte(`{}`), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.ClaimRCAAnalysis("w", at, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := store.CompleteRCAAnalysisFenced(created.ID, "w", storage.RCAStateCompleted, []byte(payload), at, "", "", 0); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	offer := `{"id":"m","dependency":"http:api.shop.local","target":"service:api","label":"api","node_id":"service:api","gain":0`
+	now := time.Now().UTC()
+	complete("rca-run", `{"request":{"enrich":true,"baseline_test_id":"rca-second"},"assessment":{"mapping_opportunities":[`+offer+`,"impact":[{"hypothesis_id":"h","signature":"cpu","before":"low","after":"low","connects":true}]}]}}`, now)
+	complete("rca-second", `{"request":{"enrich":false},"assessment":{"mapping_opportunities":[`+offer+`}]}}`, now.Add(time.Minute))
+	got := rcaMappingCandidates(t, server)
+	if len(got.Candidates) != 1 || len(got.Candidates[0].Runs) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	runs := got.Candidates[0].Runs
+	if runs[0].TestID != "rca-run" || !runs[0].Enrich || runs[0].BaselineTestID != "rca-second" || len(runs[0].Impact) != 1 || runs[1].Enrich {
+		t.Fatalf("%+v", runs)
+	}
+}
+
 // An analysis made before opportunities were judged says it has undecided
 // mappings, not that none matters.
 func TestRCAMappingCandidatesCountUnjudgedAnalyses(t *testing.T) {

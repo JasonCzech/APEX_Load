@@ -43600,6 +43600,8 @@ paths:
                                 type: string
                                 format: date-time
                                 nullable: true
+                              enrich:
+                                type: boolean
                               gain:
                                 type: integer
                                 format: int64
@@ -586788,6 +586790,18 @@ paths:
                     type: string
                   presented:
                     type: boolean
+                  request:
+                    type: object
+                    properties:
+                      baseline_test_id:
+                        type: string
+                      browser_symptoms:
+                        type: boolean
+                      enrich:
+                        type: boolean
+                    required:
+                      - enrich
+                    nullable: true
                   revision:
                     type: integer
                     format: int64
@@ -589942,6 +589956,18 @@ paths:
                     type: string
                   presented:
                     type: boolean
+                  request:
+                    type: object
+                    properties:
+                      baseline_test_id:
+                        type: string
+                      browser_symptoms:
+                        type: boolean
+                      enrich:
+                        type: boolean
+                    required:
+                      - enrich
+                    nullable: true
                   revision:
                     type: integer
                     format: int64
@@ -592157,6 +592183,18 @@ paths:
                     type: string
                   presented:
                     type: boolean
+                  request:
+                    type: object
+                    properties:
+                      baseline_test_id:
+                        type: string
+                      browser_symptoms:
+                        type: boolean
+                      enrich:
+                        type: boolean
+                    required:
+                      - enrich
+                    nullable: true
                   revision:
                     type: integer
                     format: int64

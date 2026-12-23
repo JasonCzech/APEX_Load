@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -131,6 +132,58 @@ type guidanceSource struct {
 	returned bool
 }
 
+// eventReads are the reads a source's events of a kind come from, by their
+// coverage keys.
+func (s guidanceSource) eventReads(kind string) []string {
+	if !s.events[kind] {
+		return nil
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(s.ProviderCoverage)) {
+		name, isQuery := strings.CutPrefix(key, "grail:")
+		reads := false
+		switch {
+		case key == "executor" || key == "collection":
+			// It could not ask at all.
+			reads = true
+		case s.Dynatrace != nil && isQuery:
+			reads = slices.ContainsFunc(s.Dynatrace.Grail, func(q dynatrace.GrailQuery) bool {
+				return q.Name == name && (q.Kind == "event" || q.Kind == "log" && kind == signatures.KindProviderEvent)
+			})
+		case s.Dynatrace != nil:
+			reads = key == "events" || key == "problems" && kind == signatures.KindProviderEvent
+		case s.PrometheusSelection != nil:
+			reads = key == "alerts" || key == "targets" || key == "query"
+		case s.guidancePack.pack == monitorprovider.PackKubernetes:
+			reads = strings.HasPrefix(key, kubernetesCoveragePrefix)
+		}
+		if reads {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// refused says why some of a source's events of a kind could not be read, and
+// whether that is so.
+func (s guidanceSource) refused(kind string) (string, bool) {
+	for _, key := range s.eventReads(kind) {
+		switch read := s.ProviderCoverage[key]; read.Status {
+		case "", "complete", "partial", "truncated", "pending", "no_data", "empty":
+		default:
+			return cmp.Or(read.Message, rcaHumanize(read.Status)), true
+		}
+	}
+	return "", false
+}
+
+// unwatchedNodes reports whether a kubernetes source leaves out the namespace
+// a cluster records its nodes' events in.
+func (s guidanceSource) unwatchedNodes(kind string) bool {
+	reads := s.eventReads(kind)
+	return kind == signatures.KindNodeCondition && s.guidancePack.pack == monitorprovider.PackKubernetes && len(reads) > 0 && !slices.Contains(reads, kubernetesCoveragePrefix+kubernetesNodeNamespace)
+}
+
 func (s guidanceSource) named() string {
 	return fmt.Sprintf("the %s source %q", s.guidancePack.pack, printableSource(cmp.Or(s.SourceName, s.SourceID)))
 }
@@ -202,6 +255,10 @@ func (s guidanceSource) check(kind string) (rca.CoverageSuggestion, bool) {
 		because = " (" + strings.ToLower(rcaHumanize(printableSource(s.Reason))) + ")"
 	}
 	entries := s.entries(kind)
+	if why, ok := s.refused(kind); ok {
+		out.Text = fmt.Sprintf("Check %s: %s could not be read (%s).", s.named(), guidanceKindLabel(kind), printableSource(why))
+		return out, true
+	}
 	switch asked := s.asked[kind]; {
 	case len(asked) > 0:
 		out.Metric = printableSource(asked[0])
@@ -282,7 +339,10 @@ func suggestMeasuring(kind string, sources []guidanceSource) []rca.CoverageSugge
 				what = "the cluster's events"
 			}
 			if connected != nil && p.pack == monitorprovider.PackKubernetes {
-				// It collects all there is; the namespaces it reads had none.
+				if connected.unwatchedNodes(kind) {
+					add(rca.CoverageSuggestion{Action: rca.SuggestAddMetric, Pack: p.pack, SourceID: connected.SourceID, Text: fmt.Sprintf("Have %s read the namespace %s, where a cluster records its nodes' events.", connected.named(), kubernetesNodeNamespace)}, tierConnected)
+				}
+				// It collects all else there is; the namespaces it reads had none.
 				continue
 			}
 			if connected != nil {
@@ -360,12 +420,18 @@ func guideRCACoverage(guidance []rca.CoverageGuidance, manifest *RunArchiveManif
 	}
 	sources := guidanceSources(manifest, series, semantics)
 	// A provider that was asked for its events and answered had none to record.
+	// One whose answer was a refusal is worth checking whatever others said.
 	quiet := func(kind string) bool {
-		return slices.ContainsFunc(sources, func(s guidanceSource) bool { return s.events[kind] && s.returned })
+		return slices.ContainsFunc(sources, func(s guidanceSource) bool {
+			return s.events[kind] && s.returned && !s.unwatchedNodes(kind)
+		})
+	}
+	refused := func(kind string) bool {
+		return slices.ContainsFunc(sources, func(s guidanceSource) bool { _, is := s.refused(kind); return is })
 	}
 	var out []rca.CoverageGuidance
 	for _, g := range guidance {
-		if slices.ContainsFunc(g.MissingKinds, quiet) {
+		if slices.ContainsFunc(g.MissingKinds, quiet) && !slices.ContainsFunc(g.MissingKinds, refused) {
 			continue
 		}
 		var labels []string

@@ -303,7 +303,7 @@ func (s *Server) persistProviderMonitorBatch(ctx context.Context, job storage.Ru
 func scrubTextBounded(value string, limit int) string {
 	value = scrub.Value(value, scrub.Policy{})
 	if len(value) > limit {
-		value = value[:limit]
+		value = strings.ToValidUTF8(value[:limit], "")
 	}
 	return value
 }

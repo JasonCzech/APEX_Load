@@ -233,6 +233,8 @@ type RCAAnalysisResponse struct {
 	AnalysisEnabled bool `json:"analysis_enabled"`
 	// AutoAnalyze says whether the project analyzes every archived run.
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
+	// Request is what the analysis was asked, for asking it again.
+	Request *rcaAnalysisRequest `json:"request,omitempty"`
 	// Origin is requested (asked for) or automatic (queued at archive
 	// finalize).
 	Origin string `json:"origin,omitempty"`
@@ -520,7 +522,7 @@ func rcaAnalysisResponse(analysis *storage.RCAAnalysis, gates AnalysisGates) RCA
 	created := analysis.CreatedAt
 	out := rcaGatedResponse(analysis.State, gates)
 	out.AnalysisID, out.Revision, out.CreatedAt, out.CompletedAt = analysis.ID, analysis.Revision, &created, analysis.CompletedAt
-	out.Inputs, out.Error, out.Origin = &payload.Inputs, payload.Error, analysis.Origin
+	out.Inputs, out.Request, out.Error, out.Origin = &payload.Inputs, &payload.Request, payload.Error, analysis.Origin
 	if analysis.State == storage.RCAStateCompleted {
 		out.Assessment = payload.Assessment
 	}

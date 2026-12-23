@@ -23,6 +23,8 @@ import (
 
 const (
 	kubernetesCoveragePrefix = "events:"
+	// kubernetesNodeNamespace is where a cluster records its nodes' events.
+	kubernetesNodeNamespace = "default"
 	// kubernetesEventOverlap re-reads what the last poll may have missed:
 	// events are written after they happen, and one of scaling becomes one of a
 	// rollout when another replica set is scaled within its span.
