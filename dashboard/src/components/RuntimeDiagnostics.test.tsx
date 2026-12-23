@@ -51,7 +51,7 @@ it('keeps old snapshot classifications unchanged and explains new dormant rows s
  const rows = runtimeSettingRows(script)
  expect(rows['Mapped for replay'].find(row => row.path === 'config.http.dns_cache')?.importedSummary).toBe('Disabled')
  expect(rows['Not applicable'].find(row => row.label === 'EnableSnapshotsInReplay')?.note).toContain('Legacy importer')
- expect(rows['Not applicable'].find(row => row.label === 'JsForTransportRuntimeSize')?.note).toContain('disabled feature')
+ expect(rows['Not applicable'].find(row => row.label === 'JsForTransportRuntimeSize')?.note).toContain('Disabled in source — ')
  expect(script.config.results).toBeUndefined()
 })
 

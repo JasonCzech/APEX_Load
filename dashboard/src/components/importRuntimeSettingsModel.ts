@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react'
 import { request } from '../hooks/apiClient'
 import type { ScriptDefinition } from '../types/scripts'
 import { getImportSummary } from './scriptEditorImportModel'
-import { readImportedRuntimeFiles, readImportedRuntimeSettingDispositions } from './scriptEditorRuntimeSettingsModel'
+import { formatRuntimeDispositionReason, readImportedRuntimeFiles, readImportedRuntimeSettingDispositions } from './scriptEditorRuntimeSettingsModel'
 import { draftRuntimeSettingNote, runtimeSettingEffects } from './importRuntimeSettingNotes'
 import { protocolsAreAllSoap, soapInactiveNote } from './runtime-settings/soapInactiveSettings'
 import { getCanonicalGroupForPath } from './runtime-settings/canonicalRuntimeTaxonomy'
@@ -1074,7 +1074,9 @@ export const readSetting = (script: ScriptDefinition, path: string): unknown => 
  return value
 }
 
-const statuses = ['Requires decision', 'Mapped for replay', 'Preserved only', 'Not applicable']
+/** Source keys the importer never evaluated: their file has no recorded classification. */
+export const PROFILE_NOT_SELECTED_GROUP = 'Profile not selected'
+const statuses = ['Requires decision', 'Mapped for replay', 'Preserved only', 'Not applicable', PROFILE_NOT_SELECTED_GROUP]
 const groupForStatus = (status: string) => status === 'non_applicable' ? statuses[3] : status === 'executed' || status === 'mapped' ? statuses[1] : status === 'compatibility_only' ? statuses[2] : statuses[0]
 const parityFallbackNote = (group: string, concept: string, path?: string, label?: string) => {
  const subject = label || concept
@@ -1084,8 +1086,9 @@ const parityFallbackNote = (group: string, concept: string, path?: string, label
  if (group === statuses[3]) return `Source ${concept} was marked not applicable to this replay. ${effect ? `The draft ${subject} still ${effect.charAt(0).toLowerCase()}${effect.slice(1)}` : 'Confirm this source behavior is not needed.'}`
  return `The importer could not confirm a replay mapping for source ${concept}${path ? ` to ${subject}` : ''}. ${effect || 'The source behavior may need an explicit replacement.'} Review the source behavior and adjust the draft before replay.`
 }
-const sourceFallbackNote = (file: string, section: string, key: string, group: string) => {
+const sourceFallbackNote = (file: string, section: string, key: string, group: string, profileKnown: boolean) => {
  const source = `${key} in ${file} / ${section}`
+ if (group === PROFILE_NOT_SELECTED_GROUP) return `${source} is preserved for audit and was not evaluated: ${profileKnown ? 'its file was not the selected runtime profile at import' : 'this import recorded no classification for its runtime files'}.`
  if (group === statuses[3]) return `${source} was marked not applicable to replay; its value is retained for inspection.`
  if (group === statuses[2]) return `${source} is preserved as source evidence, but no editable replay destination was identified. Check whether its behavior is needed.`
  if (group === statuses[1]) return `${source} is reported as mapped, but the importer did not identify an editable destination here. Verify the mapped behavior in the draft.`
@@ -1390,11 +1393,12 @@ export function runtimeSettingRows(
    })
   }
  }
+ const profileKnown = Object.keys(dispositions).length > 0
  for (const [file, sections] of Object.entries(sourceFiles)) for (const [section, keys] of Object.entries(sections)) for (const [key, value] of Object.entries(keys)) {
   if (covered.has(`${file}/${section}/${key}`)) continue
   const disposition = dispositions[file]?.[section]?.[key]
   const parityEntry = parity.find(entry => entry.id === disposition?.parity_id)
-  const group = dispositions[file] ? groupForStatus(parityEntry && disposition?.status === 'mapped' ? parityEntry.status : disposition?.status || '') : statuses[2]
+  const group = dispositions[file] ? groupForStatus(parityEntry && disposition?.status === 'mapped' ? parityEntry.status : disposition?.status || '') : PROFILE_NOT_SELECTED_GROUP
   const canonicalGroup = resolveCanonicalRuntimeGroup(section)
   groups[group].push({
    id: `${file}/${section}/${key}`,
@@ -1405,7 +1409,7 @@ export function runtimeSettingRows(
    importedSummary: value || '(empty)',
    imported: `${value === '' ? '(empty)' : value} (${file})`,
    sourceKeys: [`${file}/${section}/${key}`],
-   note: [disposition?.reason?.replace(/_/g, ' '), disposition?.note || sourceFallbackNote(file, section, key, group)].filter(Boolean).join(' — '),
+   note: [formatRuntimeDispositionReason(disposition?.reason), disposition?.note || sourceFallbackNote(file, section, key, group, profileKnown)].filter(Boolean).join(' — '),
   })
  }
  const kafka = metadata?.preserved?.java_kafka_settings as {

@@ -279,6 +279,13 @@ var runtimeBookkeepingKeys = map[string]struct{}{
 // classifyRuntimeSelectedSections classifies every key of the selected runtime
 // files for the given script protocol.
 func classifyRuntimeSelectedSections(selected map[string]map[string]map[string]string, protocol string) map[string]map[string]map[string]RuntimeSettingDisposition {
+	return classifyRuntimeSelectedSectionsForSources(selected, protocol, false)
+}
+
+// classifyRuntimeSelectedSectionsForSources also takes whether a Java Vuser's
+// sources call lrapi.web. Those scripts used the [WEB] settings in the source,
+// so the rows stay visible for review instead of counting as boilerplate.
+func classifyRuntimeSelectedSectionsForSources(selected map[string]map[string]map[string]string, protocol string, javaWebSurface bool) map[string]map[string]map[string]RuntimeSettingDisposition {
 	if len(selected) == 0 {
 		return nil
 	}
@@ -292,7 +299,7 @@ func classifyRuntimeSelectedSections(selected map[string]map[string]map[string]s
 		for sectionName, keys := range sections {
 			sectionResult := make(map[string]RuntimeSettingDisposition, len(keys))
 			for key, value := range keys {
-				sectionResult[key] = classifyRuntimeSettingKey(definitions, protocol, sections, sectionName, keys, key, value)
+				sectionResult[key] = classifyRuntimeSettingKey(definitions, protocol, javaWebSurface, sections, sectionName, keys, key, value)
 			}
 			if len(sectionResult) > 0 {
 				fileResult[sectionName] = sectionResult
@@ -308,15 +315,27 @@ func classifyRuntimeSelectedSections(selected map[string]map[string]map[string]s
 	return result
 }
 
-func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, protocol string, fileSections map[string]map[string]string, sectionName string, section map[string]string, key, value string) (result RuntimeSettingDisposition) {
+func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, protocol string, javaWebSurface bool, fileSections map[string]map[string]string, sectionName string, section map[string]string, key, value string) (result RuntimeSettingDisposition) {
 	defer func() { result = explainRuntimeDisposition(result, sectionName, key) }()
 	canonicalSection := runtimeConfigCanonicalSection(sectionName)
 	if strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") && webHTTPOnlyCanonicalSection(canonicalSection) {
-		return RuntimeSettingDisposition{
-			Status: RuntimeSettingDispositionNonApplicable,
-			Reason: "protocol_mismatch",
-			Note:   "Web HTTP/HTML runtime setting does not apply to the Java Vuser JVM runner.",
+		if !javaWebSurface {
+			return RuntimeSettingDisposition{
+				Status: RuntimeSettingDispositionNonApplicable,
+				Reason: "protocol_mismatch",
+				Note:   "Web HTTP/HTML runtime setting does not apply to the Java Vuser JVM runner.",
+			}
 		}
+		// The sources call lrapi.web, so an active row shaped the source run.
+		// The JVM runner applies none of them: keep inactive rows inactive and
+		// report every other row for review instead of claiming a mapping.
+		defer func() {
+			if result.Status == RuntimeSettingDispositionMapped {
+				result.Status = RuntimeSettingDispositionCompatibilityOnly
+				result.Reason = ""
+				result.Note = javaVuserWebSurfaceNote
+			}
+		}()
 	}
 	if canonicalSection == "http" && strings.EqualFold(key, "AnalogMode") {
 		if enabled, valid := parseBoolExplicit(value); valid && !enabled {
@@ -427,6 +446,11 @@ func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, pr
 			return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Note: "Inactive in source: the response-log limit is disabled."}
 		}
 		if compactKey == "autotransfileline" {
+			// The row's own value decides first: switched off, it is unused
+			// whatever AutomaticTransactions says.
+			if enabled, valid := parseBoolExplicit(value); valid && !enabled {
+				return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Reason: "disabled_feature", Note: runtimeExplicitlyDisabledNotePrefix + compactKey + "=" + strings.TrimSpace(value) + ")."}
+			}
 			general := findSection(fileSections, "General")
 			if enabled, valid := parseBoolExplicit(runtimeSectionFirstNonBlank(general, "AutomaticTransactions", "AutoTransactions")); valid && !enabled {
 				return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Note: "Inactive in source: automatic transactions are disabled."}
@@ -511,7 +535,7 @@ func classifyRuntimeSettingKey(definitions []runtimeSettingSupportDefinition, pr
 				Note:   fmt.Sprintf("Empty or duplicate VuGen dropdown history row for %s; only the active base setting applies.", base),
 			}
 		}
-		baseDisposition := classifyRuntimeSettingKey(definitions, protocol, fileSections, sectionName, section, base, value)
+		baseDisposition := classifyRuntimeSettingKey(definitions, protocol, javaWebSurface, fileSections, sectionName, section, base, value)
 		note := fmt.Sprintf("Numbered spill row of %s; the base value is authoritative and divergent rows are reported for review.", base)
 		if baseDisposition.Status == RuntimeSettingDispositionNonApplicable {
 			return RuntimeSettingDisposition{Status: RuntimeSettingDispositionNonApplicable, Note: note}

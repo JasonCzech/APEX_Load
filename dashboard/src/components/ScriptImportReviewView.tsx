@@ -15,6 +15,7 @@ import { ImportedSourceRuntimeSection, type ImportedSourceRuntimeSectionProps } 
 import { formatParityAreaButtonLabel } from './scriptEditorRuntimeSettingsModel'
 import { sourceReviewIsSourceOnly } from './sourceReviewDomain'
 import {
+  blockingUnusedSettingsText,
   formatImportParameterMapping,
   formatPromotionCount,
   formatRuntimeSettingStatusLabel,
@@ -477,6 +478,7 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
   const { importSummary } = controller
   if (!importSummary.runtimeSettingReadiness && importSummary.runtimeSettingsParity.length === 0) return null
   const blockingCount = importSummary.runtimeSettingReadiness?.blocking_settings.length || 0
+  const blockingUnused = blockingUnusedSettingsText(importSummary.runtimeSettingReadiness)
   const readinessScorePct = importSummary.runtimeSettingReadiness?.score_pct
   const unusedEntries = importSummary.runtimeSettingsParity.filter(
     entry => entry.status === 'non_applicable',
@@ -512,7 +514,8 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
     <div key={`${keyPrefix}${entry.id}`} className="import-correlation-card">
       <strong>{formatRuntimeSettingStatusLabel(entry.status)}: {entry.area}</strong>
       <span>{entry.concept}</span>
-      <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : 'No runtime file recorded'}</span>
+      <span>{entry.runtime_files.length > 0 ? entry.runtime_files.join(', ') : entry.draft_only ? "From the draft's configuration; the import reported no source setting" : 'No runtime file recorded'}</span>
+      {entry.import_status && entry.import_status !== entry.status && <span>Changed on the draft — {formatRuntimeSettingStatusLabel(entry.import_status)} at import</span>}
       {getImportedRuntimeSectionId(entry.area) && <div className="replay-panel-actions" style={{ marginTop: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}><button className="btn btn-secondary btn-sm" type="button" onClick={() => onOpenRuntimeSettings(entry.area)}>{formatParityAreaButtonLabel(entry.area)}</button></div>}
     </div>
   )
@@ -557,11 +560,11 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
       {importSummary.runtimeSettingsParity.length > 0 && (
         <div className="import-correlation-section">
           <h4>Runtime settings parity</h4>
-          <p>Active settings configured in the source script are separated from source-file entries that are unset, disabled, or unused (which carry zero impact on DSL replay fidelity).</p>
+          <p>Active settings configured in the source script are separated from source-file entries that are unset, disabled, or unused{blockingUnused ? '' : ' (which carry zero impact on DSL replay fidelity)'}.</p>
           {explicitUnsupportedEntries.length > 0 && (
             <div className="import-parity-group" data-testid="parity-group-explicit-unsupported">
               <h5>Explicitly set — unsupported or partial ({explicitUnsupportedEntries.length})</h5>
-              <p>Configured in the source script without identical native execution — review for replay fidelity impact.</p>
+              <p>Configured in the source script{explicitUnsupportedEntries.some(entry => entry.draft_only) ? ' or on the draft' : ''} without identical native execution — review for replay fidelity impact.</p>
               <div className="import-correlation-list">
                 {explicitUnsupportedEntries.map(entry => renderParityCard(entry))}
               </div>
@@ -577,8 +580,8 @@ export function ImportedRuntimeParityReview({ controller, onOpenRuntimeSettings,
           )}
           {unusedEntries.length > 0 && (
             <details className="import-parity-group imported-runtime-parity-unused" data-testid="parity-group-unused">
-              <summary>Present in source, not set / unused — no replay impact ({unusedEntries.length})</summary>
-              <p>Present in source files as defaults, disabled toggles, superseded values, or protocol-irrelevant rows. Excluded from the migration readiness score with no impact on DSL replay fidelity.</p>
+              <summary>Present in source, not set / unused — {blockingUnused ? 'blocks this import' : 'no replay impact'} ({unusedEntries.length})</summary>
+              <p>Present in source files as defaults, disabled toggles, superseded values, or protocol-irrelevant rows. {blockingUnused ? `${blockingUnused} They stay excluded from the migration readiness score.` : 'Excluded from the migration readiness score with no impact on DSL replay fidelity.'}</p>
               <div className="import-correlation-list">
                 {unusedEntries.map(entry => renderParityCard(entry))}
               </div>

@@ -301,3 +301,28 @@ it('handles singular unused entries and legacy runtime_non_applicable rollup not
   await act(async () => root.unmount())
  }
 })
+
+it('says unused entries block the import under a non-applicable block policy', async () => {
+ mock.request.mockRejectedValue(new Error('offline'))
+ const entry = { id: 'analog', area: 'HTTP', concept: 'Analog mode', status: 'non_applicable' }
+ const draft = { name: 'Blocked', version: '1', protocol: 'http', config: { base_url: 'https://example.test' }, actions: [], metadata: { import: { preserved: { runtime_settings_parity: [entry], runtime_settings_migration_readiness: { score_pct: 100, blocked: true, blocking_statuses: ['non_applicable'], blocking_settings: [entry] } } } } } as unknown as ScriptDefinition
+ const container = document.createElement('div'); const root = createRoot(container)
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={draft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.textContent).toContain('1 unused or not-set source entry blocks this import because the selected policy treats non-applicable settings as blockers: HTTP / Analog mode.')
+  expect(container.textContent).toContain('the unused entries named above block this import')
+  expect(container.textContent).not.toContain('no replay impact')
+  expect(container.textContent).not.toContain('No individual runtime differences were supplied')
+ } finally { await act(async () => root.unmount()) }
+})
+
+it('leaves keys of an unselected runtime profile out of the settings that differ', async () => {
+ mock.request.mockRejectedValue(new Error('offline'))
+ const draft = { name: 'Profiles', version: '1', protocol: 'http', config: { base_url: 'https://example.test' }, actions: [], metadata: { import: { preserved: { runtime_files: { 'default.cfg': { HTTP: { Kept: '1' } }, 'other.cfg': { HTTP: { Unselected: '2' } } }, runtime_setting_dispositions: { 'default.cfg': { HTTP: { Kept: { status: 'compatibility_only' } } } } } } } } as ScriptDefinition
+ const container = document.createElement('div'); const root = createRoot(container)
+ try {
+  await act(async () => root.render(<ImportSettingsProvider script={draft} disabled={false} onBusyChange={() => {}} onApplied={vi.fn()}><ImportIssueRuntimeEditor script={draft} migrationPending={false} /></ImportSettingsProvider>))
+  expect(container.querySelector('table')?.textContent).toContain('Kept')
+  expect(container.textContent).not.toContain('Unselected')
+ } finally { await act(async () => root.unmount()) }
+})

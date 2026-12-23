@@ -422,7 +422,7 @@ func MergeProtectedImportCredentialReview(
 	}
 	existing, _ := response["secret_binding_requirements"].([]SecretBindingRequirement)
 	authoritativeIDs := make(map[string]struct{}, len(requirements))
-	authoritativePaths := make(map[string]struct{}, len(requirements)*2)
+	authoritativePaths := make(map[string]struct{}, len(requirements))
 	for _, requirement := range requirements {
 		authoritativeIDs[requirement.ID] = struct{}{}
 		paths := append([]string{requirement.Path}, requirement.AffectedPaths...)
@@ -433,7 +433,7 @@ func MergeProtectedImportCredentialReview(
 			}
 		}
 	}
-	merged := make([]SecretBindingRequirement, 0, len(existing)+len(requirements))
+	merged := make([]SecretBindingRequirement, 0, max(len(existing), len(requirements)))
 	for _, requirement := range existing {
 		if _, duplicate := authoritativeIDs[requirement.ID]; duplicate {
 			continue

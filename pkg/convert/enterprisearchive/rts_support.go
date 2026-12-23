@@ -66,6 +66,14 @@ type RuntimeSettingParityEntry struct {
 	SourceState  RuntimeSettingSourceState `json:"source_state,omitempty"`
 	Notes        string                    `json:"notes,omitempty"`
 	RuntimeFiles []string                  `json:"runtime_files,omitempty"`
+	// ImportStatus and ImportNotes hold what the importer reported when a draft
+	// edit has since changed Status. They let a later validation start again
+	// from the import finding instead of from the last edited state.
+	ImportStatus RuntimeSettingStatus `json:"import_status,omitempty"`
+	ImportNotes  string               `json:"import_notes,omitempty"`
+	// DraftOnly marks an entry the importer never reported: it exists only
+	// because the draft configures the setting, and goes when the draft stops.
+	DraftOnly bool `json:"draft_only,omitempty"`
 }
 
 type runtimeSettingMatcher struct {
@@ -740,6 +748,27 @@ func stampParitySourceStates(entries []RuntimeSettingParityEntry) {
 	}
 }
 
+// stampDispositionSourceStates sets every raw-key disposition's source state
+// from its status, and gives a row without a reason its default one.
+func stampDispositionSourceStates(dispositions map[string]map[string]map[string]RuntimeSettingDisposition) {
+	for _, sections := range dispositions {
+		for section, keys := range sections {
+			for key, row := range keys {
+				if row.SourceState == "" {
+					keys[key] = explainRuntimeDisposition(row, section, key)
+					continue
+				}
+				if row.Status == RuntimeSettingDispositionNonApplicable {
+					row.SourceState = RuntimeSettingSourceUnsetOrUnused
+				} else {
+					row.SourceState = RuntimeSettingSourceExplicit
+				}
+				keys[key] = row
+			}
+		}
+	}
+}
+
 func BuildRTSMigrationReadiness(entries []RuntimeSettingParityEntry, policy RuntimeSettingMigrationPolicy) *RuntimeSettingMigrationReadiness {
 	if len(entries) == 0 {
 		return nil
@@ -802,11 +831,15 @@ func BuildRTSParityReport(runtimeSections map[string]map[string]map[string]strin
 }
 
 func buildRTSParityReportForProtocol(runtimeSections map[string]map[string]map[string]string, protocol string) []RuntimeSettingParityEntry {
+	return buildRTSParityReportForSources(runtimeSections, protocol, false)
+}
+
+func buildRTSParityReportForSources(runtimeSections map[string]map[string]map[string]string, protocol string, javaWebSurface bool) []RuntimeSettingParityEntry {
 	definitions := sourceRTSSupportDefinitions
 	if strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") {
 		definitions = allImportedRuntimeSettingSupportDefinitions()
 	}
-	entries := scopeHTTPCompatibilityParity(buildRTSParityReport(runtimeSections, definitions), protocol)
+	entries := scopeHTTPCompatibilityParityForSources(buildRTSParityReport(runtimeSections, definitions), protocol, javaWebSurface)
 	if nativeHTTPCompatibilityProtocol(protocol) && runtimeDeviceRowsAreRecordedScreens(runtimeSections) {
 		for i := range entries {
 			if entries[i].ID == "browser_device_emulation" {
@@ -1051,6 +1084,9 @@ func cloneRuntimeSettingParityEntry(entry RuntimeSettingParityEntry) RuntimeSett
 		SourceState:  entry.SourceState,
 		Notes:        entry.Notes,
 		RuntimeFiles: cloneStrings(entry.RuntimeFiles),
+		ImportStatus: entry.ImportStatus,
+		ImportNotes:  entry.ImportNotes,
+		DraftOnly:    entry.DraftOnly,
 	}
 }
 

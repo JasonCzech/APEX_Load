@@ -978,7 +978,7 @@ describe('ScriptRuntimeSettingsView imported source runtime settings', () => {
               'default.cfg': {
                 WEB: {
                   HTTPVer: { status: 'mapped', parity_id: 'http_transport', fields: ['config.http.version'] },
-                  HttpErrorsAsWarnings: { status: 'compatibility_only', note: 'Downgrades HTTP errors to warnings.' },
+                  HttpErrorsAsWarnings: { status: 'compatibility_only', reason: 'unverified_semantics', note: 'Downgrades HTTP errors to warnings.' },
                   WebRecorderVersion: { status: 'non_applicable', note: 'VuGen recorder version stamp.' },
                 },
                 ModemSpeed: {
@@ -1015,8 +1015,11 @@ describe('ScriptRuntimeSettingsView imported source runtime settings', () => {
     expect(container.textContent).toContain('4 settings dispositioned')
     // Selected profile rows show their dispositions.
     expect(container.textContent).toContain('Mapped → config.http.version')
-    expect(container.textContent).toContain('Compatibility-only')
-    expect(container.textContent).toContain('Not applicable')
+    const disposition = (key: string) => Array.from(container.querySelectorAll('.imported-runtime-table tr')).find(row => row.querySelector('.imported-runtime-key')?.textContent === key)?.querySelector('.imported-runtime-disposition-cell')
+    expect(disposition('HttpErrorsAsWarnings')?.textContent).toBe('Preserved (explicit)Unverified semantics')
+    expect(disposition('HttpErrorsAsWarnings')?.querySelector('[title]')?.getAttribute('title')).toContain('Downgrades HTTP errors to warnings.')
+    expect(disposition('WebRecorderVersion')?.textContent).toBe('Unused / not set')
+    expect(container.textContent).not.toContain('Compatibility-only')
     expect(container.textContent).toContain('[ModemSpeed]')
     // Non-selected profiles stay visible as preserved-only evidence.
     expect(container.textContent).toContain('Not selected at import — preserved only')

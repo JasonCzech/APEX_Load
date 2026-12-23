@@ -152,7 +152,57 @@ func runtimeSettingsParitySeverity(entries []enterprisearchive.RuntimeSettingPar
 	return severity
 }
 
-func runtimeSettingsParitySummary(counts map[string]int) string {
+// runtimeSettingsBlockingUnusedIDs returns the unused/not-set entries that the
+// selected block policy holds the import on. They are still left out of the
+// score, but they are not without effect, so the review must not say so.
+func runtimeSettingsBlockingUnusedIDs(readiness *enterprisearchive.RuntimeSettingMigrationReadiness) map[string]struct{} {
+	if readiness == nil || !readiness.Blocked {
+		return nil
+	}
+	var ids map[string]struct{}
+	for _, entry := range readiness.BlockingSettings {
+		if entry.Status != enterprisearchive.RuntimeSettingStatusNonApplicable {
+			continue
+		}
+		if ids == nil {
+			ids = make(map[string]struct{})
+		}
+		ids[entry.ID] = struct{}{}
+	}
+	return ids
+}
+
+// runtimeSettingsReviewSections builds the two runtime-settings review
+// sections from the parity entries and readiness of one script.
+func runtimeSettingsReviewSections(parity []enterprisearchive.RuntimeSettingParityEntry, counts map[string]int, readiness *enterprisearchive.RuntimeSettingMigrationReadiness) []scriptImportReviewSection {
+	var sections []scriptImportReviewSection
+	if len(parity) > 0 {
+		blockingUnused := runtimeSettingsBlockingUnusedIDs(readiness)
+		sections = append(sections, scriptImportReviewSection{
+			Key:      "runtime_settings_parity",
+			Title:    "Runtime settings parity",
+			Severity: runtimeSettingsParitySeverity(parity),
+			Summary:  runtimeSettingsParitySummary(counts, len(blockingUnused) > 0),
+			Items:    runtimeSettingsParityItems(parity, blockingUnused),
+		})
+	}
+	if readiness != nil {
+		sections = append(sections, scriptImportReviewSection{
+			Key:      "runtime_settings_migration_readiness",
+			Title:    "Runtime settings coverage",
+			Severity: migrationReadinessSeverity(readiness),
+			Summary:  readiness.Summary,
+			Items:    migrationReadinessItems(readiness),
+		})
+	}
+	return sections
+}
+
+func runtimeSettingsParitySummary(counts map[string]int, unusedBlocks bool) string {
+	unusedEffect := "no replay impact"
+	if unusedBlocks {
+		unusedEffect = "blocking under the selected policy"
+	}
 	if len(counts) == 0 {
 		return "Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix."
 	}
@@ -180,12 +230,12 @@ func runtimeSettingsParitySummary(counts map[string]int) string {
 		if nonApplicable == 1 {
 			unusedNoun = "entry"
 		}
-		return fmt.Sprintf("Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix: %d unused/not-set source %s (no replay impact).", nonApplicable, unusedNoun)
+		return fmt.Sprintf("Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix: %d unused/not-set source %s (%s).", nonApplicable, unusedNoun, unusedEffect)
 	}
-	return fmt.Sprintf("Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix — active: %s; unused/not set in source (no replay impact): %d non-applicable.", strings.Join(activeParts, ", "), nonApplicable)
+	return fmt.Sprintf("Imported runtime settings were classified against APEX Load's code-owned runtime compatibility matrix — active: %s; unused/not set in source (%s): %d non-applicable.", strings.Join(activeParts, ", "), unusedEffect, nonApplicable)
 }
 
-func runtimeSettingsParityItems(entries []enterprisearchive.RuntimeSettingParityEntry) []string {
+func runtimeSettingsParityItems(entries []enterprisearchive.RuntimeSettingParityEntry, blockingUnused map[string]struct{}) []string {
 	activeDiffItems := make([]string, 0, len(entries))
 	executedItems := make([]string, 0, len(entries))
 	unusedItems := make([]string, 0, len(entries))
@@ -198,7 +248,11 @@ func runtimeSettingsParityItems(entries []enterprisearchive.RuntimeSettingParity
 	}
 	for _, entry := range entries {
 		if enterprisearchive.RuntimeSettingEffectiveSourceState(entry) == enterprisearchive.RuntimeSettingSourceUnsetOrUnused {
-			unusedItems = append(unusedItems, formatItem("Unused / not set in source (no replay impact)", entry))
+			prefix := "Unused / not set in source (no replay impact)"
+			if _, blocks := blockingUnused[entry.ID]; blocks {
+				prefix = "Unused / not set in source (blocks this import under the selected policy)"
+			}
+			unusedItems = append(unusedItems, formatItem(prefix, entry))
 			continue
 		}
 		if entry.Status == enterprisearchive.RuntimeSettingStatusExecuted {
@@ -207,7 +261,7 @@ func runtimeSettingsParityItems(entries []enterprisearchive.RuntimeSettingParity
 		}
 		activeDiffItems = append(activeDiffItems, formatItem(runtimeSettingStatusLabel(entry.Status), entry))
 	}
-	items := make([]string, 0, len(activeDiffItems)+len(executedItems)+len(unusedItems))
+	items := make([]string, 0, len(entries))
 	items = append(items, activeDiffItems...)
 	items = append(items, executedItems...)
 	items = append(items, unusedItems...)
@@ -227,21 +281,42 @@ func migrationReadinessSeverity(readiness *enterprisearchive.RuntimeSettingMigra
 	return "info"
 }
 
-func migrationReadinessItems(readiness *enterprisearchive.RuntimeSettingMigrationReadiness) []string {
-	if readiness == nil {
-		return nil
+// migrationReadinessScoreItem states the score with what it was computed over,
+// for example "Score: 94% (12 of 13 active settings executed; 5 unused/not-set
+// source entries excluded)". Readiness stored before the counts existed has
+// none, and gets the bare score.
+func migrationReadinessScoreItem(readiness *enterprisearchive.RuntimeSettingMigrationReadiness) string {
+	score := fmt.Sprintf("Score: %d%%", readiness.ScorePct)
+	if readiness.ApplicableCount <= 0 && readiness.ExcludedUnusedCount <= 0 {
+		return score
 	}
-	items := []string{
-		fmt.Sprintf("Score: %d%%", readiness.ScorePct),
+	detail := "no active settings"
+	if readiness.ApplicableCount > 0 {
+		activeNoun := "settings"
+		if readiness.ApplicableCount == 1 {
+			activeNoun = "setting"
+		}
+		executed := max(readiness.ApplicableCount-readiness.UnsupportedExplicitCount, 0)
+		detail = fmt.Sprintf("%d of %d active %s executed", executed, readiness.ApplicableCount, activeNoun)
 	}
 	if readiness.ExcludedUnusedCount > 0 {
 		unusedNoun := "entries"
 		if readiness.ExcludedUnusedCount == 1 {
 			unusedNoun = "entry"
 		}
-		items = append(items, fmt.Sprintf("Active settings scored: %d (%d unused/not-set source %s excluded — no replay impact)", readiness.ApplicableCount, readiness.ExcludedUnusedCount, unusedNoun))
+		detail += fmt.Sprintf("; %d unused/not-set source %s excluded", readiness.ExcludedUnusedCount, unusedNoun)
 	}
-	items = append(items, "Block policy: "+runtimeSettingStatusLabels(readiness.Policy.BlockStatuses))
+	return score + " (" + detail + ")"
+}
+
+func migrationReadinessItems(readiness *enterprisearchive.RuntimeSettingMigrationReadiness) []string {
+	if readiness == nil {
+		return nil
+	}
+	items := []string{
+		migrationReadinessScoreItem(readiness),
+		"Block policy: " + runtimeSettingStatusLabels(readiness.Policy.BlockStatuses),
+	}
 	if readiness.Blocked {
 		items = append(items, "Matched blocking statuses: "+runtimeSettingStatusLabels(readiness.BlockingStatuses))
 		for _, entry := range readiness.BlockingSettings {

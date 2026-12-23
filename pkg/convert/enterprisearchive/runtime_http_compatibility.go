@@ -144,20 +144,30 @@ func nativeHTTPCompatibilityID(id string) bool {
 	return false
 }
 
-func javaVuserHasActiveNonWebSnapshotOnError(selectedSections map[string]map[string]map[string]string, files map[string]string) bool {
+// javaVuserHasActiveSnapshotOnError reports an enabled, invalid, or conflicting
+// failure-snapshot selector. [WEB] rows count only when the sources call
+// lrapi.web; otherwise they are boilerplate the JVM runner never reads.
+func javaVuserHasActiveSnapshotOnError(selectedSections map[string]map[string]map[string]string, files map[string]string, javaWebSurface bool) bool {
 	for fileName, sections := range selectedSections {
 		if _, source, _ := findRuntimeArchiveFile(files, fileName); source != "" {
-			if hasRuntimeOccurrenceConflict(runtimeConfigCaseFoldConflicts(source), "Misc", "SnapshotOnError") {
+			conflicts := runtimeConfigCaseFoldConflicts(source)
+			if hasRuntimeOccurrenceConflict(conflicts, "Misc", "SnapshotOnError") ||
+				(javaWebSurface && hasRuntimeOccurrenceConflict(conflicts, "WEB", "SnapshotOnErrorActive")) {
 				return true
 			}
 		}
 		for sectionName, keys := range sections {
-			if runtimeConfigCanonicalSection(sectionName) != "misc" {
+			canonical := runtimeConfigCanonicalSection(sectionName)
+			if canonical != "misc" && (!javaWebSurface || canonical != "http") {
 				continue
 			}
 			for key, value := range keys {
 				compact := compactRuntimeEnum(key)
-				if compact != "snapshotonerror" && compact != "generatesnapshotonerror" {
+				if canonical == "http" {
+					if compact != "snapshotonerroractive" {
+						continue
+					}
+				} else if compact != "snapshotonerror" && compact != "generatesnapshotonerror" {
 					continue
 				}
 				if strings.TrimSpace(value) == "" {
@@ -222,9 +232,44 @@ func webHTTPOnlyParityID(id string) bool {
 
 // Avoid claiming native HTTP capabilities for external JVM/browser execution.
 func scopeHTTPCompatibilityParity(entries []RuntimeSettingParityEntry, protocol string) []RuntimeSettingParityEntry {
+	return scopeHTTPCompatibilityParityForSources(entries, protocol, false)
+}
+
+const javaVuserWebSurfaceNote = "The Java sources call lrapi.web, so this Web HTTP/HTML runtime setting was active in the source. The Java Vuser JVM runner does not apply it; review for replay fidelity."
+
+// javaVuserCallsLoadRunnerWeb reports whether a Java Vuser archive's sources
+// call the lrapi.web API, which is what makes its [WEB] runtime settings
+// source behavior instead of stock VuGen boilerplate.
+func javaVuserCallsLoadRunnerWeb(protocol string, files map[string]string) bool {
+	if !strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") {
+		return false
+	}
+	for _, name := range sortedJavaSourceFiles(files) {
+		if javaHasProtocolReceiverCall(
+			javaCodeOnly(files[name]),
+			inferJavaHTTPReceiverKinds,
+			func(kind javaProtocolReceiverKind, _ string) bool { return kind == javaProtocolReceiverLoadRunnerWeb },
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// scopeHTTPCompatibilityParityForSources also takes whether a Java Vuser's
+// sources call lrapi.web (see javaVuserCallsLoadRunnerWeb).
+func scopeHTTPCompatibilityParityForSources(entries []RuntimeSettingParityEntry, protocol string, javaWebSurface bool) []RuntimeSettingParityEntry {
 	if strings.EqualFold(strings.TrimSpace(protocol), "java_vuser") {
 		for i := range entries {
 			if webHTTPOnlyParityID(entries[i].ID) {
+				if javaWebSurface {
+					if entries[i].Status != RuntimeSettingStatusNonApplicable {
+						entries[i].Status = RuntimeSettingStatusCompatibilityOnly
+						entries[i].SourceState = RuntimeSettingSourceExplicit
+						entries[i].Notes = javaVuserWebSurfaceNote
+					}
+					continue
+				}
 				entries[i].Status = RuntimeSettingStatusNonApplicable
 				entries[i].SourceState = RuntimeSettingSourceUnsetOrUnused
 				entries[i].Notes = "Web HTTP/HTML runtime setting does not apply to the Java Vuser JVM runner."

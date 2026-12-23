@@ -268,6 +268,24 @@ describe('repairImpactText', () => {
     expect(repairImpactText('encrypted_proxy_password', 'Proxy password is encrypted.')).toBe('Proxy password is encrypted.')
     expect(repairImpactText('import_review_required')).toBe('')
   })
+
+  it('keeps the runtime-settings sentence off unrelated runtime warnings', () => {
+    const neutral = 'Some imported settings need an explicit choice or have no editable equivalent. Review their source values and replay consequences below.'
+    for (const message of ['3 unused whole-response extractors were omitted to keep large responses within runtime extraction bounds', 'Parameter block allocation requires review']) {
+      expect(repairImpactText(`diagnostic:warnings:${message}`, message)).toBe(neutral)
+    }
+    expect(repairImpactText('diagnostic:runtime_settings_migration_readiness')).toContain('Only settings explicitly configured in the source script')
+  })
+
+  it('says unused entries block the import when the policy blocks non-applicable settings', () => {
+    const blocking = '1 unused or not-set source entry blocks this import because the selected policy treats non-applicable settings as blockers: HTTP / Analog mode.'
+    for (const code of ['diagnostic:runtime_settings_parity', 'diagnostic:runtime_settings_migration_readiness']) {
+      const text = repairImpactText(code, '', blocking)
+      expect(text).toContain(blocking)
+      expect(text).not.toContain('no replay impact')
+    }
+    expect(repairImpactText('diagnostic:warnings:runtime allocation', '', blocking)).not.toContain(blocking)
+  })
 })
 
 describe('HTTP/3 import review codes', () => {

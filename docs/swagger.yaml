@@ -437568,10 +437568,49 @@ paths:
                     nullable: true
                   import_session_id:
                     type: string
+                  migration_readiness:
+                    type: object
+                    description: 'Go type: enterprisearchive.RuntimeSettingMigrationReadiness'
+                    additionalProperties: true
+                    nullable: true
                   readiness:
                     type: object
                     description: 'Go type: importreview.Readiness'
                     additionalProperties: true
+                  review_sections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        items:
+                          type: array
+                          items:
+                            type: string
+                        key:
+                          type: string
+                        severity:
+                          type: string
+                        summary:
+                          type: string
+                        title:
+                          type: string
+                      required:
+                        - items
+                        - key
+                        - severity
+                        - summary
+                        - title
+                  runtime_settings_parity:
+                    type: array
+                    items:
+                      type: object
+                      description: 'Go type: enterprisearchive.RuntimeSettingParityEntry'
+                      additionalProperties: true
+                  runtime_settings_status_counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                      format: int64
                   script:
                     type: object
                     properties:

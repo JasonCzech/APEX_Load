@@ -1017,6 +1017,7 @@ func finalizeEnterpriseArchiveImportResult(
 	reviewDeclaredTransactionConservation(result, ctx.ProjectFileName, ctx.ProjectConfig, ctx.RuntimeConfig)
 	for _, script := range scripts {
 		attachSourceMetadata(script, result, ctx.ProjectFileName, ctx.ProjectSections, ctx.ProjectConfig, ctx.Files, ctx.RuntimeFileName, ctx.RuntimeConfig, parameterSections, ctx.ParameterFileNames, ctx.TrueClientInspection)
+		reconcileImportedRuntimeParity(script)
 		if findings, err := importreview.AnalyzeDependencies(script); err == nil {
 			_ = importreview.ApplyToScript(script, findings)
 		}
@@ -2686,7 +2687,8 @@ func attachSourceMetadata(script *dsl.Script, result *ConvertResult, projectFile
 			script.Config.Browser.Viewport.Height = 0
 		}
 	}
-	dispositions := classifyRuntimeSelectedSections(selectedSections, script.Protocol)
+	javaWebSurface := javaVuserCallsLoadRunnerWeb(script.Protocol, files)
+	dispositions := classifyRuntimeSelectedSectionsForSources(selectedSections, script.Protocol, javaWebSurface)
 	refineRuntimeSettingDispositions(dispositions, runtimeCfg, files, script.Protocol, projectConfig)
 	refineScriptSupersededRuntimeDispositions(dispositions, script, files)
 	refineEncryptedProxyPasswordDisposition(dispositions, runtimeCfg, script)
@@ -2696,17 +2698,20 @@ func attachSourceMetadata(script *dsl.Script, result *ConvertResult, projectFile
 		preserved["runtime_files"] = disclosureSafeRuntimeSections(runtimeSections)
 	}
 	if len(dispositions) > 0 {
+		// The TruClient passes above write rows after the classifier stamped its
+		// own, so stamp once more over everything that is about to be stored.
+		stampDispositionSourceStates(dispositions)
 		preserved["runtime_setting_dispositions"] = dispositions
 	}
-	parity := applyRuntimeMigrationIssuesForProtocol(buildRTSParityReportForProtocol(selectedSections, script.Protocol), runtimeCfg, script.Protocol)
+	parity := applyRuntimeMigrationIssuesForProtocol(buildRTSParityReportForSources(selectedSections, script.Protocol, javaWebSurface), runtimeCfg, script.Protocol)
 	if strings.EqualFold(strings.TrimSpace(script.Protocol), "java_vuser") {
-		parity = scopeHTTPCompatibilityParity(parity, script.Protocol)
-		hasActiveNonWebSnapshotOnError := javaVuserHasActiveNonWebSnapshotOnError(selectedSections, files)
+		parity = scopeHTTPCompatibilityParityForSources(parity, script.Protocol, javaWebSurface)
+		hasActiveSnapshotOnError := javaVuserHasActiveSnapshotOnError(selectedSections, files, javaWebSurface)
 		for i := range parity {
 			if parity[i].ID == "snapshot_on_error" {
-				if hasActiveNonWebSnapshotOnError {
+				if hasActiveSnapshotOnError {
 					parity[i].Status = RuntimeSettingStatusCompatibilityOnly
-					parity[i].Notes = "Failure snapshot capture ([Misc] SnapshotOnError) is not implemented by the Java Vuser JVM runner."
+					parity[i].Notes = "Failure snapshot capture (SnapshotOnError) is not implemented by the Java Vuser JVM runner."
 				} else {
 					parity[i].Status = RuntimeSettingStatusNonApplicable
 					parity[i].Notes = "Failure snapshot capture is disabled or present only in Web HTTP/HTML boilerplate unused by the Java Vuser JVM runner."

@@ -4,6 +4,7 @@ import type { ScriptDefinition } from '../types/scripts'
 import { CategoryActions, SettingValue, formatSettingValue, isSettingModified, useImportSettings } from './ImportSettingsContext'
 import {
  IMPORT_RUNTIME_GROUP_LABELS,
+ PROFILE_NOT_SELECTED_GROUP,
  PROVENANCE_FILTERS,
  importSettingIsPreservedOnly,
  readSetting,
@@ -17,6 +18,7 @@ import {
  type RemoteImportRuntimeField,
  type RuntimeSettingRow,
 } from './importRuntimeSettingsModel'
+import { blockingUnusedSettingsText, getImportSummary } from './scriptEditorImportModel'
 
 type TableProps = {
  script: ScriptDefinition
@@ -34,19 +36,22 @@ export default function ImportRuntimeSettingsTable({ script, onReviewTLSMigratio
  return <RuntimeSettingsWorkspace key={context?.viewGeneration} script={script} onReviewTLSMigration={onReviewTLSMigration} remoteFields={remoteFields ?? servedFields} scriptLabel={scriptLabel} />
 }
 
+// Statuses that need no action start unchecked.
+const FOLDED_STATUSES = ['Not applicable', PROFILE_NOT_SELECTED_GROUP]
 const TLS_PATHS = ['config.http.tls.min_version', 'config.http.tls.max_version']
 
 function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, scriptLabel }: TableProps) {
  const context = useImportSettings()
  const countsId = useId()
+ const blockingUnused = useMemo(() => blockingUnusedSettingsText(getImportSummary(script.metadata?.import).runtimeSettingReadiness), [script.metadata?.import])
  // The seven canonical groups are the navigation (R1). The review opens on the
  // first group holding a setting that needs a decision when anything does, with
  // only those rows shown; otherwise on the first group with configured settings,
- // the not-applicable ones folded away. A group the user picks replaces it.
+ // the not-applicable and unevaluated ones folded away. A group the user picks replaces it.
  const [decisionsFirst] = useState(() => (runtimeSettingRows(script)['Requires decision'] || []).length > 0)
  const [pickedCanonicalGroup, setSelectedCanonicalGroup] = useState<'All groups' | CanonicalRuntimeGroup | null>(null)
  const [provenanceFilter, setProvenanceFilter] = useState<'custom' | ProvenanceFilterOption>('custom')
- const [hiddenStatuses, setHiddenStatuses] = useState<string[]>(() => decisionsFirst ? ['Mapped for replay', 'Additional APEX settings', 'Preserved only', 'Not applicable'] : ['Not applicable'])
+ const [hiddenStatuses, setHiddenStatuses] = useState<string[]>(() => decisionsFirst ? ['Mapped for replay', 'Additional APEX settings', 'Preserved only', ...FOLDED_STATUSES] : FOLDED_STATUSES)
  const [showUnconfigured, setShowUnconfigured] = useState(false)
  const [search, setSearch] = useState('')
  const groups = useMemo(() => {
@@ -75,7 +80,7 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
   }
   return result
  }, [script, context?.editors, remoteFields])
- const orderedGroups = ['Requires decision', 'Mapped for replay', 'Additional APEX settings', 'Preserved only', 'Not applicable'].filter(name => groups[name]?.length).map(name => [name, groups[name]] as const)
+ const orderedGroups = ['Requires decision', 'Mapped for replay', 'Additional APEX settings', 'Preserved only', ...FOLDED_STATUSES].filter(name => groups[name]?.length).map(name => [name, groups[name]] as const)
  const unconfiguredCount = (groups['Additional APEX settings'] || []).filter(row => row.path && readSetting(script, row.path) === undefined).length
  const mappedCount = (groups['Mapped for replay'] || []).length
  const allRows = orderedGroups.flatMap(([, rows]) => rows)
@@ -99,7 +104,7 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
  // Before the user picks a group: the canonical group with the most rows the
  // opening filters show (the first in canonical order on a tie). It does not
  // move while the user toggles a status or the unconfigured inventory.
- const openingStatuses = decisionsFirst ? ['Requires decision'] : orderedGroups.map(([name]) => name).filter(name => name !== 'Not applicable')
+ const openingStatuses = decisionsFirst ? ['Requires decision'] : orderedGroups.map(([name]) => name).filter(name => !FOLDED_STATUSES.includes(name))
  const defaultShownRows = orderedGroups.filter(([name]) => openingStatuses.includes(name)).flatMap(([name, rows]) => rows.filter(row => isVisibleByDefault(name, row)))
  const defaultGroupCounts = IMPORT_RUNTIME_GROUP_LABELS.map(group => [group, defaultShownRows.filter(row => row.group === group).length] as const)
  const defaultCanonicalGroup = defaultGroupCounts.reduce((best, entry) => entry[1] > best[1] ? entry : best, defaultGroupCounts[0])[0]
@@ -254,7 +259,7 @@ function RuntimeSettingsWorkspace({ script, onReviewTLSMigration, remoteFields, 
     {pending.length > 0 && <div className="import-category-editbar" aria-label="Pending runtime setting edits">{pending.map(category => <span key={category}>{reviewEdits(category)}<CategoryActions category={category} /></span>)}</div>}
     {idleCategories.length > 0 && <div className={`import-category-editbar${pending.length + idleCategories.length > 1 ? ' is-static' : ''}`}>{idleCategories.map(category => <span key={category}><CategoryActions category={category} /></span>)}</div>}
     {!shownGroups.length && <p className="import-review-empty" role="status">{enabledGroups.length > 0 && unconfiguredCount > 0 && !showUnconfigured && !query ? 'No configured settings in this section. Show unconfigured APEX settings to inspect the full inventory.' : 'No settings match these filters. Enable a mapping status, choose another section, or change your search.'}</p>}
-    {shownGroups.map(([name, rows]) => <section className="import-settings-section" aria-label={name} key={name}><h3>{name} <small>({rows.length})</small></h3>{name === 'Requires decision' && <p className="import-settings-hint">Explicitly configured in the source script with partial or unresolved mapping — choose a draft setting before replay.</p>}{name === 'Preserved only' && <p className="import-settings-hint">Explicitly set in the source script without native execution — review for replay fidelity impact.</p>}{name === 'Not applicable' && <p className="import-settings-hint">Present in source files, not set or unused — excluded from readiness score; no impact on replay fidelity.</p>}{name === 'Additional APEX settings' && <p className="import-settings-hint">Draft settings without a reported source mapping.</p>}{table(rows, name)}</section>)}
+    {shownGroups.map(([name, rows]) => <section className="import-settings-section" aria-label={name} key={name}><h3>{name} <small>({rows.length})</small></h3>{name === 'Requires decision' && <p className="import-settings-hint">Explicitly configured in the source script with partial or unresolved mapping — choose a draft setting before replay.</p>}{name === 'Preserved only' && <p className="import-settings-hint">Explicitly set in the source script without native execution — review for replay fidelity impact.</p>}{name === 'Not applicable' && <p className="import-settings-hint">Present in source files, not set or unused — excluded from readiness score{blockingUnused ? `. ${blockingUnused}` : '; no impact on replay fidelity.'}</p>}{name === PROFILE_NOT_SELECTED_GROUP && <p className="import-settings-hint">Keys from runtime files that were not the selected profile at import, or that have no recorded classification — preserved for audit, not evaluated.</p>}{name === 'Additional APEX settings' && <p className="import-settings-hint">Draft settings without a reported source mapping.</p>}{table(rows, name)}</section>)}
   </div>
  </div>
 }

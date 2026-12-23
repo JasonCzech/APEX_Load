@@ -1640,6 +1640,39 @@ describe('EnterpriseArchiveImport', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
+  it.each([
+    { name: 'refreshes the migration gate after a settings edit of the primary script', edited: 0, returned: true, blockedAfter: false },
+    { name: 'keeps the migration gate when an older server returns no readiness', edited: 0, returned: false, blockedAfter: true },
+    { name: 'keeps the archive migration gate after a settings edit of a secondary script', edited: 1, returned: true, blockedAfter: true },
+  ])('$name', async ({ edited, returned, blockedAfter }) => {
+    const readiness = (blocked: boolean) => ({ score_pct: blocked ? 50 : 100, blocked, summary: blocked ? 'Blocked.' : 'Ready.', blocking_statuses: blocked ? ['partial'] : [], blocking_settings: [], policy: { block_statuses: ['blocked', 'partial'] } })
+    const section = (blocked: boolean) => ({ key: 'runtime_settings_migration_readiness', title: 'Migration Readiness', severity: blocked ? 'blocker' : 'info', summary: blocked ? 'Blocked.' : 'Ready.', items: [] })
+    const lanes = [legacyTLSDraft('First lane', 'signed:first'), legacyTLSDraft('Second lane', 'signed:second')]
+    const repaired = legacyTLSDraft(lanes[edited].name, `signed:${edited}:updated`, { min_version: '1.3', max_version: '1.3' })
+    const base = executableEnterpriseResult(lanes[0])
+    apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce({ ...base, scripts: lanes, summary: { ...base.summary, migration_readiness: readiness(true) }, review_sections: [section(true)] })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).endsWith('/scripts/import/settings')
+      ? { script: repaired, findings: [], readiness: { replay_ready: true, promotion_ready: true }, secret_binding_requirements: [], ...(returned ? { migration_readiness: readiness(false), review_sections: [section(false)] } : {}) }
+      : { error: 'not stubbed' }), { status: String(input).endsWith('/scripts/import/settings') ? 200 : 404, headers: { 'content-type': 'application/json' } })))
+    try {
+      await act(async () => root.render(<EnterpriseArchiveImport projectId="project-1" />))
+      await flushPromises()
+      await addArchiveFiles(container, [new File(['zip'], 'gated.zip', { type: 'application/zip' })])
+      await clickImportAction(container, 'Validate Only')
+      const gate = () => Array.from(container.querySelectorAll('.lr-issue-row')).some(row => row.textContent?.includes('Review runtime migration coverage'))
+      expect(gate()).toBe(true)
+      if (edited) await clickButton(container.querySelector<HTMLButtonElement>('[aria-label="Review generated script Second lane"]')!)
+      await clickButton(Array.from(container.querySelectorAll<HTMLButtonElement>('.lr-issue-row')).find(row => row.textContent?.includes('Choose supported TLS settings'))!)
+      await clickButton(findButton(container, 'Edit Security, proxy & auth here')!)
+      const minimum = container.querySelector<HTMLSelectElement>('[aria-label="HTTP: Minimum TLS version"]')!
+      await act(async () => { minimum.value = '1.3'; minimum.dispatchEvent(new Event('change', { bubbles: true })) })
+      await clickButton(findButton(container, 'Preview Security, proxy & auth changes')!)
+      await clickButton(findButton(container, 'Apply Security, proxy & auth changes')!)
+      await settle(() => container.textContent?.includes('Settings applied to the reviewed draft.') === true)
+      expect(gate()).toBe(blockedAfter)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('saves a validated draft with an applied guided TLS repair without converting the archive again', async () => {
     const repairs = stubTLSRepairEndpoints()
     apiMock.validateEnterpriseArchiveImport.mockResolvedValueOnce(executableEnterpriseResult(legacyTLSDraft('TLS archive'), {

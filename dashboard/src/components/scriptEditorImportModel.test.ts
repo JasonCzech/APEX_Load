@@ -35,6 +35,7 @@ import {
   readImportedJavaVMParameters,
   readSourceReview,
   readTrueClientPromotionReview,
+  withRefreshedRuntimeReadiness,
 } from './scriptEditorImportModel'
 
 function action(name: string, type = 'GET'): ScriptActionDefinition {
@@ -387,6 +388,32 @@ describe('script editor import model', () => {
     const cleared = applyValidationRuntimeSettingsMetadata(refreshed, {} as never)
     expect(cleared.metadata?.import?.preserved).toEqual({ source_review: { mappings: [] } })
     expect(applyValidationRuntimeSettingsMetadata(EMPTY_SCRIPT, {} as never)).toBe(EMPTY_SCRIPT)
+  })
+
+  it('carries the import-time status, note and draft-only mark of a parity entry', () => {
+    const entry = { id: 'timeout', area: 'HTTP', concept: 'Timeout', status: 'executed', import_status: 'non_applicable', import_notes: 'Dormant in source.', draft_only: false }
+    const drafted = { id: 'tls', area: 'TLS', concept: 'Range', status: 'executed', draft_only: true }
+    const summary = getImportSummary({ preserved: { runtime_settings_parity: [entry, drafted] } } as unknown as ScriptImportMetadata)
+    expect(summary.runtimeSettingsParity).toMatchObject([entry, drafted])
+    expect(summary.runtimeSettingsParity[1]).not.toHaveProperty('import_status')
+  })
+
+  it('refreshes the archive readiness a settings edit returned and keeps what the response leaves out', () => {
+    const section = (key: string, summary: string) => ({ key, title: key, severity: 'warning', summary, items: [] })
+    const result = {
+      summary: { project_file: 'a.usr', runtime_settings_parity: [{ id: 'old' }], runtime_settings_status_counts: { partial: 1 }, migration_readiness: { score_pct: 50, blocked: true } },
+      review_sections: [section('warnings', 'kept'), section('runtime_settings_parity', 'old')],
+    } as unknown as Parameters<typeof withRefreshedRuntimeReadiness>[0]
+    expect(withRefreshedRuntimeReadiness(result, undefined)).toBe(result)
+    expect(withRefreshedRuntimeReadiness(result, {})).toEqual(result)
+    const refreshed = withRefreshedRuntimeReadiness(result, {
+      runtime_settings_parity: [],
+      runtime_settings_status_counts: { executed: 1 },
+      migration_readiness: { score_pct: 100, blocked: false },
+      review_sections: [section('runtime_settings_parity', 'new'), section('runtime_settings_migration_readiness', 'added'), section('warnings', 'ignored')],
+    })
+    expect(refreshed.summary).toEqual({ project_file: 'a.usr', runtime_settings_parity: [], runtime_settings_status_counts: { executed: 1 }, migration_readiness: { score_pct: 100, blocked: false } })
+    expect(refreshed.review_sections.map(item => [item.key, item.summary])).toEqual([['warnings', 'kept'], ['runtime_settings_parity', 'new'], ['runtime_settings_migration_readiness', 'added']])
   })
 
   it('formats runtime statuses and preserved parameter mapping details', () => {

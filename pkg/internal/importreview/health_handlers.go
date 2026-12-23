@@ -209,57 +209,88 @@ func RecordedResourceMetadataWarning() string {
 	return "Browser replay with download_resources=recorded requires preserved recorded-resource metadata. Manually authored scripts or imports without captured resource URLs cannot enforce recorded-only asset loading yet."
 }
 
+// BuildValidationRuntimeSettingsParity reports the runtime-settings parity of a
+// script as it stands: what its configuration executes, reconciled with what
+// the importer found in the source. The importer's findings are always the
+// starting point, never the previously merged result, so reverting a draft
+// edit restores the import-time status.
 func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchive.RuntimeSettingParityEntry {
 	if script == nil {
 		return nil
 	}
 
-	preserved := RuntimeSettingsParityValue(ValidationImportPreservedValue(script, "runtime_settings_parity"))
+	stored := RuntimeSettingsParityValue(ValidationImportPreservedValue(script, "runtime_settings_parity"))
+	imported := enterprisearchive.ImportedRuntimeSettingsParityBaseline(stored)
 	derived := enterprisearchive.BuildRTSParityReportFromScript(script)
-	if len(preserved) == 0 {
+	// A script that was never imported stores no parity, so its entries need no
+	// marker. On an import the editor writes this result back into the script.
+	isImport := script.Metadata != nil && script.Metadata.Import != nil
+	if len(imported) == 0 {
+		if len(derived) == 0 {
+			return nil
+		}
+		for index := range derived {
+			derived[index].DraftOnly = isImport
+		}
 		return derived
 	}
 
-	preservedByID := make(map[string]enterprisearchive.RuntimeSettingParityEntry, len(preserved))
-	for _, entry := range preserved {
-		preservedByID[entry.ID] = entry
+	importedByID := make(map[string]enterprisearchive.RuntimeSettingParityEntry, len(imported))
+	for _, entry := range imported {
+		importedByID[entry.ID] = entry
+	}
+	// Entries an earlier draft edit changed. One of them that the draft has
+	// since switched off again is explained by the draft, not by the source.
+	editedOnDraft := make(map[string]struct{})
+	for _, entry := range stored {
+		if entry.ImportStatus != "" && !entry.DraftOnly {
+			editedOnDraft[entry.ID] = struct{}{}
+		}
 	}
 
-	merged := make([]enterprisearchive.RuntimeSettingParityEntry, 0, len(derived)+len(preserved))
+	merged := make([]enterprisearchive.RuntimeSettingParityEntry, 0, max(len(derived), len(imported)))
 	for _, entry := range derived {
-		if preservedEntry, ok := preservedByID[entry.ID]; ok {
-			entry.RuntimeFiles = AppendUniqueStrings(
-				append([]string(nil), preservedEntry.RuntimeFiles...),
-				entry.RuntimeFiles...,
-			)
-			if len(entry.Fields) == 0 {
-				entry.Fields = append([]string(nil), preservedEntry.Fields...)
-			}
-			// A script-derived report can prove that the destination field is now
-			// configured, but it cannot disprove an import-time fidelity finding
-			// (for example RANDOM think time mapped to recorded defaults). Keep
-			// that source finding until review relaxes the migration policy, while
-			// allowing previously dormant non_applicable settings to promote once
-			// enabled on the draft.
-			if ValidationMustPreserveImportedRuntimeFinding(preservedEntry.Status) ||
-				(preservedEntry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable &&
-					entry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable) {
-				entry.Status = preservedEntry.Status
-				if preservedEntry.Area != "" {
-					entry.Area = preservedEntry.Area
-				}
-				if preservedEntry.Concept != "" {
-					entry.Concept = preservedEntry.Concept
-				}
-				if len(preservedEntry.Fields) > 0 {
-					entry.Fields = append([]string(nil), preservedEntry.Fields...)
-				}
-				if preservedEntry.Notes != "" {
-					entry.Notes = preservedEntry.Notes
-				}
-			}
-			delete(preservedByID, entry.ID)
+		importedEntry, ok := importedByID[entry.ID]
+		if !ok {
+			entry.DraftOnly = true
+			entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
+			merged = append(merged, entry)
+			continue
 		}
+		entry.RuntimeFiles = AppendUniqueStrings(
+			append([]string(nil), importedEntry.RuntimeFiles...),
+			entry.RuntimeFiles...,
+		)
+		if len(entry.Fields) == 0 {
+			entry.Fields = append([]string(nil), importedEntry.Fields...)
+		}
+		// A script-derived report can prove that the destination field is now
+		// configured, but it cannot disprove an import-time fidelity finding
+		// (for example RANDOM think time mapped to recorded defaults). Keep
+		// that source finding until review relaxes the migration policy, while
+		// allowing previously dormant non_applicable settings to promote once
+		// enabled on the draft.
+		if ValidationMustPreserveImportedRuntimeFinding(importedEntry.Status) ||
+			(importedEntry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable &&
+				entry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable) {
+			entry.Status = importedEntry.Status
+			if importedEntry.Area != "" {
+				entry.Area = importedEntry.Area
+			}
+			if importedEntry.Concept != "" {
+				entry.Concept = importedEntry.Concept
+			}
+			if len(importedEntry.Fields) > 0 {
+				entry.Fields = append([]string(nil), importedEntry.Fields...)
+			}
+			if importedEntry.Notes != "" {
+				entry.Notes = importedEntry.Notes
+			}
+		} else if entry.Status != importedEntry.Status {
+			entry.ImportStatus = importedEntry.Status
+			entry.ImportNotes = importedEntry.Notes
+		}
+		delete(importedByID, entry.ID)
 		entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 		merged = append(merged, entry)
 	}
@@ -267,73 +298,29 @@ func BuildValidationRuntimeSettingsParity(script *dsl.Script) []enterprisearchiv
 	// Some source-only controls deliberately have no destination field and
 	// therefore cannot appear in BuildRTSParityReportFromScript. Retain them as
 	// review evidence instead of silently dropping them during validation.
-	for _, entry := range preserved {
-		if _, ok := preservedByID[entry.ID]; !ok {
+	for _, importedEntry := range imported {
+		if _, ok := importedByID[importedEntry.ID]; !ok {
 			continue
 		}
-		if entry.Status == enterprisearchive.RuntimeSettingStatusExecuted {
-			switch entry.ID {
-			case "runtime_error_log_buffer":
-				if script.Config.Log.ErrorBufferBytes <= 0 || !script.Config.Log.OnErrorOnly || script.Config.Log.Level == "disabled" {
-					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-					switch {
-					case script.Config.Log.Level == "disabled":
-						entry.Notes = "Error-log buffer size is dormant because logging is disabled."
-					case !script.Config.Log.OnErrorOnly:
-						entry.Notes = "Error-log buffer size is dormant because send-on-error logging is disabled."
-					default:
-						entry.Notes = "Error-log buffer size is unset or zero."
-					}
-				}
-			case "browser_selection":
-				if script.Config.BrowserEmulation == nil ||
-					!strings.EqualFold(strings.TrimSpace(script.Config.BrowserEmulation.Mode), "specific") ||
-					!dsl.BrowserEmulationTypeInCatalog(script.Config.BrowserEmulation.BrowserType) {
-					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-					if script.Config.BrowserEmulation != nil &&
-						strings.EqualFold(strings.TrimSpace(script.Config.BrowserEmulation.Mode), "custom") &&
-						strings.TrimSpace(script.Config.BrowserEmulation.CustomUserAgent) != "" {
-						entry.Notes = "Specific browser type/version/platform values are dormant because the selected custom User-Agent is authoritative."
-					} else {
-						entry.Notes = "Specific browser selection is unset or inactive."
-					}
-				}
-			case "runtime_replay_snapshots":
-				if script.Config.Results.MessageDetail == nil ||
-					strings.TrimSpace(script.Config.Results.MessageDetail.Mode) == "" {
-					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-					entry.Notes = "Replay snapshot capture is unset on the draft."
-				}
-			case "runtime_snapshot_resources":
-				if script.Config.Results.MessageDetail == nil ||
-					strings.TrimSpace(script.Config.Results.MessageDetail.Mode) == "" ||
-					strings.EqualFold(strings.TrimSpace(script.Config.Results.MessageDetail.Mode), "off") {
-					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-					entry.Notes = "Snapshot resource capture is dormant because replay snapshot capture is absent or disabled."
-				} else if script.Config.Results.MessageDetail.IncludeResources == nil {
-					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-					entry.Notes = "Snapshot resource capture is unset."
-				}
-			case "runtime_fail_error_message":
-				if script.Config.ErrorHandling.FailTransactionOnErrorMessage == nil {
-					entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-					entry.Notes = "Open-transaction error-message failure policy is unset on the draft."
-				}
-			case "http_idle_timeout",
-				"http_cache_eviction",
-				"browser_cache_enabled",
-				"browser_cache_content_urls",
-				"browser_check_newer_versions",
-				"http_new_user_cache":
-				entry.Status = enterprisearchive.RuntimeSettingStatusNonApplicable
-				entry.Notes = "Runtime setting is unset or inactive on the draft."
+		entry := enterprisearchive.ReconcileUnderivedRuntimeSettingParity(importedEntry, script)
+		if _, edited := editedOnDraft[importedEntry.ID]; edited && importedEntry.Status == enterprisearchive.RuntimeSettingStatusNonApplicable {
+			// Unused at import, enabled on the draft, and now off again: the
+			// status is the import's, the reason is the draft's.
+			enabled := importedEntry
+			enabled.Status = enterprisearchive.RuntimeSettingStatusExecuted
+			if off := enterprisearchive.ReconcileUnderivedRuntimeSettingParity(enabled, script); off.Status == enterprisearchive.RuntimeSettingStatusNonApplicable {
+				entry.Notes = off.Notes
 			}
+		}
+		if entry.Status != importedEntry.Status || entry.Notes != importedEntry.Notes {
+			entry.ImportStatus = importedEntry.Status
+			entry.ImportNotes = importedEntry.Notes
 		}
 		entry.Fields = append([]string(nil), entry.Fields...)
 		entry.RuntimeFiles = append([]string(nil), entry.RuntimeFiles...)
 		entry.SourceState = enterprisearchive.RuntimeSettingEffectiveSourceState(entry)
 		merged = append(merged, entry)
-		delete(preservedByID, entry.ID)
+		delete(importedByID, entry.ID)
 	}
 
 	return merged

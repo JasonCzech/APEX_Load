@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ApiError, request } from '../hooks/apiClient'
 import type { ScriptDefinition, ThinkTimeConfig } from '../types/scripts'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
-import type { EnterpriseArchiveFidelityReport, SecretBindingRequirement } from '../types/scriptImports'
+import type { EnterpriseArchiveFidelityReport, RuntimeReadinessRefresh, SecretBindingRequirement } from '../types/scriptImports'
 import type { ImportFinding } from './importReviewIssues'
 import { IMPORT_RUNTIME_GROUP_ID_BY_LABEL, readSetting, resolveCanonicalRuntimeGroup, type CanonicalRuntimeGroup } from './importRuntimeSettingsModel'
 import { importRefusesRestoring } from './importSettingCredentialMaterial'
@@ -15,7 +15,7 @@ import { formatRuntimeUnitValue, runtimeUnitReadableHint } from './runtimeTiming
 import { canonicalThinkTimeType, thinkTimeConfigForType } from './thinkTimeConfig'
 import './ImportSettingsTables.css'
 
-export type SettingsResult = { fidelity_report?: EnterpriseArchiveFidelityReport; script: ScriptDefinition; import_draft_expires_at?: string; import_session_id?: string; expires_at?: string; validation_issues: string[]; findings: ImportFinding[]; readiness: { replay_ready: boolean; promotion_ready: boolean; unresolved_bindings?: number }; secret_binding_requirements: SecretBindingRequirement[] }
+export type SettingsResult = RuntimeReadinessRefresh & { fidelity_report?: EnterpriseArchiveFidelityReport; script: ScriptDefinition; import_draft_expires_at?: string; import_session_id?: string; expires_at?: string; validation_issues: string[]; findings: ImportFinding[]; readiness: { replay_ready: boolean; promotion_ready: boolean; unresolved_bindings?: number }; secret_binding_requirements: SecretBindingRequirement[] }
 export type SettingChange = { path: string; parameter?: string; value: unknown }
 /** `derived` names the think-time companions a Mode change queued, which the user did not type. */
 type Editor = { changes: Record<string, SettingChange>; errors: Record<string, string>; derived?: Record<string, true> }

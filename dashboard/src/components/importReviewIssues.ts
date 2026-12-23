@@ -252,10 +252,12 @@ export function groupImportFindings(findings: ImportFinding[], script: ScriptDef
   }
   return [...grouped.values()].sort((a, b) => Number(b.blocking) - Number(a.blocking) || b.findings.length - a.findings.length || a.title.localeCompare(b.title))
 }
+const RUNTIME_SETTINGS_CODES: ReadonlySet<string> = new Set(['diagnostic:runtime_settings_parity', 'diagnostic:runtime_settings_migration_readiness'])
 // What a finding means for replay and how it is resolved, worded once for the
 // import review and the script editor. A code with nothing specific to say
-// reads as its detail, '' without one.
-export function repairImpactText(code: string, detail = ''): string {
+// reads as its detail, '' without one. blockingUnused is the sentence naming
+// the unused entries the migration policy blocks on (blockingUnusedSettingsText).
+export function repairImpactText(code: string, detail = '', blockingUnused = ''): string {
   if (code.startsWith('diagnostic:') && /^(?:Legacy SSL version|Automatic SSL\/TLS selection).*replaced with TLS 1\.3/i.test(detail)) return 'The source SSL/TLS selection was imported using a TLS 1.3 default. Review the current draft range below. Replay requires an endpoint compatible with that range; the original warning records the import-time migration.'
   const category = findingCategory(code)
   if (category === 'values') return code.startsWith('conditional_') ? 'A possible producer exists, but its order or execution path needs review. It must run before the selected request.' : 'This value has no reachable producer. Bind an existing value, add test data, or extract it from a preceding response.'
@@ -263,7 +265,10 @@ export function repairImpactText(code: string, detail = ''): string {
   if (code === 'har_request_body_not_exported') return 'The browser recorded a non-empty Content-Length for this POST, PUT, or PATCH request without exporting postData into the HAR (typically an in-flight beacon when the HAR was saved). Supply the request body and clear this blocker, or delete the step.'
   if (code === 'legacy_tls_replacement') return 'The source uses legacy TLS behavior. Choose a supported replacement and preview the migration.'
   if (/web_reg_find.*Search=ALL/i.test(detail)) return 'The converted check can miss text outside the main response body. Verify the intended assertion before replay.'
-  if (category === 'runtime' && code.startsWith('diagnostic:')) return 'Only settings explicitly configured in the source script that need an explicit choice or have no editable equivalent are listed here (unused or unset source defaults are excluded with no replay impact). Review their source values and replay consequences below.'
+  if (RUNTIME_SETTINGS_CODES.has(code)) return blockingUnused
+    ? `${blockingUnused} They stay excluded from the readiness score. Any other settings listed here are explicitly configured in the source script and need an explicit choice or have no editable equivalent. Review their source values and replay consequences below.`
+    : 'Only settings explicitly configured in the source script that need an explicit choice or have no editable equivalent are listed here (unused or unset source defaults are excluded with no replay impact). Review their source values and replay consequences below.'
+  if (category === 'runtime' && code.startsWith('diagnostic:')) return 'Some imported settings need an explicit choice or have no editable equivalent. Review their source values and replay consequences below.'
   return detail
 }
 export function isTLSReviewFinding(finding: ImportFinding | undefined): boolean {

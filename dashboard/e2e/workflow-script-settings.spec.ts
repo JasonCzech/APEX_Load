@@ -275,7 +275,7 @@ test('older imported draft retains its saved snapshot classification until re-im
   await page.getByRole('tab', { name: 'Imported source runtime settings', exact: true }).click()
   await page.getByTestId('open-runtime-archive-button').click()
   const row = page.locator('.imported-runtime-table tr').filter({ hasText: 'EnableSnapshotsInReplay' })
-  await expect(row).toContainText('Not applicable')
+  await expect(row).toContainText('Unused / not set')
   await expect(row.locator('.imported-runtime-disposition')).toHaveAttribute('title', /Legacy importer classification/)
   const stored = (await json(await request.get(`/api/v1/scripts/${id}`))).script as { config: { results?: { message_detail?: unknown } } }
   expect(stored.config.results?.message_detail).toBeUndefined()

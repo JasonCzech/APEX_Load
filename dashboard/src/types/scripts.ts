@@ -1264,6 +1264,11 @@ export interface ScriptValidationRuntimeSettingParity {
   fields?: string[]
   status: string
   source_state?: 'explicit' | 'unset_or_unused' | string
+  /** The importer's own status and note, when a draft edit has since changed the effective status. */
+  import_status?: string
+  import_notes?: string
+  /** The importer never reported this entry: only the draft configures the setting. */
+  draft_only?: boolean
   notes?: string
   runtime_files?: string[]
 }

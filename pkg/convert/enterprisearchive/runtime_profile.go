@@ -819,7 +819,7 @@ func applyRuntimeMigrationIssuesForProtocol(parity []RuntimeSettingParityEntry, 
 	isBrowserProtocol := strings.EqualFold(strings.TrimSpace(protocol), "browser")
 	issues := rc.RuntimeIssues
 	if isBrowserProtocol {
-		filtered := make([]RuntimeMigrationIssue, 0, len(rc.RuntimeIssues)+3)
+		filtered := make([]RuntimeMigrationIssue, 0, len(rc.RuntimeIssues))
 		for _, issue := range rc.RuntimeIssues {
 			if issue.ID == "browser_cache_enabled" || issue.ID == "browser_cache_content_urls" || issue.ID == "browser_check_newer_versions" {
 				continue

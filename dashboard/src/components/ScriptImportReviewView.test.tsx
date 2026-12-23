@@ -392,6 +392,47 @@ describe('saved recording environment review', () => {
     expect(unusedDisclosure.querySelector('summary')?.textContent).toContain('Present in source, not set / unused — no replay impact (2)')
   })
 
+  it('says the unused group blocks the import when the policy blocks non-applicable settings', async () => {
+    const entry = { id: 'analog', area: 'HTTP', concept: 'Analog mode', status: 'non_applicable', source_state: 'unset_or_unused', runtime_files: ['default.cfg'] }
+    const controller = {
+      runtimeSettingReadinessSummary: 'Migration readiness score 100%.',
+      importSummary: {
+        runtimeSettingReadiness: { score_pct: 100, blocked: true, applicable_count: 0, excluded_unused_count: 1, unsupported_explicit_count: 0, summary: '', blocking_statuses: ['non_applicable'], blocking_settings: [entry] },
+        runtimeSettingsParity: [entry],
+      },
+    } as unknown as Parameters<typeof ImportedRuntimeParityReview>[0]['controller']
+    await act(async () => {
+      root.render(<ImportedRuntimeParityReview controller={controller} onOpenRuntimeSettings={vi.fn()} />)
+    })
+    const unused = container.querySelector('[data-testid="parity-group-unused"]')!
+    expect(unused.querySelector('summary')?.textContent).toBe('Present in source, not set / unused — blocks this import (1)')
+    expect(unused.querySelector('p')?.textContent).toContain('treats non-applicable settings as blockers: HTTP / Analog mode.')
+    expect(container.textContent).not.toMatch(/no replay impact|no impact|zero impact/)
+  })
+
+  it('says which entries come from the draft and which a draft edit changed', async () => {
+    const controller = {
+      runtimeSettingReadinessSummary: 'Migration readiness score 50%.',
+      importSummary: {
+        runtimeSettingReadiness: null,
+        runtimeSettingsParity: [
+          { id: 'additional_attributes', area: 'Additional attributes', concept: 'Custom attributes', status: 'compatibility_only', draft_only: true, runtime_files: [] },
+          { id: 'http_idle_timeout', area: 'HTTP', concept: 'Keep-alive idle timeout', status: 'executed', import_status: 'non_applicable', import_notes: 'Unset in the source.', runtime_files: ['default.cfg'] },
+          { id: 'think_time', area: 'Think Time', concept: 'Delays', status: 'partial', runtime_files: ['default.cfg'] },
+        ],
+      },
+    } as unknown as Parameters<typeof ImportedRuntimeParityReview>[0]['controller']
+    await act(async () => {
+      root.render(<ImportedRuntimeParityReview controller={controller} onOpenRuntimeSettings={vi.fn()} />)
+    })
+    const explicit = container.querySelector('[data-testid="parity-group-explicit-unsupported"]')!
+    expect(explicit.querySelector('p')?.textContent).toBe('Configured in the source script or on the draft without identical native execution — review for replay fidelity impact.')
+    const cards = [...container.querySelectorAll('.import-correlation-card')].map(card => card.textContent || '')
+    expect(cards.find(text => text.includes('Custom attributes'))).toContain("From the draft's configuration; the import reported no source setting")
+    expect(cards.find(text => text.includes('Keep-alive idle timeout'))).toMatch(/Changed on the draft — .+ at import/)
+    expect(cards.find(text => text.includes('Delays'))).not.toMatch(/on the draft/)
+  })
+
   it('omits active/unused bar qualifiers on legacy readiness without counts and keeps mismatched blocked entries explicit', async () => {
     const controller = {
       runtimeSettingReadinessSummary: 'Migration readiness score 50%.',

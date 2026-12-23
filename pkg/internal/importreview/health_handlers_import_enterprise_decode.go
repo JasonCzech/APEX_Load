@@ -71,6 +71,11 @@ func RuntimeSettingsParityValue(value any) []enterprisearchive.RuntimeSettingPar
 				Status:       enterprisearchive.RuntimeSettingStatus(StringValue(mapping["status"])),
 				Notes:        StringValue(mapping["notes"]),
 				RuntimeFiles: StringSliceValue(mapping["runtime_files"]),
+				ImportStatus: enterprisearchive.RuntimeSettingStatus(StringValue(mapping["import_status"])),
+				ImportNotes:  StringValue(mapping["import_notes"]),
+			}
+			if draftOnly, ok := mapping["draft_only"].(bool); ok {
+				entry.DraftOnly = draftOnly
 			}
 			if entry.ID == "" {
 				continue

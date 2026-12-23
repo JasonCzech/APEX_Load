@@ -32,6 +32,9 @@ import {
   isUnrunnableLegacyHTTPProtocol,
   isUntouchedProtocolSeed,
   SCRIPT_PROTOCOL_OPTIONS,
+  formatRuntimeDispositionLabel,
+  formatRuntimeDispositionReason,
+  runtimeDispositionSummaryText,
 } from './scriptEditorRuntimeSettingsModel'
 
 function runtimeConfig(): ScriptConfig {
@@ -623,5 +626,30 @@ describe('transitionScriptProtocol on a new draft', () => {
 
   it('offers only protocols the engine can run', () => {
     expect(SCRIPT_PROTOCOL_OPTIONS.map(option => option.value)).not.toContain('https')
+  })
+})
+
+describe('runtime disposition labels', () => {
+  it('names each disposition by its source state', () => {
+    expect(formatRuntimeDispositionLabel({ status: 'mapped' })).toBe('Mapped')
+    expect(formatRuntimeDispositionLabel({ status: 'mapped', fields: ['config.http.version'] })).toBe('Mapped → config.http.version')
+    expect(formatRuntimeDispositionLabel({ status: 'compatibility_only' })).toBe('Preserved (explicit)')
+    expect(formatRuntimeDispositionLabel({ status: 'non_applicable' })).toBe('Unused / not set')
+    expect(runtimeDispositionSummaryText({ mapped: 1, compatibility: 2, nonApplicable: 3, unclassified: 0 })).toBe('1 mapped · 2 preserved (explicit) · 3 unused / not set')
+  })
+
+  it('labels every backend reason and capitalises an unknown one', () => {
+    expect(Object.fromEntries(['disabled_feature', 'protocol_mismatch', 'superseded_setting', 'unused_mode_value', 'operation_absent', 'source_tool_metadata', 'unverified_semantics', 'apex_managed_behavior', 'new_reason_code', ''].map(code => [code, formatRuntimeDispositionReason(code)]))).toEqual({
+      disabled_feature: 'Disabled in source',
+      protocol_mismatch: 'Not used by this protocol',
+      superseded_setting: 'Superseded by active profile',
+      unused_mode_value: 'Unused mode value',
+      operation_absent: 'Operation absent in script',
+      source_tool_metadata: 'Source tool metadata',
+      unverified_semantics: 'Unverified semantics',
+      apex_managed_behavior: 'Managed by APEX Load',
+      new_reason_code: 'New reason code',
+      '': '',
+    })
   })
 })

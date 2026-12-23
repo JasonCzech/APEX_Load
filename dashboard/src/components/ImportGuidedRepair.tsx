@@ -1,4 +1,5 @@
 import ImportIssueRuntimeEditor from './ImportIssueRuntimeEditor'
+import { blockingUnusedSettingsText, getImportSummary } from './scriptEditorImportModel'
 import ImportIssueSeverityTag from './ImportIssueSeverityTag'
 import ImportReviewSectionHeader from './ImportReviewSectionHeader'
 import { GuidedRepairForm, RepairPreview } from './GuidedRepairForm'
@@ -281,7 +282,8 @@ export function ImportGuidedRepair({ script, projectId, disabled, disabledReason
   const tlsSettings = isTLSReviewFinding(finding)
   const inlineTLS = !!settings && tlsSettings && (finding?.code.startsWith('diagnostic:') || !candidate.startsWith('protected:'))
   const runtimeDiagnostic = !inlineTLS && selected?.category === 'runtime' && !!finding?.code.startsWith('diagnostic:')
-  const issueImpact = (finding && repairImpactText(finding.code, finding.detail)) || 'Inspect the evidence and choose an available resolution below.'
+  const blockingUnused = useMemo(() => blockingUnusedSettingsText(getImportSummary(script.metadata?.import).runtimeSettingReadiness), [script.metadata?.import])
+  const issueImpact = (finding && repairImpactText(finding.code, finding.detail, blockingUnused)) || 'Inspect the evidence and choose an available resolution below.'
   const previewIssues = useMemo(() => preview ? regroup(preview) : [], [preview, regroup])
   const previewBlockers = readinessCounts(previewIssues).blockers
   function selectFirstForFilterChange(nextCategory: IssueCategory | 'all', nextFilter: string) {

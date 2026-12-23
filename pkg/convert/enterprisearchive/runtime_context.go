@@ -141,10 +141,14 @@ func refineRuntimeSettingDispositions(dispositions map[string]map[string]map[str
 						continue
 					}
 					conflictingParent := ""
-					for _, parent := range runtimeInactiveParentRefs(section, key) {
-						if hasRuntimeOccurrenceConflict(conflicts, parent.section, parent.key) {
-							conflictingParent = parent.key
-							break
+					// A row switched off by its own unambiguous value stays inactive
+					// whichever way a conflicting parent selector resolves.
+					if !strings.HasPrefix(row.Note, runtimeExplicitlyDisabledNotePrefix) || hasRuntimeOccurrenceConflict(conflicts, section, key) {
+						for _, parent := range runtimeInactiveParentRefs(section, key) {
+							if hasRuntimeOccurrenceConflict(conflicts, parent.section, parent.key) {
+								conflictingParent = parent.key
+								break
+							}
 						}
 					}
 					if conflictingParent != "" {

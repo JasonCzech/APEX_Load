@@ -766,11 +766,11 @@ func TestValidateScriptExcludesUnusedSourceSettingsFromReadinessAndPreservesSour
 	if got := runtimeSettingsParitySeverity(parity); got != "info" {
 		t.Fatalf("runtimeSettingsParitySeverity = %q, want info", got)
 	}
-	summary := runtimeSettingsParitySummary(counts)
+	summary := runtimeSettingsParitySummary(counts, false)
 	if !strings.Contains(summary, "active: 1 executed") || !strings.Contains(summary, "unused/not set in source (no replay impact): 2 non-applicable") {
 		t.Fatalf("runtimeSettingsParitySummary = %q", summary)
 	}
-	items := runtimeSettingsParityItems(parity)
+	items := runtimeSettingsParityItems(parity, nil)
 	if len(items) != 3 || !strings.HasPrefix(items[0], "Executed:") || !strings.HasPrefix(items[1], "Unused / not set in source (no replay impact):") {
 		t.Fatalf("runtimeSettingsParityItems = %#v", items)
 	}
@@ -1550,12 +1550,12 @@ func TestValidateScriptNormalizesMismatchedSourceStateAndSerializesZeroReadiness
 			!strings.Contains(screenReadiness.Summary, "1 active setting (1 unused/not-set source entry excluded).") {
 			t.Fatalf("HTTP ScreenWidth/ScreenHeight validate readiness = %+v, want score=100 applicable=1 excluded=1 unsupported=0 with singular summary", screenReadiness)
 		}
-		onlyUnusedSummary := runtimeSettingsParitySummary(map[string]int{"non_applicable": 1})
+		onlyUnusedSummary := runtimeSettingsParitySummary(map[string]int{"non_applicable": 1}, false)
 		if !strings.Contains(onlyUnusedSummary, "1 unused/not-set source entry (no replay impact).") {
 			t.Fatalf("singular runtimeSettingsParitySummary = %q", onlyUnusedSummary)
 		}
 		readinessItems := migrationReadinessItems(screenReadiness)
-		if !strings.Contains(strings.Join(readinessItems, "\n"), "1 unused/not-set source entry excluded") {
+		if len(readinessItems) == 0 || readinessItems[0] != "Score: 100% (1 of 1 active setting executed; 1 unused/not-set source entry excluded)" {
 			t.Fatalf("singular migrationReadinessItems = %#v", readinessItems)
 		}
 		refreshImportSettingsParity(convertedScreen.Script)

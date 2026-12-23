@@ -899,7 +899,7 @@ test('fresh runtime diagnostic import separates capture from dormant source valu
   const dormant = page.locator('.import-runtime-table tr').filter({ has: page.getByRole('rowheader', { name: 'JsForTransportRuntimeSize', exact: true }) })
   await expect(dormant).toContainText('51200')
   await expect(dormant).toContainText('EnableJsForTransport')
-  await expect(dormant).toContainText('disabled feature')
+  await expect(dormant).toContainText('Disabled in source')
   await page.screenshot({ path: testInfo.outputPath('runtime-dormant-explanation.png'), fullPage: true })
   await search.fill('DisableAED')
   await expect(page.getByRole('region', { name: 'Preserved only', exact: true })).toContainText('DisableAED')
