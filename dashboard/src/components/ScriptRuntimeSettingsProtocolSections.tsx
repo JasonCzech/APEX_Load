@@ -9,7 +9,7 @@ import { parseIntegerInput } from './runtimeFieldParsers'
 import NetworkProfileRows from './runtimeTabs/NetworkProfileRows'
 import ContentCheckRows from './runtimeTabs/ContentCheckRows'
 import { ParsedDraftTextarea } from './ParsedDraftText'
-import { effectiveNetworkSimulationMode } from './runtimeTabs/networkProfileModel'
+import { effectiveNetworkSimulationMode, NETWORK_PRESET_OPTIONS } from './runtimeTabs/networkProfileModel'
 import { CredentialField, KeyValueMapField, SelectField, UnsupportedStoredValue } from './RuntimeConfigFieldControls'
 import { isSensitiveCredentialPreviewName } from './credentialPreviewPolicy'
 import { isPasswordLikeFieldName } from './inspectorHeadersModel'
@@ -651,10 +651,7 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                       preset: e.target.value,
                     },
                   })}>
-                  <option value="56k">56k</option>
-                  <option value="dsl">DSL</option>
-                  <option value="t1">T1</option>
-                  <option value="10mbps">10 Mbps</option>
+                  {NETWORK_PRESET_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
               <label data-catalog-path="config.web_runtime.network_simulation.bandwidth_kbps">
@@ -665,6 +662,28 @@ export function WebRuntimeCompatibilitySection({ script, sectionIsActive, onSele
                     network_simulation: {
                       ...script.config.web_runtime?.network_simulation,
                       bandwidth_kbps: Number(e.target.value),
+                    },
+                  })} />
+              </label>
+              <label data-catalog-path="config.web_runtime.network_simulation.download_kbps">
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.download_kbps')}</span>
+                <input type="number" min="0" value={script.config.web_runtime?.network_simulation?.download_kbps || 0}
+                  onChange={e => updateField('config.web_runtime', {
+                    ...script.config.web_runtime,
+                    network_simulation: {
+                      ...script.config.web_runtime?.network_simulation,
+                      download_kbps: Number(e.target.value),
+                    },
+                  })} />
+              </label>
+              <label data-catalog-path="config.web_runtime.network_simulation.upload_kbps">
+                <span>{runtimeConfigFieldDisplayLabel('config.web_runtime.network_simulation.upload_kbps')}</span>
+                <input type="number" min="0" value={script.config.web_runtime?.network_simulation?.upload_kbps || 0}
+                  onChange={e => updateField('config.web_runtime', {
+                    ...script.config.web_runtime,
+                    network_simulation: {
+                      ...script.config.web_runtime?.network_simulation,
+                      upload_kbps: Number(e.target.value),
                     },
                   })} />
               </label>

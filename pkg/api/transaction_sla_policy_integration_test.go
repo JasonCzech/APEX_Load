@@ -487,27 +487,41 @@ func writeTxJSONL(t *testing.T, path string, events []TransactionEvent) {
 	}
 }
 
-type stripTransactionSLAFeatureServer struct {
+// stripFeatureServer is a generator that does not advertise feature, as an
+// older generator would not.
+type stripFeatureServer struct {
 	pb.GeneratorControlServer
+	feature string
 }
 
-type stripTransactionSLAFeatureHeartbeatStream struct {
+type stripFeatureHeartbeatStream struct {
 	pb.GeneratorControl_HeartbeatServer
+	feature string
 }
 
-func (s stripTransactionSLAFeatureHeartbeatStream) Send(pong *pb.HeartbeatPong) error {
+func (s stripFeatureHeartbeatStream) Send(pong *pb.HeartbeatPong) error {
 	cloned := proto.Clone(pong).(*pb.HeartbeatPong)
 	cloned.CompatibleFeatures = slices.DeleteFunc(append([]string(nil), pong.GetCompatibleFeatures()...), func(f string) bool {
-		return strings.EqualFold(f, dsl.FeatureTransactionSLAV1)
+		return strings.EqualFold(f, s.feature)
 	})
 	return s.GeneratorControl_HeartbeatServer.Send(cloned)
 }
 
-func (s stripTransactionSLAFeatureServer) Heartbeat(stream pb.GeneratorControl_HeartbeatServer) error {
-	return s.GeneratorControlServer.Heartbeat(stripTransactionSLAFeatureHeartbeatStream{GeneratorControl_HeartbeatServer: stream})
+func (s stripFeatureServer) Heartbeat(stream pb.GeneratorControl_HeartbeatServer) error {
+	return s.GeneratorControlServer.Heartbeat(stripFeatureHeartbeatStream{GeneratorControl_HeartbeatServer: stream, feature: s.feature})
 }
 
 func dialTransactionSLATestPeer(t *testing.T, id string, maxVUsers int, stripFeature bool) generatorClient {
+	t.Helper()
+	if stripFeature {
+		return dialFeatureStrippedTestPeer(t, id, maxVUsers, dsl.FeatureTransactionSLAV1)
+	}
+	return dialFeatureStrippedTestPeer(t, id, maxVUsers, "")
+}
+
+// dialFeatureStrippedTestPeer dials an executing generator that does not
+// advertise strippedFeature (none when it is empty).
+func dialFeatureStrippedTestPeer(t *testing.T, id string, maxVUsers int, strippedFeature string) generatorClient {
 	t.Helper()
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
@@ -518,8 +532,8 @@ func dialTransactionSLATestPeer(t *testing.T, id string, maxVUsers int, stripFea
 		generatorrpc.WithExecution(),
 		generatorrpc.WithExecutionEpochStatePath(epochPath),
 	)
-	if stripFeature {
-		handler = stripTransactionSLAFeatureServer{GeneratorControlServer: handler}
+	if strippedFeature != "" {
+		handler = stripFeatureServer{GeneratorControlServer: handler, feature: strippedFeature}
 	}
 	pb.RegisterGeneratorControlServer(server, handler)
 	go func() {
@@ -674,8 +688,8 @@ func TestTransactionSLAReEnableOverrideEvacuationAndGitHubCheck(t *testing.T) {
 	trOld, backendOld, testOld, stopOld := makeEvacTest(t, "evac-tx-sla-old", 85, oldReplacementClient)
 	_, oldErr := backendOld.evacuateGenerator(trOld, testOld, "gen-a", false, true)
 	stopOld()
-	if oldErr == nil {
-		t.Fatal("expected HA evacuation to reject generator lacking transaction_sla_v1")
+	if oldErr == nil || !strings.Contains(oldErr.Error(), dsl.FeatureTransactionSLAV1) {
+		t.Fatalf("expected HA evacuation to reject generator lacking transaction_sla_v1, got: %v", oldErr)
 	}
 	trNew, backendNew, testNew, stopNew := makeEvacTest(t, "evac-tx-sla-new", 86, replacementClient)
 	impacts, err := backendNew.evacuateGenerator(trNew, testNew, "gen-a", false, true)

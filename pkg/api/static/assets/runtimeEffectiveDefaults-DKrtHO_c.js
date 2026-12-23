@@ -1,0 +1,1 @@
+import{vo as e}from"./run-report-chart-models-CScyref9.js";var t={"error_handling.retry_after_max_ms":6e4,"log.max_response_bytes":`engine bound`};function n(n){let r=n.startsWith(`config.`)?n.slice(7):n;return Object.prototype.hasOwnProperty.call(t,r)?t[r]:e(r)?.default}function r(e,t=String){let r=n(e);return r==null||r===``?`Default`:`Default (${t(r)})`}export{n,r as t};

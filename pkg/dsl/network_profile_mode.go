@@ -15,7 +15,7 @@ func EffectiveNetworkProfileMode(profile NetworkSimulationConfig) string {
 	if strings.TrimSpace(profile.Preset) != "" {
 		return "preset"
 	}
-	if profile.BandwidthKbps > 0 || profile.LatencyMs > 0 {
+	if profile.BandwidthKbps > 0 || profile.DownloadKbps > 0 || profile.UploadKbps > 0 || profile.LatencyMs > 0 {
 		return "custom"
 	}
 	return ""

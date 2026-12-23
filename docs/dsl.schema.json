@@ -10125,6 +10125,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "download_kbps": {
+          "maximum": 100000000,
+          "minimum": 0,
+          "type": "integer"
+        },
         "jitter_ms": {
           "maximum": 3600000,
           "minimum": 0,
@@ -10149,6 +10154,11 @@
         "preset": {
           "type": "string"
         },
+        "upload_kbps": {
+          "maximum": 100000000,
+          "minimum": 0,
+          "type": "integer"
+        },
         "weight": {
           "type": "integer"
         }
@@ -10159,6 +10169,11 @@
       "additionalProperties": false,
       "properties": {
         "bandwidth_kbps": {
+          "maximum": 100000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "download_kbps": {
           "maximum": 100000000,
           "minimum": 0,
           "type": "integer"
@@ -10183,6 +10198,11 @@
         },
         "preset": {
           "type": "string"
+        },
+        "upload_kbps": {
+          "maximum": 100000000,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

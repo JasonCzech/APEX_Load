@@ -312,6 +312,8 @@ function hasNonZeroNetworkSimulation(value: MaterializedWebSettings['network_sim
     value.mode ||
     value.preset ||
     (value.bandwidth_kbps ?? 0) !== 0 ||
+    (value.download_kbps ?? 0) !== 0 ||
+    (value.upload_kbps ?? 0) !== 0 ||
     (value.latency_ms ?? 0) !== 0 ||
     (value.jitter_ms ?? 0) !== 0 ||
     (value.packet_loss_pct ?? 0) !== 0

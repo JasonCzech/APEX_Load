@@ -1,16 +1,40 @@
 import { type NetworkProfileWeight, type NetworkSimulationConfig } from '../../types/scripts'
 
 /**
+ * The network presets, in the order of httpcontract.NetworkPresetNames (the
+ * catalog's preset options, checked by WebHttpTab.test.tsx). Every preset adds
+ * latency, so a known preset always shapes.
+ */
+export const NETWORK_PRESET_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '56k', label: '56k modem' },
+  { value: 'dsl', label: 'DSL' },
+  { value: 't1', label: 'T1' },
+  { value: '10mbps', label: '10 Mbps' },
+  { value: '3g', label: '3G (1.6 Mbps down / 768 kbps up)' },
+  { value: '4g', label: '4G (9 Mbps)' },
+  { value: 'lte', label: 'LTE (12 Mbps)' },
+  { value: '5g_sub6', label: '5G sub-6 (100 / 20 Mbps)' },
+  { value: '5g_mmwave', label: '5G mmWave (1 Gbps / 50 Mbps)' },
+  { value: 'fiber', label: 'Fiber (1 Gbps)' },
+]
+
+/** Whether a preset name is one of NETWORK_PRESET_OPTIONS, matched as the runtime does. */
+export function knownNetworkPreset(preset?: string): boolean {
+  const name = (preset ?? '').trim().toLowerCase()
+  return NETWORK_PRESET_OPTIONS.some(option => option.value === name)
+}
+
+/**
  * The mode a network profile runs with, as the engine derives it
  * (dsl.EffectiveNetworkProfileMode): an explicit mode wins; a mode-less row with
- * a preset runs as preset, one with bandwidth or latency as custom; anything
+ * a preset runs as preset, one with a rate or latency as custom; anything
  * else inherits the script-level network simulation ('').
  */
 export function effectiveNetworkProfileMode(profile: NetworkSimulationConfig): string {
   const mode = (profile.mode || '').trim()
   if (mode) return mode
   if ((profile.preset || '').trim()) return 'preset'
-  if ((profile.bandwidth_kbps ?? 0) > 0 || (profile.latency_ms ?? 0) > 0) return 'custom'
+  if ((profile.bandwidth_kbps ?? 0) > 0 || (profile.download_kbps ?? 0) > 0 || (profile.upload_kbps ?? 0) > 0 || (profile.latency_ms ?? 0) > 0) return 'custom'
   return ''
 }
 

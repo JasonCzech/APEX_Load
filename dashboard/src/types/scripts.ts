@@ -592,7 +592,10 @@ export interface ContentCheckConfig {
 export interface NetworkSimulationConfig {
   mode?: string
   preset?: string
+  /** Both directions; download_kbps and upload_kbps each win for their own direction. Per connection. */
   bandwidth_kbps?: number
+  download_kbps?: number
+  upload_kbps?: number
   latency_ms?: number
   jitter_ms?: number
   packet_loss_pct?: number

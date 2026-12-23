@@ -235,7 +235,7 @@ var catalogClosedSelectVocabulary = map[string][]string{
 	"config.http.aura_recorded_failures":                   {"require_success", "accept_recorded"},
 	"config.web_runtime.download_filters.mode":             {"none", "allow_list", "block_list"},
 	"config.web_runtime.network_simulation.mode":           {"max", "preset", "custom"},
-	"config.web_runtime.network_simulation.preset":         {"56k", "dsl", "t1", "10mbps"},
+	"config.web_runtime.network_simulation.preset":         {"56k", "dsl", "t1", "10mbps", "3g", "4g", "lte", "5g_sub6", "5g_mmwave", "fiber"},
 	"config.web_runtime.streaming.mode":                    {"adaptive", "fixed"},
 	"config.web_runtime.streaming.bandwidth_estimation":    {"rolling", "instant"},
 	"config.soap.version":                                  {"1.1", "1.2"},
@@ -473,7 +473,7 @@ func TestConfigCatalogOptionsMatchValidators(t *testing.T) {
 		candidates []string
 		probe      func(value string) *Script
 	}{
-		{"config.web_runtime.network_simulation.preset", []string{"56k", "dsl", "t1", "10mbps"}, []string{"56k", "dsl", "t1", "10mbps", "3g", "lte", "cable"}, func(value string) *Script {
+		{"config.web_runtime.network_simulation.preset", []string{"56k", "dsl", "t1", "10mbps", "3g", "4g", "lte", "5g_sub6", "5g_mmwave", "fiber"}, []string{"56k", "dsl", "t1", "10mbps", "3g", "4g", "lte", "5g_sub6", "5g_mmwave", "fiber", "5g", "cable"}, func(value string) *Script {
 			script := &Script{}
 			script.Config.WebRuntime.NetworkSimulation = NetworkSimulationConfig{Mode: "preset", Preset: value}
 			return script
@@ -877,6 +877,8 @@ var reviewedCatalogDefaults = map[string]string{
 	"config.transaction_sla.default_required_met_pct":         "95",
 	"config.web_runtime.data_formatting.auto_detect":          "false",
 	"config.web_runtime.network_simulation.bandwidth_kbps":    "0",
+	"config.web_runtime.network_simulation.download_kbps":     "0",
+	"config.web_runtime.network_simulation.upload_kbps":       "0",
 	"config.web_runtime.network_simulation.jitter_ms":         "0",
 	"config.web_runtime.network_simulation.latency_ms":        "0",
 	"config.web_runtime.network_simulation.packet_loss_pct":   "0",

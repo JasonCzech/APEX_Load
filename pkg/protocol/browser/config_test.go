@@ -192,8 +192,8 @@ func TestBrowserApplyConfigDeviceProfile(t *testing.T) {
 	if b.orientation != "portrait" || b.cpuThrottleRate != 1.75 {
 		t.Fatalf("profile orientation/cpu = %q/%v, want portrait/1.75", b.orientation, b.cpuThrottleRate)
 	}
-	if b.networkMode != "preset" || b.networkPreset != "10mbps" || b.networkLatencyMS != 5 || b.networkBandwidthKB != 10240 {
-		t.Fatalf("profile network = mode:%q preset:%q latency:%d bandwidth:%d, want 10mbps preset", b.networkMode, b.networkPreset, b.networkLatencyMS, b.networkBandwidthKB)
+	if b.networkMode != "preset" || b.networkPreset != "10mbps" || b.networkLatencyMS != 5 || b.networkDownloadKbps() != 10240 || b.networkUploadKbps() != 10240 {
+		t.Fatalf("profile network = mode:%q preset:%q latency:%d down/up:%d/%d, want 10mbps preset", b.networkMode, b.networkPreset, b.networkLatencyMS, b.networkDownloadKbps(), b.networkUploadKbps())
 	}
 	if !b.mobile || !b.touchMode || b.userAgent == "" {
 		t.Fatalf("profile mobile/touch/ua = %v/%v/%q", b.mobile, b.touchMode, b.userAgent)
@@ -225,8 +225,8 @@ func TestBrowserApplyConfigNetworkPreset(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("applyConfig returned error: %v", err)
 	}
-	if b.networkLatencyMS != 50 || b.networkBandwidthKB != 1536 {
-		t.Fatalf("network profile = latency:%d bandwidth:%d, want DSL defaults", b.networkLatencyMS, b.networkBandwidthKB)
+	if b.networkLatencyMS != 50 || b.networkDownloadKbps() != 1536 || b.networkUploadKbps() != 1536 {
+		t.Fatalf("network profile = latency:%d down/up:%d/%d, want DSL defaults", b.networkLatencyMS, b.networkDownloadKbps(), b.networkUploadKbps())
 	}
 
 	var explicit Browser
@@ -238,8 +238,61 @@ func TestBrowserApplyConfigNetworkPreset(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("explicit applyConfig returned error: %v", err)
 	}
-	if explicit.networkLatencyMS != 75 || explicit.networkBandwidthKB != 2048 {
-		t.Fatalf("explicit network profile = latency:%d bandwidth:%d, want explicit values preserved", explicit.networkLatencyMS, explicit.networkBandwidthKB)
+	if explicit.networkLatencyMS != 75 || explicit.networkDownloadKbps() != 2048 || explicit.networkUploadKbps() != 2048 {
+		t.Fatalf("explicit network profile = latency:%d down/up:%d/%d, want explicit values preserved", explicit.networkLatencyMS, explicit.networkDownloadKbps(), explicit.networkUploadKbps())
+	}
+
+	// A direction given explicitly beats the preset for that direction only.
+	var directional Browser
+	if err := directional.applyConfig(map[string]any{
+		"web_network_simulation_mode":        "preset",
+		"web_network_simulation_preset":      "3g",
+		"web_network_simulation_upload_kbps": float64(128),
+	}); err != nil {
+		t.Fatalf("directional applyConfig returned error: %v", err)
+	}
+	if directional.networkLatencyMS != 150 || directional.networkDownloadKbps() != 1600 || directional.networkUploadKbps() != 128 {
+		t.Fatalf("directional network profile = latency:%d down/up:%d/%d, want 150/1600/128", directional.networkLatencyMS, directional.networkDownloadKbps(), directional.networkUploadKbps())
+	}
+
+	// 4g is a real preset now, no longer an alias of 10mbps.
+	var fourG Browser
+	if err := fourG.applyConfig(map[string]any{"web_network_simulation_mode": "preset", "web_network_simulation_preset": "4g"}); err != nil {
+		t.Fatalf("4g applyConfig returned error: %v", err)
+	}
+	if fourG.networkLatencyMS != 85 || fourG.networkDownloadKbps() != 9000 || fourG.networkUploadKbps() != 9000 {
+		t.Fatalf("4g network profile = latency:%d down/up:%d/%d, want 85/9000/9000", fourG.networkLatencyMS, fourG.networkDownloadKbps(), fourG.networkUploadKbps())
+	}
+}
+
+type networkConditionsCDPSession struct {
+	playwright.CDPSession
+	sent map[string]map[string]any
+}
+
+func (s *networkConditionsCDPSession) Send(method string, params map[string]any) (any, error) {
+	if s.sent == nil {
+		s.sent = map[string]map[string]any{}
+	}
+	s.sent[method] = params
+	return nil, nil
+}
+
+func TestBrowserCDPNetworkConditionsAsymmetric(t *testing.T) {
+	var b Browser
+	if err := b.applyConfig(map[string]any{"web_network_simulation_mode": "preset", "web_network_simulation_preset": "3g"}); err != nil {
+		t.Fatalf("applyConfig returned error: %v", err)
+	}
+	cdp := &networkConditionsCDPSession{}
+	if !b.applyCDPNetworkConditions(cdp) {
+		t.Fatal("applyCDPNetworkConditions failed")
+	}
+	sent := cdp.sent["Network.emulateNetworkConditions"]
+	if sent["downloadThroughput"] != float64(1600*1024)/8 || sent["uploadThroughput"] != float64(768*1024)/8 {
+		t.Fatalf("CDP throughput down/up = %v/%v, want the 3g preset's 1600/768 kbps in bytes per second", sent["downloadThroughput"], sent["uploadThroughput"])
+	}
+	if sent["latency"] != 150 || sent["connectionType"] != "cellular3g" {
+		t.Fatalf("CDP latency/type = %v/%v, want 150/cellular3g", sent["latency"], sent["connectionType"])
 	}
 }
 
@@ -434,5 +487,29 @@ func TestBrowserRuntimeNewUserPolicyAdmissionPrecedesTargetInitialization(t *tes
 	}
 	if err := b.resetBrowserEvidence("native-test-version"); err != nil || b.evidence.cohort.Eligible() || b.evidence.cohort.NewUserPolicyApplied || b.evidence.cohort.UnavailableReason != "new_user_policy_unavailable" {
 		t.Fatal("unsupported cookie reset labeled applied")
+	}
+}
+
+func TestBrowserCohortRecordsUploadOnlyWhenAsymmetric(t *testing.T) {
+	var symmetric Browser
+	if err := symmetric.applyConfig(map[string]any{"web_network_simulation_mode": "preset", "web_network_simulation_preset": "lte"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := symmetric.cohortUploadKbps(); got != 0 {
+		t.Fatalf("symmetric cohort upload = %d, want 0 so the cohort keeps its bytes and digest", got)
+	}
+	var asymmetric Browser
+	if err := asymmetric.applyConfig(map[string]any{"web_network_simulation_mode": "preset", "web_network_simulation_preset": "5g_sub6"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := asymmetric.cohortUploadKbps(); got != 20000 {
+		t.Fatalf("5g_sub6 cohort upload = %d, want 20000", got)
+	}
+	var downloadOnly Browser
+	if err := downloadOnly.applyConfig(map[string]any{"web_network_simulation_mode": "custom", "web_network_simulation_download_kbps": float64(1600)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := downloadOnly.cohortUploadKbps(); got != -1 {
+		t.Fatalf("download-only cohort upload = %d, want -1 (unlimited), not 0 which reads as symmetric", got)
 	}
 }

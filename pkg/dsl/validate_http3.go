@@ -125,7 +125,7 @@ func http3TargetIssues(label, target, base string) []string {
 
 func http3ShapingIssues(web WebRuntimeConfig) []string {
 	shaped := func(n NetworkSimulationConfig) bool {
-		return strings.TrimSpace(n.Mode) != "" && httpprotocol.NetworkShapingActive(n.Mode, n.Preset, n.LatencyMs, n.BandwidthKbps, n.JitterMs, n.PacketLossPct)
+		return strings.TrimSpace(n.Mode) != "" && httpprotocol.NetworkShapingActive(n.Mode, n.Preset, n.LatencyMs, n.BandwidthKbps, n.DownloadKbps, n.UploadKbps, n.JitterMs, n.PacketLossPct)
 	}
 	var issues []string
 	scriptSim := web.NetworkSimulation

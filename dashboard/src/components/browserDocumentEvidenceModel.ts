@@ -7,7 +7,7 @@ import {
 const maxCount = 1e12
 const maxValue = 86_400_000
 const cohortFields = ['version', 'browser_version', 'platform', 'viewport_width', 'viewport_height', 'headless', 'mobile', 'touch',
-  'device_scale_factor', 'cpu_throttle_rate', 'network_latency_ms', 'network_bandwidth_kbps', 'shaping_applied',
+  'device_scale_factor', 'cpu_throttle_rate', 'network_latency_ms', 'network_bandwidth_kbps', 'network_upload_kbps', 'shaping_applied',
   'cache_enabled', 'cache_content_urls', 'check_newer_versions', 'new_user_policy', 'new_user_policy_applied', 'unavailable_reason'] as const
 const reasons = new Set(['not_exposed', 'unsupported', 'no_observation', 'no_interaction', 'hidden_before_paint', 'not_loaded',
   'frame_unavailable', 'document_unavailable', 'identity_capacity', 'source_censored', 'source_incomplete', 'measurement_capacity',
@@ -25,6 +25,17 @@ function assert(condition: boolean, message: string): asserts condition { if (!c
 function text(value: unknown, max = 128): value is string { return typeof value === 'string' && value.length <= max && new TextEncoder().encode(value).length <= max && !value.includes('\0') && !value.includes('\r') && !value.includes('\n') && !/[\uD800-\uDFFF]/u.test(value) }
 function finite(value: unknown, max = maxValue): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max }
 function count(value: unknown, max = maxCount): value is number { return finite(value, max) && Number.isSafeInteger(value) }
+/** The upload rate as a producer records it (BrowserRuntimeCohort.networkUploadCanonical): absent (or 0, which Go reads the same) for a symmetric link, never equal to the download, -1 (unlimited) only beside a limited download. */
+function canonicalUpload(download: number, upload: unknown): boolean {
+  if (upload === undefined || upload === 0) return true
+  if (upload === -1) return download > 0
+  return count(upload, 100_000_000) && upload !== download
+}
+/** A cohort field as Go decodes it: an explicit network_upload_kbps of 0 is the same symmetric link as an absent one, so it gets the same identity. */
+function cohortField(value: Record<string, unknown>, key: string): unknown {
+  const field = own(value, key)
+  return key === 'network_upload_kbps' && field === 0 ? undefined : field
+}
 function optionalReason(value: unknown): boolean { return value === undefined || value === '' || typeof value === 'string' && reasons.has(value) }
 
 function cohort(value: unknown): BrowserRuntimeCohort | null {
@@ -34,13 +45,14 @@ function cohort(value: unknown): BrowserRuntimeCohort | null {
   assert(count(value.viewport_width, 8192) && count(value.viewport_height, 8192) && value.viewport_width * value.viewport_height <= 16 * 1024 * 1024,
     'Malformed actual viewport.')
   assert(finite(value.device_scale_factor, 4) && finite(value.cpu_throttle_rate, 100) && count(value.network_latency_ms, 3_600_000)
-    && count(value.network_bandwidth_kbps, 100_000_000), 'Malformed applied runtime measurements.')
+    && count(value.network_bandwidth_kbps, 100_000_000) && canonicalUpload(value.network_bandwidth_kbps, own(value, 'network_upload_kbps')),
+    'Malformed applied runtime measurements.')
   assert(typeof value.shaping_applied === 'boolean' && typeof value.new_user_policy_applied === 'boolean'
     && typeof value.new_user_policy === 'string' && policies.has(value.new_user_policy) && optionalReason(value.unavailable_reason), 'Malformed runtime policy availability.')
   for (const key of ['headless', 'mobile', 'touch', 'cache_enabled', 'cache_content_urls', 'check_newer_versions']) {
     assert(own(value, key) === undefined || typeof own(value, key) === 'boolean', 'Malformed observed runtime policy.')
   }
-  return Object.fromEntries(cohortFields.filter(key => own(value, key) !== undefined).map(key => [key, own(value, key)])) as unknown as BrowserRuntimeCohort
+  return Object.fromEntries(cohortFields.filter(key => cohortField(value, key) !== undefined).map(key => [key, cohortField(value, key)])) as unknown as BrowserRuntimeCohort
 }
 export function browserCohortEligible(c: BrowserRuntimeCohort | null): boolean {
   return c !== null && c.browser_version !== '' && c.platform !== '' && c.viewport_width > 0 && c.viewport_height > 0

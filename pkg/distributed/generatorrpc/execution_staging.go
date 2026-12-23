@@ -1504,7 +1504,7 @@ func javaVuserDistributedContainmentError(capabilities protocol.RuntimeCapabilit
 
 func requiredRuntimeFeature(script *dsl.Script) string {
 	base := requiredBaseRuntimeFeature(script)
-	for _, feature := range append(append(append(dsl.RequiredMessagingRuntimeFeatures(script), dsl.RequiredCompositionRuntimeFeatures(script)...), dsl.RequiredBrowserRuntimeFeatures(script)...), dsl.RequiredHTTPRuntimeFeatures(script)...) {
+	for _, feature := range append(append(append(append(dsl.RequiredMessagingRuntimeFeatures(script), dsl.RequiredCompositionRuntimeFeatures(script)...), dsl.RequiredBrowserRuntimeFeatures(script)...), dsl.RequiredHTTPRuntimeFeatures(script)...), dsl.RequiredNetworkRuntimeFeatures(script)...) {
 		if base != "" {
 			base += "+"
 		}
@@ -1864,7 +1864,10 @@ func requiredProtocolRuntimeFeature(script *dsl.Script) string {
 		case "", dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, dsl.FeatureLRFidelityV1, FeatureControlParallelV1, FeatureMessageDetailCaptureV1, FeatureMessageDetailControlParallelV1,
 			// Process-level: checked by http3StagingError, not by the
 			// protocol instance's runtime capabilities.
-			dsl.FeatureNativeHTTP3V1, dsl.FeatureHTTP3UpgradeV1:
+			dsl.FeatureNativeHTTP3V1, dsl.FeatureHTTP3UpgradeV1,
+			// Process-level: every generator that knows the flag shapes
+			// both directions and resolves every preset.
+			dsl.FeatureNetworkLinksV1:
 		default:
 			external = append(external, feature)
 		}

@@ -24,6 +24,8 @@ var sharedConfigKeyCatalogPaths = map[string]string{
 	"web_network_simulation_mode":           "config.web_runtime.network_simulation.mode",
 	"web_network_simulation_preset":         "config.web_runtime.network_simulation.preset",
 	"web_network_simulation_bandwidth_kbps": "config.web_runtime.network_simulation.bandwidth_kbps",
+	"web_network_simulation_download_kbps":  "config.web_runtime.network_simulation.download_kbps",
+	"web_network_simulation_upload_kbps":    "config.web_runtime.network_simulation.upload_kbps",
 	"web_network_simulation_latency_ms":     "config.web_runtime.network_simulation.latency_ms",
 	// self_heal is a step-level replay switch, not a runtime setting row.
 	"self_heal": "",

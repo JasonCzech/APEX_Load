@@ -358,7 +358,7 @@ func browserCohortFields(c *protocol.BrowserRuntimeCohort) map[string]string {
 		"browser_version": c.BrowserVersion, "platform": c.Platform, "viewport": fmt.Sprintf("%dx%d", c.ViewportWidth, c.ViewportHeight),
 		"headless": optional(c.Headless), "mobile": optional(c.Mobile), "touch": optional(c.Touch),
 		"device_scale_factor": strconv.FormatFloat(c.DeviceScaleFactor, 'g', -1, 64), "cpu_throttle_rate": strconv.FormatFloat(c.CPUThrottleRate, 'g', -1, 64),
-		"network_latency_ms": strconv.Itoa(c.NetworkLatencyMS), "network_bandwidth_kbps": strconv.Itoa(c.NetworkBandwidthKbps), "shaping_applied": strconv.FormatBool(c.ShapingApplied),
+		"network_latency_ms": strconv.Itoa(c.NetworkLatencyMS), "network_bandwidth_kbps": cohortBandwidthText(c), "shaping_applied": strconv.FormatBool(c.ShapingApplied),
 		"cache_enabled": optional(c.CacheEnabled), "cache_content_urls": optional(c.CacheContentURLs), "check_newer_versions": optional(c.CheckNewerVersions),
 		"new_user_policy": c.NewUserPolicy, "new_user_policy_applied": strconv.FormatBool(c.NewUserPolicyApplied), "unavailable_reason": c.UnavailableReason,
 	}
@@ -404,4 +404,18 @@ func rcaBrowserScriptChangedGroups(current, candidate rca.WorkloadKey, currentMa
 		}
 	}
 	return changed
+}
+
+// cohortBandwidthText is a cohort's bandwidth as compared and shown: the one
+// rate of a symmetric link (as before upload rates were recorded), else
+// "<download>/<upload>" with 0 for an unlimited direction.
+func cohortBandwidthText(c *protocol.BrowserRuntimeCohort) string {
+	switch {
+	case c.NetworkUploadKbps == 0:
+		return strconv.Itoa(c.NetworkBandwidthKbps)
+	case c.NetworkUploadKbps < 0:
+		return strconv.Itoa(c.NetworkBandwidthKbps) + "/0"
+	default:
+		return strconv.Itoa(c.NetworkBandwidthKbps) + "/" + strconv.Itoa(c.NetworkUploadKbps)
+	}
 }

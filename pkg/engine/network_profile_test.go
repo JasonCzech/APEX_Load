@@ -103,8 +103,9 @@ func TestVuserProtoConfigShapesProfilesSavedWithoutMode(t *testing.T) {
 		preset, _ := cfg["web_network_simulation_preset"].(string)
 		latency := protocol.ConfigInt(cfg, "web_network_simulation_latency_ms")
 		bandwidth := protocol.ConfigInt(cfg, "web_network_simulation_bandwidth_kbps")
-		gotLatency, gotBandwidth := httpcontract.ResolveNetworkProfile(mode, preset, latency, bandwidth)
-		if gotLatency != want[0] || gotBandwidth != want[1] {
+		link := httpcontract.ResolveNetworkLink(mode, preset, latency, bandwidth, protocol.ConfigInt(cfg, "web_network_simulation_download_kbps"), protocol.ConfigInt(cfg, "web_network_simulation_upload_kbps"))
+		gotLatency, gotBandwidth := link.LatencyMS, link.DownloadKbps
+		if gotLatency != want[0] || gotBandwidth != want[1] || link.UploadKbps != want[1] {
 			t.Fatalf("vuser %d (%v): resolved latency/bandwidth = %d/%d, want %d/%d", id, cfg["web_network_profile_label"], gotLatency, gotBandwidth, want[0], want[1])
 		}
 	}
@@ -144,15 +145,49 @@ func TestBuildProtoConfigShapesNetworkSimulationSavedWithoutMode(t *testing.T) {
 	}{
 		{"latency only", dsl.NetworkSimulationConfig{LatencyMs: 300}, [2]int{300, 0}},
 		{"preset only", dsl.NetworkSimulationConfig{Preset: "dsl"}, [2]int{50, 1536}},
+		{"download only", dsl.NetworkSimulationConfig{DownloadKbps: 1600}, [2]int{0, 1600}},
 	} {
 		script := &dsl.Script{Config: dsl.ScriptConfig{BaseURL: "https://x", WebRuntime: dsl.WebRuntimeConfig{NetworkSimulation: tc.sim}}}
 		cfg := buildProtoConfig(script)
 		mode, _ := cfg["web_network_simulation_mode"].(string)
 		preset, _ := cfg["web_network_simulation_preset"].(string)
-		gotLatency, gotBandwidth := httpcontract.ResolveNetworkProfile(mode, preset,
-			protocol.ConfigInt(cfg, "web_network_simulation_latency_ms"), protocol.ConfigInt(cfg, "web_network_simulation_bandwidth_kbps"))
+		link := httpcontract.ResolveNetworkLink(mode, preset,
+			protocol.ConfigInt(cfg, "web_network_simulation_latency_ms"), protocol.ConfigInt(cfg, "web_network_simulation_bandwidth_kbps"),
+			protocol.ConfigInt(cfg, "web_network_simulation_download_kbps"), protocol.ConfigInt(cfg, "web_network_simulation_upload_kbps"))
+		gotLatency, gotBandwidth := link.LatencyMS, link.DownloadKbps
 		if gotLatency != tc.want[0] || gotBandwidth != tc.want[1] {
 			t.Fatalf("%s: mode %q resolved latency/bandwidth = %d/%d, want %d/%d", tc.name, mode, gotLatency, gotBandwidth, tc.want[0], tc.want[1])
 		}
+	}
+}
+
+func TestNetworkProfileLayersDirectionsOverScriptValues(t *testing.T) {
+	base := map[string]any{
+		"web_network_simulation_mode":          "custom",
+		"web_network_simulation_download_kbps": float64(50000),
+		"web_network_simulation_upload_kbps":   float64(9000),
+		"web_network_profiles": []dsl.NetworkProfileWeight{
+			{Name: "slow", Weight: 1, NetworkSimulationConfig: dsl.NetworkSimulationConfig{BandwidthKbps: 1000, UploadKbps: 200}},
+		},
+	}
+	cfg := vuserProtoConfig(base, 0)
+	link := httpcontract.ResolveNetworkLink(cfg["web_network_simulation_mode"].(string), "", 0,
+		protocol.ConfigInt(cfg, "web_network_simulation_bandwidth_kbps"),
+		protocol.ConfigInt(cfg, "web_network_simulation_download_kbps"),
+		protocol.ConfigInt(cfg, "web_network_simulation_upload_kbps"))
+	// Values layer one by one, as runtime overrides do: the script's download
+	// still wins over the row's shared bandwidth; the row's own upload wins.
+	if link.DownloadKbps != 50000 || link.UploadKbps != 200 {
+		t.Fatalf("download/upload = %d/%d kbps, want 50000 (script) and 200 (row)", link.DownloadKbps, link.UploadKbps)
+	}
+}
+
+func TestNetworkProfileLabelNamesDirections(t *testing.T) {
+	got := networkProfileLabel(dsl.NetworkSimulationConfig{Mode: "custom", DownloadKbps: 1600, UploadKbps: 768, LatencyMs: 150})
+	if got != "custom:down=1600kbps,up=768kbps,latency=150ms" {
+		t.Fatalf("label = %q", got)
+	}
+	if got := networkProfileLabel(dsl.NetworkSimulationConfig{Mode: "preset", Preset: "3g"}); got != "preset:3g" {
+		t.Fatalf("preset label = %q", got)
 	}
 }

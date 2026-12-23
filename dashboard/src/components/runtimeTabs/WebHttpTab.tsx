@@ -12,7 +12,7 @@ import { ScriptValueInheritText } from '../runtime-settings/inheritedScriptValue
 import { useInheritedScriptValueAt, useInheritsUnknownScriptValue } from '../runtime-settings/inheritedScriptValueState'
 import ContentCheckRows from './ContentCheckRows'
 import { ParsedDraftInput, ParsedDraftTextarea } from '../ParsedDraftText'
-import { networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
+import { NETWORK_PRESET_OPTIONS, networkSimulationModeChosen, withImpliedNetworkSimulationMode } from './networkProfileModel'
 import { formatKeyValues, formatList, inheritLabel, inheritedPlaceholder as inh, parseIntegerInput, parseKeyValues, parseList } from '../runtimeFieldParsers'
 import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/generated/runtimeConfigCatalog'
 import { storedValueNotSupportedLabel } from '../protocolRuntimeOptions'
@@ -46,13 +46,6 @@ const STREAMING_BANDWIDTH_ESTIMATION_OPTIONS = [
 // The transforms pkg/dsl/validate.go isAllowedDataFormattingTransform accepts
 // (WebHttpTab.test.tsx reads that list), in its order.
 const DATA_FORMATTING_TRANSFORM_TYPES = ['base64', 'gzip', 'json_to_xml', 'xml_to_json', 'url_decode', 'url_encode', 'html_unescape', 'html_escape'] as const
-
-const NETWORK_SIMULATION_PRESET_OPTIONS = [
-  { value: '56k', label: '56k modem' },
-  { value: 'dsl', label: 'DSL' },
-  { value: 't1', label: 'T1' },
-  { value: '10mbps', label: '10 Mbps' },
-] as const
 
 /** A whole number of seconds (Go int), named and bounded by the catalog. */
 const STREAMING_BUFFER_FIELD = runtimeConfigField('web_runtime.streaming.buffer_size_seconds')
@@ -125,7 +118,7 @@ function InheritedUnitNote({ testId, inheritedCount, noun, listed, ownCount, ent
 }
 
 const NETWORK_SIMULATION_PATH = 'web_runtime.network_simulation.'
-const NETWORK_SIMULATION_LEAVES = ['mode', 'preset', 'bandwidth_kbps', 'latency_ms', 'jitter_ms', 'packet_loss_pct'] as const satisfies ReadonlyArray<keyof NetworkSimulationConfig>
+const NETWORK_SIMULATION_LEAVES = ['mode', 'preset', 'bandwidth_kbps', 'download_kbps', 'upload_kbps', 'latency_ms', 'jitter_ms', 'packet_loss_pct'] as const satisfies ReadonlyArray<keyof NetworkSimulationConfig>
 
 /**
  * The network simulation a mode-less profile row layers onto, leaf by leaf:
@@ -359,11 +352,13 @@ export default function WebHttpTab({ web, inheritedWeb, setWeb, overridden, rese
         {wrap('network_simulation.preset', 'Preset', <label key="network_simulation.preset" data-inherit-path="web_runtime.network_simulation.preset">
           <span>Preset</span>
           <select className="settings-input" value={web?.network_simulation?.preset || ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, preset: event.target.value || undefined }, web?.network_simulation, modeChosen) })}>
-            <option value="">{inheritLabel(inheritedWeb?.network_simulation?.preset, NETWORK_SIMULATION_PRESET_OPTIONS)}</option>
-            {NETWORK_SIMULATION_PRESET_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            <option value="">{inheritLabel(inheritedWeb?.network_simulation?.preset, NETWORK_PRESET_OPTIONS)}</option>
+            {NETWORK_PRESET_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>)}
         {wrap('network_simulation.bandwidth_kbps', 'Bandwidth (kbps)', <label key="network_simulation.bandwidth_kbps" data-inherit-path="web_runtime.network_simulation.bandwidth_kbps"><span>Bandwidth (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.bandwidth_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, bandwidth_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.bandwidth_kbps)} /></label>)}
+        {wrap('network_simulation.download_kbps', 'Download (kbps)', <label key="network_simulation.download_kbps" data-inherit-path="web_runtime.network_simulation.download_kbps"><span>Download (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.download_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, download_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.download_kbps)} /></label>)}
+        {wrap('network_simulation.upload_kbps', 'Upload (kbps)', <label key="network_simulation.upload_kbps" data-inherit-path="web_runtime.network_simulation.upload_kbps"><span>Upload (kbps)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.upload_kbps ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, upload_kbps: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.upload_kbps)} /></label>)}
         {wrap('network_simulation.latency_ms', 'Latency (ms)', <label key="network_simulation.latency_ms" data-inherit-path="web_runtime.network_simulation.latency_ms"><span>Latency (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.latency_ms ?? ''} onChange={event => patchWeb({ network_simulation: withImpliedNetworkSimulationMode({ ...web?.network_simulation, latency_ms: event.target.value === '' ? undefined : Number(event.target.value) }, web?.network_simulation, modeChosen) })} placeholder={inh(inheritedWeb?.network_simulation?.latency_ms)} /><DurationHint valueMs={web?.network_simulation?.latency_ms} /></label>)}
         {wrap('network_simulation.jitter_ms', 'Jitter (ms)', <label key="network_simulation.jitter_ms" data-inherit-path="web_runtime.network_simulation.jitter_ms"><span>Jitter (ms)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.jitter_ms ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, jitter_ms: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.jitter_ms)} /><DurationHint valueMs={web?.network_simulation?.jitter_ms} /></label>)}
         {wrap('network_simulation.packet_loss_pct', 'Packet loss (%)', <label key="network_simulation.packet_loss_pct" data-inherit-path="web_runtime.network_simulation.packet_loss_pct"><span>Packet loss (%)</span><input className="settings-input" type="number" min={0} value={web?.network_simulation?.packet_loss_pct ?? ''} onChange={event => patchWeb({ network_simulation: { ...web?.network_simulation, packet_loss_pct: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder={inh(inheritedWeb?.network_simulation?.packet_loss_pct)} /></label>)}

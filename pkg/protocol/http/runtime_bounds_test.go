@@ -69,6 +69,8 @@ func TestHTTPInitRejectsUnboundedSimulationControls(t *testing.T) {
 		{"web_network_simulation_latency_ms": float64(MaxConfiguredTimeout/time.Millisecond) + 1},
 		{"web_network_simulation_jitter_ms": float64(MaxConfiguredTimeout/time.Millisecond) + 1},
 		{"web_network_simulation_bandwidth_kbps": MaxConfiguredNetworkKbps + 1},
+		{"web_network_simulation_download_kbps": MaxConfiguredNetworkKbps + 1},
+		{"web_network_simulation_upload_kbps": -1},
 		{"web_network_simulation_packet_loss_pct": math.NaN()},
 		{"web_streaming_buffer_size_seconds": int(MaxConfiguredStreamBuffer/time.Second) + 1},
 		{"web_streaming_fixed_bitrate_kbps": MaxConfiguredStreamKbps + 1},

@@ -1153,7 +1153,7 @@ export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
   LogConfig: 'error_buffer_bytes extended_options level max_response_bytes on_error_only redact_run_evidence',
   MessageDetailConfig: 'include_resources max_item_bytes max_items max_total_bytes mode sample_rate',
   NetworkConfig: 'address base_dn from host password port subprotocol timeout_ms tls to username',
-  NetworkSimulationConfig: 'bandwidth_kbps jitter_ms latency_ms mode packet_loss_pct preset',
+  NetworkSimulationConfig: 'bandwidth_kbps download_kbps jitter_ms latency_ms mode packet_loss_pct preset upload_kbps',
   PacingConfig: 'arrival_process burstiness delay_ms interval_ms max_delay_ms max_interval_ms min_delay_ms min_interval_ms quota:QuotaPacingConfig rate_stages seed tps type',
   ProtocolMixExpectation: 'max_fallback_ratio max_quic_failure_ratio min_samples',
   ProxyConfig: 'no_proxy pac_url password url username',

@@ -671,9 +671,15 @@ func networkProfileLabel(config dsl.NetworkSimulationConfig) string {
 		}
 		return "preset"
 	case "custom":
-		parts := make([]string, 0, 4)
+		parts := make([]string, 0, 6)
 		if config.BandwidthKbps > 0 {
 			parts = append(parts, fmt.Sprintf("bandwidth=%dkbps", config.BandwidthKbps))
+		}
+		if config.DownloadKbps > 0 {
+			parts = append(parts, fmt.Sprintf("down=%dkbps", config.DownloadKbps))
+		}
+		if config.UploadKbps > 0 {
+			parts = append(parts, fmt.Sprintf("up=%dkbps", config.UploadKbps))
 		}
 		if config.LatencyMs > 0 {
 			parts = append(parts, fmt.Sprintf("latency=%dms", config.LatencyMs))

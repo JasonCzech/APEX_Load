@@ -8,6 +8,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/protocol/browsercontract"
+	"github.com/jasonczech/apexload/pkg/protocol/httpcontract"
 	"github.com/jasonczech/apexload/pkg/selector"
 	playwright "github.com/mxschmitt/playwright-go"
 )
@@ -127,6 +128,8 @@ func (b *Browser) applyDefaultConfig() {
 	b.networkMode = ""
 	b.networkPreset = ""
 	b.networkBandwidthKB = 0
+	b.networkDownloadKB = 0
+	b.networkUploadKB = 0
 	b.networkLatencyMS = 0
 	b.downloadResources = browsercontract.DefaultDownloadResources
 	b.slowMo = 0
@@ -243,6 +246,12 @@ func (b *Browser) applyConfigOverrides(config map[string]any) {
 	}
 	if networkBandwidthKB := protocol.ConfigInt(config, "web_network_simulation_bandwidth_kbps"); networkBandwidthKB > 0 {
 		b.networkBandwidthKB = networkBandwidthKB
+	}
+	if networkDownloadKB := protocol.ConfigInt(config, "web_network_simulation_download_kbps"); networkDownloadKB > 0 {
+		b.networkDownloadKB = networkDownloadKB
+	}
+	if networkUploadKB := protocol.ConfigInt(config, "web_network_simulation_upload_kbps"); networkUploadKB > 0 {
+		b.networkUploadKB = networkUploadKB
 	}
 	if networkLatencyMS := protocol.ConfigInt(config, "web_network_simulation_latency_ms"); networkLatencyMS > 0 {
 		b.networkLatencyMS = networkLatencyMS
@@ -429,8 +438,10 @@ func (b *Browser) validateResourceConfig() error {
 	if b.networkLatencyMS < 0 || b.networkLatencyMS > int(MaxConfiguredBrowserDelay/time.Millisecond) {
 		return fmt.Errorf("browser network latency must be between 0 and %d milliseconds", MaxConfiguredBrowserDelay/time.Millisecond)
 	}
-	if b.networkBandwidthKB < 0 || b.networkBandwidthKB > MaxConfiguredNetworkKbps {
-		return fmt.Errorf("browser network bandwidth must be between 0 and %d Kbps", MaxConfiguredNetworkKbps)
+	for _, kbps := range []int{b.networkBandwidthKB, b.networkDownloadKB, b.networkUploadKB} {
+		if kbps < 0 || kbps > MaxConfiguredNetworkKbps {
+			return fmt.Errorf("browser network bandwidth must be between 0 and %d Kbps", MaxConfiguredNetworkKbps)
+		}
 	}
 	return nil
 }
@@ -539,31 +550,53 @@ func (b *Browser) applyConfiguredDeviceProfile() error {
 	return nil
 }
 
+// applyResolvedNetworkProfile fills a preset's values into whatever the
+// configuration left unset: explicit values beat the preset. A direction takes
+// the preset's rate only when neither its own rate nor the shared bandwidth
+// was given.
 func (b *Browser) applyResolvedNetworkProfile() {
 	if b.networkMode != "preset" {
 		return
 	}
-	latencyMS, bandwidthKbps := resolveBrowserNetworkProfile(b.networkPreset, b.networkLatencyMS, b.networkBandwidthKB)
-	if b.networkLatencyMS <= 0 {
-		b.networkLatencyMS = latencyMS
+	link, ok := httpcontract.NetworkPreset(b.networkPreset)
+	if !ok {
+		return
 	}
-	if b.networkBandwidthKB <= 0 {
-		b.networkBandwidthKB = bandwidthKbps
+	if b.networkLatencyMS <= 0 {
+		b.networkLatencyMS = link.LatencyMS
+	}
+	if b.networkBandwidthKB <= 0 && b.networkDownloadKB <= 0 {
+		b.networkDownloadKB = link.DownloadKbps
+	}
+	if b.networkBandwidthKB <= 0 && b.networkUploadKB <= 0 {
+		b.networkUploadKB = link.UploadKbps
 	}
 }
 
-func resolveBrowserNetworkProfile(preset string, latencyMS, bandwidthKbps int) (int, int) {
-	switch strings.ToLower(strings.TrimSpace(preset)) {
-	case "56k":
-		return 120, 56
-	case "dsl":
-		return 50, 1536
-	case "t1":
-		return 20, 1544
-	case "4g", "10mbps":
-		return 5, 10240
+// networkDownloadKbps and networkUploadKbps are the rates each direction is
+// emulated at: its own rate when set, otherwise the shared bandwidth.
+func (b *Browser) networkDownloadKbps() int {
+	return httpcontract.DirectionKbps(b.networkDownloadKB, b.networkBandwidthKB)
+}
+
+func (b *Browser) networkUploadKbps() int {
+	return httpcontract.DirectionKbps(b.networkUploadKB, b.networkBandwidthKB)
+}
+
+// cohortUploadKbps is the upload rate a document cohort records: zero when it
+// equals the download rate, which the cohort's bandwidth already records, and
+// -1 when the upload is unlimited while the download is limited (zero would
+// read as symmetric).
+func (b *Browser) cohortUploadKbps() int {
+	upload := b.networkUploadKbps()
+	switch {
+	case upload == b.networkDownloadKbps():
+		return 0
+	case upload <= 0:
+		return -1
+	default:
+		return upload
 	}
-	return latencyMS, bandwidthKbps
 }
 
 func (b *Browser) applyDeviceProfile(profile DeviceProfile) {

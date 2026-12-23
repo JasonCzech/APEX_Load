@@ -396,11 +396,13 @@ config.web_runtime.download_filters.hosts	browser,http,java_http,soap
 config.web_runtime.download_filters.mode	browser,http,java_http,soap
 config.web_runtime.network_profiles	http,java_http,soap
 config.web_runtime.network_simulation.bandwidth_kbps	browser,http,java_http,soap
+config.web_runtime.network_simulation.download_kbps	browser,http,java_http,soap
 config.web_runtime.network_simulation.jitter_ms	http,java_http,soap
 config.web_runtime.network_simulation.latency_ms	browser,http,java_http,soap
 config.web_runtime.network_simulation.mode	browser,http,java_http,soap
 config.web_runtime.network_simulation.packet_loss_pct	http,java_http,soap
 config.web_runtime.network_simulation.preset	browser,http,java_http,soap
+config.web_runtime.network_simulation.upload_kbps	browser,http,java_http,soap
 config.web_runtime.source_ips	http,java_http,soap
 config.web_runtime.streaming.bandwidth_estimation	http,java_http,soap
 config.web_runtime.streaming.buffer_size_seconds	http,java_http,soap

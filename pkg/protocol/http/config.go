@@ -83,6 +83,8 @@ func validateHTTPRuntimeConfigBounds(config map[string]any) error {
 		max  int64
 	}{
 		{name: "web_network_simulation_bandwidth_kbps", max: MaxConfiguredNetworkKbps},
+		{name: "web_network_simulation_download_kbps", max: MaxConfiguredNetworkKbps},
+		{name: "web_network_simulation_upload_kbps", max: MaxConfiguredNetworkKbps},
 		{name: "web_streaming_buffer_size_seconds", max: int64(MaxConfiguredStreamBuffer / time.Second)},
 		{name: "web_streaming_fixed_bitrate_kbps", max: MaxConfiguredStreamKbps},
 	} {
@@ -341,18 +343,25 @@ func applyNetworkSimulation(transport *http.Transport, config map[string]any) {
 func parseNetworkSimulationProfile(config map[string]any) networkSimulationProfile {
 	mode, _ := config["web_network_simulation_mode"].(string)
 	preset, _ := config["web_network_simulation_preset"].(string)
-	latencyMS, bandwidthKbps := resolveNetworkProfile(mode, preset, protocol.ConfigInt(config, "web_network_simulation_latency_ms"), protocol.ConfigInt(config, "web_network_simulation_bandwidth_kbps"))
+	link := resolveNetworkLink(config, mode, preset)
 	return networkSimulationProfile{
-		latency:          time.Duration(latencyMS) * time.Millisecond,
-		jitter:           time.Duration(protocol.ConfigInt(config, "web_network_simulation_jitter_ms")) * time.Millisecond,
-		bandwidthBytesPS: bandwidthBytesPerSecond(bandwidthKbps),
-		packetLossPct:    protocol.ConfigFloat(config, "web_network_simulation_packet_loss_pct"),
-		randFloat64:      defaultRandFloat64,
+		latency:         time.Duration(link.LatencyMS) * time.Millisecond,
+		jitter:          time.Duration(protocol.ConfigInt(config, "web_network_simulation_jitter_ms")) * time.Millisecond,
+		downloadBytesPS: bandwidthBytesPerSecond(link.DownloadKbps),
+		uploadBytesPS:   bandwidthBytesPerSecond(link.UploadKbps),
+		packetLossPct:   protocol.ConfigFloat(config, "web_network_simulation_packet_loss_pct"),
+		randFloat64:     defaultRandFloat64,
 	}
 }
 
-func resolveNetworkProfile(mode, preset string, latencyMS, bandwidthKbps int) (int, int) {
-	return httpcontract.ResolveNetworkProfile(mode, preset, latencyMS, bandwidthKbps)
+// resolveNetworkLink resolves the configured network simulation the way the
+// shaper applies it (httpcontract.ResolveNetworkLink).
+func resolveNetworkLink(config map[string]any, mode, preset string) httpcontract.NetworkLink {
+	return httpcontract.ResolveNetworkLink(mode, preset,
+		protocol.ConfigInt(config, "web_network_simulation_latency_ms"),
+		protocol.ConfigInt(config, "web_network_simulation_bandwidth_kbps"),
+		protocol.ConfigInt(config, "web_network_simulation_download_kbps"),
+		protocol.ConfigInt(config, "web_network_simulation_upload_kbps"))
 }
 
 func bandwidthBytesPerSecond(kbps int) int {

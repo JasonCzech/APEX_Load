@@ -406,6 +406,59 @@ the run defaults as inherited. A run-wide setting outside the cards, such as a
 request timeout, TLS or SOAP fault handling, goes in the scenario's runtime
 defaults or in each group's run overrides.
 
+## Network Speed Simulation
+
+`config.web_runtime.network_simulation` shapes HTTP connections and emulates the
+network in Chromium browsers. Presets come from one table
+(`httpcontract.NetworkPresetNames`), which validation, the catalog, HTTP shaping
+and browser emulation all read:
+
+| Preset | Download kbps | Upload kbps | Latency ms |
+| --- | --- | --- | --- |
+| `56k` | 56 | 56 | 120 |
+| `dsl` | 1,536 | 1,536 | 50 |
+| `t1` | 1,544 | 1,544 | 20 |
+| `10mbps` | 10,240 | 10,240 | 5 |
+| `3g` | 1,600 | 768 | 150 |
+| `4g` | 9,000 | 9,000 | 85 |
+| `lte` | 12,000 | 12,000 | 35 |
+| `5g_sub6` | 100,000 | 20,000 | 20 |
+| `5g_mmwave` | 1,000,000 | 50,000 | 10 |
+| `fiber` | 1,000,000 | 1,000,000 | 2 |
+
+- Custom mode takes `bandwidth_kbps` for both directions; `download_kbps` and
+  `upload_kbps` each win over it for their own direction. HTTP preset mode uses
+  the preset's numbers and ignores explicit values. Browser emulation keeps any
+  explicit rate or latency over the preset, direction by direction, so values
+  left in a block (or inherited) when it switches to a preset still change what
+  a browser runs; clear them to run the preset as listed.
+- Rates apply **per connection and per direction**, not per VUser: a VUser with
+  six HTTP/1.1 connections can move six times the preset rate in total.
+- HTTP adds the latency once on the request and once on the response, so a
+  request and its response wait about twice the value. Chromium receives it as
+  the CDP `latency` value, a single minimum per request, so a browser waits
+  about the value once. `4g` was an undocumented browser alias
+  of `10mbps`; it is now a real preset with the values above.
+- Values layer one by one in network-profile mix rows and in scenario or group
+  overrides that list their fields (the dashboard's): a `download_kbps` or
+  `upload_kbps` set at the script level still wins over a lower layer's
+  `bandwidth_kbps`. To change a direction the script sets, set that direction in
+  the row or override. An override row that does not list its fields (an older
+  or compact API row) replaces `network_simulation` as a whole.
+- Generators advertise `network_links_v1` when they resolve the `3g` to `fiber`
+  presets and shape each direction. A group whose effective settings (script,
+  network-profile mix rows, scenario or group overrides) name one of those
+  presets or set `download_kbps` or `upload_kbps` is placed only on such
+  generators; an older generator would refuse the preset or silently ignore the
+  direction rates. Values count only where their mode applies them: in preset
+  mode a new preset or a direction rate, in custom mode a direction rate (not a
+  preset left over from preset mode), in max mode nothing. A network-profile
+  row naming a new preset counts in any mode, because an older generator
+  refuses the row. Evacuation moves such a group only to a surviving generator
+  that advertises `network_links_v1` (and every other feature the group
+  needs), and refuses the evacuation when none does. The four older presets and
+  `bandwidth_kbps` alone run on any generator.
+
 ## Streaming And Media Decision
 
 Streaming/media playback settings (`mode`, `buffer_size_seconds`, `fixed_bitrate_kbps`, `bandwidth_estimation`) are `executed` for HTTP scripts. APEX Load maps imported playback mode, buffer, bitrate, and bandwidth-estimation settings into media-like response pacing so fixed bitrate playback, startup buffering, and adaptive bandwidth estimates affect action duration and transfer telemetry. The operational keys real VuGen writes in `[Streaming]` (`StreamTimeout`, `StreamRetryTime`, `StreamSeekMethod`) have no execution path and are classified `compatibility_only`; `StreamLog`/`SaveStreamSnapshot` are VuGen diagnostics and classify `non_applicable`.
@@ -527,7 +580,7 @@ Code-owned source of truth: `pkg/convert/enterprisearchive/rts_support.go`. Publ
 | Additional Attributes | Arbitrary RTS name/value metadata | `config.web_runtime.additional_attributes` | Compatibility-only |
 | Download Filters | Allow list / block list hosts | `config.web_runtime.download_filters.*` | Executed |
 | Content Check | Global required/forbidden text checks | `config.web_runtime.content_checks[]` | Executed |
-| Network Speed Simulation | Preset and custom bandwidth/latency | `config.web_runtime.network_simulation.*` | Executed |
+| Network Speed Simulation | Preset (including 3G, 4G, LTE, 5G and fiber) and custom bandwidth/latency, with separate download and upload rates | `config.web_runtime.network_simulation.*` | Executed |
 | Streaming | Adaptive vs fixed mode, buffer, bitrate, bandwidth estimation | `config.web_runtime.streaming.*` | Executed |
 | Data Formatting | Auto-detect DFEs, transform chain | `config.web_runtime.data_formatting.*` | Executed |
 | Replay engine mode | WinInet / process-vs-thread | N/A | Non-applicable |
