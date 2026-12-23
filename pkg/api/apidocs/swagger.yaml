@@ -22409,6 +22409,17 @@ paths:
                                 type: string
                         engine:
                           type: string
+                        errors:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              change:
+                                type: string
+                              details:
+                                type: array
+                                items:
+                                  type: string
                         hypotheses:
                           type: array
                           items:
@@ -581313,6 +581324,20 @@ paths:
                             - status
                       engine:
                         type: string
+                      errors:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            change:
+                              type: string
+                            details:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - change
+                            - details
                       hypotheses:
                         type: array
                         items:
@@ -584047,11 +584072,37 @@ paths:
                             end:
                               type: string
                               format: date-time
+                            errors:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             evidence:
                               type: array
                               items:
                                 type: object
                                 additionalProperties: true
+                            first_failure:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                at:
+                                  type: string
+                                  format: date-time
+                                class:
+                                  type: string
+                                event_id:
+                                  type: string
+                                signature:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - class
+                              nullable: true
                             id:
                               type: string
                             level:
@@ -584071,6 +584122,8 @@ paths:
                             scope:
                               type: string
                             series:
+                              type: string
+                            success_shift:
                               type: string
                             unit:
                               type: string
@@ -585601,11 +585654,37 @@ paths:
                             end:
                               type: string
                               format: date-time
+                            errors:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             evidence:
                               type: array
                               items:
                                 type: object
                                 additionalProperties: true
+                            first_failure:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                at:
+                                  type: string
+                                  format: date-time
+                                class:
+                                  type: string
+                                event_id:
+                                  type: string
+                                signature:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - class
+                              nullable: true
                             id:
                               type: string
                             level:
@@ -585625,6 +585704,8 @@ paths:
                             scope:
                               type: string
                             series:
+                              type: string
+                            success_shift:
                               type: string
                             unit:
                               type: string
@@ -586705,11 +586786,37 @@ paths:
                             end:
                               type: string
                               format: date-time
+                            errors:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             evidence:
                               type: array
                               items:
                                 type: object
                                 additionalProperties: true
+                            first_failure:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                at:
+                                  type: string
+                                  format: date-time
+                                class:
+                                  type: string
+                                event_id:
+                                  type: string
+                                signature:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - class
+                              nullable: true
                             id:
                               type: string
                             level:
@@ -586729,6 +586836,8 @@ paths:
                             scope:
                               type: string
                             series:
+                              type: string
+                            success_shift:
                               type: string
                             unit:
                               type: string
@@ -588669,11 +588778,37 @@ paths:
                             end:
                               type: string
                               format: date-time
+                            errors:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             evidence:
                               type: array
                               items:
                                 type: object
                                 additionalProperties: true
+                            first_failure:
+                              type: object
+                              properties:
+                                action:
+                                  type: string
+                                at:
+                                  type: string
+                                  format: date-time
+                                class:
+                                  type: string
+                                event_id:
+                                  type: string
+                                signature:
+                                  type: string
+                                status_code:
+                                  type: integer
+                                  format: int64
+                              required:
+                                - at
+                                - class
+                              nullable: true
                             id:
                               type: string
                             level:
@@ -588693,6 +588828,8 @@ paths:
                             scope:
                               type: string
                             series:
+                              type: string
+                            success_shift:
                               type: string
                             unit:
                               type: string

@@ -216,11 +216,13 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	if limit >= 0 {
 		limit = max(0, limit-len(transactions.series))
 	}
-	var own, detail []rca.Series
+	var own, detail, failures []rca.Series
 	ownDropped := 0
 	if rows != nil {
 		var cut []rca.Limitation
 		own, detail, cut = rows.dependencies.series()
+		input.Limitations = append(input.Limitations, cut...)
+		failures, cut = rows.errors.series()
 		input.Limitations = append(input.Limitations, cut...)
 		if limit >= 0 {
 			if ownDropped = max(0, len(own)-limit); ownDropped > 0 {
@@ -271,7 +273,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 	}
 	// One record of what the budget cut, across every kind of series.
 	budgeter.Series(len(transactions.series) + transactions.droppedSeries + len(own) + ownDropped + len(monitors.series) + monitors.droppedSeries + len(jointSeries) + jointDropped + len(devices.series) + devices.droppedSeries)
-	input.Series = slices.Concat(transactions.list(), own, monitors.list(), jointSeries, devices.list(), detail, actionDetail)
+	input.Series = slices.Concat(transactions.list(), own, monitors.list(), jointSeries, devices.list(), detail, failures, actionDetail)
 	if budget.MaxSeries > 0 {
 		var dropped []rca.Series
 		input.Series, dropped = trimRCAYieldingSeries(input.Series, budget.MaxSeries)

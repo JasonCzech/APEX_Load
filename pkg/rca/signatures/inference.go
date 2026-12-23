@@ -42,4 +42,5 @@ var RateLimited = Signature{
 	Symptoms:      symptomsOfInference,
 	Competing:     []string{"inference_queueing", "pool_exhaustion", "retries"},
 	Falsification: "provider rate-limit, throttle and PTU utilization indicators stay within their baselines through the window",
+	ErrorClasses:  []string{ErrorsRateLimited},
 }

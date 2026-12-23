@@ -122,8 +122,12 @@ func (e *StepEvidence) within(spans []timeSpan) []bool {
 	if e == nil {
 		return nil
 	}
-	out := make([]bool, len(e.Windows))
-	for i, w := range e.Windows {
+	return windowsWithin(e.Windows, spans)
+}
+
+func windowsWithin(windows []StepWindow, spans []timeSpan) []bool {
+	out := make([]bool, len(windows))
+	for i, w := range windows {
 		middle := w.Start.Add(w.End.Sub(w.Start) / 2)
 		// Spans are in time order.
 		at := sort.Search(len(spans), func(j int) bool { return spans[j].to.After(middle) })

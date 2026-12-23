@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -48,6 +49,8 @@ type ReportRootCause struct {
 	Coverage        []rca.Coverage              `json:"coverage,omitempty"`
 	// Contributions say which steps account for each transaction's change.
 	Contributions []ReportStepContributions `json:"contributions,omitempty"`
+	// Errors say what failed behind each change.
+	Errors []ReportErrorStructure `json:"errors,omitempty"`
 	// Considered is what every signature concluded for each symptom.
 	Considered  []ReportConsideredCauses `json:"considered,omitempty"`
 	Limitations []string                 `json:"limitations,omitempty"`
@@ -77,17 +80,94 @@ func reportStepContributions(anomalies []rca.Anomaly) []ReportStepContributions 
 		if len(a.Contributions) == 0 {
 			continue
 		}
-		against := "earlier intervals at the same load"
-		if a.Contributions[0].Basis == rca.ContributionBaselineRun {
-			against = "the baseline run"
-		}
-		item := ReportStepContributions{Change: fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), against)}
+		item := ReportStepContributions{Change: rcaChangeText(a)}
 		for _, c := range a.Contributions {
 			item.Steps = append(item.Steps, rcaContributionText(c, strings.HasSuffix(a.Series, "/error_rate")))
 		}
 		out = append(out, item)
 	}
 	return out
+}
+
+// rcaChangeText names an anomaly's change and what it is measured against.
+func rcaChangeText(a rca.Anomaly) string {
+	against := "earlier intervals at the same load"
+	if a.Scope == rca.ScopeLoad {
+		against = "the baseline run"
+	}
+	return fmt.Sprintf("%s (%s, against %s)", rcaSeriesTitle(a.Series), rcaEffectText(a), against)
+}
+
+// ReportErrorStructure is what failed behind one change: the kinds of
+// failure, the first of the kind that rose most, and whether successful
+// requests slowed too.
+type ReportErrorStructure struct {
+	Change  string   `json:"change"`
+	Details []string `json:"details"`
+}
+
+func reportErrorStructure(anomalies []rca.Anomaly) []ReportErrorStructure {
+	var out []ReportErrorStructure
+	for _, a := range anomalies {
+		if details := rcaErrorDetails(a); len(details) > 0 {
+			out = append(out, ReportErrorStructure{Change: rcaChangeText(a), Details: details})
+		}
+	}
+	return out
+}
+
+// rcaErrorClassTitles name the engine's error taxonomy; the dashboard's
+// ERROR_CLASS_LABELS holds the same table.
+var rcaErrorClassTitles = map[string]string{
+	engine.ErrorClassAppCrash:         "app crashes",
+	engine.ErrorClassAppNotResponding: "app not responding",
+	engine.ErrorClassAssertion:        "failed assertions",
+	engine.ErrorClassConnection:       "connection errors",
+	engine.ErrorClassHTTP4xx:          "HTTP 4xx errors",
+	engine.ErrorClassHTTP5xx:          "HTTP 5xx errors",
+	engine.ErrorClassOther:            "other errors",
+	engine.ErrorClassSessionLost:      "lost sessions",
+	engine.ErrorClassTimeout:          "timeouts",
+}
+
+var rcaSuccessShiftTexts = map[string]string{
+	rca.SuccessAlsoSlowed:   "Successful requests slowed too",
+	rca.SuccessFailuresOnly: "Successful requests did not slow: the change is in the failed ones",
+	rca.SuccessInsufficient: "Too few successful requests to say whether they slowed too",
+}
+
+// rcaErrorDetails states what failed behind an anomaly, one line each, as the
+// dashboard's rcaErrorDetails does.
+func rcaErrorDetails(a rca.Anomaly) []string {
+	var lines []string
+	for _, e := range a.Errors {
+		title, ok := rcaErrorClassTitles[e.Class]
+		if !ok {
+			title = rcaHumanize(e.Class)
+		}
+		mostly := ""
+		if e.StatusCode > 0 {
+			mostly = fmt.Sprintf(" (mostly %d)", e.StatusCode)
+		}
+		lines = append(lines, fmt.Sprintf("%s%s: %.0f%% of the failures, %s", rcaSentence(title), mostly, e.SharePct, rcaEffectText(rca.Anomaly{Effect: e.DeltaPts, Unit: "%"})))
+	}
+	if first := a.FirstFailure; first != nil {
+		line := "First at " + first.At.UTC().Format("2006-01-02 15:04:05 UTC")
+		if first.Action != "" {
+			line += " in " + first.Action
+		}
+		if first.StatusCode > 0 {
+			line += fmt.Sprintf(", HTTP %d", first.StatusCode)
+		}
+		if first.Signature != "" {
+			line += ": " + first.Signature
+		}
+		lines = append(lines, line)
+	}
+	if a.SuccessShift != "" {
+		lines = append(lines, firstNonEmpty(rcaSuccessShiftTexts[a.SuccessShift], rcaHumanize(a.SuccessShift)))
+	}
+	return lines
 }
 
 // rcaContributionText states one contribution, as the dashboard's
@@ -471,7 +551,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		}
 		view.Hypotheses = append(view.Hypotheses, out)
 	}
-	view.Contributions = reportStepContributions(a.Anomalies)
+	view.Contributions, view.Errors = reportStepContributions(a.Anomalies), reportErrorStructure(a.Anomalies)
 	for _, symptom := range a.Verdicts {
 		considered := ReportConsideredCauses{Symptom: label(symptom.Symptom), Causes: []ReportConsideredCause{}}
 		for _, v := range symptom.Signatures {
@@ -565,14 +645,15 @@ func rcaSignatureTitle(name string) string {
 }
 
 var rcaMetricTitles = map[string]string{
-	"p95_ms":     "p95 latency",
-	"error_rate": "error rate",
-	"throughput": "throughput",
-	"dns_ms":     "DNS time",
-	"connect_ms": "connect time",
-	"tls_ms":     "TLS time",
-	"server_ms":  "server time",
-	"total_ms":   "total time",
+	"p95_ms":         "p95 latency",
+	"error_rate":     "error rate",
+	"throughput":     "throughput",
+	"dns_ms":         "DNS time",
+	"connect_ms":     "connect time",
+	"tls_ms":         "TLS time",
+	"server_ms":      "server time",
+	"total_ms":       "total time",
+	"success_p95_ms": "p95 latency of successes",
 }
 
 // rcaSeriesTitle names a series ID (transaction/<name>/<metric>,
@@ -592,6 +673,10 @@ func rcaSeriesTitle(id string) string {
 		return id
 	}
 	metric := parts[len(parts)-1]
+	// transaction/<name>/errors/<class>: one kind of a transaction's failures.
+	if title, ok := rcaErrorClassTitles[metric]; ok && len(parts) >= 4 && parts[len(parts)-2] == "errors" && (parts[0] == rca.NodeTransaction || parts[0] == rca.NodeAction) {
+		return strings.Join(parts[1:len(parts)-2], "/") + " · " + title
+	}
 	if title, ok := rcaMetricTitles[metric]; ok {
 		metric = title
 	} else {

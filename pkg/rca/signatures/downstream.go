@@ -21,6 +21,7 @@ var DownstreamErrors = Signature{
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"rate_limited", "network_phase"},
 	Falsification: "the failures are confined to dependencies the affected transactions do not call",
+	ErrorClasses:  []string{ErrorsHTTP5xx},
 }
 
 // Downstream reports whether a signature names a dependency rather than what

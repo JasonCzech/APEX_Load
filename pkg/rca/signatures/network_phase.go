@@ -10,4 +10,5 @@ var NetworkPhase = Signature{
 	Competing:     []string{"retries", "resource_pressure"},
 	Falsification: "DNS, connect and TLS times to the affected dependencies stay within their baselines",
 	Phases:        []PhaseIndicator{{Phase: PhaseDNS}, {Phase: PhaseConnect}, {Phase: PhaseTLS}},
+	ErrorClasses:  []string{ErrorsConnection},
 }

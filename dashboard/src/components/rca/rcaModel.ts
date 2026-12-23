@@ -149,11 +149,29 @@ export function parseRcaSeries(id: string): RcaSeriesRef {
   if (parts[0] === 'imported' && parts.length >= 4) {
     return { dimension: 'imported', provider: parts[1], name: parts.slice(2, -1).join('/'), metric: parts.slice(2, -1).join('/') }
   }
+  // transaction/<name>/errors/<class>: one kind of a transaction's failures.
+  if ((parts[0] === 'transaction' || parts[0] === 'action') && parts.length >= 4 && parts[parts.length - 2] === 'errors' && ERROR_CLASS_LABELS[parts[parts.length - 1]]) {
+    return { dimension: parts[0], name: parts.slice(1, -2).join('/'), metric: ERROR_CLASS_LABELS[parts[parts.length - 1]] }
+  }
   if (parts.length >= 3) return { dimension: parts[0], name: parts.slice(1, -1).join('/'), metric: parts[parts.length - 1] }
   return { dimension: '', name: id, metric: '' }
 }
 
+// Go rcaErrorClassTitles.
+const ERROR_CLASS_LABELS: Record<string, string> = {
+  app_crash: 'app crashes',
+  app_not_responding: 'app not responding',
+  assertion: 'failed assertions',
+  connection: 'connection errors',
+  http_4xx: 'HTTP 4xx errors',
+  http_5xx: 'HTTP 5xx errors',
+  other: 'other errors',
+  session_lost: 'lost sessions',
+  timeout: 'timeouts',
+}
+
 const METRIC_LABELS: Record<string, string> = {
+  success_p95_ms: 'p95 latency of successes',
   p95_ms: 'p95 latency',
   error_rate: 'error rate',
   throughput: 'throughput',
@@ -433,6 +451,29 @@ export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaC
     ? `${errors < 0 ? '−' : '+'}${Math.abs(errors).toLocaleString()} failures`
     : `${formatRcaEffect({ effect: c.delta_ms ?? 0, unit: 'ms' })} mean`
   return `${name}: ${amount}, ${Math.round(c.share_pct)}% of the change`
+}
+
+const SUCCESS_SHIFT_TEXT: Record<string, string> = {
+  also_slowed: 'Successful requests slowed too',
+  failures_only: 'Successful requests did not slow: the change is in the failed ones',
+  insufficient: 'Too few successful requests to say whether they slowed too',
+}
+
+// rcaErrorDetails states what failed behind an anomaly, one line each (Go
+// rcaErrorDetails); formatTime names the first failure's time.
+export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_failure' | 'success_shift'>, formatTime: (iso: string) => string): string[] {
+  const label = (name: string) => {
+    const text = ERROR_CLASS_LABELS[name] || humanize(name)
+    return text[0].toUpperCase() + text.slice(1)
+  }
+  const lines = (anomaly.errors || []).map(e =>
+    `${label(e.class)}${e.status_code ? ` (mostly ${e.status_code})` : ''}: ${Math.round(e.share_pct)}% of the failures, ${formatRcaEffect({ effect: e.delta_pts, unit: '%' })}`)
+  const first = anomaly.first_failure
+  if (first) {
+    lines.push(`First at ${formatTime(first.at)}${first.action ? ` in ${first.action}` : ''}${first.status_code ? `, HTTP ${first.status_code}` : ''}${first.signature ? `: ${first.signature}` : ''}`)
+  }
+  if (anomaly.success_shift) lines.push(SUCCESS_SHIFT_TEXT[anomaly.success_shift] || humanize(anomaly.success_shift))
+  return lines
 }
 
 // rcaHypothesisPath names the nodes from a symptom to a hypothesis's

@@ -23,7 +23,7 @@ const rcaTrimHeadroom = 1 << 10
 // load-bearing parts first: coverage's source lists, validity windows, spikes, signature verdicts,
 // capacity results,
 // browser baseline results, the graph's unused edges and then its weakest edges and uncited nodes,
-// the smallest step contributions, anomalies no hypothesis cites, and then the lowest-ranked hypotheses,
+// the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites, and then the lowest-ranked hypotheses,
 // whose anomalies go with them. A kept hypothesis's anomalies and nodes are
 // never cut. It reports whether it cut anything.
 func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
@@ -80,6 +80,11 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		contributions += len(anomaly.Contributions)
 	}
 	halve(contributions, func(n int) { a.Anomalies = rca.KeepContributions(a.Anomalies, n) })
+	classes := 0
+	for _, anomaly := range a.Anomalies {
+		classes = max(classes, len(anomaly.Errors))
+	}
+	halve(classes, func(n int) { a.Anomalies = rca.KeepErrorClasses(a.Anomalies, n) })
 	trimUncitedAnomalies(a, fits, &cut)
 	// Hypotheses are stored best first; each cut frees the anomalies only
 	// the dropped ones cited.

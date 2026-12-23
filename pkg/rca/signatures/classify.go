@@ -285,11 +285,12 @@ func Fingerprint() string {
 		Indicators          []Indicator
 		Symptoms            []string
 		Phases              []PhaseIndicator
+		ErrorClasses        []string
 		InWindow            bool
 	}
 	var set []described
 	for _, s := range All() {
-		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases, s.InWindow})
+		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow})
 	}
 	// The classifier table's fields are unexported, which JSON would skip.
 	type keywords struct {
@@ -300,7 +301,7 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described

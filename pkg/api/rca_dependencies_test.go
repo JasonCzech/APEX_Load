@@ -16,10 +16,12 @@ import (
 
 // checkoutStep is one step of the invented three-step checkout: its action,
 // the dependency it calls and its duration in the iteration started at
-// second i.
+// second i; mutate, when set, changes its row (a failed step fails its
+// checkout).
 type checkoutStep struct {
 	action, target string
 	ms             func(i int) float64
+	mutate         func(i int, tx *TransactionEvent)
 }
 
 // checkoutArchiveFixture archives one checkout a second for six minutes. Its
@@ -33,13 +35,24 @@ func checkoutArchiveFixture(t *testing.T, server *Server, store *storage.SQLiteS
 		at := exemplarFixtureStart.Add(time.Duration(i)*time.Second + 100*time.Millisecond)
 		vuser, start, total := i%5+1, at, 0.0
 		var last TransactionEvent
+		var failed *TransactionEvent
 		for _, step := range steps {
 			ms := step.ms(i)
 			last = TransactionEvent{Timestamp: at, Group: "shop", ActionName: step.action, SourceTransaction: "Checkout", Population: "action", VUserID: vuser, Iteration: int64(i/5 + 1),
 				DependencyType: "http", DependencyTarget: step.target, Success: true, StatusCode: 200, DurationMs: ms, TTFBMs: ms - 2}
+			if step.mutate != nil {
+				step.mutate(i, &last)
+			}
+			if !last.Success {
+				copied := last
+				failed = &copied
+			}
 			rows = append(rows, last)
 			total += ms
 			at = at.Add(time.Duration(ms * float64(time.Millisecond)))
+		}
+		if failed != nil {
+			last.Success, last.StatusCode, last.ErrorMessage = false, failed.StatusCode, failed.ErrorMessage
 		}
 		last.Timestamp, last.ActionName, last.SourceTransaction, last.Population, last.BusinessTransaction, last.DurationMs = start, "Checkout", "", "transaction", true, total
 		rows = append(rows, last)
@@ -57,14 +70,14 @@ func checkoutArchiveFixture(t *testing.T, server *Server, store *storage.SQLiteS
 func checkoutSteps(slowed float64) []checkoutStep {
 	jitter := func(base float64) func(int) float64 { return func(i int) float64 { return base + float64(i%7) } }
 	return []checkoutStep{
-		{"GET /cart", "cart.shop.local", jitter(40)},
+		{"GET /cart", "cart.shop.local", jitter(40), nil},
 		{"POST /pay", "payments.shop.local", func(i int) float64 {
 			if i >= 200 {
 				return slowed + float64(i%7)
 			}
 			return 60 + float64(i%7)
-		}},
-		{"POST /order", "orders.shop.local", jitter(50)},
+		}, nil},
+		{"POST /order", "orders.shop.local", jitter(50), nil},
 	}
 }
 

@@ -45,6 +45,31 @@ export interface RcaAnomaly {
   // contributions divide a transaction's change between its steps, the
   // largest first and the remainder last.
   contributions?: RcaContribution[]
+  // errors are the kinds of failure in a rising error rate's window, the one
+  // that rose most first, and first_failure the first of that kind.
+  errors?: RcaErrorClassShare[]
+  first_failure?: RcaFirstFailure
+  // success_shift says whether successful requests slowed with a latency
+  // change of something that also failed.
+  success_shift?: 'also_slowed' | 'failures_only' | 'insufficient' | string
+}
+
+// One kind of failure (the engine's error taxonomy) in an anomaly's window.
+export interface RcaErrorClassShare {
+  class: string
+  failures: number
+  share_pct: number
+  delta_pts: number
+  status_code?: number
+}
+
+export interface RcaFirstFailure {
+  at: string
+  class: string
+  status_code?: number
+  signature?: string
+  action?: string
+  event_id?: string
 }
 
 // One step's part of a transaction's change. Shares are not normalized:
@@ -358,6 +383,8 @@ export interface ReportRootCause {
   coverage?: RcaCoverage[]
   // contributions say which steps account for each transaction's change.
   contributions?: { change: string; steps: string[] }[]
+  // errors say what failed behind each change.
+  errors?: { change: string; details: string[] }[]
   limitations?: string[]
   next_actions?: string[]
   notes?: string[]

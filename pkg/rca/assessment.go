@@ -53,6 +53,7 @@ func EngineVersion() string {
 		Graph      []any
 		Dependency []any
 		Steps      []any
+		Errors     []any
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
@@ -62,6 +63,7 @@ func EngineVersion() string {
 		[]any{MaxGraphBytes, MaxValidityWindows},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs},
+		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio},
 		DefaultBrowserBaselineParams,
 	})
 	sum := sha256.Sum256(body)
@@ -151,6 +153,14 @@ type Anomaly struct {
 	// Contributions are the steps that account for a transaction's change,
 	// the largest first and the remainder last.
 	Contributions []Contribution `json:"contributions,omitempty"`
+	// Errors are the kinds of failure in a rising error rate's window, the
+	// one that rose most first, and FirstFailure the first of that kind.
+	Errors       []ErrorClassShare `json:"errors,omitempty"`
+	FirstFailure *FirstFailure     `json:"first_failure,omitempty"`
+	// SuccessShift says whether successful requests slowed too, for a
+	// latency change of something that also failed: also_slowed,
+	// failures_only or insufficient.
+	SuccessShift string `json:"success_shift,omitempty"`
 }
 
 // BaselineRef names what an anomaly was measured against.
@@ -243,6 +253,9 @@ type AnalysisInput struct {
 	// Steps are the run's authored transactions and their requests, and
 	// BaselineSteps the baseline run's; nil when there are none.
 	Steps, BaselineSteps *StepEvidence
+	// Errors are the kinds of failure of the run's transactions (its actions
+	// when it authored none), and BaselineErrors the baseline run's.
+	Errors, BaselineErrors *ErrorEvidence
 }
 
 // Analyze builds an assessment within budget: acceptance, validity, the
@@ -280,6 +293,8 @@ func Analyze(input AnalysisInput, budgeter *Budgeter) Assessment {
 		out.Limitations = append(out.Limitations, limitations...)
 		// Which steps account for each transaction's change.
 		out.Limitations = append(out.Limitations, contribute(out.Anomalies, out.Detection.references, input.Steps, input.BaselineSteps, budgeter)...)
+		// What kind of failures rose, and whether successes slowed too.
+		out.Limitations = append(out.Limitations, describeErrors(out.Anomalies, out.Detection.references, input.Errors, input.BaselineErrors, budgeter)...)
 		// Browser document cohorts against the baseline run's: advisory,
 		// apart from onsets and hypotheses.
 		out.BrowserBaseline = DetectBrowserBaseline(input.Detection, BrowserBaselineParamsFor(input.Detection.BrowserPolicy))

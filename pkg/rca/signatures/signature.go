@@ -19,7 +19,8 @@ import (
 // more exactly, with their polarity, and says "stayed flat" only of evidence
 // judged through the symptom's window.
 // signatures.v6 adds downstream_slowdown and downstream_errors, judged on the
-// run's own per-dependency series.
+// run's own per-dependency series, and lets the kind of failure that rose
+// favour a signature.
 const Version = "signatures.v6"
 
 // Evidence kinds: what a series measures.
@@ -62,6 +63,16 @@ const (
 	Increase = "increase"
 	Decrease = "decrease"
 )
+
+// Kinds of failure a signature can explain, as the engine's error taxonomy
+// names them, with rate limiting (HTTP 429) told apart from other 4xx.
+const (
+	ErrorsConnection  = "connection"
+	ErrorsHTTP5xx     = "http_5xx"
+	ErrorsRateLimited = "http_429"
+)
+
+var errorLabels = map[string]string{ErrorsConnection: "connection errors", ErrorsHTTP5xx: "HTTP 5xx responses", ErrorsRateLimited: "HTTP 429 responses"}
 
 // Order of an observation's onset against the symptom's: earlier by more
 // than both onsets' uncertainties, later by more than that, or neither.
@@ -144,6 +155,9 @@ type Context struct {
 	// Phase is where the symptom transaction's extra time went, when its
 	// time anatomy had enough samples to say; nil otherwise.
 	Phase *PhaseShift
+	// ErrorClass is the kind of failure behind most of an error symptom's
+	// rise, or "" when none dominates or it is not known.
+	ErrorClass string
 }
 
 // Indicator is an evidence kind and the direction that supports a
@@ -167,6 +181,8 @@ type Signature struct {
 	// Phases are the request phases whose growth in the symptom
 	// transaction's extra time corroborates the signature.
 	Phases []PhaseIndicator
+	// ErrorClasses are the kinds of failure that favour the signature.
+	ErrorClasses []string
 	// Extra adds signature-specific support or contradiction.
 	Extra func(Context, *Result)
 	// InWindow: an indicator after the symptom's onset, still inside its
@@ -222,6 +238,9 @@ const (
 	// weightZCap is the peak z at which a stronger anomaly stops counting
 	// for more.
 	weightZCap = 20
+	// bonusErrorClass is added to an already supported signature when the
+	// kind of failure that rose most is one it explains.
+	bonusErrorClass = 0.5
 )
 
 // NoteUnderWay explains support from an InWindow indicator that began after
@@ -316,6 +335,12 @@ func (s Signature) Judge(ctx Context) Result {
 	}
 	if s.Extra != nil {
 		s.Extra(ctx, &r)
+	}
+	// Like a phase, the kind of failure never turns a contradicted signature
+	// into a hypothesis.
+	if slices.Contains(s.ErrorClasses, ctx.ErrorClass) && len(r.Supporting) > 0 && r.Score > 0 {
+		r.Score += bonusErrorClass
+		r.Notes = append(r.Notes, "most of the added failures are "+errorLabels[ctx.ErrorClass])
 	}
 	// Phase attribution only strengthens a signature the rest of its
 	// evidence already supports, so it is applied last.

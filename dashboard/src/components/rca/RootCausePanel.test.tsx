@@ -83,6 +83,24 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Other steps and overlap between parallel steps: −30 ms mean, -10% of the change')
   })
 
+  it('says what failed behind a change', async () => {
+    const response = rcaTestResponse()
+    await render(model(response))
+    expect(container.textContent).not.toContain('Failures behind each change')
+    response.assessment!.anomalies[1].errors = [
+      { class: 'http_5xx', failures: 60, share_pct: 75, delta_pts: 60, status_code: 503 },
+      { class: 'timeout', failures: 20, share_pct: 25, delta_pts: 20 },
+    ]
+    response.assessment!.anomalies[1].first_failure = { at: '2026-10-05T12:03:20Z', class: 'http_5xx', status_code: 503, action: 'POST /pay', signature: 'payment # unavailable' }
+    response.assessment!.anomalies[0].success_shift = 'failures_only'
+    await render(model({ ...response }))
+    const text = container.textContent || ''
+    expect(text).toContain('Failures behind each change (2)')
+    expect(text).toContain('HTTP 5xx errors (mostly 503): 75% of the failures, +60 pts')
+    expect(text).toContain(' in POST /pay, HTTP 503: payment # unavailable')
+    expect(text).toContain('Successful requests did not slow: the change is in the failed ones')
+  })
+
   it('names the path to a slow dependency', async () => {
     const response = rcaTestResponse()
     const assessment = response.assessment!

@@ -18,6 +18,7 @@ import {
   rcaAnomalyWindow,
   rcaCollapseLabels,
   rcaContributionText,
+  rcaErrorDetails,
   rcaConfidenceLabel,
   rcaHypothesisPath,
   rcaHypothesisWindow,
@@ -356,6 +357,7 @@ export default function RootCausePanel({ testId, model, report, history, history
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
   const contributed = (assessment?.anomalies || []).filter(a => a.contributions?.length)
+  const failed = (assessment?.anomalies || []).filter(a => a.errors?.length || a.success_shift)
 
   return (
     <section className="run-report-panel rca-panel" aria-label="Root cause" data-report-focus="root-cause">
@@ -419,6 +421,13 @@ export default function RootCausePanel({ testId, model, report, history, history
           {contributed.map(a => <div key={a.id}>
             <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
             <ul>{a.contributions!.map((c, i) => <li key={i}>{rcaContributionText(a, c)}</li>)}</ul>
+          </div>)}
+        </details>}
+        {failed.length > 0 && <details open>
+          <summary>Failures behind each change ({failed.length})</summary>
+          {failed.map(a => <div key={a.id}>
+            <p><strong>{rcaSeriesLabel(a.series)}</strong> {formatRcaEffect(a)} from {formatRcaTime(a.onset)}, against {a.scope === 'load' ? 'the baseline run' : 'earlier intervals at the same load'}</p>
+            <ul>{rcaErrorDetails(a, formatRcaTime).map((line, i) => <li key={i}>{line}</li>)}</ul>
           </div>)}
         </details>}
         <details>

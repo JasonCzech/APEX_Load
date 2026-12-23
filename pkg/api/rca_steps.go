@@ -25,15 +25,18 @@ const (
 type rcaRowCollectors struct {
 	dependencies *dependencyCollector
 	steps        *stepCollector
+	errors       *errorCollector
 }
 
 func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *rcaRowCollectors {
-	return &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries)}
+	return &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
+		errors: newErrorCollector(manifest, summaries)}
 }
 
 func (c *rcaRowCollectors) add(tx *TransactionEvent) {
 	c.dependencies.add(tx)
 	c.steps.add(tx)
+	c.errors.add(tx)
 }
 
 type stepKey struct{ transaction, action string }

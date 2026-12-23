@@ -452,6 +452,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
 		}
+		if kind == signatures.KindErrors {
+			ctx.ErrorClass = dominantErrorClass(symptom.Errors)
+		}
 		var phaseRef *EvidenceRef
 		// Only latency symptoms (TTFT and TPOT included) read the anatomy: an
 		// error-rate or throughput symptom says nothing about where time went.

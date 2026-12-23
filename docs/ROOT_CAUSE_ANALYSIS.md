@@ -215,6 +215,28 @@ evidence.
   `step_membership_missing` when no request names the transaction. The stage
   makes one pass over a transaction's steps per anomaly and is listed as
   `stage_skipped` when the budget ran out.
+- **Error structure.** Every failed row is classified by the engine's error
+  taxonomy (`engine.ClassifyError`: timeout, connection, HTTP 4xx and 5xx,
+  assertion and so on; `pkg/api/rca_errors.go`). A transaction that failed
+  gives `transaction/<name>/errors/<class>`, the percentage of everything it
+  completed, for each class with at least five failures, and
+  `transaction/<name>/success_p95_ms`, the p95 of what succeeded (five in the
+  interval, otherwise a gap). Both are detail. A run that authored no
+  transaction gives them for its actions. The 200 busiest are kept
+  (`error_class_series_cut`, also when the collector's 64 MiB bound or the
+  series budget left some out). Interrupted rows are not counted, nor are
+  requests the load generator refused or closed to protect itself
+  (`generator_failures_excluded`): they say nothing about the system.
+  A rising error rate's anomaly carries `errors`, each class's share of the
+  window's failures and the change of its rate against the anomaly's
+  baseline, the largest rise first, and `first_failure`, the first failure of
+  the class that rose most: when it completed, its status, the request that
+  failed and its error text, scrubbed again and with numbers and IDs
+  replaced. A latency anomaly of something that also failed carries
+  `success_shift`: `also_slowed` when the p95 of successes rose by at least
+  5 ms and a tenth, `failures_only` when it did not, `insufficient` with
+  fewer than 20 successes on either side; it is absent when latency fell and
+  successes got faster too.
 - **Joint and imported series.** Joint interval evidence (version 3) becomes
   series on its exact `[action, network profile, hierarchy, phase]` tuple
   (`action_dimensions/<tuple>/p95_ms`, `error_rate`, `throughput`), measuring
@@ -641,6 +663,11 @@ errors, or falling throughput, on a transaction or action series.
   assessment does not answer an identical request, which is analyzed
   again. Either way the analysis goes on; only the caller's own
   cancellation stops it.
+- **Kind of failure.** When one kind of failure carries at least half of an
+  error symptom's added rate, it adds 0.5 to the signature that explains it,
+  under the same rule as a phase (the signature is already supported):
+  connection errors to `network_phase`, HTTP 429 to `rate_limited`, HTTP 5xx
+  to `downstream_errors`. The confidence reasons say so.
 - **Hypotheses** carry the symptoms they explain (one cause behind several
   symptoms, or seen both over time and against the baseline, is one
   hypothesis: the same signature on the same evidence series), score, rank,
@@ -745,7 +772,7 @@ returning v1.
   source lists, validity windows,
   spikes, capacity results, the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
-  remainder), anomalies no hypothesis cites, and then the lowest-ranked
+  remainder), the kinds of failure that rose least, anomalies no hypothesis cites, and then the lowest-ranked
   hypotheses. A kept hypothesis's anomalies and nodes stay. The cut is
   listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
   before its evidence and SLA details.
@@ -768,7 +795,8 @@ returning v1.
   and says which evidence was skipped or not read; `archive.14` adds the
   dependencies' server time, errors, total time and throughput and reads the
   busiest dependencies rather than the first, and reads the actions of a run
-  with authored transactions as detail and counts its steps). Changing a value makes a new analysis; a change to
+  with authored transactions as detail and counts its steps and the kinds of
+  failure). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

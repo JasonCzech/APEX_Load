@@ -393,8 +393,8 @@ type Detection struct {
 	// Judged is what detection compared with a baseline; it is not part of
 	// the assessment.
 	Judged JudgedSeries `json:"-"`
-	// references are, per anomaly of a transaction whose steps can account
-	// for it, the baseline buckets it was measured against.
+	// references are, per anomaly of a transaction's or action's latency or
+	// error rate, the baseline buckets it was measured against.
 	references map[string][]timeSpan
 }
 
@@ -839,7 +839,8 @@ type detectOutput struct {
 	// insufficient names the series that lacked baseline at some level, in
 	// either scope, each once.
 	insufficient map[string]bool
-	// references are the baseline buckets behind each contributed anomaly.
+	// references are the baseline buckets behind each explained anomaly
+	// (explainedSeries).
 	references map[string][]timeSpan
 	// burstsCut counts the device bursts events() dropped over its bound.
 	burstsCut int
@@ -1203,7 +1204,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 	minimum := p.minBaseline(s)
 	spans := segments(s, levels)
 	baselineSpans := segments(b, baselineLevels)
-	_, _, contributed := contributedSeries(s.ID)
+	_, _, explained := explainedSeries(s.ID)
 	short := false
 	for index, level := range levels {
 		if len(spans[index]) == 0 {
@@ -1216,7 +1217,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 				for _, point := range baselineSpans[bi] {
 					if usableForSeries(b, point) {
 						values = append(values, point.Value)
-						if contributed {
+						if explained {
 							used = append(used, point)
 						}
 					}
@@ -1411,7 +1412,7 @@ func (d *detector) open(dir *direction, i int) {
 	}
 	dir.active, dir.onset, dir.ref, dir.inBand, dir.alarmRun = true, onset, d.ref, 0, 0
 	dir.uncertainty = spread + s.Bucket + clockUncertainty
-	if _, _, ok := contributedSeries(s.ID); ok && d.against != nil {
+	if _, _, ok := explainedSeries(s.ID); ok && d.against != nil {
 		dir.against = d.against(d.points[onset].At)
 	}
 	dir.peak = 0

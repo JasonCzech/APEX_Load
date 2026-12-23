@@ -77,7 +77,8 @@ const (
 // error rate, total time and throughput beside its connection timing, for the
 // busiest dependencies rather than the first; rows are placed in intervals on
 // the clock the transaction series use. Beside authored transactions the
-// actions are read as detail, and each transaction's steps are counted.
+// actions are read as detail, and each transaction's steps are counted. What
+// transactions failed with, and the latency of their successes, are detail too.
 const rcaArchiveAdapterVersion = "archive.14"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -1226,6 +1227,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		Validity:   archiveValidityInput(manifest, counter.counted(), summaries, resources),
 		Phases:     phaseAttributions,
 		Steps:      rows.steps.evidence(),
+		Errors:     rows.errors.evidence(),
 	}
 	observations := newGraphObservationCollector()
 	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows); err != nil {
@@ -1285,6 +1287,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
 		input.BaselineSteps = baselineArchive.rows.steps.evidence()
+		input.BaselineErrors = baselineArchive.rows.errors.evidence()
 	}
 	assessment := rca.Analyze(input, budgeter)
 	assessment.Limitations = append(assessment.Limitations, phaseLimitations...)
@@ -1589,8 +1592,8 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 			codes := make([]string, 0, len(evidence.Limitations))
 			for _, l := range evidence.Limitations {
 				// A longer baseline is coarsened, and no conclusion rests on
-				// its action detail; neither limits the comparison.
-				if l.Code != rca.LimitationSeriesCoarsened && l.Code != limitationActionDetailCut {
+				// its detail; neither limits the comparison.
+				if !rcaDetailLimitations[l.Code] {
 					codes = append(codes, l.Code)
 				}
 			}
@@ -1609,7 +1612,12 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // rcaInformationalDetectionLimitations say how the series were read, not
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
-var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, rca.LimitationSeriesCoarsened: true}
+var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, rca.LimitationSeriesCoarsened: true,
+	limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true}
+
+// rcaDetailLimitations do not limit a comparison with the baseline run they
+// were found in.
+var rcaDetailLimitations = map[string]bool{rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailuresOut: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.

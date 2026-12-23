@@ -8161,6 +8161,10 @@ export interface operations {
                 "status"?: string;
               }>;
               "engine"?: string;
+              "errors"?: Array<{
+                "change"?: string;
+                "details"?: Array<string>;
+              }>;
               "hypotheses"?: Array<{
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
@@ -35980,7 +35984,16 @@ export interface operations {
                 "direction": string;
                 "effect": number;
                 "end": string;
+                "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "first_failure"?: ({
+                  "action"?: string;
+                  "at": string;
+                  "class": string;
+                  "event_id"?: string;
+                  "signature"?: string;
+                  "status_code"?: number;
+                }) | null;
                 "id": string;
                 "level": string;
                 "onset": string;
@@ -35989,6 +36002,7 @@ export interface operations {
                 "recovered": boolean;
                 "scope": string;
                 "series": string;
+                "success_shift"?: string;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -94285,7 +94299,16 @@ export interface operations {
                 "direction": string;
                 "effect": number;
                 "end": string;
+                "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "first_failure"?: ({
+                  "action"?: string;
+                  "at": string;
+                  "class": string;
+                  "event_id"?: string;
+                  "signature"?: string;
+                  "status_code"?: number;
+                }) | null;
                 "id": string;
                 "level": string;
                 "onset": string;
@@ -94294,6 +94317,7 @@ export interface operations {
                 "recovered": boolean;
                 "scope": string;
                 "series": string;
+                "success_shift"?: string;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -94768,7 +94792,16 @@ export interface operations {
                 "direction": string;
                 "effect": number;
                 "end": string;
+                "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "first_failure"?: ({
+                  "action"?: string;
+                  "at": string;
+                  "class": string;
+                  "event_id"?: string;
+                  "signature"?: string;
+                  "status_code"?: number;
+                }) | null;
                 "id": string;
                 "level": string;
                 "onset": string;
@@ -94777,6 +94810,7 @@ export interface operations {
                 "recovered": boolean;
                 "scope": string;
                 "series": string;
+                "success_shift"?: string;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -95263,7 +95297,16 @@ export interface operations {
                 "direction": string;
                 "effect": number;
                 "end": string;
+                "errors"?: Array<Record<string, unknown>>;
                 "evidence": Array<Record<string, unknown>>;
+                "first_failure"?: ({
+                  "action"?: string;
+                  "at": string;
+                  "class": string;
+                  "event_id"?: string;
+                  "signature"?: string;
+                  "status_code"?: number;
+                }) | null;
                 "id": string;
                 "level": string;
                 "onset": string;
@@ -95272,6 +95315,7 @@ export interface operations {
                 "recovered": boolean;
                 "scope": string;
                 "series": string;
+                "success_shift"?: string;
                 "unit": string;
               }>;
               "browser_baseline"?: ({
@@ -111987,6 +112031,10 @@ export interface operations {
                 "status": string;
               }>;
               "engine"?: string;
+              "errors"?: Array<{
+                "change": string;
+                "details": Array<string>;
+              }>;
               "hypotheses": Array<{
                 "chain"?: Array<string>;
                 "competing"?: Array<string>;
