@@ -1,8 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +91,37 @@ func (s *Server) ingestDynatraceBatch(ctx context.Context, job storage.RunMonito
 		normalized.Service = job.Source.Service
 		payload.Points[i] = normalized
 	}
-	for i, d := range payload.Evidence {
+	if err := boundDynatraceEvidence(job, selection, payload.Evidence, now); err != nil {
+		return err
+	}
+	for key, coverage := range payload.Coverage {
+		selected := key == "problems" && selection.Problems || key == "events" && selection.Events || key == "topology" && selection.TopologyMode != "" || key == "controller" || key == "executor" || key == "retention"
+		for _, m := range selection.Metrics {
+			selected = selected || key == "metrics:"+m.Name
+		}
+		for _, q := range selection.Grail {
+			selected = selected || key == "grail:"+q.Name
+		}
+		if !selected || len(key) > 256 || !coverage.From.Equal(from) || !coverage.To.Equal(to) || coverage.Points < 0 || coverage.Evidence < 0 {
+			return errors.New("invalid Dynatrace coverage")
+		}
+		switch coverage.Status {
+		case "complete", "partial", "pending", "unavailable", "unreachable", "unauthorized", "forbidden", "unsupported", "unlicensed", "rate_limited", "budget_exhausted", "error", "authentication_denied", "permission_denied", "throttled", "query_rejected", "query_budget", "upstream_error", "query_expired", "invalid_response":
+		default:
+			return errors.New("invalid Dynatrace coverage status")
+		}
+		coverage.Message = scrubTextBounded(coverage.Message, 256)
+		payload.Coverage[key] = coverage
+	}
+	if err := boundDynatraceTopology(payload.Topology); err != nil {
+		return err
+	}
+	return s.persistProviderMonitorBatch(ctx, job, sequence, payload, term)
+}
+
+// boundDynatraceEvidence checks and scrubs a job's diagnostics in place.
+func boundDynatraceEvidence(job storage.RunMonitorJob, selection dynatrace.Selection, evidence []analysis.ProviderDiagnostic, now time.Time) error {
+	for i, d := range evidence {
 		if d.TimestampUTC.IsZero() || d.TimestampUTC.After(now.Add(time.Minute)) || len(d.EntityIDs) > 16 || len(d.Properties) > 16 {
 			return errors.New("invalid Dynatrace diagnostic clock or fields")
 		}
@@ -112,36 +145,22 @@ func (s *Server) ingestDynatraceBatch(ctx context.Context, job storage.RunMonito
 		if d.DeepLink != "" && deeplink.CheckTarget(d.DeepLink, deeplink.OriginHosts(job.DynatraceSnapshot.Config.EnvironmentURL, job.DynatraceSnapshot.Config.PlatformURL)) != nil {
 			d.DeepLink = ""
 		}
-		payload.Evidence[i] = d
+		evidence[i] = d
 	}
-	for key, coverage := range payload.Coverage {
-		selected := key == "problems" && selection.Problems || key == "events" && selection.Events || key == "topology" && selection.TopologyMode != "" || key == "controller" || key == "executor" || key == "retention"
-		for _, m := range selection.Metrics {
-			selected = selected || key == "metrics:"+m.Name
-		}
-		for _, q := range selection.Grail {
-			selected = selected || key == "grail:"+q.Name
-		}
-		if !selected || len(key) > 256 || !coverage.From.Equal(from) || !coverage.To.Equal(to) || coverage.Points < 0 || coverage.Evidence < 0 {
-			return errors.New("invalid Dynatrace coverage")
-		}
-		switch coverage.Status {
-		case "complete", "partial", "pending", "unavailable", "unreachable", "unauthorized", "forbidden", "unsupported", "unlicensed", "rate_limited", "budget_exhausted", "error", "authentication_denied", "permission_denied", "throttled", "query_rejected", "query_budget", "upstream_error", "query_expired", "invalid_response":
-		default:
-			return errors.New("invalid Dynatrace coverage status")
-		}
-		coverage.Message = scrubTextBounded(coverage.Message, 256)
-		payload.Coverage[key] = coverage
-	}
-	for i, e := range payload.Topology {
+	return nil
+}
+
+// boundDynatraceTopology checks and scrubs a job's entities in place.
+func boundDynatraceTopology(topology []dynatrace.Entity) error {
+	for i, e := range topology {
 		if len(e.ID) > 128 || len(e.EntityIDs) > 16 || len(e.Path) > 4096 || strings.ContainsAny(e.ID, "\r\n\x00") {
 			return errors.New("invalid Dynatrace topology")
 		}
 		e.Name = scrubTextBounded(e.Name, 512)
 		e.Type = scrubTextBounded(e.Type, 64)
-		payload.Topology[i] = e
+		topology[i] = e
 	}
-	return s.persistProviderMonitorBatch(ctx, job, sequence, payload, term)
+	return nil
 }
 
 func sanitizeDynatraceDiagnostics(evidence []analysis.ProviderDiagnostic) {
@@ -266,4 +285,98 @@ func (s *Server) cancelAbandonedDirectDynatrace(parent context.Context, store dy
 		name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 	}
 	_, _ = store.ClearDynatraceCancellationCursorFenced(job.ProjectID, job.ID, job.ProviderCursor, name, owner, generation)
+}
+
+// pullDynatraceDiagnostics asks for the problems, events and entities of one
+// past window, within the source's own selectors. A source that names entities
+// is asked about them even if it only collected their metrics; one that names
+// none is asked only for what it collected. Grail and Smartscape are left out:
+// they are charged by what they scan.
+func (s *Server) pullDynatraceDiagnostics(ctx context.Context, job storage.RunMonitorJob, pull providerPull) (providerAnswer, error) {
+	var answer providerAnswer
+	snapshot, source := job.DynatraceSnapshot, job.Source.Dynatrace
+	if snapshot == nil || source == nil {
+		return answer, errors.New("the run kept no Dynatrace connection")
+	}
+	connections, ok := s.store.(interface {
+		GetDynatraceConnection(string) (*storage.DynatraceConnection, error)
+	})
+	if !ok {
+		return answer, errors.New("Dynatrace connections unavailable")
+	}
+	// The run froze the connection; it may have been turned off or pointed
+	// elsewhere since.
+	current, err := connections.GetDynatraceConnection(snapshot.ConnectionID)
+	if err != nil || current == nil || current.ProjectID != job.ProjectID || !current.Enabled {
+		return answer, errors.New("its Dynatrace connection was removed or disabled")
+	}
+	if current.Revision != snapshot.Revision {
+		return answer, errors.New("its Dynatrace connection changed after the run")
+	}
+	scoped := source.EntitySelector != ""
+	allowed := snapshot.AllowedCapabilities
+	selection := dynatrace.Selection{ProjectID: job.ProjectID, EntitySelector: source.EntitySelector, ProblemSelector: source.ProblemSelector, EventSelector: source.EventSelector,
+		Problems: source.Problems || scoped && allowed.Problems, Events: source.Events || scoped && allowed.Events}
+	if pull.Topology && (source.TopologyMode == "classic" || scoped && allowed.ClassicTopology) {
+		selection.TopologyMode = "classic"
+	}
+	if !selection.Problems && !selection.Events && selection.TopologyMode == "" {
+		return answer, errors.New("it collects neither problems, events nor topology")
+	}
+	client, err := s.nativeDynatraceClient(ctx, snapshot, "direct:"+s.controllerID, &selection)
+	if err != nil {
+		return answer, errors.New("its Dynatrace credentials or request quota were unavailable")
+	}
+	// The client reports a failed request as coverage, so the refusal of one is
+	// kept here.
+	var refused error
+	client.SetBudgetHooks(func(context.Context, bool) error {
+		if err := pull.Call(); err != nil {
+			refused = err
+			return err
+		}
+		return nil
+	}, nil)
+	failed := ""
+	for {
+		result, err := client.Collect(ctx, selection, pull.From, pull.To, job.RunID)
+		if err == nil {
+			sanitizeDynatraceDiagnostics(result.Evidence)
+			err = dynatrace.ValidateResult(selection, snapshot.Config, pull.From, pull.To, job.RunID, result)
+		}
+		if err == nil {
+			err = boundDynatraceEvidence(job, selection, result.Evidence, time.Now().UTC())
+		}
+		if err == nil {
+			err = boundDynatraceTopology(result.Topology)
+		}
+		if err != nil {
+			return answer, errors.New("Dynatrace did not answer as expected")
+		}
+		answer.Diagnostics = append(answer.Diagnostics, result.Evidence...)
+		answer.Topology = append(answer.Topology, result.Topology...)
+		for _, key := range slices.Sorted(maps.Keys(result.Coverage)) {
+			switch coverage := result.Coverage[key]; coverage.Status {
+			case "complete", "pending":
+			case "partial":
+				answer.Partial = true
+			default:
+				failed = key + ": " + coverage.Status
+			}
+		}
+		if refused != nil || ctx.Err() != nil {
+			return answer, cmp.Or(refused, ctx.Err())
+		}
+		if result.Progress.Complete {
+			if failed != "" {
+				return answer, errors.New("Dynatrace refused or failed " + failed)
+			}
+			return answer, nil
+		}
+		if result.Progress.Cursor == "" || result.Progress.Cursor == selection.Cursor {
+			answer.Partial = true
+			return answer, nil
+		}
+		selection.Cursor, selection.QueryOffset = result.Progress.Cursor, result.Progress.NextQuery
+	}
 }

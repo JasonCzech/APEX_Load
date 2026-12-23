@@ -16,6 +16,8 @@ export interface RcaInputDigests {
   baseline?: string
   mapping?: string
   metric_kinds?: string
+  // Set when the providers were asked again after an earlier analysis.
+  enrichment?: string
   policy?: string
   browser_symptoms?: boolean
   engine: string

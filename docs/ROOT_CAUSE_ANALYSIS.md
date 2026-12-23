@@ -1389,7 +1389,7 @@ viewers read it, each save is a new revision and an audit event
 | Compute root-cause analyses (`root_cause.enabled`) | Editors can request analyses; saved ones stay readable when it is off | `APEXLOAD_RCA_V2_PROJECTS` |
 | Show root cause (`root_cause.present`) | Summary, Results, the dashboard, Command Center, Diagnostics and reports present v2 (each response carries `presented`) | `APEXLOAD_RCA_V2_PRESENT_PROJECTS` |
 | Analyze every archived run (`root_cause.auto_analyze`) | Queues an analysis when a run's archive is finalized; needs `enabled` | `APEXLOAD_RCA_AUTO_ANALYZE_PROJECTS` |
-| Capture provider evidence at archive time (`root_cause.auto_enrich`) | Freezes an enriched evidence revision at finalize | `APEXLOAD_RCA_AUTO_ENRICH_PROJECTS` |
+| Capture provider evidence at archive time (`root_cause.auto_enrich`) | Freezes an enriched evidence revision at finalize, and asks the run's providers again after an analysis (see Enrichment below) | `APEXLOAD_RCA_AUTO_ENRICH_PROJECTS` |
 | Business-key lookups (`business_keys.enabled`) | See [Business keys](NATIVE_ANALYTICS.md#business-keys) | `APEXLOAD_BUSINESS_KEY_PROJECTS` |
 
 A flag is on when the project sets it **or** the deployment's list names the
@@ -1472,9 +1472,28 @@ returning v1.
   the run has none, when the archive, the monitor sources (their bindings included), the mapping or metric decisions or the associated
   datasets changed since the latest, or when `enrich` is true.
   A project that captures provider evidence at archive time (`auto_enrich`)
-  gets an enriched revision at archive finalize. Provider evidence pulls (topology and diagnostics) arrive with the
-  per-run graph and signatures (WP3.7–WP3.8); until then enrichment records
-  the same inventory.
+  gets an enriched revision at archive finalize, of the same inventory.
+- **Enrichment.** When a project has `auto_enrich` on, or a request sets
+  `enrich`, a completed analysis that found changes is followed by one more.
+  That one first asks the run's monitor sources what they recorded about the
+  times of the five leading changes (each with two minutes around it), with at
+  most 20 requests in 60 seconds, freezes the answers in a new evidence revision
+  (`inputs.enrichment` is their digest) and then judges the same archive with
+  them. The first analysis is complete before any provider is asked and is never
+  changed; a provider that fails leaves the conclusions as they were. An
+  enriched analysis is not enriched again, and an identical request is answered
+  by it without asking anyone. Its completion is announced only when it changed
+  the outcome or the leading cause.
+  Only sources the controller queries directly can be asked: Dynatrace answers
+  with problems, events and classic topology, within the source's selectors.
+  A collector's source is `enrichment_provider_unavailable`, as is one whose
+  connection was changed, disabled or removed since the run, or that refused.
+  `enrichment_partial` says that the requests or the time ran out, or that more
+  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. A provider
+  whose retention has passed answers with nothing, which is not told from
+  nothing having happened. Only the times of the changes are asked about, so
+  error logs, which are judged by how many there were at other times too, are
+  not. With no source to ask, no second analysis is made.
 - **Jobs** run on the execution leader, at most two at a time per controller,
   inside the engine's budgets. A job holds the archive's materialization
   lease while it reads; an analysis whose archive changed after the request

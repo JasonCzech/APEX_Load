@@ -530,6 +530,27 @@ a live system by this project unless its qualification record says so.
 - A new management kind must be read here in the change that adds it.
   [Root cause analysis](ROOT_CAUSE_ANALYSIS.md) describes how each is judged.
 
+#### Post-analysis enrichment
+
+- **Purpose.** An analysis knows when something changed; live monitoring had to
+  ask before anyone knew. Once the first analysis is complete, the run's sources
+  are asked what they recorded about those times.
+- **Scope.** The source, connection and selectors the run froze, and nothing
+  wider. The connection must still exist, be enabled and be at the revision the
+  run used. Requests go through the provider's own governed client, with its
+  address checks, rate limits, quotas and project secrets.
+- **Asked.** Dynatrace problems, events and classic entities. Prometheus is not
+  asked: its alerts and targets are current state only. Elasticsearch is not:
+  logs found only where a change was looked for would look like a rise there.
+  Grail and Smartscape are not: they are charged by what they scan.
+- **Bounds.** Five windows padded by two minutes, 20 requests, 60 seconds, 500
+  diagnostics, 400 entities, 1 MiB. A token exchange is not counted.
+- **Storage.** The answers are scrubbed as collected evidence is and kept in the
+  run's root-cause evidence revision, deleted with the run. The bundle carries
+  which sources were asked, not the records.
+- **Failure.** Recorded as a limitation of the second analysis. The first is
+  never delayed or changed.
+
 ### Messaging trace carriers
 
 Messaging scripts opt in per script with `config.observability.trace_carrier:

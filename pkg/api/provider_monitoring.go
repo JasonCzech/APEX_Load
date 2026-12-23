@@ -16,6 +16,9 @@ type providerDescriptor struct {
 	Ingest func(*Server, context.Context, storage.RunMonitorJob, int64, storage.ProviderMonitorBatch, executionLeaseTerm) error
 	// CollectDirect runs one controller-side collection pass.
 	CollectDirect func(*Server, context.Context, storage.RunMonitorJob)
+	// PullDiagnostics asks a direct source what it recorded in one past window
+	// (rca_enrichment.go); nil when the provider cannot say.
+	PullDiagnostics func(*Server, context.Context, storage.RunMonitorJob, providerPull) (providerAnswer, error)
 	// PopulateGrant signs a collector's work; GrantUnavailable is shown when it fails.
 	PopulateGrant    func(*Server, context.Context, *collectoragent.RunJob, storage.RunMonitorJob) error
 	GrantUnavailable string
@@ -41,7 +44,7 @@ func init() {
 	}
 	providerDescriptors = map[string]providerDescriptor{
 		monitorprovider.PackDynatrace: describe(monitorprovider.PackDynatrace, providerDescriptor{
-			Ingest: (*Server).ingestDynatraceBatch, CollectDirect: (*Server).collectDirectDynatrace,
+			Ingest: (*Server).ingestDynatraceBatch, CollectDirect: (*Server).collectDirectDynatrace, PullDiagnostics: (*Server).pullDynatraceDiagnostics,
 			PopulateGrant: (*Server).populateDynatraceGrant, GrantUnavailable: "Dynatrace credential or quota unavailable", ContractLabel: "Dynatrace",
 			ValidateSubmission: validateDynatraceSubmission,
 		}),

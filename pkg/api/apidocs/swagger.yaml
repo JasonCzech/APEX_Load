@@ -585839,6 +585839,8 @@ paths:
                             type: boolean
                           engine:
                             type: string
+                          enrichment:
+                            type: string
                           evidence_revision:
                             type: integer
                             format: int64
@@ -586228,6 +586230,8 @@ paths:
                       browser_symptoms:
                         type: boolean
                       engine:
+                        type: string
+                      enrichment:
                         type: string
                       evidence_revision:
                         type: integer
@@ -587640,6 +587644,8 @@ paths:
                             type: boolean
                           engine:
                             type: string
+                          enrichment:
+                            type: string
                           evidence_revision:
                             type: integer
                             format: int64
@@ -588987,6 +588993,8 @@ paths:
                             type: boolean
                           engine:
                             type: string
+                          enrichment:
+                            type: string
                           evidence_revision:
                             type: integer
                             format: int64
@@ -589376,6 +589384,8 @@ paths:
                       browser_symptoms:
                         type: boolean
                       engine:
+                        type: string
+                      enrichment:
                         type: string
                       evidence_revision:
                         type: integer
@@ -591198,6 +591208,8 @@ paths:
                             type: boolean
                           engine:
                             type: string
+                          enrichment:
+                            type: string
                           evidence_revision:
                             type: integer
                             format: int64
@@ -591587,6 +591599,8 @@ paths:
                       browser_symptoms:
                         type: boolean
                       engine:
+                        type: string
+                      enrichment:
                         type: string
                       evidence_revision:
                         type: integer

@@ -141,7 +141,10 @@ type InputDigests struct {
 	// MetricKinds identifies the operator's decisions about what metrics
 	// measure.
 	MetricKinds string `json:"metric_kinds,omitempty"`
-	Policy      string `json:"policy,omitempty"`
+	// Enrichment identifies what the providers answered after an earlier
+	// analysis of the run found when something changed.
+	Enrichment string `json:"enrichment,omitempty"`
+	Policy     string `json:"policy,omitempty"`
 	// BrowserSymptoms says the analysis was asked to read page metrics as
 	// symptoms.
 	BrowserSymptoms bool   `json:"browser_symptoms,omitempty"`

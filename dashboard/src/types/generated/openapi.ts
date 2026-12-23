@@ -36639,6 +36639,7 @@ export interface operations {
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
+                "enrichment"?: string;
                 "evidence_revision": number;
                 "mapping"?: string;
                 "metric_kinds"?: string;
@@ -36758,6 +36759,7 @@ export interface operations {
               "browser_selection"?: string;
               "browser_symptoms"?: boolean;
               "engine": string;
+              "enrichment"?: string;
               "evidence_revision": number;
               "mapping"?: string;
               "metric_kinds"?: string;
@@ -95025,6 +95027,7 @@ export interface operations {
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
+                "enrichment"?: string;
                 "evidence_revision": number;
                 "mapping"?: string;
                 "metric_kinds"?: string;
@@ -95144,6 +95147,7 @@ export interface operations {
               "browser_selection"?: string;
               "browser_symptoms"?: boolean;
               "engine": string;
+              "enrichment"?: string;
               "evidence_revision": number;
               "mapping"?: string;
               "metric_kinds"?: string;
@@ -95588,6 +95592,7 @@ export interface operations {
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
+                "enrichment"?: string;
                 "evidence_revision": number;
                 "mapping"?: string;
                 "metric_kinds"?: string;
@@ -95707,6 +95712,7 @@ export interface operations {
               "browser_selection"?: string;
               "browser_symptoms"?: boolean;
               "engine": string;
+              "enrichment"?: string;
               "evidence_revision": number;
               "mapping"?: string;
               "metric_kinds"?: string;
@@ -96163,6 +96169,7 @@ export interface operations {
                 "browser_selection"?: string;
                 "browser_symptoms"?: boolean;
                 "engine": string;
+                "enrichment"?: string;
                 "evidence_revision": number;
                 "mapping"?: string;
                 "metric_kinds"?: string;

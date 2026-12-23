@@ -98,7 +98,9 @@ const (
 // collector's packs are judged too, by what the archive says of their source,
 // and so are the target's measures the resource samples carry. A monitor source
 // bound to a dependency connects its series to it, and points' labels name
-// workloads, pods, cluster nodes and services.
+// workloads, pods, cluster nodes and services. What the providers answered
+// about an earlier analysis's anomalies joins their archived diagnostics and
+// topology.
 const rcaArchiveAdapterVersion = "archive.15"
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
@@ -172,6 +174,9 @@ type rcaEvidence struct {
 	// partition digest an analysis reads; DatasetsTruncated says more existed.
 	Datasets          []rcaEvidenceDataset `json:"datasets,omitempty"`
 	DatasetsTruncated bool                 `json:"datasets_truncated,omitempty"`
+	// Enrichment is what the providers answered about the times an earlier
+	// analysis found changes in.
+	Enrichment *rcaEnrichment `json:"enrichment,omitempty"`
 }
 
 type rcaEvidenceSource struct {
@@ -202,6 +207,9 @@ type rcaAnalysisPayload struct {
 	// Attempt counts the analyses of these inputs that a budget cut short
 	// before this one; it tells identical requests apart from the cut ones.
 	Attempt int `json:"attempt,omitempty"`
+	// Enrichment is set on an analysis that first asks the providers about
+	// what an earlier one found.
+	Enrichment *rcaEnrichmentPlan `json:"enrichment,omitempty"`
 }
 
 // RCAAnalysisResponse reports an analysis and, once completed, its
@@ -393,8 +401,8 @@ func sidecarState(file string, truncated bool) string {
 
 // captureRCAEvidence freezes a new evidence revision for a run: its archive
 // sidecars, its monitor sources' outcomes and the project's mapping
-// decisions. Enrichment captures the same inventory; provider evidence pulls
-// arrive with the signatures. When reuse accepts the run's latest revision
+// decisions. What enrichment asks the providers joins in a later revision
+// (rca_enrichment.go). When reuse accepts the run's latest revision
 // against the one being captured, that revision is returned instead; the
 // check runs under the run's lock.
 func captureRCAEvidence(store any, project, testID string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, enriched bool, now time.Time, reuse func(latest, current rcaEvidence) bool) (*storage.RCAEvidenceRevision, error) {
@@ -640,7 +648,10 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	inputs.EvidenceRevision = evidence.Revision
 	var frozen rcaEvidence
 	if json.Unmarshal(evidence.Payload, &frozen) == nil {
-		inputs.Mapping, inputs.MetricKinds = frozen.MappingDigest, frozen.MetricKindsDigest
+		inputs.Mapping, inputs.MetricKinds, inputs.Enrichment = frozen.MappingDigest, frozen.MetricKindsDigest, frozen.Enrichment.digest()
+		if answered := enrichedAnswer(store, project, testID, frozen, inputs); answered != nil {
+			return answered, false, nil
+		}
 	}
 	var analysis *storage.RCAAnalysis
 	var created bool
@@ -978,7 +989,8 @@ func (s *Server) rcaBundleForRequest(w http.ResponseWriter, r *http.Request) (RC
 	bundle := RCABundle{Schema: rcaBundleSchema, AnalysisID: analysis.ID, Revision: analysis.Revision, Assessment: *payload.Assessment, Excerpts: append([]RCAEvidenceExcerpt{}, payload.Excerpts...), EvidenceRevision: payload.Inputs.EvidenceRevision}
 	if store, ok := s.store.(storage.RCAStore); ok {
 		if evidence, err := store.GetRCAEvidenceRevision(analysis.ProjectID, analysis.TestID, payload.Inputs.EvidenceRevision); err == nil {
-			bundle.Evidence = &evidence.Payload
+			inventory := withoutEnrichmentRecords(evidence.Payload)
+			bundle.Evidence = &inventory
 		}
 	}
 	return boundRCABundle(bundle), analysis, true
@@ -1128,6 +1140,14 @@ func (s *Server) runNextRCAAnalysis(ctx context.Context, claimed func()) (bool, 
 func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, analysis *storage.RCAAnalysis, owner string, term executionLeaseTerm) error {
 	var payload rcaAnalysisPayload
 	_ = json.Unmarshal(analysis.Payload, &payload)
+	if payload.Enrichment != nil && payload.Inputs.Enrichment == "" {
+		if err := s.enrichRCAInputs(ctx, store, analysis, &payload, term); err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				return nil //nolint:nilerr // an interrupted analysis is re-claimed when its lease ends
+			}
+			return err
+		}
+	}
 	state := storage.RCAStateCompleted
 	var excerpts []RCAEvidenceExcerpt
 	assessment, runErr := recoverRCAAssessment(analysis.ID, func() (*rca.Assessment, error) {
@@ -1157,7 +1177,10 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	if err == nil && recorded && state == storage.RCAStateCompleted && payload.Assessment != nil {
 		done := *analysis
 		done.State, done.CompletedAt = state, &completedAt
-		s.notifyRCAAnalysisCompleted(&done, payload.Assessment)
+		if !s.enrichmentToldNothingNew(store, analysis, payload) {
+			s.notifyRCAAnalysisCompleted(&done, payload.Assessment)
+		}
+		s.queueRCAEnrichment(&done, payload)
 		s.autoQueueBrowserIntelligence(analysis.TestID)
 	}
 	return err
@@ -1243,6 +1266,9 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	if payload.Inputs.Mapping != "" && (!frozen || evidence.MappingDigest != payload.Inputs.Mapping) {
 		return nil, nil, errors.New("the evidence revision holding the analysis's mapping decisions could not be read")
 	}
+	if frozen && payload.Inputs.Enrichment != evidence.Enrichment.digest() {
+		return nil, nil, errors.New("the evidence revision holding what the providers answered could not be read")
+	}
 	if payload.Inputs.MetricKinds != "" && (!frozen || evidence.MetricKindsDigest != payload.Inputs.MetricKinds) {
 		return nil, nil, errors.New("the evidence revision holding the analysis's metric kind decisions could not be read")
 	}
@@ -1265,6 +1291,13 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	events, eventLimitations, err := readProviderEvents(readCtx, record, manifest, summaries, levels, observations.observe)
 	if err != nil {
 		return nil, nil, readErr(err)
+	}
+	// What the providers answered about the anomalies joins what was archived.
+	if evidence.Enrichment != nil {
+		if events == nil {
+			events = newProviderEvents(manifest, summaries, levels, observations.observe)
+		}
+		events.addEnrichment(evidence.Enrichment)
 	}
 	// The baseline run's archive is read now too, for the same reason: a
 	// slow download or a long pass over its rows is the archive's size, not
@@ -1391,11 +1424,15 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationImportedDatasetsCut, Detail: fmt.Sprintf("more than %d analysis datasets are associated with the run; the first %d by ID were judged", rcaMaxImportedDatasets, rcaMaxImportedDatasets)})
 	}
 	calls.keepPageHosts(rows.protocols.judgedHosts())
-	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings, bindings)
+	input.Graph = archiveGraphInput(enrichedManifest(manifest, evidence.Enrichment), calls, observations, evidence.Mappings, bindings)
 	input.Graph.Generators = generators.names
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
 	if events != nil {
 		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
+	}
+	if evidence.Enrichment != nil {
+		input.Coverage = append(input.Coverage, evidence.Enrichment.coverage())
+		input.Detection.Limitations = append(input.Detection.Limitations, evidence.Enrichment.limitations()...)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
