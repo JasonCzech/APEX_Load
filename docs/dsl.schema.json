@@ -8071,11 +8071,24 @@
         "element_timeout_ms": {
           "type": "integer"
         },
+        "provider": {
+          "$ref": "#/$defs/AppiumProviderConfig"
+        },
         "server_url": {
           "type": "string"
         },
         "session_timeout_ms": {
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumProviderConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[gG][eE][nN][eE][rR][iI][cC]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
+          "type": "string"
         }
       },
       "type": "object"

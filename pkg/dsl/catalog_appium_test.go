@@ -1,6 +1,8 @@
 package dsl
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,11 +52,36 @@ func TestAppiumObserverScriptIssues(t *testing.T) {
 		{"no bundle", func(s *Script) { s.Actions[0].Params = nil }, "appium_activate_app requires params.bundle_id"},
 		{"no script", func(s *Script) { delete(s.Actions[6].Params, "script") }, "appium_execute requires params.script"},
 		{"args not an object", func(s *Script) { s.Actions[6].Params["args"] = []any{"down"} }, "params.args must be an object"},
+		{"unknown provider", func(s *Script) { s.Config.Appium.Provider.Name = "devicefarm" }, `config.appium.provider.name: unknown device provider "devicefarm"`},
+		{"non-ASCII provider", func(s *Script) { s.Config.Appium.Provider.Name = "GENERİC" }, `config.appium.provider.name: unknown device provider "GENERİC"`},
 	} {
 		script := appiumObserverScript()
 		tc.mutate(script)
 		if issues := strings.Join(ValidateScriptIssues(script), "\n"); !strings.Contains(issues, tc.want) {
 			t.Fatalf("%s: issues = %q, want %q", tc.name, issues, tc.want)
 		}
+	}
+}
+
+// A script that names no provider serializes as before, so its digest does
+// not change; naming one requires a generator with device_observer_v1.
+func TestScriptDigestStableWithoutProvider(t *testing.T) {
+	script := appiumObserverScript()
+	encoded, err := json.Marshal(script.Config.Appium)
+	if err != nil || strings.Contains(string(encoded), "provider") {
+		t.Fatalf("appium config = %s, %v", encoded, err)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); len(features) != 0 {
+		t.Fatalf("features without a provider = %v", features)
+	}
+	script.Config.Appium.Provider.Name = "local"
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("local provider issues = %v", issues)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Equal(features, []string{FeatureDeviceObserverV1}) {
+		t.Fatalf("features with a provider = %v", features)
+	}
+	if encoded, _ := json.Marshal(script.Config.Appium); !strings.Contains(string(encoded), `"provider":{"name":"local"}`) {
+		t.Fatalf("appium config = %s", encoded)
 	}
 }

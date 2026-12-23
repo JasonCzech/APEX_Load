@@ -2574,6 +2574,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -4983,6 +4986,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -16739,6 +16745,39 @@ paths:
                               title:
                                 type: string
                       nullable: true
+                    device_sessions:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          dashboard_url:
+                            type: string
+                          device_label:
+                            type: string
+                          device_tag:
+                            type: string
+                          group:
+                            type: string
+                          manufacturer:
+                            type: string
+                          model:
+                            type: string
+                          platform:
+                            type: string
+                          platform_version:
+                            type: string
+                          provider:
+                            type: string
+                          provider_ref:
+                            type: string
+                          screen:
+                            type: string
+                          vuser_id:
+                            type: integer
+                            format: int64
+                    device_sessions_omitted:
+                      type: integer
+                      format: int64
                     dynatrace_evidence:
                       type: array
                       items:
@@ -23758,6 +23797,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -25660,6 +25704,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -26986,6 +27033,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -29300,6 +29350,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -31414,6 +31467,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -73345,6 +73401,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -113244,6 +113305,9 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          additionalProperties: true
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -114884,6 +114948,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -123948,6 +124015,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -133383,6 +133453,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -142813,6 +142886,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -152255,6 +152331,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -161697,6 +161776,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -171139,6 +171221,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -180581,6 +180666,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -204974,6 +205062,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -206783,6 +206875,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -207760,6 +207856,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -210593,6 +210694,11 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                properties:
+                                  name:
+                                    type: string
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -212325,6 +212431,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      description: 'Go type: AppiumProviderConfig'
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -215152,6 +215262,11 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                properties:
+                                  name:
+                                    type: string
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -216884,6 +216999,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      description: 'Go type: AppiumProviderConfig'
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -218859,6 +218978,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -220719,6 +220841,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -221696,6 +221822,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -224528,6 +224659,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -226260,6 +226396,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -228962,6 +229102,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -230694,6 +230839,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -234267,6 +234416,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -235999,6 +236153,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -238244,6 +238402,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -242614,6 +242775,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -245119,6 +245283,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -248575,6 +248742,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -250844,6 +251014,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -253349,6 +253522,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -255568,6 +255744,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -256545,6 +256725,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -281646,6 +281831,9 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -283870,6 +284058,11 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -287323,6 +287516,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -290662,6 +290858,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -292785,6 +292984,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -294977,6 +295179,11 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -298427,6 +298634,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -301671,6 +301881,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -303830,6 +304043,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -305365,6 +305583,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -310027,6 +310248,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -311606,6 +311832,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -314459,6 +314688,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -316038,6 +316272,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -322471,6 +322708,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -324577,6 +324817,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -328407,6 +328650,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -330513,6 +330759,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -333966,6 +334215,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -335501,6 +335755,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -337658,6 +337915,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -339237,6 +339499,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -345472,6 +345737,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -349610,6 +349878,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -351749,6 +352020,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -353987,6 +354261,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -356140,6 +356417,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -358213,6 +358493,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -362453,6 +362736,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -364800,6 +365086,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -366335,6 +366626,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -370969,6 +371263,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -373054,6 +373351,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -375391,6 +375691,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -377605,6 +377908,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -379184,6 +379492,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -381528,6 +381839,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -383107,6 +383423,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -388306,6 +388625,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -391637,6 +391959,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -394116,6 +394442,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -396543,6 +396872,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -398995,6 +399328,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -401595,6 +401932,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -403755,6 +404095,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -406556,6 +406899,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -409075,6 +409421,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -412624,6 +412973,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -415233,6 +415585,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -419072,6 +419427,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -421182,6 +421540,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -423212,6 +423573,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      description: 'Go type: AppiumProviderConfig'
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -424998,6 +425363,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      description: 'Go type: AppiumProviderConfig'
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -427182,6 +427551,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -429292,6 +429664,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -431322,6 +431697,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      description: 'Go type: AppiumProviderConfig'
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -433108,6 +433487,10 @@ paths:
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
+                                    provider:
+                                      type: object
+                                      description: 'Go type: AppiumProviderConfig'
+                                      additionalProperties: true
                                     server_url:
                                       type: string
                                     session_timeout_ms:
@@ -435779,6 +436162,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -437848,6 +438234,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -440177,6 +440566,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -442072,6 +442464,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -443856,6 +444252,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -445844,6 +446243,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -447379,6 +447783,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -449531,6 +449938,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -451110,6 +451522,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -456313,6 +456728,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -458404,6 +458822,9 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              additionalProperties: true
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -460458,6 +460879,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -462560,6 +462984,9 @@ paths:
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
+                                  provider:
+                                    type: object
+                                    additionalProperties: true
                                   server_url:
                                     type: string
                                   session_timeout_ms:
@@ -464787,6 +465214,11 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -467592,6 +468024,11 @@ paths:
                             element_timeout_ms:
                               type: integer
                               format: int64
+                            provider:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
                             server_url:
                               type: string
                             session_timeout_ms:
@@ -483665,6 +484102,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -484662,6 +485103,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -490649,6 +491095,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -508032,6 +508482,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -514871,6 +515326,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -532254,6 +532713,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -542918,6 +543382,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -546872,6 +547339,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -566553,6 +567023,43 @@ paths:
                     required:
                       - dashboards
                     nullable: true
+                  device_sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        dashboard_url:
+                          type: string
+                        device_label:
+                          type: string
+                        device_tag:
+                          type: string
+                        group:
+                          type: string
+                        manufacturer:
+                          type: string
+                        model:
+                          type: string
+                        platform:
+                          type: string
+                        platform_version:
+                          type: string
+                        provider:
+                          type: string
+                        provider_ref:
+                          type: string
+                        screen:
+                          type: string
+                        vuser_id:
+                          type: integer
+                          format: int64
+                      required:
+                        - group
+                        - provider
+                        - vuser_id
+                  device_sessions_omitted:
+                    type: integer
+                    format: int64
                   dynatrace_evidence:
                     type: array
                     items:
@@ -600637,6 +601144,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -618020,6 +618531,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -624698,6 +625214,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -642081,6 +642601,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -645440,6 +645965,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -646800,6 +647330,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -648114,6 +648649,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -649428,6 +649968,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -650809,6 +651354,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -652128,6 +652678,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -658139,6 +658694,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -675522,6 +676081,11 @@ paths:
                           element_timeout_ms:
                             type: integer
                             format: int64
+                          provider:
+                            type: object
+                            properties:
+                              name:
+                                type: string
                           server_url:
                             type: string
                           session_timeout_ms:
@@ -679237,6 +679801,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -681375,6 +681942,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -683422,6 +683992,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -684357,6 +684931,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -712674,6 +713252,10 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                description: 'Go type: AppiumProviderConfig'
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -713671,6 +714253,11 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          properties:
+                            name:
+                              type: string
                         server_url:
                           type: string
                         session_timeout_ms:
@@ -715808,6 +716395,10 @@ paths:
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
+                                provider:
+                                  type: object
+                                  description: 'Go type: AppiumProviderConfig'
+                                  additionalProperties: true
                                 server_url:
                                   type: string
                                 session_timeout_ms:
@@ -724929,6 +725520,9 @@ paths:
                               element_timeout_ms:
                                 type: integer
                                 format: int64
+                              provider:
+                                type: object
+                                additionalProperties: true
                               server_url:
                                 type: string
                               session_timeout_ms:
@@ -727232,6 +727826,9 @@ paths:
                         element_timeout_ms:
                           type: integer
                           format: int64
+                        provider:
+                          type: object
+                          additionalProperties: true
                         server_url:
                           type: string
                         session_timeout_ms:

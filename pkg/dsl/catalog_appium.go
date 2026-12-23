@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
 
@@ -152,6 +153,11 @@ func validateAppiumScriptIssues(script *Script) []string {
 	}
 	issues = append(issues, appiumTimeoutIssue("config.appium", "session_timeout_ms", appiumIntValue(cfg.SessionTimeoutMs))...)
 	issues = append(issues, appiumTimeoutIssue("config.appium", "element_timeout_ms", appiumIntValue(cfg.ElementTimeoutMs))...)
+	if !cfg.Provider.IsZero() {
+		if _, err := deviceprovider.Lookup(cfg.Provider.Name); err != nil {
+			issues = append(issues, "config.appium.provider.name: "+err.Error())
+		}
+	}
 	return issues
 }
 

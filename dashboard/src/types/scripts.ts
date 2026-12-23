@@ -815,6 +815,14 @@ export interface AppiumConfig {
   capabilities?: Record<string, unknown>
   session_timeout_ms?: number
   element_timeout_ms?: number
+  // provider is where the device lives: generic (the default, absent) opens
+  // the session as written; local marks a lab device or emulator next to
+  // the generator. A script that sets it needs device_observer_v1.
+  provider?: AppiumProviderConfig
+}
+
+export interface AppiumProviderConfig {
+  name?: string
 }
 
 export interface NetworkConfig {

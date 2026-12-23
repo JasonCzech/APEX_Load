@@ -307,6 +307,7 @@ const PROTOCOL_OVERRIDE_FIELD_ROWS: Readonly<Record<ProtocolOverrideSpecSection,
   ],
   appium: [
     { path: 'appium.server_url', label: 'Appium WebDriver server URL', kind: 'url', group: 'Appium' },
+    { path: 'appium.provider.name', label: 'Device provider', kind: 'select', group: 'Appium', options: ['generic', 'local'], defaultValue: 'generic' },
     { path: 'appium.capabilities', label: 'Desired device capabilities', kind: 'capabilities', group: 'Appium', credentialKeys: 'capability' },
     { path: 'appium.session_timeout_ms', label: 'Session provisioning timeout', kind: 'number', group: 'Appium', defaultValue: 180000 },
     { path: 'appium.element_timeout_ms', label: 'Element wait timeout', kind: 'number', group: 'Appium', defaultValue: 15000 },

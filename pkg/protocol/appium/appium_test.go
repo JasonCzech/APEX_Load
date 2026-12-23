@@ -73,7 +73,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			f.sessions++
 			f.ended = false
-			answered := map[string]any{"deviceName": "iPad (10th generation)"}
+			answered := map[string]any{"deviceName": "iPad (10th generation)", "deviceModel": "iPad (10th generation)"}
 			for key, value := range f.capabilities {
 				answered[key] = value
 			}
