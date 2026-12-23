@@ -62,14 +62,14 @@ func EngineVersion() string {
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
 		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
-			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
+			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventLoadShare, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			GeneratorMetrics, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
-		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct},
+		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct, ErrorOnsetMinFailures},
 		[]any{MaxMessagingDimensions, MaxMessagingCandidates, MaxBrokerEntities, BrokerMaxAgePolls},
 		[]any{MaxBrowserHosts, MaxBrowserHostCandidates, MaxBrowserRowEntries, MaxBrowserSymptomActions, browserSymptomMetrics},
 		[]any{MaxAnomalyTargets, MaxStateSymptoms, TargetLoadChange},
@@ -178,8 +178,11 @@ type Anomaly struct {
 	Contributions []Contribution `json:"contributions,omitempty"`
 	// Errors are the kinds of failure in a rising error rate's window, the
 	// one that rose most first, and FirstFailure the first of that kind.
-	Errors       []ErrorClassShare `json:"errors,omitempty"`
-	FirstFailure *FirstFailure     `json:"first_failure,omitempty"`
+	Errors []ErrorClassShare `json:"errors,omitempty"`
+	// onsetErrors are those it began with, where a load generator's limits
+	// may be among them.
+	onsetErrors  []ErrorClassShare
+	FirstFailure *FirstFailure `json:"first_failure,omitempty"`
 	// SuccessShift says whether successful requests slowed too, for a
 	// latency change of something that also failed: also_slowed,
 	// failures_only or insufficient, or successes_slowed when latency fell

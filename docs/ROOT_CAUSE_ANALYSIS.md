@@ -501,7 +501,7 @@ evidence.
   configuration, scaling or restart), `event` (any other) and `error_log`
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
-  events. An event counts once (an error log by its document, when the source names it, and otherwise by its time, service, trace and text, of which there are as many as the query that returned most of them has), where it began (a problem's start, an alert's
+  events. An event counts once (an error log by its document, when the source names it, and otherwise by its time, entities, trace and text, of which there are as many as the query that returned most of them has; two sources' logs are one only when a trace or a Dynatrace entity ID says so), where it began (a problem's start, an alert's
   `active_at`), however often it was polled or by how many sources. The
   archive keeps only an alert's or target's last state, so each also carries
   `fault_starts_utc`, when it began to fire or was first seen down (the first
@@ -523,9 +523,12 @@ evidence.
   buckets back in range end it. A burst that comes back is usual, not news: one
   that at least two others half its size or more preceded in the last fifteen
   minutes is no onset (`event_habit_size`). So is one on a schedule of any
-  period, a batch every hour say: it came as long after an earlier burst of
-  such a size as that came after another, to within two buckets. Bursts at
-  other loads count, and the first two of a schedule are still onsets.
+  period, a batch every hour say: it came as long after the last burst of such
+  a size as that came after the one before, to within two buckets. Bursts at
+  other loads count, and the first two of a schedule are still onsets. When the
+  three came each in a load level of its own and about as long into it (to
+  within a quarter of their distance, at most five minutes), the steps of the
+  load may have caused them, and all are onsets.
   Events are counted in buckets of the run's interval, at least 10 s, wider
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
@@ -955,8 +958,9 @@ errors, or falling throughput, on a transaction or action series.
   around the symptom's onset, not over the whole rise: a later saturation
   explains nothing, and a use that climbed for long counts from when it passed
   that level, however early it began to climb. For an error symptom, refused
-  requests are sized by the part of its own added failures that they are: half
-  or more allows `high`, less is `low`, and under 5% no cause. Where those
+  requests are sized by the part they are of the added failures it began with
+  (its first minute, or longer until 20 were added): a quarter or more allows
+  `high`, less is `low`, and under 5% no cause. Where those
   failures were not told apart, or say only that the transaction failed, the
   refused share of all the run's requests cannot tell, and gives at most
   `medium`. For latency or throughput they are at most `medium`, and less for

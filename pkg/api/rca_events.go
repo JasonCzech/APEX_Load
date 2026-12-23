@@ -56,6 +56,8 @@ const (
 	maxEventTitleRunes = 160
 	maxEventLinkBytes  = 1024
 	maxEventLabelRunes = 80
+	// maxAlikeLogs bounds the logs of one content each is compared with.
+	maxAlikeLogs = 1000
 )
 
 // eventEntity is what an event is about: the graph nodes of the entities it
@@ -100,9 +102,10 @@ type providerEvents struct {
 	cells int
 	refs  int
 	ids   map[uint64]bool
-	// alike counts the logs of the same content that are different ones, and
-	// alikeIn how many of a content one query returned.
-	alike, alikeIn map[uint64]int32
+	// alike are the different logs of the same content that no document ID
+	// tells apart, alikeLogs of them in all.
+	alike     map[uint64][]*alikeLog
+	alikeLogs int
 
 	// entities are the series' entities by key.
 	entities map[string]*eventEntity
@@ -114,7 +117,7 @@ type providerEvents struct {
 
 func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) *providerEvents {
 	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, observe: observe,
-		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64]int32{}, alikeIn: map[uint64]int32{}, entities: map[string]*eventEntity{}}
+		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64][]*alikeLog{}, entities: map[string]*eventEntity{}}
 	for _, c := range manifest.MonitorCoverage {
 		e.providers[c.SourceID] = coverageProvider(c)
 		if eventsSampled(c) {
@@ -425,9 +428,34 @@ func eventHash(parts ...string) uint64 {
 	return hash.Sum64()
 }
 
+// alikeLog is one of the logs that read the same at the same instant: the
+// entities the queries that returned it gave it, and which those were.
+type alikeLog struct {
+	source  string
+	ids     map[string]string
+	queries []string
+}
+
+// same reports whether another query's log may be this one. Queries name
+// different entities of one log, but not different ones of a kind. What two
+// sources recorded is one log only when a trace, or an entity ID that is
+// Dynatrace's own, says so: they may watch different environments.
+func (l *alikeLog) same(source, trace string, ids map[string]string) bool {
+	known := l.source == source || trace != ""
+	for key, value := range ids {
+		if other, has := l.ids[key]; has && other != value {
+			return false
+		} else if has && strings.HasPrefix(key, "dt.") {
+			known = true
+		}
+	}
+	return known
+}
+
 // repeatedContent reports whether a log no document ID identifies is one that
-// another query returned too: of what reads the same at the same instant there
-// are as many as the query that returned most of them has.
+// another query returned too: of what reads the same at the same instant, on
+// the same entities, there are as many as the query that returned most of them
+// has.
 func (e *providerEvents) repeatedContent(source, provider, label string, d monitorprovider.Diagnostic) bool {
 	message := d.Summary
 	if message == "" && d.Log != nil {
@@ -435,15 +463,23 @@ func (e *providerEvents) repeatedContent(source, provider, label string, d monit
 	}
 	trace, span := firstNonEmpty(d.Properties["trace_id"], d.EntityIDs["trace_id"]), d.Properties["span_id"]
 	content := eventHash(provider, d.Index, label, d.TimestampUTC.UTC().Format(time.RFC3339Nano), trace, span, message)
-	query := eventHash(strconv.FormatUint(content, 16), source, firstNonEmpty(d.QueryID, d.Properties["query_name"]))
-	if e.alikeIn[query] == 0 && len(e.alikeIn) >= maxEventLogsSeen {
-		return false
+	query := source + "\x00" + firstNonEmpty(d.QueryID, d.Properties["query_name"])
+	for _, l := range e.alike[content] {
+		if !slices.Contains(l.queries, query) && l.same(source, trace, d.EntityIDs) {
+			l.queries = append(l.queries, query)
+			merged := maps.Clone(d.EntityIDs)
+			if merged == nil {
+				return true
+			}
+			maps.Copy(merged, l.ids)
+			l.ids = merged
+			return true
+		}
 	}
-	e.alikeIn[query]++
-	if e.alikeIn[query] <= e.alike[content] {
-		return true
+	if e.alikeLogs < maxEventLogsSeen && len(e.alike[content]) < maxAlikeLogs {
+		e.alikeLogs++
+		e.alike[content] = append(e.alike[content], &alikeLog{source: source, ids: d.EntityIDs, queries: []string{query}})
 	}
-	e.alike[content] = e.alikeIn[query]
 	return false
 }
 

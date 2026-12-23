@@ -37,6 +37,10 @@ const (
 	SuccessMovedShare        = 0.5
 	SuccessStillShare        = 0.25
 	SuccessShiftFailurePct   = 1.0
+	// ErrorOnsetMinFailures is the fewest added failures that say what a
+	// rising error rate began with: of fewer, one alone is more than
+	// DependencyMinShare.
+	ErrorOnsetMinFailures = 20
 )
 
 // Success shifts: whether successful requests moved with a latency change.
@@ -250,6 +254,11 @@ func describeErrors(anomalies []Anomaly, references map[string][]timeSpan, run, 
 			continue
 		}
 		a.Errors = errorShares(now, then)
+		if slices.ContainsFunc(a.Errors, func(c ErrorClassShare) bool {
+			return c.Class == signatures.ErrorsResourceLimit || c.Class == signatures.ErrorsOther
+		}) {
+			a.onsetErrors = onsetShares(*a, after, run.Windows, then)
+		}
 		if len(a.Errors) > 0 {
 			if first, ok := now.first[a.Errors[0].Class]; ok {
 				a.FirstFailure = &first
@@ -260,6 +269,32 @@ func describeErrors(anomalies []Anomaly, references map[string][]timeSpan, run, 
 		return []Limitation{{Code: LimitationErrorStructureCut, Detail: fmt.Sprintf("%d transactions that differ from the baseline run were left out of its kinds of failure, so what failed behind their change is not known", len(unread))}}
 	}
 	return nil
+}
+
+// onsetShares are the kinds of failure a rising error rate began with: those
+// of its first GeneratorUseLookback, or of as much longer as it takes for
+// ErrorOnsetMinFailures to be added, up to all of it.
+func onsetShares(a Anomaly, s *ErrorSeries, windows []StepWindow, then errorTotals) []ErrorClassShare {
+	for span := GeneratorUseLookback + a.OnsetUncertainty; a.Onset.Add(span).Before(a.End); span *= 2 {
+		now := s.totals(windowsWithin(windows, []timeSpan{{a.Onset, a.Onset.Add(span)}}))
+		if now.failures < ErrorOnsetMinFailures {
+			continue
+		}
+		shares := errorShares(now, then)
+		if addedPoints(shares)/100*float64(now.count) >= ErrorOnsetMinFailures {
+			return shares
+		}
+	}
+	return a.Errors
+}
+
+// addedPoints is how much the kinds of failure that rose did in all.
+func addedPoints(classes []ErrorClassShare) float64 {
+	total := 0.0
+	for _, c := range classes {
+		total += max(c.DeltaPts, 0)
+	}
+	return total
 }
 
 func (t errorTotals) failurePct() float64 {

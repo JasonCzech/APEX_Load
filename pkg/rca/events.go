@@ -50,10 +50,12 @@ const (
 	// the series usually is.
 	eventHabitSize = 0.5
 	// A surge also comes back on a schedule, however long its period: as long
-	// after an earlier one as that came after another, to within
-	// eventScheduleBuckets. The last eventScheduleBursts are looked through.
+	// after the last one of its size as that came after the one before, to
+	// within eventScheduleBuckets.
 	eventScheduleBuckets = 2
-	eventScheduleBursts  = 100
+	// eventLoadShare of the distance between two surges is how much further
+	// into its load level one may have come for both to be the load's doing.
+	eventLoadShare = 0.25
 	// maxEventCitations bounds the events one anomaly cites by themselves.
 	maxEventCitations = 3
 	// maxUnconnectedEvents bounds the unconnected series a limitation names.
@@ -200,40 +202,53 @@ type noisyBurst struct {
 }
 
 // usualBurst reports whether bursts as large as one kept coming before it, of
-// those before it in time order: in the time the habit stretches cover, or on
-// a schedule.
-func usualBurst(before []noisyBurst, b noisyBurst, bucket time.Duration) bool {
-	alike := make([]time.Time, 0, min(len(before), eventScheduleBursts))
-	recent, from := 0, b.at.Add(-eventHabitStretches*LeadMargin)
-	for i := len(before) - 1; i >= 0 && len(alike) < eventScheduleBursts; i-- {
-		earlier := before[i]
-		if earlier.excess < b.excess*eventHabitSize || earlier.peak < b.peak*eventHabitSize {
-			continue
-		}
-		if !earlier.at.Before(from) {
-			if recent++; recent >= eventHabitMin {
-				return true
-			}
-		}
-		alike = append(alike, earlier.at)
-	}
-	// alike is latest first.
-	within := eventScheduleBuckets * bucket
-	for i, last := range alike {
-		due := last.Add(-b.at.Sub(last))
-		next := i + 1 + sort.Search(len(alike)-i-1, func(j int) bool { return !alike[i+1+j].After(due.Add(within)) })
-		if next < len(alike) && !alike[next].Before(due.Add(-within)) {
-			return true
+// those before it in time order: the last two such in the time the habit
+// stretches cover, or on a schedule. Those that came with the load's own steps
+// are not usual, whatever their distance.
+func usualBurst(before []noisyBurst, b noisyBurst, bucket time.Duration, levels []LoadLevel) bool {
+	var alike []time.Time // latest first
+	for i := len(before) - 1; i >= 0 && len(alike) < eventHabitMin; i-- {
+		if earlier := before[i]; earlier.excess >= b.excess*eventHabitSize && earlier.peak >= b.peak*eventHabitSize {
+			alike = append(alike, earlier.at)
 		}
 	}
-	return false
+	if len(alike) < eventHabitMin || withLoad(levels, append([]time.Time{b.at}, alike...)) {
+		return false
+	}
+	if !alike[eventHabitMin-1].Before(b.at.Add(-eventHabitStretches * LeadMargin)) {
+		return true
+	}
+	return (b.at.Sub(alike[0]) - alike[0].Sub(alike[1])).Abs() <= eventScheduleBuckets*bucket
+}
+
+// withLoad reports whether bursts, latest first, each came in a load level of
+// its own and as long into it as the others, to within eventLoadShare of the
+// distance between the last two and at most LeadMargin: each step of the load
+// may have caused its own.
+func withLoad(levels []LoadLevel, bursts []time.Time) bool {
+	within := min(time.Duration(float64(bursts[0].Sub(bursts[1]))*eventLoadShare), LeadMargin)
+	next := len(levels)
+	var least, most time.Duration
+	for i, at := range bursts {
+		level := sort.Search(len(levels), func(j int) bool { return levels[j].Start.After(at) }) - 1
+		if level < 0 || level >= next {
+			return false
+		}
+		next = level
+		into := at.Sub(levels[level].Start)
+		if i == 0 {
+			least, most = into, into
+		}
+		least, most = min(least, into), max(most, into)
+	}
+	return most-least <= within
 }
 
 // noisyEvents judges a series of events of which some are usual. Like inRun it
 // takes the usual count from the level's first buckets, and like it ends an
 // anomaly after RecoveryBuckets back in range. A surge like those that kept
 // coming before it (a batch that logs its errors every minute, or every hour),
-// at whatever load, is not news.
+// at whatever load, is not news, unless each came with a step of the load.
 func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 	p := o.params
 	spans := segments(s, levels)
@@ -317,7 +332,7 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 	}
 	slices.SortStableFunc(had, func(a, b noisyBurst) int { return a.at.Compare(b.at) })
 	for i, b := range had {
-		if len(b.points) > 0 && !usualBurst(had[:i], b, s.Bucket) {
+		if len(b.points) > 0 && !usualBurst(had[:i], b, s.Bucket, levels) {
 			o.eventAnomaly(s, b.points, b.label, b.recovered, math.Round(b.excess), b.z)
 		}
 	}

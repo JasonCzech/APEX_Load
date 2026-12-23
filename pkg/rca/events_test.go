@@ -210,7 +210,43 @@ func TestScheduledErrorLogsAreUsualAtEveryLoad(t *testing.T) {
 	if found := judge(rng, []int{100, 330, 700, 1000, 1390}); len(found) != 5 {
 		t.Errorf("%d onsets of five surges apart", len(found))
 	}
+	// Equal distances with others between are chance, not a schedule.
+	if found := judge(rng, []int{100, 300, 420, 500}); len(found) != 4 {
+		t.Errorf("%d onsets of four surges at no regular distance", len(found))
+	}
 	if found := judge(rng, nil); len(found) != 0 {
 		t.Errorf("healthy: %+v", found)
+	}
+}
+
+// Surges that each step of the load causes are as evenly apart as the steps,
+// and each is news.
+func TestErrorLogsOfEachLoadStepAreNews(t *testing.T) {
+	for name, c := range map[string]struct {
+		steps, length int
+		// into is how far into its step the surge of one begins.
+		into func(step int) int
+	}{
+		"half an hour each":   {5, 180, func(int) int { return 33 }},
+		"sooner at each step": {5, 180, func(i int) int { return 60 - 6*i }},
+		"five minutes each":   {6, 30, func(int) int { return 20 }},
+	} {
+		rng := rand.New(rand.NewSource(6))
+		var levels []LoadLevel
+		counts := make([]float64, c.steps*c.length)
+		for i := range counts {
+			counts[i] = poisson(rng, .1)
+		}
+		for i := range c.steps {
+			start := i * c.length
+			levels = append(levels, LoadLevel{Start: detectStart.Add(time.Duration(start) * detectBucket), End: detectStart.Add(time.Duration(start+c.length) * detectBucket), VUsers: float64(200 + 100*i)})
+			for j := range 3 {
+				counts[start+c.into(i)+j] += float64(70 + 35*i)
+			}
+		}
+		found, _, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
+		if len(found) != c.steps {
+			t.Errorf("%s: %d onsets in %d steps", name, len(found), c.steps)
+		}
 	}
 }

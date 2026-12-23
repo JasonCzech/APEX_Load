@@ -286,6 +286,8 @@ func TestRefusedRequestsAreSizedAgainstTheSymptom(t *testing.T) {
 		"one request of many fails its checkout":   {2, 40, map[string]int{refused: 40}, ConfidenceHigh},
 		"only the quiet checkout is refused":       {1.2, 60, map[string]int{refused: 58, server: 2}, ConfidenceHigh},
 		"a tenth of the failures":                  {4, 40, map[string]int{refused: 4, server: 36}, ConfidenceLow},
+		"three in ten of the failures":             {12, 40, map[string]int{refused: 12, server: 28}, ConfidenceHigh},
+		"a fifth of the failures":                  {8, 40, map[string]int{refused: 8, server: 32}, ConfidenceLow},
 		"none of the failures, but many elsewhere": {30, 40, map[string]int{server: 40}, ""},
 		"hardly any of the failures":               {1, 60, map[string]int{refused: 1, server: 59}, ""},
 		"checkouts that only say they failed":      {10, 40, map[string]int{other: 40}, ConfidenceMedium},
@@ -311,6 +313,59 @@ func TestRefusedRequestsAreSizedAgainstTheSymptom(t *testing.T) {
 			}
 		}
 		s := r.add("generator/"+AllGenerators+"/"+SeriesGeneratorRefusals, SeriesGenerator, "%", step(0, c.refused, 1190), .05)
+		s.Measures, s.Role, s.Nodes = signatures.KindGeneratorPressure, RoleCause, []string{GeneratorsNodeID}
+		a := r.analyze()
+		h := hypothesisFor(a.Hypotheses, "load_generator")
+		if c.confidence == "" && h != nil || c.confidence != "" && (h == nil || h.Confidence != c.confidence) {
+			t.Errorf("%s: %+v\n%+v", name, h, a.Anomalies)
+		}
+	}
+}
+
+// What a failing checkout began with is what counts, not what it failed with
+// later in the same anomaly.
+func TestRefusedRequestsAreSizedAtTheSymptomsOnset(t *testing.T) {
+	const refused, server = signatures.ErrorsResourceLimit, signatures.ErrorsHTTP5xx
+	for name, c := range map[string]struct {
+		// share is the percent of the run's requests refused, and first and
+		// later what percent of the checkouts fail with before and after later.
+		share        func(int) float64
+		first, later map[string]int
+		confidence   string
+	}{
+		"saturated long after": {func(i int) float64 {
+			return step(0, 1, 1190)(i) + step(0, 59, 2000)(i)
+		}, map[string]int{server: 10}, map[string]int{server: 10, refused: 60}, ""},
+		"an outage long after": {step(0, 3, 1190), map[string]int{refused: 3}, map[string]int{refused: 1, server: 70}, ConfidenceHigh},
+	} {
+		r := newGeneratorRun(33, 1200, "gen-1")
+		r.series = nil
+		kinds := func(i int) map[string]int {
+			switch {
+			case i < 1200:
+				return nil
+			case i < 2000:
+				return c.first
+			}
+			return c.later
+		}
+		r.add("transaction/Checkout/error_rate", SeriesErrorRate, "%", func(i int) float64 {
+			total := 0
+			for _, n := range kinds(i) {
+				total += n
+			}
+			return float64(total)
+		}, .3)
+		r.errors = &ErrorEvidence{Series: []ErrorSeries{{ID: "transaction/Checkout"}}}
+		for i := range generatorSeconds {
+			r.errors.Windows = append(r.errors.Windows, StepWindow{Start: r.at(i), End: r.at(i + 1)})
+			cell := ErrorCell{Window: i, Count: 100}
+			for class, n := range kinds(i) {
+				cell.Errors = append(cell.Errors, ErrorCount{Class: class, Count: n})
+			}
+			r.errors.Series[0].Cells = append(r.errors.Series[0].Cells, cell)
+		}
+		s := r.add("generator/"+AllGenerators+"/"+SeriesGeneratorRefusals, SeriesGenerator, "%", c.share, .05)
 		s.Measures, s.Role, s.Nodes = signatures.KindGeneratorPressure, RoleCause, []string{GeneratorsNodeID}
 		a := r.analyze()
 		h := hypothesisFor(a.Hypotheses, "load_generator")

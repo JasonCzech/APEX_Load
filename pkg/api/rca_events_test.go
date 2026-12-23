@@ -255,17 +255,35 @@ func TestRCAErrorLogsWithoutADocumentCountOnce(t *testing.T) {
 	withheld := func(query, id string) monitorprovider.Diagnostic {
 		return monitorprovider.Diagnostic{ID: query + id, Provider: monitorprovider.ProviderElasticsearch, Kind: "log", Status: "error", Index: "logs-1", QueryID: query, DocumentID: "redacted:" + query + id, Summary: "declined", TimestampUTC: eventAt(1200), Service: "checkout"}
 	}
+	on := func(d monitorprovider.Diagnostic, host string) monitorprovider.Diagnostic {
+		d.EntityIDs["dt.entity.host"] = host
+		return d
+	}
+	from := func(source string, d monitorprovider.Diagnostic) monitorprovider.Diagnostic {
+		d.Correlation = source // the source it is added from
+		return d
+	}
+	nowhere := func(id string) monitorprovider.Diagnostic {
+		d := grail("all", id, "", "declined", 1200)
+		d.EntityIDs = nil
+		return d
+	}
 	for name, c := range map[string]struct {
 		logs []monitorprovider.Diagnostic
 		want float64
 	}{
-		"overlapping queries": {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "declined", 1200), grail("all", "2", "S-1", "declined", 1200.5), grail("checkout", "1", "S-1", "declined", 1200), grail("checkout", "2", "S-1", "declined", 1200.5)}, 2},
-		"different logs":      {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "declined", 1200), grail("checkout", "2", "S-1", "timed out", 1200), grail("checkout", "3", "S-2", "declined", 1200)}, 3},
-		"withheld documents":  {[]monitorprovider.Diagnostic{withheld("a", "1"), withheld("a", "2"), withheld("b", "1"), withheld("b", "2"), withheld("b", "3")}, 3},
+		"overlapping queries":            {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "declined", 1200), grail("all", "2", "S-1", "declined", 1200.5), grail("checkout", "1", "S-1", "declined", 1200), grail("checkout", "2", "S-1", "declined", 1200.5)}, 2},
+		"different logs":                 {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "declined", 1200), grail("checkout", "2", "S-1", "timed out", 1200), grail("checkout", "3", "S-2", "declined", 1200)}, 3},
+		"hosts of a service":             {[]monitorprovider.Diagnostic{on(grail("a", "1", "S-1", "refused", 1200), "H-A"), on(grail("b", "1", "S-1", "refused", 1200), "H-B"), grail("all", "1", "S-1", "refused", 1200), grail("any", "1", "S-1", "refused", 1200)}, 2},
+		"a host only one query names":    {[]monitorprovider.Diagnostic{grail("all", "1", "S-1", "refused", 1200), on(grail("a", "1", "S-1", "refused", 1200), "H-A"), on(grail("b", "1", "S-1", "refused", 1200), "H-B")}, 2},
+		"two environments":               {[]monitorprovider.Diagnostic{from("one", nowhere("1")), from("two", nowhere("2"))}, 2},
+		"two environments' services":     {[]monitorprovider.Diagnostic{from("one", withheld("a", "1")), from("two", withheld("b", "1"))}, 2},
+		"two sources of one environment": {[]monitorprovider.Diagnostic{from("one", grail("a", "1", "S-1", "refused", 1200)), from("two", grail("b", "1", "S-1", "refused", 1200))}, 1},
+		"withheld documents":             {[]monitorprovider.Diagnostic{withheld("a", "1"), withheld("a", "2"), withheld("b", "1"), withheld("b", "2"), withheld("b", "3")}, 3},
 	} {
 		e := eventCollector()
 		for _, d := range c.logs {
-			e.add("source", d)
+			e.add(firstNonEmpty(d.Correlation, "source"), d)
 		}
 		series, _ := e.series(-1)
 		total := 0.0

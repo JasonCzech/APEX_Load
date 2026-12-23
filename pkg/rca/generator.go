@@ -155,7 +155,7 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 // refusalFit is how far requests the generators refused, by the points their
 // share of all the run's requests rose, explain a symptom. They are failures
 // themselves, so what is compared with a symptom of failures is how many of
-// its own they are; how they slow the others is not measured.
+// those it began with they are; how they slow the others is not measured.
 func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
 	if kind != signatures.KindErrors {
 		fit := dependencyFit{ceiling: ConfidenceMedium, reason: "refused requests fail, and nothing measured shows that they slowed the others"}
@@ -164,8 +164,14 @@ func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
 		}
 		return fit
 	}
-	refused, unnamed, known := refusedShare(symptom.Errors)
-	reason := fmt.Sprintf("%.0f%% of the symptom's added failures were requests the generators refused", refused*100)
+	classes := symptom.onsetErrors
+	if classes == nil {
+		// None of its failures, at any time, may be a refusal, or they were
+		// not told apart.
+		classes = symptom.Errors
+	}
+	refused, unnamed, known := refusedShare(classes)
+	reason := fmt.Sprintf("%.0f%% of the failures the symptom began with were requests the generators refused", refused*100)
 	switch most := refused + unnamed; {
 	case known && refused >= DependencyMaterialShare:
 		return dependencyFit{ceiling: ConfidenceHigh}
@@ -174,10 +180,14 @@ func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
 	case known && most < DependencyMaterialShare:
 		return dependencyFit{ceiling: ConfidenceLow, reason: reason}
 	}
+	added := symptom.Effect
+	if known {
+		added = addedPoints(classes)
+	}
 	// The run's share says little of one transaction's: it may make many
 	// requests, or be the only one refused, or not be refused at all.
-	fit := dependencyFit{ceiling: ConfidenceMedium, reason: fmt.Sprintf("the generators refused %.1f%% more of all the run's requests when the symptom began and its failures rose by %.1f points, but what it failed with does not say whether that was why", rise, symptom.Effect)}
-	if rise*DependencyAssumedCalls < symptom.Effect*DependencyMaterialShare {
+	fit := dependencyFit{ceiling: ConfidenceMedium, reason: fmt.Sprintf("the generators refused %.1f%% more of all the run's requests when the symptom began and its failures rose by %.1f points, but what it failed with does not say whether that was why", rise, added)}
+	if rise*DependencyAssumedCalls < added*DependencyMaterialShare {
 		fit.ceiling = ConfidenceLow
 	}
 	return fit
@@ -187,19 +197,17 @@ func refusalFit(rise float64, symptom Anomaly, kind string) dependencyFit {
 // own limits caused, and the part whose text names no kind and may be more of
 // them. It is not known where the failures were not told apart.
 func refusedShare(classes []ErrorClassShare) (refused, unnamed float64, known bool) {
-	total := 0.0
-	for _, c := range classes {
-		added := max(c.DeltaPts, 0)
-		total += added
-		switch c.Class {
-		case signatures.ErrorsResourceLimit:
-			refused += added
-		case signatures.ErrorsOther:
-			unnamed += added
-		}
-	}
+	total := addedPoints(classes)
 	if total <= 0 {
 		return 0, 0, false
+	}
+	for _, c := range classes {
+		switch c.Class {
+		case signatures.ErrorsResourceLimit:
+			refused += max(c.DeltaPts, 0)
+		case signatures.ErrorsOther:
+			unnamed += max(c.DeltaPts, 0)
+		}
 	}
 	return refused / total, unnamed / total, true
 }
