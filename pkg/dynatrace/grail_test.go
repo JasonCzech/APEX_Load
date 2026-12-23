@@ -84,3 +84,9 @@ func TestGrailTimeseriesTypedBucketsAndSampleProjection(t *testing.T) {
 		t.Fatalf("evidence %+v %v", evidence, err)
 	}
 }
+
+func TestBoundedTextCutsBetweenCharacters(t *testing.T) {
+	if got := boundedText("abc\u9045", 5); got != "abc" {
+		t.Fatalf("%q", got)
+	}
+}

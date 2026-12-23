@@ -519,7 +519,8 @@ func boundedText(s string, n int) string {
 	s = scrub.Value(s, scrub.Policy{})
 	s = strings.ReplaceAll(s, "\x00", "")
 	if len(s) > n {
-		s = s[:n]
+		// Not within a character.
+		s = strings.ToValidUTF8(s[:n], "")
 	}
 	return s
 }
