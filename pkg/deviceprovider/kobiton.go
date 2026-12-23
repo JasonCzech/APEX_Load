@@ -50,6 +50,10 @@ func (p kobiton) Plan(request SessionRequest) (SessionPlan, error) {
 	if err := p.ValidateOptions(request.Options); err != nil {
 		return SessionPlan{}, err
 	}
+	request, err := request.onDevice(Kobiton)
+	if err != nil {
+		return SessionPlan{}, err
+	}
 	if err := checkHub(Kobiton, request.ServerURL, kobitonHubs); err != nil {
 		return SessionPlan{}, err
 	}

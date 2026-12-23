@@ -8242,6 +8242,13 @@
         "capabilities": {
           "type": "object"
         },
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/AppiumDevice"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "element_timeout_ms": {
           "type": "integer"
         },
@@ -8262,6 +8269,28 @@
         },
         "timing": {
           "$ref": "#/$defs/AppiumTimingConfig"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumDevice": {
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "platform_version": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "udid": {
+          "maxLength": 255,
+          "type": "string"
         }
       },
       "type": "object"

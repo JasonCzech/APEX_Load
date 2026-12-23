@@ -1330,6 +1330,9 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 	if engine.HasAllocatedParameters(&script) && (request.GetParameterPopulation() == 0 || uint64(request.GetParameterOffset())+uint64(request.GetVuserCount()) > uint64(request.GetParameterPopulation())) {
 		return nil, fmt.Errorf("invalid distributed parameter allocation")
 	}
+	if err := checkAssignedDevices(&script, request); err != nil {
+		return nil, err
+	}
 	jointProjection, err := jointProjectionFromProto(request.GetJointEvidenceProjection())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "joint_evidence_projection: %v", err)
@@ -1371,6 +1374,7 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 			StagedDataFiles:     stagedDataFiles,
 			VUserIDOffset:       int(request.GetVuserIdOffset()),
 			ParameterAllocation: engine.ParameterAllocation{Population: int(request.GetParameterPopulation()), Offset: int(request.GetParameterOffset()), Iterations: script.Config.RunLogic.Iterations},
+			DeviceBaseOffset:    int(request.GetDeviceBaseOffset()),
 			VUserIDSpan:         int(maxGeneratorVUsers),
 			ResultSink:          combineSinks(writer, results),
 			RedactionConfig:     redactionConfig,
@@ -1458,12 +1462,40 @@ func (service *Service) prepareAssignmentStage(ctx context.Context, plan *assign
 			return nil, errors.New(redactionConfig.ScrubText(err.Error()))
 		}
 	}
+	if !request.GetPrepareOnly() {
+		// Traffic-free preparation leaves the device hubs unasked, until
+		// CheckPreparation is told to ask them just before the start.
+		if err := mge.PreflightDeviceHubs(ctx); err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+			return nil, errors.New(redactionConfig.ScrubText(err.Error()))
+		}
+	}
 	if ctx != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, status.FromContextError(ctxErr).Err()
 		}
 	}
 	return prepared, nil
+}
+
+// checkAssignedDevices refuses a shard of a device list group that does not
+// say where its group starts, or whose VUsers would run past the list: it
+// would open another VUser's device.
+func checkAssignedDevices(script *dsl.Script, request *pb.WorkAssignment) error {
+	devices := len(dsl.AppiumDevices(script))
+	if devices == 0 {
+		return nil
+	}
+	if request.DeviceBaseOffset == nil {
+		return errors.New("the assignment has a device list but does not say where its group starts in it")
+	}
+	base, offset := uint64(request.GetDeviceBaseOffset()), uint64(request.GetParameterOffset())
+	if base > offset || offset-base+uint64(request.GetVuserCount()) > uint64(devices) {
+		return fmt.Errorf("the assignment's VUsers do not fit its device list of %d: they are %d from ordinal %d, in a group that starts at %d", devices, request.GetVuserCount(), offset, base)
+	}
+	return nil
 }
 
 func applyAssignmentMessageDetailBudget(script *dsl.Script, request *pb.WorkAssignment) {

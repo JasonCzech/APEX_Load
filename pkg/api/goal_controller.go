@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 )
 
 // Group roles. Load groups generate protocol traffic and participate in
@@ -28,7 +29,20 @@ const (
 	// beyond this it is a browser load group and must carry the load role
 	// (and its benchmark-evidence obligations).
 	observerMaxVUsers = 5
+	// observerMaxDeviceVUsers caps an Appium observer group, whose VUsers
+	// each drive a device elsewhere and cost the generator little: as many
+	// as a device list may name.
+	observerMaxDeviceVUsers = deviceprovider.MaxDevices
 )
+
+// observerVUserCap is the most VUsers an observer group of the protocol may
+// have.
+func observerVUserCap(protocol string) int {
+	if isAppiumProtocol(protocol) {
+		return observerMaxDeviceVUsers
+	}
+	return observerMaxVUsers
+}
 
 // observerProtocol reports whether a script of this protocol can be an
 // observer: a real browser, or a real device driven through Appium. Either

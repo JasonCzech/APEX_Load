@@ -2574,6 +2574,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -4998,6 +5004,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -16832,6 +16844,10 @@ paths:
                           type: array
                           items:
                             type: string
+                        availability_notes:
+                          type: array
+                          items:
+                            type: string
                         charts:
                           type: array
                           items:
@@ -17201,6 +17217,22 @@ paths:
                       items:
                         type: object
                         properties:
+                          device_selector:
+                            type: object
+                            properties:
+                              count:
+                                type: integer
+                                format: int64
+                              index:
+                                type: integer
+                                format: int64
+                              name:
+                                type: string
+                              platform:
+                                type: string
+                              platform_version:
+                                type: string
+                            nullable: true
                           failed_steps:
                             type: integer
                             format: int64
@@ -18787,6 +18819,10 @@ paths:
                           format: int64
                         device_pixels_opt_in_used:
                           type: boolean
+                        device_warnings:
+                          type: array
+                          items:
+                            type: string
                         dynatrace_evidence_count:
                           type: integer
                           format: int64
@@ -20599,6 +20635,10 @@ paths:
                               start_ms:
                                 type: integer
                                 format: int64
+                        unopened_device_groups:
+                          type: array
+                          items:
+                            type: string
                       nullable: true
                     messaging_progress:
                       type: object
@@ -24328,6 +24368,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -26281,6 +26334,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -27622,6 +27681,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -29951,6 +30016,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -32080,6 +32151,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -74094,6 +74171,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -114064,6 +114154,12 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            description: 'Go type: AppiumDevice'
+                            additionalProperties: true
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -115719,6 +115815,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -118802,6 +118904,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -124891,6 +125022,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -128345,6 +128482,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -134434,6 +134600,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -137883,6 +138055,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -143972,6 +144173,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -147433,6 +147640,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -153522,6 +153758,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -156983,6 +157225,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -163072,6 +163343,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -166533,6 +166810,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -172622,6 +172928,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -176083,6 +176395,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -182172,6 +182513,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -206644,6 +206991,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -208473,6 +208826,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -209480,6 +209839,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -212375,6 +212747,19 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    group:
+                                      type: string
+                                    name:
+                                      type: string
+                                    platform_version:
+                                      type: string
+                                    udid:
+                                      type: string
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -214159,6 +214544,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -217016,6 +217407,19 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    group:
+                                      type: string
+                                    name:
+                                      type: string
+                                    platform_version:
+                                      type: string
+                                    udid:
+                                      type: string
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -218800,6 +219204,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -220794,6 +221204,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -222670,6 +223086,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -223677,6 +224099,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -226571,6 +227006,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -228355,6 +228803,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -231087,6 +231541,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -232871,6 +233338,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -236474,6 +236947,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -238258,6 +238744,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -240522,6 +241014,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -244907,6 +245405,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -247427,6 +247931,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -250898,6 +251408,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -253182,6 +253698,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -255702,6 +256224,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -257937,6 +258465,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -258944,6 +259478,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -284159,6 +284706,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -286410,6 +286963,11 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -289914,6 +290472,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -293268,6 +293832,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -295406,6 +295976,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -297625,6 +298201,11 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -301126,6 +301707,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -304385,6 +304972,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -306570,6 +307163,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -308156,6 +308762,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -312853,6 +313465,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -314483,6 +315108,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -317362,6 +317993,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -318992,6 +319636,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -325449,6 +326099,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -327570,6 +328226,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -331415,6 +332077,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -333536,6 +334204,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -337015,6 +337689,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -338601,6 +339288,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -340784,6 +341477,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -342414,6 +343120,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -348673,6 +349385,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -352826,6 +353544,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -354980,6 +355704,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -357233,6 +357963,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -359401,6 +360137,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -361489,6 +362231,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -365744,6 +366492,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -368117,6 +368871,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -369703,6 +370470,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -374361,6 +375134,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -376461,6 +377240,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -378813,6 +379598,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -381053,6 +381844,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -382683,6 +383487,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -385053,6 +385863,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -386683,6 +387506,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -391906,6 +392735,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -395288,6 +396123,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -397786,6 +398627,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -400229,6 +401076,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -402701,6 +403554,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -405320,6 +406179,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -407495,6 +408360,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -410311,6 +411182,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -412845,6 +413722,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -416409,6 +417292,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -419033,6 +419922,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -422887,6 +423782,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -425012,6 +425913,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -427058,6 +427965,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -428864,6 +429777,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -431067,6 +431986,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -433192,6 +434117,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -435238,6 +436169,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -437044,6 +437981,12 @@ paths:
                                     capabilities:
                                       type: object
                                       additionalProperties: {}
+                                    devices:
+                                      type: array
+                                      items:
+                                        type: object
+                                        description: 'Go type: AppiumDevice'
+                                        additionalProperties: true
                                     element_timeout_ms:
                                       type: integer
                                       format: int64
@@ -439734,6 +440677,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -441818,6 +442767,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -444162,6 +445117,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -446073,6 +447034,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -447876,6 +448843,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -449890,6 +450863,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -451476,6 +452462,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -453654,6 +454646,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -455284,6 +456289,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -460511,6 +461522,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -462617,6 +463634,12 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: AppiumDevice'
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -464686,6 +465709,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -466803,6 +467832,12 @@ paths:
                                   capabilities:
                                     type: object
                                     additionalProperties: {}
+                                  devices:
+                                    type: array
+                                    items:
+                                      type: object
+                                      description: 'Go type: AppiumDevice'
+                                      additionalProperties: true
                                   element_timeout_ms:
                                     type: integer
                                     format: int64
@@ -469057,6 +470092,11 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -471925,6 +472965,11 @@ paths:
                             capabilities:
                               type: object
                               additionalProperties: {}
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
                             element_timeout_ms:
                               type: integer
                               format: int64
@@ -488059,6 +489104,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -489086,6 +490137,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -495020,6 +496084,35 @@ paths:
                             - ref
                             - sha256
                           nullable: true
+                        device_availability:
+                          type: object
+                          readOnly: true
+                          properties:
+                            checked_at:
+                              type: string
+                              format: date-time
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: deviceprovider.DeviceAvailability'
+                                additionalProperties: true
+                            notes:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            state:
+                              type: string
+                          required:
+                            - checked_at
+                            - state
+                          nullable: true
+                        device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -495144,6 +496237,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -512675,6 +513774,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -519461,6 +520573,35 @@ paths:
                             - ref
                             - sha256
                           nullable: true
+                        device_availability:
+                          type: object
+                          readOnly: true
+                          properties:
+                            checked_at:
+                              type: string
+                              format: date-time
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: deviceprovider.DeviceAvailability'
+                                additionalProperties: true
+                            notes:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            state:
+                              type: string
+                          required:
+                            - checked_at
+                            - state
+                          nullable: true
+                        device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -519585,6 +520726,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -537116,6 +538263,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -546431,6 +547591,10 @@ paths:
                     format: int64
                   device_pixels_opt_in_used:
                     type: boolean
+                  device_warnings:
+                    type: array
+                    items:
+                      type: string
                   dynatrace_evidence_count:
                     type: integer
                     format: int64
@@ -547883,6 +549047,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -548584,6 +549777,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -551899,6 +553098,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -552600,6 +553828,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -554868,6 +556102,10 @@ paths:
                           format: int64
                       required:
                         - source
+                  unopened_device_groups:
+                    type: array
+                    items:
+                      type: string
                 required:
                   - created_at
                   - interval_summaries_file
@@ -573532,6 +574770,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      availability_notes:
+                        type: array
+                        items:
+                          type: string
                       charts:
                         type: array
                         items:
@@ -574005,6 +575247,25 @@ paths:
                     items:
                       type: object
                       properties:
+                        device_selector:
+                          type: object
+                          properties:
+                            count:
+                              type: integer
+                              format: int64
+                            index:
+                              type: integer
+                              format: int64
+                            name:
+                              type: string
+                            platform:
+                              type: string
+                            platform_version:
+                              type: string
+                          required:
+                            - count
+                            - index
+                          nullable: true
                         failed_steps:
                           type: integer
                           format: int64
@@ -576662,6 +577923,10 @@ paths:
                         format: int64
                       device_pixels_opt_in_used:
                         type: boolean
+                      device_warnings:
+                        type: array
+                        items:
+                          type: string
                       dynatrace_evidence_count:
                         type: integer
                         format: int64
@@ -577534,6 +578799,16 @@ paths:
                                   readOnly: true
                                   additionalProperties: true
                                   nullable: true
+                                device_availability:
+                                  type: object
+                                  description: 'Go type: GroupDeviceAvailability'
+                                  readOnly: true
+                                  additionalProperties: true
+                                  nullable: true
+                                device_count:
+                                  type: integer
+                                  format: int64
+                                  readOnly: true
                                 effective_end_at:
                                   type: string
                                   format: date-time
@@ -579534,6 +580809,16 @@ paths:
                                   readOnly: true
                                   additionalProperties: true
                                   nullable: true
+                                device_availability:
+                                  type: object
+                                  description: 'Go type: GroupDeviceAvailability'
+                                  readOnly: true
+                                  additionalProperties: true
+                                  nullable: true
+                                device_count:
+                                  type: integer
+                                  format: int64
+                                  readOnly: true
                                 effective_end_at:
                                   type: string
                                   format: date-time
@@ -581204,6 +582489,10 @@ paths:
                               format: int64
                           required:
                             - source
+                      unopened_device_groups:
+                        type: array
+                        items:
+                          type: string
                     required:
                       - created_at
                       - interval_summaries_file
@@ -611468,6 +612757,35 @@ paths:
                             - ref
                             - sha256
                           nullable: true
+                        device_availability:
+                          type: object
+                          readOnly: true
+                          properties:
+                            checked_at:
+                              type: string
+                              format: date-time
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: deviceprovider.DeviceAvailability'
+                                additionalProperties: true
+                            notes:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            state:
+                              type: string
+                          required:
+                            - checked_at
+                            - state
+                          nullable: true
+                        device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -611592,6 +612910,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -629123,6 +630447,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -635748,6 +637085,35 @@ paths:
                             - ref
                             - sha256
                           nullable: true
+                        device_availability:
+                          type: object
+                          readOnly: true
+                          properties:
+                            checked_at:
+                              type: string
+                              format: date-time
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: deviceprovider.DeviceAvailability'
+                                additionalProperties: true
+                            notes:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            state:
+                              type: string
+                          required:
+                            - checked_at
+                            - state
+                          nullable: true
+                        device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -635872,6 +637238,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -653403,6 +654775,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -656824,6 +658209,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -658246,6 +659644,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -659622,6 +661033,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -660998,6 +662422,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -662450,6 +663887,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -663831,6 +665281,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -669789,6 +671252,35 @@ paths:
                             - ref
                             - sha256
                           nullable: true
+                        device_availability:
+                          type: object
+                          readOnly: true
+                          properties:
+                            checked_at:
+                              type: string
+                              format: date-time
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: deviceprovider.DeviceAvailability'
+                                additionalProperties: true
+                            notes:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            state:
+                              type: string
+                          required:
+                            - checked_at
+                            - state
+                          nullable: true
+                        device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -669913,6 +671405,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -687444,6 +688942,19 @@ paths:
                           capabilities:
                             type: object
                             additionalProperties: {}
+                          devices:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                group:
+                                  type: string
+                                name:
+                                  type: string
+                                platform_version:
+                                  type: string
+                                udid:
+                                  type: string
                           element_timeout_ms:
                             type: integer
                             format: int64
@@ -690930,6 +692441,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -691229,6 +692769,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -693102,6 +694648,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -693401,6 +694976,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -695464,6 +697045,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -696419,6 +698006,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -724874,6 +726467,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -725901,6 +727500,19 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              group:
+                                type: string
+                              name:
+                                type: string
+                              platform_version:
+                                type: string
+                              udid:
+                                type: string
                         element_timeout_ms:
                           type: integer
                           format: int64
@@ -727985,6 +729597,35 @@ paths:
                             - ref
                             - sha256
                           nullable: true
+                        device_availability:
+                          type: object
+                          readOnly: true
+                          properties:
+                            checked_at:
+                              type: string
+                              format: date-time
+                            devices:
+                              type: array
+                              items:
+                                type: object
+                                description: 'Go type: deviceprovider.DeviceAvailability'
+                                additionalProperties: true
+                            notes:
+                              type: array
+                              items:
+                                type: string
+                            reason:
+                              type: string
+                            state:
+                              type: string
+                          required:
+                            - checked_at
+                            - state
+                          nullable: true
+                        device_count:
+                          type: integer
+                          format: int64
+                          readOnly: true
                         effective_end_at:
                           type: string
                           format: date-time
@@ -728109,6 +729750,12 @@ paths:
                                 capabilities:
                                   type: object
                                   additionalProperties: {}
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: AppiumDevice'
+                                    additionalProperties: true
                                 element_timeout_ms:
                                   type: integer
                                   format: int64
@@ -731253,6 +732900,35 @@ paths:
                                 - ref
                                 - sha256
                               nullable: true
+                            device_availability:
+                              type: object
+                              readOnly: true
+                              properties:
+                                checked_at:
+                                  type: string
+                                  format: date-time
+                                devices:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: deviceprovider.DeviceAvailability'
+                                    additionalProperties: true
+                                notes:
+                                  type: array
+                                  items:
+                                    type: string
+                                reason:
+                                  type: string
+                                state:
+                                  type: string
+                              required:
+                                - checked_at
+                                - state
+                              nullable: true
+                            device_count:
+                              type: integer
+                              format: int64
+                              readOnly: true
                             effective_end_at:
                               type: string
                               format: date-time
@@ -737342,6 +739018,12 @@ paths:
                               capabilities:
                                 type: object
                                 additionalProperties: {}
+                              devices:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: AppiumDevice'
+                                  additionalProperties: true
                               element_timeout_ms:
                                 type: integer
                                 format: int64
@@ -739660,6 +741342,12 @@ paths:
                         capabilities:
                           type: object
                           additionalProperties: {}
+                        devices:
+                          type: array
+                          items:
+                            type: object
+                            description: 'Go type: AppiumDevice'
+                            additionalProperties: true
                         element_timeout_ms:
                           type: integer
                           format: int64

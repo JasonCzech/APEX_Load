@@ -265,6 +265,18 @@ func (w *runArchiveWriter) SetScriptSourcedRedactionDropped(groups []string) {
 	w.manifest.ScriptSourcedRedactionDroppedGroups = sortedUniqueStrings(append(append([]string(nil), w.manifest.ScriptSourcedRedactionDroppedGroups...), groups...))
 }
 
+// SetUnopenedDevices records the device groups that opened no session, and
+// what else the run lacks of its devices.
+func (w *runArchiveWriter) SetUnopenedDevices(groups, warnings []string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.manifest.UnopenedDeviceGroups = append([]string(nil), groups...)
+	w.manifest.DeviceWarnings = append([]string(nil), warnings...)
+}
+
 // SetTerminationReason records the execution driver's explicit completion signal.
 func (w *runArchiveWriter) SetTerminationReason(reason string) {
 	w.mu.Lock()

@@ -834,6 +834,20 @@ export interface AppiumConfig {
   // evidence is what a session keeps beyond each step's result; crash
   // detection itself is always on (device_crash_v1).
   evidence?: AppiumEvidenceConfig
+  // devices gives each VUser its own device, in list order: a group whose
+  // script has a list runs one VUser per entry (needs device_matrix_v1).
+  devices?: AppiumDevice[]
+}
+
+// AppiumDevice is one entry of config.appium.devices. Which fields apply
+// depends on the provider (APPIUM_DEVICE_FIELDS).
+export interface AppiumDevice {
+  name?: string
+  platform_version?: string
+  // udid (and, off a device cloud, name) comes back as [REDACTED:tag]; sent
+  // back unchanged, the server keeps the stored text.
+  udid?: string
+  group?: string
 }
 
 export interface AppiumEvidenceConfig {

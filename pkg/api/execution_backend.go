@@ -137,6 +137,10 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		tr.failTestBeforeRunAndLog(test, "device app: "+err.Error())
 		return
 	}
+	if err := tr.checkRunDevices(executionCtx, test); err != nil {
+		tr.failTestBeforeRunAndLog(test, err.Error())
+		return
+	}
 	if err := tr.settleStopAtDuration(test, "startup"); err != nil {
 		tr.failTestBeforeRunAndLog(test, err.Error())
 		return
@@ -229,9 +233,13 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	tr.mu.RLock()
 	testStatus := test.Status
 	testError := test.Error
+	groups := append([]TestGroup(nil), test.Groups...)
+	terminationMode := test.TerminationMode
 	tr.mu.RUnlock()
 	gracefulStopCompleted := mge.GracefulStopRequested() && !mge.HardStopRequested()
 	finalStatus, finalError := localExecutionFinalState(testStatus, testError, err, gracefulStopCompleted)
+	devicesOpened := localDevicesOpened(mge, groups)
+	finalStatus, finalError = deviceGroupsFinalState(groups, devicesOpened, finalStatus, finalError)
 	if mge.DeviceVideosPending() {
 		mge.CollectDeviceVideos(ctx)
 		tr.mu.RLock()
@@ -253,6 +261,11 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		if recorder, ok := artifacts.recorder.(interface{ SetScriptSourcedRedactionDropped([]string) }); ok {
 			recorder.SetScriptSourcedRedactionDropped(dropped)
 		}
+	}
+	if recorder, ok := artifacts.recorder.(interface {
+		SetUnopenedDevices(groups, warnings []string)
+	}); ok {
+		recorder.SetUnopenedDevices(unopenedDeviceGroups(groups, devicesOpened), deviceRunWarnings(groups, terminationMode, devicesOpened))
 	}
 	if recorder, ok := artifacts.recorder.(interface{ SetTerminationReason(string) }); ok {
 		tr.mu.RLock()

@@ -360,8 +360,8 @@ func (c *archiveReadCaches) cachedRunArchiveReport(record *storage.RunArchiveRec
 // such change (EX5: server KPIs, breach windows and SLA status keys; MP4.2:
 // device_sessions_unopened; MP7.1: device_experience, and again for its
 // chart points' ui_max_ms and their millisecond stretches; MP7.2: the
-// timing rows' launch).
-const runArchiveReportComputationRevision = "report-compute.mp72r1"
+// timing rows' launch; MP1.3: device_selector and availability_notes).
+const runArchiveReportComputationRevision = "report-compute.mp13r1"
 
 func runArchiveReportCacheKey(record *storage.RunArchiveRecord) string {
 	if record == nil {

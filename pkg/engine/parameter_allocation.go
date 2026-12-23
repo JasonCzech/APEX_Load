@@ -24,13 +24,14 @@ type ParameterAllocationPreview struct {
 }
 
 // HasAllocatedParameters reports a script whose VUsers each take dense
-// logical ordinals for the run: unique allocated parameters, or browser
-// session identities (one per observer). Such a population is frozen.
+// logical ordinals for the run: unique allocated parameters, browser session
+// identities (one per observer), or a device list (one device per VUser).
+// Such a population is frozen.
 func HasAllocatedParameters(s *dsl.Script) bool {
 	if s == nil {
 		return false
 	}
-	if len(dsl.BrowserSessionIdentities(s)) > 0 {
+	if len(dsl.BrowserSessionIdentities(s)) > 0 || hasDeviceList(s) {
 		return true
 	}
 	for _, p := range s.Parameters {
@@ -224,11 +225,15 @@ func ValidateParameterAllocationTopology(s *dsl.Script) error {
 			eachOccurrence = true
 		}
 	}
-	if !eachOccurrence {
+	deviceList := hasDeviceList(s)
+	if !eachOccurrence && !deviceList {
 		return nil
 	}
 	return dslwalk.Walk(s, func(ref dslwalk.SurfaceRef) error {
 		if ref.Action != nil && ref.Action.Type == "control_parallel" {
+			if deviceList {
+				return fmt.Errorf("a device list requires sequential actions: a parallel branch would open a second session on its VUser's device")
+			}
 			return fmt.Errorf("unique each-occurrence parameters require sequential actions; parallel branch cursor sharing is unsupported")
 		}
 		return nil
@@ -236,7 +241,9 @@ func ValidateParameterAllocationTopology(s *dsl.Script) error {
 }
 
 // PlanScenarioParameterAllocations reserves disjoint ordinals for every group
-// executing the same script, before any group or planned ramp starts.
+// executing the same script, before any group or planned ramp starts. Device
+// lists are not part of the contract the groups must share: each group binds
+// from the start of its own.
 func PlanScenarioParameterAllocations(scripts []*dsl.Script, users []int) ([]ParameterAllocation, error) {
 	if len(scripts) != len(users) {
 		return nil, fmt.Errorf("invalid scenario allocation input")
@@ -275,7 +282,7 @@ func PlanScenarioParameterAllocations(scripts []*dsl.Script, users []int) ([]Par
 			cohorts[key] = c
 		}
 		if c.contract != hash || c.iterations != s.Config.RunLogic.Iterations {
-			return nil, fmt.Errorf("groups sharing an allocated script require identical parameter contracts and effective iteration requirements")
+			return nil, fmt.Errorf("groups sharing a script with unique parameters, browser session identities or a device list require identical parameter contracts and effective iteration requirements")
 		}
 		if c.population > MaxEngineVUsers-users[i] {
 			return nil, fmt.Errorf("allocation population exceeds supported bounds")

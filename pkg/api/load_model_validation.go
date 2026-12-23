@@ -108,7 +108,12 @@ func createTestRequestFromScenarioDraft(req CreateScenarioRequest) CreateTestReq
 		groups[i].deferParameterOverrides = true
 		groups[i].deferDataPoolLinks = true
 	}
+	shapeID := ""
+	if req.WorkloadShapeID != nil {
+		shapeID = strings.TrimSpace(*req.WorkloadShapeID)
+	}
 	return CreateTestRequest{
+		workloadShapeID:  shapeID,
 		Name:             req.Name,
 		Duration:         req.Duration,
 		StartDelay:       req.StartDelay,

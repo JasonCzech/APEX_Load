@@ -98,6 +98,12 @@ type RunArchiveManifest struct {
 	// exceeded the redaction matcher limit, so those values were not redacted
 	// from the run's evidence. Secret-store values stay redacted regardless.
 	ScriptSourcedRedactionDroppedGroups []string `json:"script_sourced_redaction_dropped_groups,omitempty"`
+	// UnopenedDeviceGroups names the groups with a device list none of whose
+	// device sessions could be opened.
+	UnopenedDeviceGroups []string `json:"unopened_device_groups,omitempty"`
+	// DeviceWarnings say how many devices of a group never opened, and which
+	// iterations of a fixed count were not run for that.
+	DeviceWarnings []string `json:"device_warnings,omitempty"`
 	// Continuity records the HA controller failovers the run survived
 	// (docs/HA_RUN_CONTINUITY_PLAN.md); absent when the run never failed over.
 	Continuity                        *RunContinuityStatus `json:"continuity,omitempty"`
@@ -1587,6 +1593,7 @@ func cloneArchiveTestGroups(groups []TestGroup) []TestGroup {
 			copied := *upload
 			cloned[i].DeviceApp = &copied
 		}
+		cloned[i].DeviceAvailability = cloneGroupDeviceAvailability(groups[i].DeviceAvailability)
 		cloned[i].DeclaredLiveTables = append([]DeclaredLiveTableUse(nil), groups[i].DeclaredLiveTables...)
 		cloned[i].runtimeSecretValues = nil
 	}

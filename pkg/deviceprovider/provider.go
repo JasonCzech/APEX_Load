@@ -41,6 +41,8 @@ type SessionRequest struct {
 	Options      map[string]any
 	// App is config.appium.app.
 	App App
+	// Device is the session's entry of config.appium.devices.
+	Device DeviceEntry
 	// Video: the run keeps the session's screen recording, so a provider
 	// that records sessions itself must record this one.
 	Video bool
@@ -152,6 +154,10 @@ func (p appiumServer) ValidateOptions(options map[string]any) error {
 
 func (p appiumServer) Plan(request SessionRequest) (SessionPlan, error) {
 	if err := p.ValidateOptions(request.Options); err != nil {
+		return SessionPlan{}, err
+	}
+	request, err := request.onDevice(p.name)
+	if err != nil {
 		return SessionPlan{}, err
 	}
 	return SessionPlan{ServerURL: request.ServerURL, Capabilities: MergeCapabilities(planApp(request), request.Capabilities)}, nil

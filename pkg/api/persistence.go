@@ -1936,6 +1936,7 @@ func syncStoredTestGroupSnapshots(current, stored []TestGroup) []TestGroup {
 		next[i].NoDeviceTransitionTransactions = current[i].NoDeviceTransitionTransactions
 		next[i].script = current[i].script
 		next[i].scheduleOverriddenScriptIterations = current[i].scheduleOverriddenScriptIterations
+		next[i].deviceStagesDropped = current[i].deviceStagesDropped
 		next[i].javaVuserCapacityPlan = current[i].javaVuserCapacityPlan
 		next[i].javaVuserCapacityPlanKnown = current[i].javaVuserCapacityPlanKnown
 		next[i].runtimeResourcePlan = current[i].runtimeResourcePlan
@@ -2744,6 +2745,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 				// saves another upload; it is used only while it is the
 				// script's file.
 				groups[index].DeviceApp = test.Groups[index].DeviceApp
+				groups[index].DeviceAvailability = test.Groups[index].DeviceAvailability
 			}
 		}
 		// The recompile used only protected references. Keep no recovered literal
@@ -3091,6 +3093,9 @@ func trimTerminalManagedTestRuntime(test *ManagedTest) {
 	test.groupSpecs = nil
 	test.multiEngine = nil
 	test.goalControl = nil
+	// A prepared run that never started did not use it; it holds the
+	// generators' clients and the run's supervision token.
+	test.preparationDeviceHubCheck = nil
 	for index := range test.Groups {
 		group := &test.Groups[index]
 		if group.script != nil || group.baseScript != nil || len(group.sharedDataSources) > 0 || len(group.redactionRules) > 0 {

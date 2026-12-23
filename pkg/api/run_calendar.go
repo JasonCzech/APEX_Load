@@ -603,7 +603,7 @@ func (tr *TestRunner) runCalendarSnapshot(projectID string, from time.Time, to t
 		}
 		groups := make([]TestGroup, 0, len(scenario.Scripts))
 		totalVUsers := 0
-		for _, script := range scenario.Scripts {
+		for _, script := range tr.scenarioScriptRefsLocked(scenario) {
 			totalVUsers += script.VUsers
 			groups = append(groups, TestGroup{
 				Name:                         script.Name,

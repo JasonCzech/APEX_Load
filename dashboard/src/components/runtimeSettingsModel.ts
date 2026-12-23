@@ -1125,7 +1125,7 @@ export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
   TransactionSLAConfig: 'default_required_met_pct default_threshold_ms transactions:*',
   AppiumAppConfig: 'build file:AppiumAppFile id ref version',
   AppiumAppFile: 'file_name sha256 size_bytes storage_ref',
-  AppiumConfig: 'app:AppiumAppConfig capabilities:* element_timeout_ms evidence:AppiumEvidenceConfig metrics:AppiumMetricsConfig provider:AppiumProviderConfig server_url session_timeout_ms timing:AppiumTimingConfig',
+  AppiumConfig: 'app:AppiumAppConfig capabilities:* devices element_timeout_ms evidence:AppiumEvidenceConfig metrics:AppiumMetricsConfig provider:AppiumProviderConfig server_url session_timeout_ms timing:AppiumTimingConfig',
   AppiumEvidenceConfig: 'device_log keep_pixels_after_sensitive_input relaunch_after_crash video video_segment_seconds',
   AppiumMetricsConfig: 'enabled interval_ms',
   AppiumProviderConfig: 'name options:*',

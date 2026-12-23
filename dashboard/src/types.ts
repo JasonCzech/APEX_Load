@@ -3136,10 +3136,24 @@ export interface DeviceSession {
 // An Appium group's VUser that wrote rows but whose device session record
 // never came: session_key reads its rows and failure reason from the steps
 // route.
+/** Which entry of a device list a session was for (pkg/deviceprovider DeviceEntry.Evidence): never its udid. */
+export interface DeviceSelectorEvidence {
+  /** 1-based position in the list, and the list's length. */
+  index: number
+  count: number
+  /** The script's platformName; without it a version reads "OS 14". */
+  platform?: string
+  platform_version?: string
+  /** Cloud providers only: elsewhere a name is often a serial number. */
+  name?: string
+}
+
 export interface DeviceSessionUnopened {
   group: string
   vuser_id: number
   session_key: string
+  /** The entry of the group's device list the VUser was to open; absent without a list. */
+  device_selector?: DeviceSelectorEvidence
   failure_reason?: string
   steps: number
   failed_steps: number
@@ -3151,6 +3165,8 @@ export interface RunArchiveDeviceExperience {
   devices: DeviceExperienceDevice[]
   /** The apps the devices ran in more than one build. */
   app_warnings?: string[]
+  /** What the check of the listed devices before the run could not tell. */
+  availability_notes?: string[]
   devices_omitted?: number
   timings?: DeviceExperienceTiming[]
   /** Runs of the device × step rows past the report's 512, which no row times. */
@@ -3575,6 +3591,12 @@ export interface ScenarioDraftGroup {
   /** "load" (default) or "observer" — browser experience canary, pinned during goal scaling. */
   role?: 'load' | 'observer'
   vusers: number
+  /** How many devices the group's effective device list names (resolveDeviceGroup); absent without one. */
+  deviceCount?: number
+  /** The source run's override rows set its device list, so deviceCount does not speak for the run's script. */
+  deviceCountFromOverride?: boolean
+  /** Set by resolveDeviceGroup: only the run's own script, not loaded here, knows if it lists devices. */
+  deviceCountUnknown?: boolean
   rampUp: string
 	rampDown: string
 	startOffset?: string

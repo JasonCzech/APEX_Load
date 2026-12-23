@@ -89,6 +89,12 @@ describe('device experience block', () => {
     expect(deviceExperienceNotes({ ...experience, app_warnings: ['Two builds ran.'], devices_omitted: 1 })[0]).toBe('Two builds ran.')
   })
 
+  it('states the device availability notes after the app warnings and before the bounds', () => {
+    const notes = deviceExperienceNotes({ ...experience, app_warnings: ['Two builds ran.'], availability_notes: ['Phones: the availability of its devices was not checked (local provider).'], devices_omitted: 1 })
+    expect(notes.slice(0, 2)).toEqual(['Two builds ran.', 'Phones: the availability of its devices was not checked (local provider).'])
+    expect(notes[2]).toContain('not listed (past the report\'s device bound)')
+  })
+
   it('states the section\'s notes word for word, its bounds first, and lists the evidence files in a table', () => {
     const notes = deviceExperienceNotes({
       ...experience,

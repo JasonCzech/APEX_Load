@@ -23,6 +23,10 @@ Percentages round up against the frozen group population. Repeated arrival
 messages from the same VUser count once. Each encounter with the action advances
 that VUser's round for its static key. Keys must be unique in the script.
 
+In a group whose Appium script lists devices, a VUser whose device never opened
+still counts as admitted. Set `count` or `percent` below the number of devices,
+or the group meets only when the timeout runs out.
+
 The timeout starts at the first arrival at the controller. `on_timeout: "fail"`
 returns an action error; `"continue"` permits the action to continue only after
 the controller has recorded a timeout outcome. A transport failure or unavailable

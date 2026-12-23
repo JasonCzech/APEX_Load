@@ -26,7 +26,7 @@ func (mge *MultiGroupEngine) browserSourcePhaseLocked(steady bool) {
 			if isOpenWorkload(g.Script) || g.ThroughputCapEnabled {
 				return
 			}
-			total += g.VUsers
+			total += g.VUsers - len(mge.failedDevicesLocked(g))
 		}
 		if total <= 0 || mge.runningVUserCount() != total {
 			return

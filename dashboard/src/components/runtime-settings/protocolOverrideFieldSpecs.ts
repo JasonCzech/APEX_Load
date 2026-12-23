@@ -17,6 +17,7 @@ import { runtimeConfigField, runtimeConfigFieldDisplayLabel } from '../../types/
  * - brokers: the Kafka broker list, whose credential brokers come back masked.
  * - map: a string map edited key by key (`path.KEY` override paths).
  * - capabilities: the Appium capability map (values may be JSON).
+ * - devices: the Appium device list, overridden as a whole (a udid comes back masked).
  */
 export type ProtocolOverrideFieldKind =
   | 'text'
@@ -32,6 +33,7 @@ export type ProtocolOverrideFieldKind =
   | 'brokers'
   | 'map'
   | 'capabilities'
+  | 'devices'
 
 export interface ProtocolOverrideFieldSpec {
   /** Canonical override path (catalog path without `config.`). */
@@ -309,6 +311,7 @@ const PROTOCOL_OVERRIDE_FIELD_ROWS: Readonly<Record<ProtocolOverrideSpecSection,
     { path: 'appium.server_url', label: 'Appium WebDriver server URL', kind: 'url', group: 'Appium' },
     { path: 'appium.provider.name', label: 'Device provider', kind: 'select', group: 'Appium', options: ['generic', 'local', 'browserstack', 'kobiton'], defaultValue: 'generic' },
     { path: 'appium.provider.options', label: 'Device cloud options', kind: 'capabilities', group: 'Appium', credentialKeys: 'capability' },
+    { path: 'appium.devices', label: 'Devices', kind: 'devices', group: 'Appium' },
     { path: 'appium.app.ref', label: 'App reference', kind: 'url', group: 'Appium' },
     { path: 'appium.app.id', label: 'App ID', kind: 'text', group: 'Appium' },
     { path: 'appium.app.version', label: 'App version', kind: 'text', group: 'Appium' },

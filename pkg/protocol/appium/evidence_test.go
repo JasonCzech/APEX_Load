@@ -1811,6 +1811,36 @@ func TestBackToBackStepsHandOffPromptly(t *testing.T) {
 	}
 }
 
+// Finished evidence is handed off before the teardown waits for a session
+// request that was given up on: that wait can take all the time it has.
+func TestTeardownHandsOffBeforeItWaitsForALateSession(t *testing.T) {
+	device := startRecordingDevice(t, &fakeAppium{}, nil)
+	run(t, device, quickStep)
+	late := make(chan struct{})
+	device.lateSessions = []chan struct{}{late}
+	handedOff := false
+	device.BindDeviceEvidence(device.evidenceShare, func(artifacts []protocol.DeviceArtifact) {
+		for index := range artifacts {
+			protocol.DiscardDeviceArtifact(&artifacts[index])
+		}
+		if !handedOff {
+			handedOff = true
+			close(late)
+		}
+	})
+	device.FinishDeviceArtifacts(context.Background())
+	if handedOff {
+		t.Fatal("the finish handed off")
+	}
+	started := time.Now()
+	if err := device.Teardown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(started); !handedOff || took >= minTeardownDelete || device.lateSessions != nil {
+		t.Fatalf("handed off: %v, after %s", handedOff, took)
+	}
+}
+
 // The teardown pulls the last segment while the session exists, deletes
 // the session next, and only then hands anything off.
 func TestTeardownDeletesTheSessionBeforeHandingOff(t *testing.T) {

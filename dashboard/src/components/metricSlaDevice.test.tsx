@@ -152,6 +152,12 @@ it('lists baseline device rows with unmatched ones qualified', async () => {
   expect(container.textContent).toContain('+200 ms')
   expect(container.textContent).toContain('Not in this run')
   expect(container.textContent).toContain('absent from one run')
+  // Only a row paired by its place in a device list says so.
+  expect(container.textContent).not.toContain("place in the list")
+  const listed = snapshot.devices!.map(row => ({ ...row, device: `${row.device} · #2` }))
+  await act(async () => root.render(<BaselineDevices snapshot={{ ...snapshot, devices: listed }} />))
+  expect(container.querySelector(`#${deviceRowElementId('device/0')} th`)?.textContent).toContain("Paired by the device's place in the list: after a reorder this compares two different phones.")
+  expect(container.querySelector(`#${deviceRowElementId('device/1')} th`)?.textContent).not.toContain('Paired by')
   // A run whose report could not be read did not lack the device.
   await act(async () => root.render(<BaselineDevices snapshot={{ ...snapshot, baselines: [{ ...snapshot.baselines[0], devices_unavailable: 'device observer rows are unavailable (the run report could not be read)' }] }} />))
   expect(container.textContent).toContain('Not available')

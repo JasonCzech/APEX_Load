@@ -1305,6 +1305,13 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		tr.failTestBeforeRunAndLog(test, "device app: "+uploadErr.Error())
 		return
 	}
+	devicesCtx, releaseDevices := tr.executionOperationContext(calibrationParent)
+	devicesErr := tr.checkRunDevices(devicesCtx, test)
+	releaseDevices()
+	if devicesErr != nil {
+		tr.failTestBeforeRunAndLog(test, devicesErr.Error())
+		return
+	}
 	if err := tr.settleStopAtDuration(test, "provenance capture"); err != nil {
 		tr.failTestBeforeRunAndLog(test, err.Error())
 		return
@@ -1700,8 +1707,8 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		for _, shard := range peakGroupShards[group.Name] {
 			allocationUsers[i] += shard.VUsers
 		}
-		if group.stageDriven && engine.HasAllocatedParameters(group.script) {
-			failStartup("stage-driven rescaling cannot preserve unique parameter cursors or observer identities; use a fixed population with a planned ramp")
+		if group.stageDriven && (isDeviceGroup(group) || engine.HasAllocatedParameters(group.script)) {
+			failStartup("stage-driven rescaling cannot preserve a device list, unique parameter cursors or observer identities; use a fixed population with a planned ramp")
 			return
 		}
 	}
@@ -1936,6 +1943,7 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 				GroupName:                         group.Name,
 				ParameterPopulation:               uint32(allocationByGroup[group.Name].Population),
 				ParameterOffset:                   uint32(allocationByGroup[group.Name].Offset),
+				DeviceBaseOffset:                  deviceBaseOffset(group, allocationByGroup[group.Name]),
 				TargetDuration:                    test.Duration,
 				StartOffset:                       groupStartOffsetDuration(group),
 				ScriptID:                          stagedScriptID,
@@ -2095,6 +2103,14 @@ func (b *distributedExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 		}
 	}
 	if err := tr.awaitPreparedStart(test); err != nil {
+		failStartup(err.Error())
+		return
+	}
+	if err := tr.recheckPreparedDevices(executionCtx, test); err != nil {
+		failStartup(err.Error())
+		return
+	}
+	if err := b.checkPreparedDeviceHubs(executionCtx, tr, test); err != nil {
 		failStartup(err.Error())
 		return
 	}
@@ -2345,6 +2361,9 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 	// A script whose observers check their sessions makes each generator open
 	// them inside AssignWork, unless the stage is traffic-free.
 	sessionPreflight := parsed && !template.PrepareOnly && engine.HasBrowserSessionPreflight(&parsedScript)
+	// Likewise the generator asks a device group's Appium servers whether they
+	// answer.
+	deviceHubCheck := template.DeviceBaseOffset != nil && !template.PrepareOnly
 	runPlan := func(index int) {
 		plan := plans[index]
 		outcome := distributedTargetAssignmentOutcome{target: plan.target, results: make([]generatorrpc.AssignmentResult, len(plan.shards))}
@@ -2426,6 +2445,9 @@ func (b *distributedExecutionBackend) assignDistributedGroupTargets(ctx context.
 			}
 			if sessionPreflight {
 				assignmentTimeout = max(assignmentTimeout, b.timeout+engine.BrowserSessionPreflightTimeout)
+			}
+			if deviceHubCheck {
+				assignmentTimeout = max(assignmentTimeout, b.timeout+engine.DeviceHubPreflightTimeout)
 			}
 			rpcCtx, rpcCancel := context.WithTimeout(ctx, assignmentTimeout)
 			result, assignErr := plan.client.AssignWork(rpcCtx, assignment)
@@ -3063,6 +3085,9 @@ func (b *distributedExecutionBackend) ScaleVUsers(tr *TestRunner, test *ManagedT
 	singleTarget := firstNonEmpty(groupTarget, remoteTarget)
 	singleTargetDone := len(shards) == 0 && singleTarget != "" && remoteTargetStateDone(test.remoteTargetStates[singleTarget])
 	tr.mu.RUnlock()
+	if isDeviceGroup(scaleGroup) && targetVUsers == 0 {
+		return b.endDeviceGroup(tr, test, groupName, singleTarget, shards, clientsByTarget, single, executionCtx, executionGeneration, runSupervisionToken)
+	}
 	if singleTargetDone && !hadShardsKey && len(rawShards) == 0 {
 		retired := false
 		tr.mu.Lock()

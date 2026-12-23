@@ -34,14 +34,21 @@ var (
 	errStaleElement  = errors.New("stale element reference")
 )
 
-// webdriverError is an error the server answered with.
+// webdriverError is an error the server answered with. code and message are
+// the server's own words, for telling errors apart; they may quote the
+// device, so only Error may leave the adapter.
 type webdriverError struct {
 	status  int
 	code    string
 	message string
+	// masked, when set, is the error's text with the device's own hidden.
+	masked string
 }
 
 func (e *webdriverError) Error() string {
+	if e.masked != "" {
+		return e.masked
+	}
 	if e.message == "" {
 		return fmt.Sprintf("appium %s (HTTP %d)", e.code, e.status)
 	}
@@ -78,6 +85,14 @@ type webdriver struct {
 	answered atomic.Int64
 	// exchanges is what became of the commands sent through call.
 	exchanges exchangeLog
+	// hidden is what no error may repeat of the server's own text.
+	hidden deviceText
+}
+
+// apart is a client of the same server that keeps its own counts, for a
+// command that can still run while the virtual user takes its steps.
+func (d *webdriver) apart() *webdriver {
+	return &webdriver{base: d.base, client: d.client, hidden: d.hidden}
 }
 
 // FeatureDeviceNoAnswerV1 is the runtime feature of marking a failed step
@@ -253,7 +268,7 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("appium %s %s: %w", method, path, redactUserInfo(err))
+		return false, fmt.Errorf("appium %s %s: %w", method, path, d.hidden.maskError(redactUserInfo(err)))
 	}
 	d.answered.Add(1)
 	defer resp.Body.Close()
@@ -282,7 +297,7 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 		if failure.Error == "" {
 			failure.Error = "error"
 		}
-		return true, &webdriverError{status: resp.StatusCode, code: failure.Error, message: firstLine(failure.Message)}
+		return true, d.answeredError(resp.StatusCode, failure.Error, failure.Message)
 	}
 	if out == nil {
 		return true, nil
@@ -295,6 +310,16 @@ func (d *webdriver) exchange(ctx context.Context, method, path string, body any,
 		return true, nil
 	}
 	return true, json.Unmarshal(envelope.Value, out)
+}
+
+// answeredError is the server's error answer. The device's own texts go
+// before the message is cut, or part of one could be left.
+func (d *webdriver) answeredError(status int, code, message string) *webdriverError {
+	failure := &webdriverError{status: status, code: code, message: firstLine(message)}
+	if shownCode, shown := d.hidden.mask(code), d.hidden.mask(message); shownCode != code || shown != message {
+		failure.masked = (&webdriverError{status: status, code: shownCode, message: firstLine(shown)}).Error()
+	}
+	return failure
 }
 
 func isWebDriverError(value json.RawMessage) bool {
@@ -519,12 +544,12 @@ func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("appium %s %s: %w", method, path, redactUserInfo(err))
+		return 0, fmt.Errorf("appium %s %s: %w", method, path, d.hidden.maskError(redactUserInfo(err)))
 	}
 	d.answered.Add(1)
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return 0, decodeErrorAnswer(resp.StatusCode, io.LimitReader(resp.Body, maxStreamErrorBytes), method, path)
+		return 0, d.decodeErrorAnswer(resp.StatusCode, io.LimitReader(resp.Body, maxStreamErrorBytes), method, path)
 	}
 	reader := bufio.NewReaderSize(resp.Body, 64<<10)
 	decoder := &base64StreamWriter{dst: dst, limit: limit}
@@ -537,7 +562,7 @@ func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string
 	}
 	if !found {
 		if len(other) > 0 && isWebDriverError(other) {
-			return 0, decodeErrorAnswer(resp.StatusCode, bytes.NewReader([]byte(`{"value":`+string(other)+`}`)), method, path)
+			return 0, d.decodeErrorAnswer(resp.StatusCode, bytes.NewReader([]byte(`{"value":`+string(other)+`}`)), method, path)
 		}
 		return 0, fmt.Errorf("appium %s %s: the answer holds no base64 value", method, path)
 	}
@@ -548,7 +573,7 @@ func (d *webdriver) callStreamingBase64(ctx context.Context, method, path string
 }
 
 // decodeErrorAnswer reads a WebDriver error answer.
-func decodeErrorAnswer(status int, body io.Reader, method, path string) error {
+func (d *webdriver) decodeErrorAnswer(status int, body io.Reader, method, path string) error {
 	raw, err := io.ReadAll(body)
 	if err != nil {
 		return fmt.Errorf("appium %s %s: read response: %w", method, path, err)
@@ -567,7 +592,7 @@ func decodeErrorAnswer(status int, body io.Reader, method, path string) error {
 	if failure.Error == "" {
 		failure.Error = "error"
 	}
-	return &webdriverError{status: status, code: failure.Error, message: firstLine(failure.Message)}
+	return d.answeredError(status, failure.Error, failure.Message)
 }
 
 // base64StreamWriter decodes standard base64 written to it in pieces into

@@ -1,6 +1,7 @@
 import type {
   DeviceEvidenceArtifactEntry,
   DeviceEvidenceSession,
+  DeviceSelectorEvidence,
   DeviceSession,
   DeviceSessionUnopened,
   DeviceStepRow,
@@ -92,6 +93,17 @@ function sessionLabel(session: DeviceSession): string {
   return session.device_label?.trim() || [session.manufacturer, session.model].filter(Boolean).join(' ') || 'Device'
 }
 
+/**
+ * A device of a group's list whose session never opened, by its place in the
+ * list, as the report's Device experience section names it: "Phones, device 2
+ * (Galaxy S24, Android 14)", or "OS 14" when the platform is not known.
+ */
+export function listedDeviceName(group: string, selector: DeviceSelectorEvidence): string {
+  const version = selector.platform_version?.trim()
+  const about = [selector.name?.trim(), version && `${selector.platform?.trim() || 'OS'} ${version}`].filter(Boolean).join(', ')
+  return `${group}, device ${selector.index}${about ? ` (${about})` : ''}`
+}
+
 /** Makes lane labels unique: the VUser, then the group, tell lanes with one label apart. */
 function uniqueLabels(lanes: DeviceLane[]): void {
   const counts = (label: (lane: DeviceLane) => string) => {
@@ -133,7 +145,7 @@ export function deviceLanes(test: Pick<TestSummary, 'groups'> | null | undefined
   const unopened = [...(report?.device_sessions_unopened ?? [])].sort((a, b) => a.group.localeCompare(b.group) || a.vuser_id - b.vuser_id)
   for (const item of unopened) {
     const key = item.session_key || deviceSessionKey(item.group, item.vuser_id)
-    lanes.push({ id: key, label: `${item.group} · VUser ${item.vuser_id}`, group: item.group, vuserId: item.vuser_id, sessionKey: key, unopened: item, recordings: [], emptyReason: unopenedReason(item) })
+    lanes.push({ id: key, label: item.device_selector ? listedDeviceName(item.group, item.device_selector) : `${item.group} · VUser ${item.vuser_id}`, group: item.group, vuserId: item.vuser_id, sessionKey: key, unopened: item, recordings: [], emptyReason: unopenedReason(item) })
   }
   const withLanes = new Set([...sessions.map(session => session.group), ...unopened.map(item => item.group)])
   const sessionsLeftOut = (report?.device_sessions_omitted ?? 0) - Math.max(0, report?.device_sessions_stale ?? 0) > 0

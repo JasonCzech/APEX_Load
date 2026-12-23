@@ -50,11 +50,17 @@ func RequestFromConfig(config map[string]any) SessionRequest {
 	capabilities, _ := config["appium_capabilities"].(map[string]any)
 	options, _ := config[ConfigOptionsKey].(map[string]any)
 	video, _ := config["appium_evidence_video"].(bool)
+	device, err := DeviceEntryFromConfig(config)
+	if err != nil {
+		// Plan refuses it; without one the session would open any device.
+		device = DeviceEntry{Index: -1}
+	}
 	return SessionRequest{
 		ServerURL:    protocol.ConfigString(config, "appium_server_url"),
 		Capabilities: capabilities,
 		Options:      options,
 		App:          appFromConfig(config),
+		Device:       device,
 		Video:        video,
 	}
 }

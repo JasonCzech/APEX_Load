@@ -97,6 +97,7 @@ describe('protocol override field specs parity with pkg/dsl/config_catalog.go', 
       string_list: ['list', 'brokers'],
       key_value_map: ['map', 'capabilities'],
       object: ['capabilities'],
+      object_list: ['devices'],
     }
     const catalog = new Map((await loadCatalog()).map(entry => [entry.path, entry]))
     const mismatches: string[] = []

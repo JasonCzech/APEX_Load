@@ -380,6 +380,7 @@ func validateAppiumScriptIssues(script *Script) []string {
 			}
 		}
 	}
+	issues = append(issues, appiumDeviceIssues(script)...)
 	if seconds := cfg.Evidence.VideoSegmentSeconds; seconds != 0 && (seconds < minAppiumVideoSegmentSeconds || seconds > maxAppiumVideoSegmentSeconds) {
 		issues = append(issues, fmt.Sprintf("config.appium.evidence.video_segment_seconds must be from %d to %d (Android's screen recorder stops by itself at 180)", minAppiumVideoSegmentSeconds, maxAppiumVideoSegmentSeconds))
 	}
@@ -397,6 +398,29 @@ func validateAppiumScriptIssues(script *Script) []string {
 		issues = append(issues, fmt.Sprintf("config.appium.timing.stable_ms must be from 0 to %d", maxAppiumStableMs))
 	}
 	return append(issues, appiumLaunchAppIssues(script)...)
+}
+
+// appiumDeviceIssues checks config.appium.devices. A message names an entry
+// by its position in the list, never by its udid.
+func appiumDeviceIssues(script *Script) []string {
+	cfg := script.Config.Appium
+	if len(cfg.Devices) == 0 {
+		return nil
+	}
+	devices := make([]deviceprovider.DeviceSelector, len(cfg.Devices))
+	for index, device := range cfg.Devices {
+		devices[index] = deviceprovider.DeviceSelector(device)
+	}
+	var issues []string
+	for _, err := range deviceprovider.ValidateDevices(cfg.Provider.Name, devices, cfg.Capabilities, cfg.Provider.Options) {
+		issues = append(issues, "config.appium.devices: "+err.Error())
+	}
+	visitScriptActions(script, func(path string, action Action) {
+		if CanonicalActionType(action.Type) == "control_parallel" {
+			issues = append(issues, fmt.Sprintf("config.appium.devices: %s %q is a control_parallel, whose branches each open a device session of their own, so it cannot be used with a device list", path, action.Name))
+		}
+	})
+	return issues
 }
 
 // maxAppiumAppFileBytes is fileasset.MaxAppBytes, the largest app upload.

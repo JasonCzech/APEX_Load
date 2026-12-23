@@ -1922,6 +1922,8 @@ func mergeRemoteArchiveManifest(tr *TestRunner, test *ManagedTest, bundles []rem
 		if tr != nil {
 			tr.mu.RLock()
 		}
+		devicesOpened := remoteDevicesOpenedLocked(test)
+		manifest.UnopenedDeviceGroups, manifest.DeviceWarnings = unopenedDeviceGroups(test.Groups, devicesOpened), deviceRunWarnings(test.Groups, test.TerminationMode, devicesOpened)
 		for _, group := range test.Groups {
 			runGroups[group.Name] = struct{}{}
 		}

@@ -22,12 +22,13 @@ import { allocateTransactionSlaGroupKey, allocateTransactionSlaGroupKeys, resize
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import { getErrorMessage } from '../utils/errorUtils'
 import { buildDefaultScenarioGroup, buildInitialScenarioDraft, scenarioDraftReducer, ScenarioDraftField, ScenarioDraftState } from './scenarioDraftUtils'
-import { scenarioCreatePayload, scenarioEstimateRequest, scenarioLoadPreview } from './scenarioAssembly'
+import { draftAsRun, scenarioCreatePayload, scenarioEstimateRequest, scenarioLoadPreview } from './scenarioAssembly'
 import DurationField from './DurationField'
 import { NavigationGuardRegisterContext, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { hasGoalModeConfiguration, validateGoalConfig, validateTransactionResponseTimeSLAOverrides } from './goalConfigValidation'
 import GroupPlacementEditor from './GroupPlacementEditor'
 import { effectiveGroupVUsers, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
+import { deviceGroupsProblem } from './deviceGroupModel'
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
 import ConfiguredGeneratorChips from './ConfiguredGeneratorChips'
 import { formatEstimate } from './generatorNames'
@@ -72,10 +73,12 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   const { runGuarded } = useNavigationGuardRunner()
   const registerGuard = useContext(NavigationGuardRegisterContext)
   const releaseOwnGuardRef = useRef<(() => void) | null>(null)
-  const [scenarioDraft, dispatchScenarioDraft] = useReducer(
+  const [authoredDraft, dispatchScenarioDraft] = useReducer(
     scenarioDraftReducer,
     buildInitialScenarioDraft(initialScenario, scripts),
   )
+  // The draft as it runs: a device list sizes its group.
+  const scenarioDraft = useMemo(() => draftAsRun(authoredDraft, id => scripts.find(script => script.id === id)), [authoredDraft, scripts])
   const submitDraftRef = useRef<() => Promise<boolean>>(async () => false)
   const submitOperationRef = useRef<Promise<boolean> | null>(null)
   const modalDirtyRef = useRef(false)
@@ -116,7 +119,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
       setAnalysisPolicySelections(undefined)
     }
   }, [selectionProject])
-  const authoringFingerprint = JSON.stringify([scenarioDraft, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections])
+  const authoringFingerprint = JSON.stringify([authoredDraft, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections])
   const latestAuthoringFingerprintRef = useRef(authoringFingerprint)
   latestAuthoringFingerprintRef.current = authoringFingerprint
   const baselineAuthoringFingerprintRef = useRef(authoringFingerprint)
@@ -378,6 +381,14 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
       }
       const aggregateError = validateAggregateVUserDemand(groups)
       if (aggregateError) throw new Error(aggregateError)
+      const deviceGroupError = deviceGroupsProblem(groups.map(group => ({ ...group, scriptName: scripts.find(script => script.id === group.scriptId)?.name })), {
+        scenarioMode,
+        targetTps: goalConfig.target_average_tps,
+        trafficProfile: scenarioDraft.trafficProfile,
+        capacitySweep: goalConfig.workload_shape_config?.capacity_sweep,
+        shaped: Boolean(goalConfig.workload_shape_config),
+      })
+      if (deviceGroupError) throw new Error(deviceGroupError)
       const transactionSLAError = validateGoalConfig(goalConfig) || validateTransactionResponseTimeSLAOverrides(groups)
       if (transactionSLAError) throw new Error(transactionSLAError)
       const selectionProblem = runPolicySelectionProblem(analysisPolicySelections)
@@ -681,6 +692,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
           <CreateTestGroupsEditor
             scenarioMode={scenarioMode}
             groups={groups}
+            authoredGroups={authoredDraft.groups}
             scripts={scripts}
             onAddGroup={addGroup}
             onUpdateGroup={updateGroup}

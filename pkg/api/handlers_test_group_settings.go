@@ -559,7 +559,7 @@ func (tr *TestRunner) GetTestGroupRuntimeSettingsView(id string, groupName strin
 		Revision:            revision,
 		EditableReason:      testGroupSettingsEditableReason(status),
 		EditableFields:      commandCenterEditableFieldList(),
-		RuntimeSettings:     maskRuntimeSettings(groupRuntimeSettings),
+		RuntimeSettings:     maskGroupRuntimeSettings(groupRuntimeSettings, compiledScript),
 		TestRuntimeSettings: maskRuntimeSettings(testRuntimeSettings),
 		ProjectID:           projectID,
 		TestName:            testName,
@@ -700,7 +700,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	merged := replaceRuntimeFields(storedSettings, incoming, normalizedFields)
 	// Restore any masked credential the client echoed back inside an edited
 	// section so an untouched secret survives a sibling-field edit.
-	report := &runtimeReconcileReport{}
+	report := &runtimeReconcileReport{inheritedDevices: dsl.AppiumDevices(oldGroup.script)}
 	merged = reconcileGroupRuntimeSecretsReporting(merged, storedSettings, report)
 	if err := report.err(runtimeReconcileGroupOwner(oldGroup.Name, index)); err != nil {
 		return nil, err
@@ -725,7 +725,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 			Group:           oldGroup.Name,
 			Fields:          []string{},
 			NoChanges:       true,
-			RuntimeSettings: maskRuntimeSettings(cloneRuntimeSettings(oldGroup.RuntimeSettings)),
+			RuntimeSettings: maskGroupRuntimeSettings(oldGroup.RuntimeSettings, oldGroup.script),
 			Revision:        currentRevision,
 			ProjectID:       test.ProjectID,
 			TestName:        test.Name,
@@ -744,13 +744,14 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	if test.GoalConfig != nil {
 		scenarioSLABlanket = cloneFloat64Ptr(test.GoalConfig.TransactionResponseTimeSLAMs)
 	}
+	rampUp, rampDown := rampsWithoutStages(oldGroup)
 	entry := CreateGroupEntry{
 		Name:                                 oldGroup.Name,
 		ScriptID:                             oldGroup.ScriptID,
 		Role:                                 oldGroup.Role,
 		VUsers:                               oldGroup.VUsers,
-		RampUp:                               oldGroup.RampUp,
-		RampDown:                             oldGroup.RampDown,
+		RampUp:                               rampUp,
+		RampDown:                             rampDown,
 		StartOffset:                          oldGroup.StartOffset,
 		Stages:                               cloneLoadStages(oldGroup.Stages),
 		Iterations:                           iterations,
@@ -765,6 +766,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		declaredLiveTables:  append([]DeclaredLiveTableUse(nil), oldGroup.DeclaredLiveTables...),
 		runtimeSecretScope:  test.ID,
 		iterationCompletion: test.TerminationMode == dsl.TerminationIterations,
+		stagesFromLoadShape: tr.runHasLoadShapeLocked(test),
 		// A plan entry run keeps its root row's plain usernames literal, as
 		// creation and restore compile it.
 		literalRuntimeIdentities: managedTestLiteralRuntimeIdentities(test),
@@ -793,6 +795,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	newGroup.EffectiveEndAt = cloneTimePtr(oldGroup.EffectiveEndAt)
 	newGroup.RuntimeState = oldGroup.RuntimeState
 	newGroup.EndedAt = cloneTimePtr(oldGroup.EndedAt)
+	newGroup.deviceStagesDropped = newGroup.deviceStagesDropped || (oldGroup.deviceStagesDropped && isDeviceGroup(newGroup))
 	if scriptDeviceAppSource(newGroup.script) == scriptDeviceAppSource(oldGroup.script) {
 		newGroup.DeviceApp = oldGroup.DeviceApp
 	}
@@ -833,6 +836,9 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 	candidateSpecs := append([]engine.GroupConfig(nil), test.groupSpecs...)
 	candidateSpecs[index] = newSpec
 	applyTransactionResponseTimeSLAThresholds(test.GoalConfig, candidateGroups, candidateSpecs)
+	if err := validateDeviceGroups(test.TrafficProfile, test.GoalConfig, test.ScenarioMode, candidateGroups); err != nil {
+		return nil, err
+	}
 	if err := validateIterationEngineGroups(test.TerminationMode, candidateSpecs); err != nil {
 		return nil, err
 	}
@@ -899,7 +905,7 @@ func (tr *TestRunner) UpdateTestGroupRuntimeSettings(id string, groupName string
 		Group:           newGroup.Name,
 		Fields:          changedFields,
 		Changes:         changes,
-		RuntimeSettings: maskRuntimeSettings(cloneRuntimeSettings(newGroup.RuntimeSettings)),
+		RuntimeSettings: maskGroupRuntimeSettings(newGroup.RuntimeSettings, newGroup.script),
 		ReviewStatus:    reviewStatus,
 		Revision:        newRevision,
 		ProjectID:       test.ProjectID,

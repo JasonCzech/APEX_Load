@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { IntervalSummaryRecord, RunArchiveReport } from '../../../types'
 import { mapArchiveSummarySamples } from '../../testExecutionArchiveChartModel'
+import { deviceLanes } from '../../deviceExperience/deviceLaneModel'
 import { deriveSlaMissPercentages } from '../../transactionChartSeries'
 import fixture from '../__fixtures__/parityReport.json'
 import variants from '../__fixtures__/parityVariants.json'
@@ -195,6 +196,14 @@ describe('block parity golden', () => {
         if (row.volume > 0) expect(results, name).toContain(row.result)
       }
     }
+  })
+
+  it('names a listed device that never opened as the server\'s Device experience section does', () => {
+    const report = CASES.main
+    const unopened = report.device_sessions_unopened!.find(item => item.device_selector)!
+    const lane = deviceLanes(null, report).find(item => item.sessionKey === unopened.session_key)
+    expect(lane?.label).toBe('Phones, device 2 (Galaxy S24, Android 14)')
+    expect(report.device_experience!.devices!.find(device => device.session_key === unopened.session_key)?.name).toBe(lane?.label)
   })
 
   it('finds the sustained periods the server lists for the run-shape strip', async () => {

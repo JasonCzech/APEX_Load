@@ -279,6 +279,39 @@ version and build the script declared, so pass the new ones. An app that the scr
 capabilities name still wins: name it in `config.appium.app` instead. The run and its
 report show the build, and a baseline comparison shows both runs' builds.
 
+### Test on several devices
+
+A script with a device list (`config.appium.devices`) runs one VUser per device; the user
+guide's [Several devices in one group](APPLICATION_USER_GUIDE.md#several-devices-in-one-group)
+section describes it. The VUser count must be left out or be the list's length; any other
+count is refused with both numbers.
+
+| Command | Without `--vusers` |
+| --- | --- |
+| `apexctl run`, `apexctl ci run --script-path` | One VUser per listed device. With `apexctl run --api`, a list in the runtime overrides counts too |
+| `apexctl ci run --script-id` | 10. `apexctl` does not see the script, so pass `--vusers` with the list's length |
+| The `apexload-run` action | The same as `apexctl ci run`: leave `vusers` empty with `script-path`; with `script-id`, set it to the list's length |
+
+The CI API (`POST /api/v1/ci/runs`) requires `execution.vusers`: send the list's length.
+The project's GitHub Actions policy limits this count as it does for any run.
+
+```yaml
+- uses: JasonCzech/Project_Stormrunner/.github/actions/apexload-run@v1
+  with:
+    controller-url: https://apexload.internal
+    project-id: project-a
+    script-id: mobile-observer
+    vusers: "3" # the script lists three devices; leave it out with script-path
+```
+
+The run fails before it starts when the device provider says that a listed device does
+not exist or is busy, or when the Appium server does not answer. When only some devices
+open, the run goes on with those, and each device that did not open counts as one error,
+so an error threshold can still fail the gate. A run in which no device opened ends
+`FAILED`. A local run (`apexctl run` without `--api`, or `--execution-mode=local`) is
+stricter: it opens the devices one after another, asks no provider first, and fails when
+one of them does not open.
+
 ## Patterns
 
 ### Pattern A — run-and-gate (self-contained)

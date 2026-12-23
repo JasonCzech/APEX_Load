@@ -833,6 +833,10 @@ type ManagedTest struct {
 	preparationCapacityAssignment *preparationCapacityAssignment
 	// Protected by tr.mu; checks only generator control-plane reservations.
 	preparationPeerCheck func(context.Context) error
+	// preparationDeviceHubCheck is preparationPeerCheck that also has the
+	// generators ask the Appium servers of the run's device groups. It is nil
+	// without such a group and runs once, when the prepared run starts.
+	preparationDeviceHubCheck func(context.Context) error
 	// Protected by tr.mu; retained through terminal persistence retries.
 	localArchiveFinalizationFailed bool
 	// http3Preflight is the scenario HTTP/3 preflight, set once before the
@@ -1223,6 +1227,10 @@ type distributedTestRuntime struct {
 	remoteRetiredGroups       map[string]bool
 	remoteRetiredGroupTargets map[string]bool
 	remoteClientsByTarget     map[string]generatorClient
+	// remoteDevicesOpened is the most device sessions each generator said a
+	// device group opened on it, by "target\x00group"; a generator that has
+	// not said so has no entry.
+	remoteDevicesOpened map[string]int32
 	// remoteThroughputCaps is each generator's last accepted throughput-cap
 	// share by "target\x00group", so unchanged shares are not re-sent.
 	remoteThroughputCaps        map[string]float64
@@ -1414,6 +1422,13 @@ type TestGroup struct {
 	// DeviceApp is the app file the run uploaded to the group's device cloud
 	// while it was prepared, and the reference its sessions open.
 	DeviceApp *DeviceAppUpload `json:"device_app,omitempty" openapi:"readonly"`
+	// DeviceCount is how many devices the group's list names, one VUser each;
+	// 0 without a list. It is set when the group is compiled and kept past
+	// terminal compaction.
+	DeviceCount int `json:"device_count,omitempty" openapi:"readonly"`
+	// DeviceAvailability is what the run was told about those devices before
+	// it opened them.
+	DeviceAvailability *GroupDeviceAvailability `json:"device_availability,omitempty" openapi:"readonly"`
 	// ContinueOnError records how the scenario's enabled-by-default
 	// continue-on-error policy resolved for this group, including whether a more
 	// specific layer diverged from it. The test run manifest reads it to surface
@@ -1443,6 +1458,9 @@ type TestGroup struct {
 	// is compiled or restored, so it is deliberately not part of the API JSON or
 	// the stored group snapshot.
 	scheduleOverriddenScriptIterations int
+	// deviceStagesDropped marks a device group whose load-shape stages the
+	// compile left out. Like the field above it is review provenance only.
+	deviceStagesDropped bool
 	// javaVuserCapacityPlan is the compact immutable admission projection for
 	// this group's executable script. Request-scoped capacity snapshots retain it
 	// instead of retaining the full parsed script graph.
@@ -3534,6 +3552,9 @@ type CreateTestRequest struct {
 	// telemetryBudgetPolicyFromScenario is telemetryPolicyFromScenario for
 	// the budget policy choice.
 	telemetryBudgetPolicyFromScenario bool
+	// workloadShapeID is the load shape of the scenario the run or draft
+	// comes from (CreateScenarioRequest.WorkloadShapeID), never from JSON.
+	workloadShapeID string
 	// runtimeSecretReconcileErr names a masked credential the request echoed
 	// that has no saved value to keep (createTestRequestFromScenarioRevision);
 	// the build refuses the run with it.
@@ -3803,6 +3824,12 @@ type CreateGroupEntry struct {
 	// deferDataPoolLinks keeps a test build from resolving links: load-model
 	// validation reports a link's problems as items, as it does for bindings.
 	deferDataPoolLinks bool
+	// storedVUserCount says VUsers comes from a stored scenario or run, not
+	// from a request: a device group then takes its list's length instead.
+	storedVUserCount bool
+	// stagesFromLoadShape says the scenario has a load shape, which writes
+	// the groups' stages: an observer device group drops them.
+	stagesFromLoadShape bool
 	// deferParameterOverrides keeps group build from applying overrides
 	// (scenario save and load-model preview validate them separately).
 	deferParameterOverrides bool

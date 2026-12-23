@@ -135,6 +135,61 @@ server URL to the cloud's own hub with project-secret references:
 - A BrowserStack session's record links to its page on the dashboard, without
   the access token. Kobiton's API gives no such link.
 
+## Checking a device list before a run
+
+A script can name several devices in `config.appium.devices`
+(see the user guide's
+[Several devices in one group](../APPLICATION_USER_GUIDE.md#several-devices-in-one-group)
+section). Each entry goes to the cloud as follows:
+
+| Entry field | BrowserStack | Kobiton |
+| --- | --- | --- |
+| `name` | `deviceName` in `bstack:options` | `appium:deviceName` |
+| `platform_version` | `osVersion` in `bstack:options` | `appium:platformVersion` |
+| `udid` | Refused: no such capability is documented | `appium:udid` |
+| `group` | Refused | `kobiton:deviceGroup` |
+
+Before the run the controller asks the cloud about all entries on one account
+together, over all groups, and gives each entry a device of its own. No session
+is opened. It reads `plan.json` and `devices.json` on BrowserStack [B16, B19]
+and `GET /v1/devices` on Kobiton [K9].
+
+| | BrowserStack | Kobiton |
+| --- | --- | --- |
+| Stops the run | No device with this platform, name and major OS version. More entries than the account or its team may run in parallel, whichever limit is lower. HTTP 401 | No matching device. Every match offline or booked, after asking again for up to 20 seconds. More entries than matching devices. HTTP 401 |
+| Only a note | The device exists; whether it is free is not stated. Other sessions already use part of the limit, so sessions may queue. The limit is not in the answer | A match whose `isOnline` or `isBooked` is missing |
+
+An entry is `not_known`, and the run goes on, when the list cannot decide:
+
+- The cloud lists a device without its name, platform or OS version, and it may
+  be the one asked for. A device whose listed fields contradict the entry is
+  still ruled out.
+- BrowserStack: the name is only part of a listed name, or holds pattern
+  characters such as `.` or `*`. A listed name matches in any letter case.
+- The OS version is not a plain number such as `14` or `14.0`, or the script
+  names no platform. An entry with a udid needs neither. On Kobiton `16` matches
+  `16.0.1`.
+- Kobiton: a udid is not in the list, and the list has devices without a udid.
+  That udid may belong to one of them. When every listed device has a udid, a
+  udid that is not there stops the run.
+
+Every other failure means "availability not checked" and stops nothing: a
+timeout, HTTP 403, 404, 429 or 5xx, an answer that is not the documented JSON,
+or a target policy that leaves out the cloud's API host. Groups whose scripts
+have different target policies are asked about separately; a note says that
+together they may need more devices than are free.
+
+Every BrowserStack entry needs a device name. An entry without `name` uses the
+one the script names for all: `deviceName` in `bstack:options`, or the provider
+option `device`. Without either the script is refused. When every entry has its
+own name, a shared one is refused too, since it would do nothing.
+
+The other providers (`generic`, `local`) have no device list to ask: their
+devices are always "availability not checked".
+
+**None of this was run on a live account.** The check follows the documentation
+and is tested against fake servers only.
+
 ## To check with a live account
 
 1. BrowserStack: that `bstack:options` accepts the shape above, `idleTimeout`
@@ -145,9 +200,14 @@ server URL to the cloud's own hub with project-secret references:
 4. Both: an app upload, and that a session opens the reference it answers.
    Kobiton: the name of the state field in the parsing status (the adapter
    reads `state` and `status`), and that `appium:app` takes the reference.
-4. BrowserStack: the profiling interval, and whether V1 answers mid-session.
-5. Kobiton: the `getMetricInfo` answer, and which runtimes fill it.
-6. Kobiton: the v2 API reference, which needs a browser to read.
+5. BrowserStack: the profiling interval, and whether V1 answers mid-session.
+6. Kobiton: the `getMetricInfo` answer, and which runtimes fill it.
+7. Kobiton: the v2 API reference, which needs a browser to read.
+8. BrowserStack: the field names in `plan.json` and `devices.json`.
+9. Kobiton: the field names in `GET /v1/devices`, whether every device has its
+   udid there, and how soon `isBooked` clears after a session ends.
+10. Both: how the hub answers `GET /status`, which APEX asks before the run. Any
+    answer below HTTP 500 counts as reachable.
 
 ## Sources
 

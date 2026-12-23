@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { AppiumConfig } from '../types/scripts'
 import AppiumAppFields from './AppiumAppFields'
 import type { AppiumAppUpload } from './useAppiumAppUpload'
+import { MAX_GROUP_DEVICES } from './deviceListModel'
+import DeviceListEditor from './DeviceListEditor'
 import MillisecondsInput from './MillisecondsInput'
 import { CanonicalSubGroup } from './runtime-settings/CanonicalSubGroup'
 import { secretReferenceNames } from './protocolRuntimeOptions'
@@ -171,6 +173,24 @@ export default function AppiumRuntimeFields({
               />
             </label>
           )}
+          <div className="device-list-field" role="group" aria-label="Devices" data-catalog-path="config.appium.devices">
+            <span className="device-list-heading">Devices</span>
+            <span className="field-hint">
+              Each listed device gets its own VUser, in this order, so the list sets a group&apos;s VUsers (at most {MAX_GROUP_DEVICES}). With no list, every VUser opens the device the capabilities name.
+            </span>
+            <DeviceListEditor
+              devices={current.devices || []}
+              provider={providerName}
+              capabilities={current.capabilities}
+              options={providerOptions}
+              rowClassName="form-grid"
+              onChange={devices => {
+                const next: AppiumConfig = { ...current, devices }
+                if (devices.length === 0) delete next.devices
+                onChange(next)
+              }}
+            />
+          </div>
           <AppiumAppFields config={current} cloudLabel={cloud?.label} appUpload={appUpload} onChange={onChange} />
         </div>
       </CanonicalSubGroup>

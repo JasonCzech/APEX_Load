@@ -22,7 +22,8 @@ const deviceSessionInitFailureAction = "Device session"
 // latency sample (a device cloud may queue for minutes); the error says
 // how long the open took. A group with an IterationSink (debug and
 // calibration runs) counts the failure there instead, and the caller skips
-// a VUser or launch that was being cancelled.
+// a VUser or launch that was being cancelled. The row of a VUser with a
+// device list says which entry it was, as no session record can.
 func (mge *MultiGroupEngine) recordDeviceSessionInitFailure(group GroupConfig, config map[string]any, vuserID int, startedAt time.Time, err error) {
 	if err == nil || group.IterationSink != nil || group.Script == nil || !strings.EqualFold(strings.TrimSpace(group.Script.Protocol), "appium") {
 		return
@@ -38,6 +39,11 @@ func (mge *MultiGroupEngine) recordDeviceSessionInitFailure(group GroupConfig, c
 		DependencyType:   "appium",
 		DependencyTarget: deviceSessionDependencyTarget(config),
 		ErrorMessage:     cloneBoundedResultString(message, maxResultErrorBytes),
+	}
+	if entry, entryErr := deviceprovider.DeviceEntryFromConfig(config); entryErr == nil && entry.Index > 0 {
+		result.ProtocolEvidence = map[string]any{
+			deviceprovider.SelectorEvidenceKey: entry.Evidence(protocol.ConfigString(config, "appium_provider")),
+		}
 	}
 	scrubSensitiveResultWithOptions(result, group.RedactionConfig, false)
 	if mge.metrics != nil {

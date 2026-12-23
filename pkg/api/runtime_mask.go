@@ -308,6 +308,9 @@ func maskRuntimeSettingsWithRule(o *RuntimeSettingsOverride, showReferences bool
 	maskBrowserSecrets(clone.BrowserConfig, showReferences, rule)
 	maskJavaVuserRuntimeSecrets(clone.JavaVuser)
 	maskRuntimeProtocolSecrets(clone, showReferences, rule)
+	if !showReferences {
+		maskAppiumDevices(clone.Appium)
+	}
 	return clone
 }
 
@@ -641,6 +644,12 @@ var maskedURLUserinfoPattern = regexp.MustCompile(`(?i)\[redacted\](:\[redacted\
 // request write refuses them rather than storing an empty credential.
 type runtimeReconcileReport struct {
 	unresolved []string
+	// inheritedDevices is the device list the group runs with when its row
+	// has none: an editor may send that list back masked. unknownDevices
+	// names the masked entries that match no saved one; they are kept apart
+	// from unresolved, since a device list is never dropped for one.
+	inheritedDevices []dsl.AppiumDevice
+	unknownDevices   []string
 }
 
 func (r *runtimeReconcileReport) unmatched(path string) {
@@ -653,7 +662,13 @@ func (r *runtimeReconcileReport) unmatched(path string) {
 // err names the unresolved masked credentials of owner ("scenario", or
 // `group "name"`), or returns nil when every sentinel was restored.
 func (r *runtimeReconcileReport) err(owner string) error {
-	if r == nil || len(r.unresolved) == 0 {
+	if r == nil {
+		return nil
+	}
+	if len(r.unresolved) == 0 {
+		if len(r.unknownDevices) > 0 {
+			return unknownDevicesError(owner, r.unknownDevices)
+		}
 		return nil
 	}
 	return fmt.Errorf("%s runtime override %s: the masked credential has no saved value to keep (the group, its script or the key changed, or the row was copied); re-enter or clear the credential", owner, strings.Join(r.unresolved, ", "))
@@ -925,7 +940,7 @@ func maskManagedTestWithOptions(test *ManagedTest, opts managedTestMaskOptions) 
 		groups := make([]TestGroup, len(test.Groups))
 		copy(groups, test.Groups)
 		for i := range groups {
-			groups[i].RuntimeSettings = maskRuntimeSettings(groups[i].RuntimeSettings)
+			groups[i].RuntimeSettings = maskGroupRuntimeSettings(groups[i].RuntimeSettings, groups[i].script)
 			groups[i].DeviceApp = deviceAppForReaders(groups[i].DeviceApp)
 		}
 		masked.Groups = groups
@@ -1108,6 +1123,9 @@ func reconcileGroupRuntimeSecretsReporting(incoming, prior *RuntimeSettingsOverr
 		}
 	}
 	reconcileRuntimeProtocolSecretsReporting(result, prior, report)
+	if result.Appium != nil {
+		restoreAppiumDevices(result.Appium.Devices, prior, report)
+	}
 	priorBaseURL := ""
 	if prior != nil {
 		priorBaseURL = prior.BaseURL

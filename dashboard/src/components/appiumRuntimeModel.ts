@@ -128,7 +128,8 @@ export function appiumDeviceSummary(config?: AppiumConfig): string {
   const capabilities = config?.capabilities || {}
   const platform = typeof capabilities.platformName === 'string' ? capabilities.platformName : ''
   const option = config?.provider?.options?.device
-  const device = typeof capabilities['appium:deviceName'] === 'string' ? capabilities['appium:deviceName'] : typeof option === 'string' ? option : ''
+  const listed = config?.devices?.length ?? 0
+  const device = listed > 0 ? `${listed} device${listed === 1 ? '' : 's'}` : typeof capabilities['appium:deviceName'] === 'string' ? capabilities['appium:deviceName'] : typeof option === 'string' ? option : ''
   const where = config?.server_url ? serverHost(config.server_url) : 'server pending'
   return [platform, device, where].filter(Boolean).join(' · ')
 }

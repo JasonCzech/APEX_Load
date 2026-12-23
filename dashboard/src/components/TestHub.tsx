@@ -75,7 +75,7 @@ import { formatUpTo } from '../utils/numberFormat'
 import { formatTimeCompact, isValidDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
 import './TestHub.css'
 import './CreateTestModal.css'
-import { goalConfigFromForm, maxStageVUsers, scenarioDraftFromForm, scenarioDraftGroupFromForm, scenarioEstimateRequest, scenarioLoadPreview, scenarioTimelineGroups, scenarioUpsertPayload } from './scenarioAssembly'
+import { formGroupsAsRun, goalConfigFromForm, maxStageVUsers, scenarioDraftFromForm, scenarioDraftGroupFromForm, scenarioEstimateRequest, scenarioLoadPreview, scenarioTimelineGroups, scenarioUpsertPayload, storedScenarioAsRun } from './scenarioAssembly'
 import { isEngineCategory, JOINT_EVIDENCE_DIMENSIONS, JOINT_EVIDENCE_MAX_DIMENSIONS, jointEvidenceIssue, jointPropertyCategory, jointPropertyCategoryLabel, promotedPropertyCategories, toggleJointEvidenceDimension } from './jointEvidenceModel'
 import type { JointEvidenceProjection } from '../types/jointEvidence'
 import TelemetryPolicySelect from './TelemetryPolicySelect'
@@ -149,12 +149,14 @@ import {
   maxSharedVUsersForRoles,
   enterDeviceObserverRoleSnapshot,
   leaveDeviceObserverRoleSnapshot,
+  observerMaxVUsers,
   observerShapeSize,
   observerWithinShape,
   isObserverProtocol,
   isObserverScriptError,
   newGroupRoleForScript,
   maxVUsersForRole,
+  DEVICE_OBSERVER_MAX_VUSERS,
   OBSERVER_MAX_VUSERS,
   remapIndexMapOnRemove,
   restoreObserverRoleSnapshot,
@@ -202,6 +204,7 @@ import TrafficProfileRunSettings from './TrafficProfileRunSettings'
 import ConfiguredGeneratorChips from './ConfiguredGeneratorChips'
 import { formatEstimate } from './generatorNames'
 import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
+import { CSV_DRIVEN_SHAPE_ID, deviceCountText, deviceGroupsProblem } from './deviceGroupModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { groupOverridesFor, normalizeGroupName, overrideCount } from './inputsModel'
 import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type EffectiveInputsResponse, type GroupParameterOverrides } from '../types/inputs'
@@ -346,7 +349,6 @@ function scenarioShapeId(scenario: StoredScenario): string {
 function parseScenarioForm(serialized: string): ScenarioFormState | null {
   try { return serialized ? JSON.parse(serialized) as ScenarioFormState : null } catch { return null }
 }
-const CSV_DRIVEN_SHAPE_ID = 'csv-driven'
 type RunSettingsTab = 'scenario' | ScenarioRunTab
 type ScenarioSettingsSection = 'composition' | 'stages' | 'phases' | 'advanced'
 
@@ -975,7 +977,7 @@ function ScenarioModelPreviewPanel({
         {compositionGroups.map((group, index) => <div className="scenario-composition-summary-row" key={`${group.script_id || 'group'}-${index}`}>
           <span className="scenario-composition-summary-name"><i style={{ background: groupSeries[index]?.color || 'var(--accent)' }} />{group.name || `Group ${index + 1}`}</span>
           <span>{group.start_offset || '0s'} start</span>
-          <strong>{group.vusers} VUsers</strong>
+          <strong>{group.device_count ? deviceCountText(group.device_count) : `${group.vusers} VUsers`}</strong>
         </div>)}
       </div>}
     </section>
@@ -1566,10 +1568,15 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setPlanSeedScenarioId(null)
   }, [activeProjectId, chooseRunSettingsTab, resetSharedBuilderState])
   const { calibrateGoalScript } = useScriptApi()
-  const formGroups = useMemo(
-    () => form.groups.length > 0 ? form.groups : [emptyScenarioGroup()],
-    [form.groups],
-  )
+  const storedLoad = useCallback((scenario: StoredScenario) => storedScenarioAsRun(scenario, id => scriptsById.get(id)), [scriptsById])
+  const groupProtocol = (group: ScenarioFormGroup) => findScriptById(scriptsById, group.script_id)?.protocol
+  // The groups as they run: a device list sizes its group. The form keeps what
+  // was authored, for when the list goes away.
+  const formGroups = useMemo(() => {
+    const groups = formGroupsAsRun(form, id => scriptsById.get(id), selectedShapeId)
+    return groups.length > 0 ? groups : [emptyScenarioGroup()]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the fields that size a group
+  }, [form.groups, form.runtime_settings, form.goal_config?.workload_shape_config, scriptsById, selectedShapeId])
   const slaDefaultMs = form.goal_config?.transaction_response_time_sla_ms
   useEffect(() => {
     setSlaGroupKeys(prev => resizeTransactionSlaGroupKeys(prev, formGroups.length))
@@ -1808,8 +1815,18 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       })
       if (groupError) return groupError
     }
-    return ''
-  }, [formGroups, scriptsById])
+    const names = disambiguatedFormGroupNames(formGroups)
+    return deviceGroupsProblem(formGroups.map((group, index) => ({
+      ...group, name: names[index], scriptName: findScriptById(scriptsById, group.script_id)?.name,
+    })), {
+      scenarioMode: form.scenario_mode,
+      targetTps: form.goal_config?.target_average_tps,
+      trafficProfile: form.traffic_profile,
+      capacitySweep: form.goal_config?.workload_shape_config?.capacity_sweep,
+      shapeId: selectedShapeId,
+      shaped: Boolean(selectedShapeId || form.goal_config?.workload_shape_config),
+    })
+  }, [form.goal_config?.target_average_tps, form.goal_config?.workload_shape_config, form.scenario_mode, form.traffic_profile, formGroups, scriptsById, selectedShapeId])
   const aggregateEnvelopeError = useMemo(
     () => validateAggregateVUserDemand(formGroups, 'Scenario') || '',
     [formGroups],
@@ -1966,11 +1983,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   // The worksheet probe files each receipt under the name the run gives the
   // group, and sizes it at the peak the run calibrates for: a TPS traffic
   // profile's peak (a group the profile does not map has none), else the
-  // group's goal target. Runs never calibrate observer groups, and a group
+  // group's goal target. Runs never calibrate observer groups or groups
+  // with a device list, and a group
   // whose script is not loaded cannot be named, so neither is probed.
   const goalCalibrationGroups = useMemo(() => formGroups.flatMap((group, index) => {
     const scriptName = findScriptById(scriptsById, group.script_id)?.name
-    if (group.role === 'observer' || (!requestGroupNames[index] && !scriptName)) return []
+    if (group.role === 'observer' || group.deviceCount || (!requestGroupNames[index] && !scriptName)) return []
     const name = goalCalibrationGroupName(requestGroupNames[index], scriptName, index, formGroups.length)
     const profileDriven = form.traffic_profile?.runtime_target === 'tps'
     const mapping = profileDriven ? trafficProfileMappingForGroup(form.traffic_profile, name) : undefined
@@ -2165,8 +2183,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [savedInputWarnings, scenarioCheckData?.issues],
   )
   const buildScenarioDraftPayload = useCallback((draftForm: ScenarioFormState = form, shapeId: string = selectedShapeId) => (
-    scenarioUpsertPayload(scenarioDraftFromForm(draftForm), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
-  ), [activeProjectId, form, selectedShapeId])
+    scenarioUpsertPayload(scenarioDraftFromForm({ ...draftForm, groups: formGroupsAsRun(draftForm, id => scriptsById.get(id), shapeId) }), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
+  ), [activeProjectId, form, scriptsById, selectedShapeId])
 
   const loadProjectDrafts = useCallback(async () => {
     const projectId = activeProjectId
@@ -2362,6 +2380,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         ? scenarioEstimateRequest(
           scenarioDraftFromForm({
             ...form,
+            groups: formGroups,
             name: '',
           }),
           { projectId: activeProjectId },
@@ -2375,7 +2394,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       form.assignment,
       form.duration,
       form.goal_config,
-      form.groups,
+      formGroups,
       form.joint_evidence,
       form.resource_baseline,
       form.runtime_settings,
@@ -2452,13 +2471,13 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       return scenarioSearchText(scenario).includes(query)
     })
     return [...filteredScenarios].sort((a, b) => {
-      const aValue = getScenarioSortValue(a, sortField)
-      const bValue = getScenarioSortValue(b, sortField)
+      const aValue = getScenarioSortValue(sortField === 'vusers' ? storedLoad(a) : a, sortField)
+      const bValue = getScenarioSortValue(sortField === 'vusers' ? storedLoad(b) : b, sortField)
       if (aValue < bValue) return sortDirection === 'asc' ? -1 : 1
       if (aValue > bValue) return sortDirection === 'asc' ? 1 : -1
       return 0
     })
-  }, [scenarios, scenarioQuery, scenarioReleaseFilter, sortField, sortDirection, assignedApplicationFilter, assignedReleaseFilter])
+  }, [scenarios, scenarioQuery, scenarioReleaseFilter, sortField, sortDirection, storedLoad, assignedApplicationFilter, assignedReleaseFilter])
 
   const scenarioFederation = useLibraryFederation({
     kind: 'scenario',
@@ -3254,7 +3273,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       scenario_mode: seed.scenario_mode || 'vuser_driven',
       script_shakeout: seed.script_shakeout ?? prev.script_shakeout,
       resource_baseline: seed.resource_baseline ?? prev.resource_baseline,
-      groups: reseedScenarioGroups(seed.groups, prev.groups),
+      groups: reseedScenarioGroups(seed.groups, prev.groups, groupProtocol),
       goal_config: Object.keys(seededGoal).length ? seededGoal : undefined,
       runtime_settings: seededScenarioRuntime(prev.runtime_settings, seed),
       }
@@ -3497,10 +3516,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 					stepCount: definition.step_count,
 					vusersPerStep: definition.vusers_per_step,
 				})
-				if (plan.error) return group.role === 'observer' ? { ...group, ...observerWithinShape(group.stages, observerShapeSize(group.vusers)) } : group
+				if (plan.error) return group.role === 'observer' ? { ...group, ...observerWithinShape(group.stages, observerShapeSize(group.vusers, groupProtocol(group))) } : group
 				if (group.role === 'observer') {
 					// An observer follows the ramp's timeline at its own size: the ramp sizes the load groups.
-					return { ...group, ...observerWithinShape(plan.stages, observerShapeSize(group.vusers)), ramp_up: '', ramp_down: '' }
+					return { ...group, ...observerWithinShape(plan.stages, observerShapeSize(group.vusers, groupProtocol(group))), ramp_up: '', ramp_down: '' }
 				}
 				return { ...group, stages: plan.stages, vusers: definition.end_vusers, ramp_up: '', ramp_down: '' }
 			})
@@ -3557,9 +3576,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 					rampDownEnabled: definition.ramp_down_enabled,
 					rampDown: definition.ramp_down,
 				})
-				if (plan.error) return group.role === 'observer' ? { ...group, ...observerWithinShape(group.stages, observerShapeSize(group.vusers)) } : group
+				if (plan.error) return group.role === 'observer' ? { ...group, ...observerWithinShape(group.stages, observerShapeSize(group.vusers, groupProtocol(group))) } : group
 				// An observer follows the model's timeline at its own size: the model sizes the load groups.
-				const observer = group.role === 'observer' ? observerWithinShape(plan.stages, observerShapeSize(group.vusers)) : undefined
+				const observer = group.role === 'observer' ? observerWithinShape(plan.stages, observerShapeSize(group.vusers, groupProtocol(group))) : undefined
 				return {
 					...group,
 					vusers: observer?.vusers ?? definition.peak_vusers,
@@ -3828,7 +3847,8 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
   const selectScriptFromLibrary = (script: StoredScript) => {
     if (scriptSelectionTargetIndex !== null && formGroups[scriptSelectionTargetIndex]) {
       const targetIndex = scriptSelectionTargetIndex
-      const targetGroup = formGroups[targetIndex]
+      // What was authored, not what a device list makes of it: the new script may have no list.
+      const targetGroup = form.groups[targetIndex] ?? formGroups[targetIndex]
       const previousScript = findScriptById(scriptsById, targetGroup.script_id)
       const previousScriptName = previousScript?.name || ''
       const name = scenarioGroupNameAfterScriptSelection(
@@ -5991,7 +6011,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       }
       case 'group.vusers': {
         const vusers = isGuidedClosedVUser && activeStageGroup.role !== 'observer' ? activeClosedVUserDefinition.peak_vusers : activeStageGroup.vusers
-        return { currentValueText: `${vusers} VUsers`, statusBadge: 'Configured' }
+        return { currentValueText: activeStageGroup.deviceCount ? deviceCountText(activeStageGroup.deviceCount) : `${vusers} VUsers`, statusBadge: 'Configured' }
       }
       case 'group.role': {
         const role = rowGroup?.role || 'load'
@@ -6938,7 +6958,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <span role="columnheader" className="scenario-group-header-help">
                 <span>Role</span>
                 <InfoPopover label="About group role" title="Role" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                  <p><strong>Load</strong> groups scale with the workload curve. <strong>Observer</strong> canary groups stay bounded (1–{OBSERVER_MAX_VUSERS} VUsers) to diagnose latency, browser or device UX without skewing bulk traffic.</p>
+                  <p><strong>Load</strong> groups scale with the workload curve. <strong>Observer</strong> canary groups stay bounded (1–{OBSERVER_MAX_VUSERS} browser VUsers, 1–{DEVICE_OBSERVER_MAX_VUSERS} devices) to diagnose latency, browser or device UX without skewing bulk traffic.</p>
                 </InfoPopover>
               </span>
               <span role="columnheader"><span className="sr-only">Actions</span></span>
@@ -7008,7 +7028,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       <div className="scenario-label-with-help scenario-group-label-row">
                         <label htmlFor={`scenario-group-role-${index}`} className="scenario-group-label">Role</label>
                         <InfoPopover label={`About role for ${groupLabel}`} title="Role" triggerClassName="script-health-token script-info-badge" trigger={<BadgeIcon kind="info" />}>
-                          <p>Load groups drive planned VUsers; Observer groups run 1–{OBSERVER_MAX_VUSERS} canary VUsers to capture latency, browser or device evidence alongside load.</p>
+                          <p>Load groups drive planned VUsers; Observer groups run 1–{observerMaxVUsers(selectedScript?.protocol)} canary VUsers to capture latency, browser or device evidence alongside load.</p>
                         </InfoPopover>
                       </div>
                       <select
@@ -7017,8 +7037,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         value={group.role || 'load'}
                         onChange={event => {
                           const role = event.target.value as ScenarioFormGroup['role']
+                          const authoredGroup = form.groups[index] ?? group
                           if (role === 'observer') {
-                            const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot(group)
+                            const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot(authoredGroup, selectedScript?.protocol)
                             if (snapshot) observerRoleSnapshotsRef.current.set(index, snapshot)
                             else observerRoleSnapshotsRef.current.delete(index)
                             updateScenarioGroup(index, { role, ...patch })
@@ -7029,7 +7050,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           observerRoleSnapshotsRef.current.delete(index)
                           updateScenarioGroup(index, {
                             role,
-                            ...restoreObserverRoleSnapshot(group, snapshot),
+                            ...restoreObserverRoleSnapshot(authoredGroup, snapshot),
                           })
                           reapplyGuidedShape()
                         }}
@@ -7039,7 +7060,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         {/* Observer canaries are browser or Appium groups: other scripts are not offered the role. */}
                         {(isObserverProtocol(selectedScript?.protocol) || group.role === 'observer') && <option value="observer">Observer canary</option>}
                       </select>
-                      {group.role === 'observer' && <small>Observer canaries are capped at {OBSERVER_MAX_VUSERS} VUsers.</small>}
+                      {group.role === 'observer' && <small>{group.deviceCount ? `Observer canary on ${deviceCountText(group.deviceCount)}.` : `Observer canaries are capped at ${observerMaxVUsers(selectedScript?.protocol)} VUsers.`}</small>}
                     </div>
                   </div>
                   <div className="scenario-group-cell scenario-group-actions" role="cell">
@@ -7077,18 +7098,20 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
 	    if (wizardStep === 'run') {
 	      const activeGroupScript = findScriptById(scriptsById, activeStageGroup.script_id)
-	      const activeGroupVUserMax = maxVUsersForRole(activeStageGroup.role)
+	      const activeGroupVUserMax = maxVUsersForRole(activeStageGroup.role, activeGroupScript?.protocol)
 	      const naturalVUserSliderMax = activeStageGroup.role === 'observer'
 	        ? activeGroupVUserMax
 	        : Math.min(activeGroupVUserMax, Math.max(100, Number(activeStageGroup.vusers) * 2 || 100))
 	      const releaseVUserSliderMax = () => setFrozenVUserSliderMax(null)
 	      // The model holds observers at their own size, so only load groups bound the shared peak.
 	      const closedVUserPeakMax = closedVUserConfig.scope === 'scenario'
-	        ? maxSharedVUsersForRoles(formGroups.filter(group => group.role !== 'observer').map(group => group.role))
-	        : maxVUsersForRole(activeStageGroup.role === 'observer' ? 'load' : activeStageGroup.role)
+	        ? maxSharedVUsersForRoles(formGroups.filter(group => group.role !== 'observer'))
+	        : maxVUsersForRole('load', activeGroupScript?.protocol)
 	      const activeGroupLabel = activeStageGroup.name || `Group ${activeGroupIndex + 1}`
 	      // An observer runs at its own size for the whole model: the model's numbers size the load groups.
-	      const guidedObserverNote = activeStageGroup.role === 'observer'
+	      const guidedObserverNote = activeStageGroup.deviceCount
+	        ? <p className="scenario-assignment-copy secondary" data-testid="guided-observer-note">{activeGroupLabel} runs one VUser per listed device for the whole run ({deviceCountText(activeStageGroup.deviceCount)}); this profile does not size it.</p>
+	        : activeStageGroup.role === 'observer'
 	        ? <p className="scenario-assignment-copy secondary" data-testid="guided-observer-note">{activeGroupLabel} is an observer canary: it follows this profile's timing at its own {activeStageGroup.vusers} VUser{activeStageGroup.vusers === 1 ? '' : 's'}; the VUser numbers here do not size it.</p>
 	        : null
 
@@ -7382,7 +7405,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     <span className="scenario-assignment-copy secondary">{activeGroupScript?.name || 'Unassigned script'}</span>
                   </div>
                   <div className="settings-grid scenario-group-grid">
-                    {activeProfileMapping ? <div className="scenario-field"><span>Profile peak</span><strong>{formatProfileLoad(activeProfileMapping.peak_target, form.traffic_profile?.runtime_target)}</strong><small>{form.traffic_profile?.runtime_target === 'tps' ? `Starts with ${activeStageGroup.vusers} VUsers; the controller adds or removes VUsers to follow the profile.` : 'The profile sets this group’s VUsers over time.'}</small></div> : form.scenario_mode === 'goal_oriented' ? <div className="scenario-field"><span>Starting VUsers</span><strong>{activeStageGroup.vusers} VUsers</strong><small>The goal controller adds or removes VUsers from here to reach the throughput target.</small></div> : <div className="scenario-field" data-scenario-field="group.vusers">
+                    {activeStageGroup.deviceCount ? <div className="scenario-field" data-scenario-field="group.vusers"><span>VUsers</span><strong>{deviceCountText(activeStageGroup.deviceCount)}</strong><small>The device list sets this group’s VUsers: one per device. Change the list in the script, or in this group’s Appium runtime settings.</small></div> : activeProfileMapping ? <div className="scenario-field"><span>Profile peak</span><strong>{formatProfileLoad(activeProfileMapping.peak_target, form.traffic_profile?.runtime_target)}</strong><small>{form.traffic_profile?.runtime_target === 'tps' ? `Starts with ${activeStageGroup.vusers} VUsers; the controller adds or removes VUsers to follow the profile.` : 'The profile sets this group’s VUsers over time.'}</small></div> : form.scenario_mode === 'goal_oriented' ? <div className="scenario-field"><span>Starting VUsers</span><strong>{activeStageGroup.vusers} VUsers</strong><small>The goal controller adds or removes VUsers from here to reach the throughput target.</small></div> : <div className="scenario-field" data-scenario-field="group.vusers">
                       <label htmlFor="scenario-group-vusers-input">VUsers</label>
                       <div className="scenario-vuser-field">
                         <input
@@ -7397,7 +7420,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           onPointerCancel={releaseVUserSliderMax}
                           onBlur={releaseVUserSliderMax}
                           onChange={event => updateScenarioGroup(activeGroupIndex, {
-                            vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, 1),
+                            vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1),
                           })}
                         />
                         <input
@@ -7409,7 +7432,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           max={activeGroupVUserMax}
                           value={activeStageGroup.vusers}
                           onChange={event => updateScenarioGroup(activeGroupIndex, {
-                            vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, 1),
+                            vusers: clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1),
                           })}
                         />
                       </div>
@@ -7504,12 +7527,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     Use simple ramp
                   </button>
                 )}
-                <button type="button" className="btn btn-secondary" onClick={activeStageGroup.stages.length > 0 ? addStage : enableDefaultStages}>
+                {!activeStageGroup.deviceCount && <button type="button" className="btn btn-secondary" onClick={activeStageGroup.stages.length > 0 ? addStage : enableDefaultStages}>
                   {activeStageGroup.stages.length > 0 ? '+ Add stage' : 'Enable stages'}
-                </button>
+                </button>}
               </div>
             </div>
-            {selectedShape && (
+            {selectedShape && !activeStageGroup.deviceCount && (
               <p className="scenario-assignment-copy secondary">
                 Regeneration uses the selected {selectedShape.support.name} shape plus {activeGroupLabel}'s current peak and scenario duration.
               </p>
@@ -7519,9 +7542,9 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <div className="scenario-stage-toolbar">
                   <span className={`scenario-stage-status ${activeStageTimeline.status}`}>{formatLoadModelDimension(activeStageTimeline.status)}</span>
                   {activeStageTimeline.message && <span>{activeStageTimeline.message}</span>}
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={enableDefaultStages}>
+                  {!activeStageGroup.deviceCount && <button type="button" className="btn btn-sm btn-ghost" onClick={enableDefaultStages}>
                     {selectedShape ? `Regenerate for ${selectedShape.support.name}` : 'Regenerate from simple ramp'}
-                  </button>
+                  </button>}
                 </div>
                 {activeStageGroup.stages.map((stage, index) => (
                   <div key={`${stage.name || 'stage'}-${index}`} className="scenario-stage-row" data-scenario-row-index={index}>
@@ -7552,7 +7575,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                       onChange={event => updateStage(index, {
                         target_vusers: event.target.value === ''
                           ? undefined
-                          : clampVUsersForRole(Number(event.target.value), activeStageGroup.role),
+                          : clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol),
                       })}
                       placeholder="Target VUsers"
                     />
@@ -7566,7 +7589,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <p className="scenario-assignment-copy secondary">Peak staged VUsers: {maxStageVUsers(activeStageGroup.stages) || 0}. Validation will reject stages missing duration plus either VUsers or TPS.</p>
               </div>
             ) : (
-              <p className="scenario-assignment-copy secondary">Simple ramp is active for this group. Enable advanced stages to define stair-step intervals and per-step VUser/TPS targets.</p>
+              <p className="scenario-assignment-copy secondary">{activeStageGroup.deviceCount ? `This group has a device list (${deviceCountText(activeStageGroup.deviceCount)}): it runs one VUser per device from start to end, so it takes no stages.` : 'Simple ramp is active for this group. Enable advanced stages to define stair-step intervals and per-step VUser/TPS targets.'}</p>
             )}
             </div>
           </div>
@@ -7748,7 +7771,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     <div key={`${group.script_id}-${index}`} className="scenario-group-placement-item">
                       <div className="scenario-group-placement-title">
                         <strong>{group.name || script?.name || `Group ${index + 1}`}</strong>
-                        <span>{script?.protocol || 'script'} · {group.vusers} VUsers</span>
+                        <span>{script?.protocol || 'script'} · {group.deviceCount ? deviceCountText(group.deviceCount) : `${group.vusers} VUsers`}</span>
                       </div>
                       <div className="scenario-group-placement-body">
                         {collapsible && (
@@ -8048,7 +8071,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <td>{group.name || `Group ${index + 1}`}</td>
                 <td>{script?.name || 'Unassigned script'}</td>
                 <td>{group.role === 'observer' ? 'Observer canary' : 'Load'}</td>
-                <td>{group.vusers}</td>
+                <td>{group.deviceCount ? deviceCountText(group.deviceCount) : group.vusers}</td>
                 <td>{group.ramp_up || 'None'}</td>
                 <td>{group.ramp_down || 'None'}</td>
                 <td>{group.initialization === 'at_once' ? 'Once per group' : 'Per VUser'}</td>
@@ -8781,7 +8804,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                     isInspected ? 'is-inspected' : '',
                   ].filter(Boolean).join(' ')
                   const shapeLabel = shapeNameById.get(scenarioShapeId(scenario)) || 'Custom model'
-                  const workloadText = `${shapeLabel} · ${peakVUsers(scenario)} VUsers · ${scenario.duration}`
+                  const workloadText = `${shapeLabel} · ${peakVUsers(storedLoad(scenario))} VUsers · ${scenario.duration}`
                   const assignmentText = assignmentSummary(scenario.library_assignment)
                   const creator = resolveCreatorAttribution(scenario.activity)
                   const editButton = (
@@ -9006,6 +9029,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
         detailsSlot={(inspectedScenario || inspectedRemoteScenario) ? (
           <ScenarioLibraryDetailsPanel
             scenario={inspectedScenario}
+            sizedScenario={inspectedScenario ? storedLoad(inspectedScenario) : undefined}
             remoteItem={inspectedRemoteScenario}
             duplicateName={inspectedScenario ? duplicateScenarioName(inspectedScenario) : false}
             shapeName={inspectedScenario ? (shapeNameById.get(scenarioShapeId(inspectedScenario)) || scenarioShapeId(inspectedScenario)) : undefined}

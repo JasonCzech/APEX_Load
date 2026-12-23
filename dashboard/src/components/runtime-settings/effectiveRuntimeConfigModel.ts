@@ -4,6 +4,7 @@ import {
   runtimeConfigFieldDisplayLabel,
   type RuntimeConfigFieldMeta,
 } from '../../types/generated/runtimeConfigCatalog'
+import { describeDevice } from '../deviceListModel'
 import { isSensitiveCredentialPreviewKey, isSensitiveCredentialPreviewName } from '../credentialPreviewPolicy'
 import { isPasswordLikeFieldName } from '../inspectorHeadersModel'
 import { debugContinuesAfterFailure } from '../scriptSidebarModel'
@@ -97,6 +98,7 @@ export function withoutCredentialParts(value: unknown): unknown {
 
 /** A catalog field's value as the debugger may show it. */
 export function catalogFieldDisplayValue(field: RuntimeConfigFieldMeta, value: unknown): unknown {
+  if (field.path === 'config.appium.devices' && Array.isArray(value)) return value.map(device => describeDevice(device))
   if (isWholeValueSensitiveCatalogField(field)) return maskIfSensitive(value, true)
   return field.sealed === 'conditional' ? withoutCredentialParts(value) : value
 }

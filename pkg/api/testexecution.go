@@ -1220,6 +1220,7 @@ func (tr *TestRunner) scriptShakeoutExecutableFingerprint(id string) (scriptShak
 	for index := range groups {
 		// An uploaded app's reference is the run's output, not an input.
 		groups[index].DeviceApp = nil
+		groups[index].DeviceAvailability = nil
 	}
 	runtimeSecretValues := make([]map[string]string, len(test.Groups))
 	runtimeSecretNames := make([][]string, len(test.Groups))
@@ -4194,6 +4195,10 @@ func (tr *TestRunner) updateGoalTargetTPSPersist(id string, groupName string, ta
 		tr.mu.Unlock()
 		return nil, nil, err
 	}
+	if err := liveTargetTPSDeviceGroupError(test, groupName); err != nil {
+		tr.mu.Unlock()
+		return nil, nil, err
+	}
 
 	targets := currentGoalTargetStatuses(test, now)
 	if targets == nil {
@@ -5689,14 +5694,19 @@ func (tr *TestRunner) buildVUserScaleProposalLocked(test *ManagedTest, groupName
 		} else if len(barriers) > 0 && targetVUsers != proposal.Groups[i].VUsers {
 			return nil, fmt.Errorf("distributed rendezvous freezes this group at %d VUsers", proposal.Groups[i].VUsers)
 		}
+		// Its deadline ends a device group early, and nothing else changes it.
+		ending := proposal.Groups[i].RuntimeState == "stopping" && targetVUsers == 0
+		if current := groupCurrentVUsers(proposal.Groups[i]); isDeviceGroup(proposal.Groups[i]) && targetVUsers != current && !ending {
+			return nil, deviceGroupResizeError(groupName, current)
+		}
 		if proposal.Groups[i].script != nil && engine.IsOpenWorkload(proposal.Groups[i].script) {
 			return nil, fmt.Errorf("scaling open workload groups is not supported")
 		}
 		if proposal.Groups[i].RuntimeState == "ended" && targetVUsers > 0 {
 			return nil, fmt.Errorf("group %q has ended and cannot be restarted", groupName)
 		}
-		if proposal.Groups[i].Role == GroupRoleObserver && targetVUsers > observerMaxVUsers {
-			return nil, fmt.Errorf("observer group %q cannot exceed %d VUsers", groupName, observerMaxVUsers)
+		if limit := observerVUserCap(proposal.Groups[i].Protocol); proposal.Groups[i].Role == GroupRoleObserver && targetVUsers > limit {
+			return nil, fmt.Errorf("observer group %q cannot exceed %d VUsers", groupName, limit)
 		}
 		if proposal.Groups[i].stageDriven {
 			proposal.Groups[i].currentVUsers = targetVUsers
@@ -8275,6 +8285,9 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 	if err := tr.awaitPreparedStart(test); err != nil {
 		return ctx, nil, nil, false, err
 	}
+	if err := tr.recheckPreparedDevices(ctx, test); err != nil {
+		return ctx, nil, nil, false, err
+	}
 
 	// Local runtime preflight must complete while the durable state is still
 	// INITIALIZING. MultiGroupEngine caches the successful result, so its
@@ -8283,6 +8296,9 @@ func (tr *TestRunner) startManagedTestRun(test *ManagedTest, mge *engine.MultiGr
 	err := mge.PreflightRuntime(ctx)
 	if err == nil {
 		err = mge.PreflightBrowserSessions(ctx)
+	}
+	if err == nil {
+		err = mge.PreflightDeviceHubs(ctx)
 	}
 	if err != nil {
 		if previousExecutionCtx == nil || previousCancel == nil {

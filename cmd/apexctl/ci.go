@@ -118,6 +118,7 @@ type ciArgs struct {
 	authMode                 string
 	apiKey                   string
 	vusers                   int
+	vusersGiven              bool
 	duration                 time.Duration
 	rampUp                   time.Duration
 	baseURL                  string
@@ -280,6 +281,7 @@ func parseCIArgs(arguments []string) (ciArgs, error) {
 		}
 		return args, err
 	}
+	args.vusersGiven = flagGiven(fs, "vusers")
 	if fs.NArg() != 0 {
 		return args, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
@@ -692,7 +694,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 			localGoals.MaxErrorCount == nil)) {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "MISSING_SLA"}, ciConfigurationErrorf("no SLA threshold was configured")
 	}
-	eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
+	eng, err := newCLIRunEngine(script, scriptVUsers(script, args.vusers, args.vusersGiven), args.duration, args.rampUp, cliRedaction)
 	if err != nil {
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("create engine: %w", err), cliRedaction)
 	}
@@ -768,6 +770,10 @@ func executeControllerCI(ctx context.Context, args ciArgs, variables map[string]
 		var object map[string]any
 		if err := json.Unmarshal(rawScript, &object); err != nil || object == nil {
 			return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, fmt.Errorf("script must be a JSON object")
+		}
+		// A script this apexctl cannot read is the controller's to refuse.
+		if script, err := dsl.Parse(rawScript); err == nil {
+			args.vusers = scriptVUsers(script, args.vusers, args.vusersGiven)
 		}
 	}
 	bindings, monitorRules, err := loadCIMonitorConfiguration(ctx, args.monitorBindingsFile, args.monitorRulesFile)

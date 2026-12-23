@@ -157,7 +157,11 @@ func (d *metricSLADeviceSessions) shared(label string) bool {
 func (d *metricSLADeviceSessions) unopened() (names []string, more int) {
 	list, omitted := d.sessions.unopened()
 	for _, u := range list {
-		names = append(names, fmt.Sprintf("%s VUser %d", u.Group, u.VUserID))
+		if u.DeviceSelector != nil {
+			names = append(names, fmt.Sprintf("%s device %d", u.Group, u.DeviceSelector.Index))
+		} else {
+			names = append(names, fmt.Sprintf("%s VUser %d", u.Group, u.VUserID))
+		}
 	}
 	return names, omitted
 }
@@ -857,10 +861,10 @@ func readMetricSLADeviceSessions(ctx context.Context, archivePath string, manife
 			if _, reached := row.ProtocolEvidence[deviceStepEvidenceKey]; reached {
 				tx.ProtocolEvidence[deviceStepEvidenceKey] = true
 			}
-			if raw, ok := row.ProtocolEvidence[deviceprovider.EvidenceKey]; ok {
+			for _, key := range []string{deviceprovider.EvidenceKey, deviceprovider.SelectorEvidenceKey} {
 				var record any
-				if json.Unmarshal(raw, &record) == nil {
-					tx.ProtocolEvidence[deviceprovider.EvidenceKey] = record
+				if raw, ok := row.ProtocolEvidence[key]; ok && json.Unmarshal(raw, &record) == nil {
+					tx.ProtocolEvidence[key] = record
 				}
 			}
 		}

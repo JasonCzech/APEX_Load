@@ -938,7 +938,8 @@ export function applyGroupOverride(group: ScenarioScriptGroup, override?: GroupR
   if (!override && stagedPeak === undefined) return group
   return {
     ...group,
-    vusers: stagedPeak ?? (hasOwnKey(override || {}, 'vusers') ? Number(override?.vusers) : group.vusers),
+    // A device list sizes its group: a run cannot give it another count.
+    vusers: group.device_count ?? stagedPeak ?? (hasOwnKey(override || {}, 'vusers') ? Number(override?.vusers) : group.vusers),
     ramp_up: hasOwnKey(override || {}, 'ramp_up') ? override?.ramp_up : group.ramp_up,
     ramp_down: hasOwnKey(override || {}, 'ramp_down') ? override?.ramp_down : group.ramp_down,
     initialization: hasOwnKey(override || {}, 'initialization') ? override?.initialization : group.initialization,
@@ -1632,7 +1633,7 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
       name: effective.name || effective.script_name || `Group ${effective.order + 1}`,
       script_id: effective.script_id,
       ...(effective.role ? { role: effective.role } : {}),
-      vusers: effective.vusers,
+      vusers: effective.device_count ? 0 : effective.vusers,
       ramp_up: effective.ramp_up || undefined,
       ramp_down: effective.ramp_down || undefined,
       start_offset: effective.start_offset || undefined,

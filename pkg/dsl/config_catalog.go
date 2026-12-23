@@ -2864,6 +2864,16 @@ var canonicalConfigCatalog = withReflectedValueMetadata(withOverrideScopePolicy(
 		Scopes:      allScopes,
 	},
 	{
+		Path:        "config.appium.devices",
+		Group:       ConfigGroupTargetIdentity,
+		Subgroup:    "Appium",
+		Label:       "Devices",
+		Description: "The devices a group measures at once, one per VUser, each named by name, platform_version, udid or group. Empty, every VUser opens the device the capabilities name.",
+		Type:        ConfigFieldTypeObjectList,
+		Protocols:   protoAppium,
+		Scopes:      allScopes,
+	},
+	{
 		Path:        "config.appium.app.ref",
 		Group:       ConfigGroupTargetIdentity,
 		Subgroup:    "Appium",

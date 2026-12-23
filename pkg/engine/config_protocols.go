@@ -475,6 +475,15 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 		// Secret resolution copies it, {{secret.NAME}} values resolved.
 		cfg["appium_capabilities"] = appiumCfg.Capabilities
 	}
+	if devices := dsl.AppiumDevices(script); len(devices) > 0 {
+		// Resolved like the capabilities. Each virtual user's own config
+		// holds its entry instead (withDeviceConfig).
+		entries := make([]any, len(devices))
+		for index, device := range devices {
+			entries[index] = deviceprovider.DeviceSelector(device).Config()
+		}
+		cfg[deviceprovider.ConfigDevicesKey] = entries
+	}
 	if appiumCfg.SessionTimeoutMs > 0 {
 		cfg["appium_session_timeout_ms"] = float64(appiumCfg.SessionTimeoutMs)
 	}

@@ -5362,7 +5362,7 @@ func (tr *TestRunner) scenarioScheduleGovernanceLocked(scenario *StoredScenario,
 	}
 	estimatedPeak := 0
 	if scenario != nil {
-		for _, script := range scenario.Scripts {
+		for _, script := range tr.scenarioScriptRefsLocked(scenario) {
 			estimatedPeak += script.VUsers
 		}
 	}

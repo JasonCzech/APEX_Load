@@ -171,7 +171,7 @@ func (tr *TestRunner) calibrateGoalRunBeforeStart(ctx context.Context, test *Man
 	peaks := goalCalibrationPeakTargetsLocked(test, time.Now().UTC())
 	jobs := make([]goalCalibrationJob, 0, len(test.groupSpecs))
 	for index, spec := range test.groupSpecs {
-		if index < len(test.Groups) && test.Groups[index].Role == GroupRoleObserver {
+		if index < len(test.Groups) && (test.Groups[index].Role == GroupRoleObserver || isDeviceGroup(test.Groups[index])) {
 			continue
 		}
 		peak := peaks[spec.Name]

@@ -37,6 +37,17 @@ var ErrArtifactTooLarge = errors.New("the provider's artifact is larger than the
 // Asking again would not change it, unlike a dropped connection.
 var errRefused = errors.New("refused")
 
+// errUnauthorized is an API that does not take the account's user name or
+// key. Its other refusals can be about one call only.
+var errUnauthorized = errors.New("the device provider's API answered HTTP 401")
+
+// apiNotReady is an ErrArtifactNotReady with the status it was read from.
+type apiNotReady struct{ status int }
+
+func (e apiNotReady) Error() string { return ErrArtifactNotReady.Error() }
+
+func (e apiNotReady) Unwrap() error { return ErrArtifactNotReady }
+
 // evidenceClient calls a device cloud's API and downloads what its answers
 // link to. The API host is the adapter's own constant and the only host the
 // credentials are sent to; links are https only, and neither they nor their
@@ -141,7 +152,9 @@ func (c *evidenceClient) getJSONFrom(ctx context.Context, target *url.URL, out a
 	switch {
 	case response.StatusCode == http.StatusOK:
 	case response.StatusCode == http.StatusNotFound, response.StatusCode == http.StatusTooManyRequests, response.StatusCode >= 500:
-		return ErrArtifactNotReady
+		return apiNotReady{response.StatusCode}
+	case response.StatusCode == http.StatusUnauthorized:
+		return errUnauthorized
 	default:
 		return fmt.Errorf("the device provider's API answered HTTP %d", response.StatusCode)
 	}

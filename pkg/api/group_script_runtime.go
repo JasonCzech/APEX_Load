@@ -41,6 +41,8 @@ func newGroupScriptRuntime(script *dsl.Script) *groupScriptRuntime {
 	// The controller replaces the HAR directory with its own managed path at
 	// compile; neither the script's path nor the controller's is a setting.
 	config.Browser.HARArtifactDir = ""
+	// A script read shows the udids the script names; a run's record does not.
+	maskAppiumDevices(&config.Appium)
 	snapshot := &groupScriptRuntime{Config: &config, Version: strings.TrimSpace(script.Version)}
 	if !script.UpdatedAt.IsZero() {
 		savedAt := script.UpdatedAt.UTC()
@@ -88,5 +90,6 @@ func maskGroupScriptRuntimeConfig(protocol string, config *dsl.ScriptConfig) *ds
 	}
 	out := masked.Config
 	out.Browser.HARArtifactDir = ""
+	maskAppiumDevices(&out.Appium)
 	return &out
 }

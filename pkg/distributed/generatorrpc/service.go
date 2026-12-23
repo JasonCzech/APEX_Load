@@ -2880,6 +2880,10 @@ func (s *Service) metricsBatchForAssignment(testID string, assignment assignedTe
 			waiting := groupStats.ThroughputCapWaiting
 			group.ThroughputCapWaiting = &waiting
 		}
+		if groupStats.DevicesOpenedReported {
+			opened := groupStats.DevicesOpened
+			group.DevicesOpened = &opened
+		}
 	}
 	batch.TransactionResponseTimeSla = transactionResponseTimeSLA
 	batch.HttpVersionMix = httpVersionMixToProto(assignment.groupHTTPVersions)
@@ -3436,6 +3440,7 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 	if exec.engine != nil && exec.groupName != "" {
 		stats.ThroughputCapWaiting, stats.ThroughputCapWaitingReported = exec.engine.GroupThroughputCapWaiting(exec.groupName)
 	}
+	setDevicesOpened(&stats, exec)
 	droppedSubscriberBatches := s.metricsBroker.droppedCount()
 	changes := classifyExecutionMetricsChanges(previous, snapshot, snapshotOK, stats, droppedSubscriberBatches, false)
 
@@ -3723,6 +3728,7 @@ func (s *Service) captureStoppedExecutionMetrics(assignment *assignedTest, execu
 	}
 	drained := make([]drainedGroup, 0, len(executions))
 	for _, execution := range executions {
+		recordDevicesOpened(assignment, execution)
 		metrics, ok := s.collectExecutionMetricsWithIdle(execution, false)
 		if !ok {
 			continue
@@ -3775,6 +3781,7 @@ func (s *Service) finishExecutionMatching(testID string, groupName string, expec
 	if execs, ok := s.executions[testID]; ok {
 		if current := execs[groupName]; current != nil {
 			terminalRedaction = current.redactionConfig
+			recordDevicesOpened(&assignment, current)
 			if err == nil {
 				recordExecutionDeadline(&assignment, current)
 			}
@@ -3853,6 +3860,34 @@ func (s *Service) finishExecutionMatching(testID string, groupName string, expec
 		defer s.archiveManager.finalizerDone()
 	}
 	s.finishStoppedTestWithState(testID, assignment, writer, finalState, finalError)
+}
+
+// setDevicesOpened reports a device group's opened sessions; any other group
+// reports none.
+func setDevicesOpened(stats *GeneratorStats, execution *groupExecution) {
+	opened, reported := 0, false
+	if execution.engine != nil {
+		opened, reported = execution.engine.GroupDevicesOpened(execution.groupName)
+	}
+	stats.DevicesOpened, stats.DevicesOpenedReported = int32(opened), reported
+}
+
+// recordDevicesOpened keeps the count a device group ended with, which may be
+// newer than its last published window: a session can open and end without
+// leaving a result.
+func recordDevicesOpened(assignment *assignedTest, execution *groupExecution) {
+	if execution == nil || execution.engine == nil {
+		return
+	}
+	stats := assignment.groupStats[execution.groupName]
+	setDevicesOpened(&stats, execution)
+	if !stats.DevicesOpenedReported {
+		return
+	}
+	if assignment.groupStats == nil {
+		assignment.groupStats = make(map[string]GeneratorStats)
+	}
+	assignment.groupStats[execution.groupName] = stats
 }
 
 // recordExecutionDeadline folds one group that finished without error into its

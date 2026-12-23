@@ -596,6 +596,10 @@ type AppiumConfig struct {
 	// clouds. omitzero keeps the digest of a script
 	// that names none.
 	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// Devices gives each virtual user of a group its own device, in order:
+	// a group has as many virtual users as the list has entries. Empty, all
+	// of them open the session the capabilities and provider options name.
+	Devices []AppiumDevice `json:"devices,omitempty" jsonschema:"maxItems=20"`
 	// App is the build of the app under test.
 	App AppiumAppConfig `json:"app,omitzero"`
 	// Timing is how a step's time is measured: until the next screen is
@@ -698,6 +702,28 @@ type AppiumProviderConfig struct {
 // IsZero reports a provider block the script did not set.
 func (p AppiumProviderConfig) IsZero() bool {
 	return p.Name == "" && len(p.Options) == 0
+}
+
+// AppiumDevice is one entry of config.appium.devices, with the fields of
+// deviceprovider.DeviceSelector (one converts to the other). Which fields a
+// provider takes, and what each becomes, is the provider's.
+type AppiumDevice struct {
+	Name            string `json:"name,omitempty" jsonschema:"maxLength=255"`
+	PlatformVersion string `json:"platform_version,omitempty" jsonschema:"maxLength=255"`
+	// UDID stays in the script: logs, errors and results show the device's
+	// tag (deviceprovider.DeviceTag) or its position in the list.
+	UDID string `json:"udid,omitempty" jsonschema:"maxLength=255"`
+	// Group is a Kobiton device group: ANY, ORGANIZATION or KOBITON.
+	Group string `json:"group,omitempty" jsonschema:"maxLength=255"`
+}
+
+// AppiumDevices is the script's device list; nil for a script without one
+// and for any script that is not a device observer's.
+func AppiumDevices(script *Script) []AppiumDevice {
+	if script == nil || !strings.EqualFold(strings.TrimSpace(script.Protocol), "appium") || len(script.Config.Appium.Devices) == 0 {
+		return nil
+	}
+	return script.Config.Appium.Devices
 }
 
 // AppiumAppConfig names the app build a device session opens and what the

@@ -585,6 +585,10 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	if err != nil {
 		return nil, fmt.Errorf("browser session identity: %s", replayStartupErrorText(opts, err, redactionConfig))
 	}
+	// And on the first device of a device list.
+	if protoConfig, err = withDeviceConfig(protoConfig, script, 0); err != nil {
+		return nil, fmt.Errorf("device list: %s", replayStartupErrorText(opts, err, redactionConfig))
+	}
 	requiredFeatures := dsl.RequiredNativeRuntimeFeatures(script)
 	if protocol.RuntimeFeaturesSatisfy(requiredFeatures, protocol.FeatureNativeDataJavaV1) {
 		targets, err := runtimePreflightTargets(ctx, script, secretResolver)

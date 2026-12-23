@@ -928,6 +928,7 @@ func TestImportSettingsApplyEveryNativeFamilyFieldUnderItsServedCategory(t *test
 		"config.appium.element_timeout_ms":             "20000",
 		"config.appium.provider.name":                  `"local"`,
 		"config.appium.provider.options":               `{"device":"Samsung Galaxy S24","os_version":"14.0","project":"Shop","build":"412","name":"Checkout","device_logs":true,"idle_timeout_seconds":300}`,
+		"config.appium.devices":                        `[{"name":"Pixel 8","platform_version":"16"},{"udid":"emulator-5556"}]`,
 		"config.appium.app.ref":                        `"/builds/shop.apk"`,
 		"config.appium.app.id":                         `"com.example.shop"`,
 		"config.appium.app.version":                    `"4.2.0"`,

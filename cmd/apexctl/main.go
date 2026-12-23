@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -151,7 +152,13 @@ func runTest() {
 		if args.runtimeOverrides != nil {
 			client.RuntimeSettings = args.runtimeOverrides.raw
 		}
-		apiResult, runErr = client.RunPreparedTest(args.script, scriptBody, args.vusers, args.duration.String(), args.rampUp.String(), args.format, goalConfig)
+		// The controller knows the count of a run that names none: --runtime-overrides
+		// may bring a device list of its own.
+		vusers := 0
+		if args.vusersGiven {
+			vusers = args.vusers
+		}
+		apiResult, runErr = client.RunPreparedTest(args.script, scriptBody, vusers, args.duration.String(), args.rampUp.String(), args.format, goalConfig)
 		if apiResult != nil {
 			slaSummary = apiResult.SLASummary
 		}
@@ -161,7 +168,8 @@ func runTest() {
 			fmt.Fprintf(os.Stderr, "error: %s\n", slaErr)
 			os.Exit(exitCodeUsageOrConfiguration)
 		}
-		eng, err := newCLIRunEngine(script, args.vusers, args.duration, args.rampUp, cliRedaction)
+		vusers := scriptVUsers(script, args.vusers, args.vusersGiven)
+		eng, err := newCLIRunEngine(script, vusers, args.duration, args.rampUp, cliRedaction)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error creating engine: %s\n", scrubCLIText(err.Error(), cliRedaction))
 			os.Exit(exitCodeUsageOrConfiguration)
@@ -173,7 +181,7 @@ func runTest() {
 		if args.format != "json" {
 			fmt.Printf("Starting test: %s\n", scrubCLIText(script.Name, cliRedaction))
 			fmt.Printf("  Protocol: %s\n", script.Protocol)
-			fmt.Printf("  VUsers:   %d\n", args.vusers)
+			fmt.Printf("  VUsers:   %d\n", vusers)
 			fmt.Printf("  Duration: %s\n", args.duration)
 			if args.rampUp > 0 {
 				fmt.Printf("  Ramp-up:  %s\n", args.rampUp)
@@ -402,6 +410,22 @@ func newCLIRunEngine(script *dsl.Script, vusers int, duration, rampUp time.Durat
 	})
 }
 
+// scriptVUsers is the VUser count of a run of the script: the one the user
+// gave, else one per device of its device list, else the default.
+func scriptVUsers(script *dsl.Script, vusers int, given bool) int {
+	if devices := dsl.AppiumDevices(script); !given && len(devices) > 0 {
+		return len(devices)
+	}
+	return vusers
+}
+
+// flagGiven reports whether the command line set one of the flags.
+func flagGiven(flags *flag.FlagSet, names ...string) bool {
+	given := false
+	flags.Visit(func(set *flag.Flag) { given = given || slices.Contains(names, set.Name) })
+	return given
+}
+
 type runArgs struct {
 	err                      error
 	help                     bool
@@ -413,6 +437,7 @@ type runArgs struct {
 	format                   string
 	junit                    string
 	vusers                   int
+	vusersGiven              bool
 	duration                 time.Duration
 	rampUp                   time.Duration
 	timeout                  time.Duration
@@ -517,7 +542,9 @@ func parseRunArgs(args []string) runArgs {
 		return nil
 	})
 	flags.BoolVar(&r.runtimeOverridesSource.allowUnknown, "allow-unknown-runtime-overrides", false, "send runtime override fields this apexctl does not know (for a newer controller)")
-	if err := flags.Parse(args); err != nil {
+	err := flags.Parse(args)
+	r.vusersGiven = flagGiven(flags, "vusers", "v")
+	if err != nil {
 		r.err = err
 	} else if inlineOverrideFlags > 1 || fileOverrideFlags > 1 {
 		r.err = fmt.Errorf("give --runtime-overrides or --runtime-overrides-file once")
@@ -633,7 +660,7 @@ Commands:
 
 Run Flags:
   --script, -s    Path to test script (JSON DSL)     [required]
-  --vusers, -v    Number of virtual users             [default: 10]
+  --vusers, -v    Number of virtual users             [default: 10; one per device of a script's device list]
   --duration, -d  Test duration (e.g. 5m, 1h)         [default: 1m]
   --ramp-up, -r   Ramp-up period (e.g. 30s, 2m)       [default: 0s]
 	--timeout        API run wait timeout                 [default: duration + 65m]

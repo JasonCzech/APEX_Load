@@ -651,17 +651,17 @@
         "facts": [
           {
             "label": "Devices",
-            "value": "3",
+            "value": "4",
             "tone": "neutral"
           },
           {
             "label": "Steps run",
-            "value": "1,275",
+            "value": "1,277",
             "tone": "neutral"
           },
           {
             "label": "Steps failed",
-            "value": "4",
+            "value": "6",
             "tone": "warn"
           }
         ],
@@ -708,6 +708,16 @@
                 "not available: app build not recorded",
                 "not available: the session never started",
                 "10:00:01–10:00:01"
+              ],
+              [
+                "Phones, device 2 (Galaxy S24, Android 14)",
+                "Never started: could not create the appium session",
+                "—",
+                "—",
+                "—",
+                "not available: app build not recorded",
+                "not available: the session never started",
+                "10:00:02–10:00:05"
               ]
             ]
           },
@@ -742,6 +752,14 @@
                 "Mobile, VUser 2",
                 "1",
                 "1",
+                "not available: the session never started",
+                "not available: the session never started",
+                "not available: the session never started"
+              ],
+              [
+                "Phones, device 2 (Galaxy S24, Android 14)",
+                "2",
+                "2",
                 "not available: the session never started",
                 "not available: the session never started",
                 "not available: the session never started"

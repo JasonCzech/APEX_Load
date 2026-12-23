@@ -1278,6 +1278,12 @@ func buildRunArchiveCompletenessScoreFromCounts(manifest *RunArchiveManifest, re
 		for _, warning := range engine.ScriptSourcedRedactionDroppedWarnings(manifest.ScriptSourcedRedactionDroppedGroups) {
 			addFinding("redaction", "warning", 0, warning)
 		}
+		for _, group := range manifest.UnopenedDeviceGroups {
+			addFinding("device_sessions", "warning", 0, fmt.Sprintf("Group %q: no device session could be opened, so the run has no device results for it.", group))
+		}
+		for _, warning := range manifest.DeviceWarnings {
+			addFinding("device_sessions", "warning", 0, warning)
+		}
 		if manifest.TransactionCount > transactionCount {
 			addFinding("artifact_truncation", "critical", 20, fmt.Sprintf("Transaction archive contains %d of %d expected events.", transactionCount, manifest.TransactionCount))
 		}

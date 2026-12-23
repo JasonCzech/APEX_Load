@@ -77,8 +77,8 @@ func groupAllowsGeneratorLossReshard(group TestGroup) (bool, string) {
 	if dsl.RequiresJMeterMessaging(group.script) || (group.Assignment != nil && group.Assignment.SourceAffinity == "single_generator") {
 		return false, "JMeter source state cannot be restarted or replayed after generator loss"
 	}
-	if engine.HasAllocatedParameters(group.script) {
-		return false, "unique parameter block progress and observer identities cannot be recovered on a replacement generator"
+	if isDeviceGroup(group) || engine.HasAllocatedParameters(group.script) {
+		return false, "a device list, unique parameter block progress and observer identities cannot be recovered on a replacement generator"
 	}
 	protocol := strings.ToLower(strings.TrimSpace(group.Protocol))
 	switch protocol {

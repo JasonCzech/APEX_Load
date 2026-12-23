@@ -55,7 +55,7 @@ func (tr *TestRunner) executionPlanGovernanceScenario(id string) (*StoredScenari
 		return nil, false
 	}
 	if scenario, ok := tr.GetScenario(id); ok {
-		return scenario, true
+		return tr.scenarioAsRun(scenario), true
 	}
 	tr.mu.RLock()
 	id = tr.resolveRefKeyLocked(id)
@@ -68,26 +68,30 @@ func (tr *TestRunner) executionPlanGovernanceScenario(id string) (*StoredScenari
 		return nil, false
 	}
 	if tr.scenarioStore == nil {
-		return cached, true
+		return tr.scenarioAsRun(cached), true
 	}
 	current, scripts, err := tr.scenarioStore.GetScenario(cached.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return cached, true
+		return tr.scenarioAsRun(cached), true
 	}
 	if err != nil || current == nil {
 		return nil, false
 	}
 	refs := make([]ScenarioScriptRef, 0, len(scripts))
 	for _, script := range scripts {
-		refs = append(refs, ScenarioScriptRef{VUsers: script.VUsers, StartOffset: script.StartOffset, Stages: cloneLoadStages(script.Stages)})
+		refs = append(refs, ScenarioScriptRef{
+			ScriptID: script.ScriptID, VUsers: script.VUsers, StartOffset: script.StartOffset, Stages: cloneLoadStages(script.Stages),
+			RuntimeSettings: decodeStoredRuntimeSettings(script.RuntimeSettings),
+		})
 	}
-	return &StoredScenario{
-		ID:             current.ID,
-		ScenarioMode:   normalizeScenarioMode(current.ScenarioMode),
-		GoalConfig:     decodeStoredGoalConfig(current.GoalConfig),
-		TrafficProfile: decodeStoredTrafficProfile(current.TrafficProfile),
-		Scripts:        refs,
-	}, true
+	return tr.scenarioAsRun(&StoredScenario{
+		ID:              current.ID,
+		ScenarioMode:    normalizeScenarioMode(current.ScenarioMode),
+		GoalConfig:      decodeStoredGoalConfig(current.GoalConfig),
+		TrafficProfile:  decodeStoredTrafficProfile(current.TrafficProfile),
+		RuntimeSettings: decodeStoredRuntimeSettings(current.RuntimeSettings),
+		Scripts:         refs,
+	}), true
 }
 
 func scenarioPeakVUsers(scenario *StoredScenario) int {
@@ -402,7 +406,7 @@ func (tr *TestRunner) executionPlanApprovalContentHashForPeak(plan *storage.Exec
 			entryFP.ParameterOverrides = canonicalJSONValue(entry.ParameterOverrides)
 		}
 		if scenario, ok := tr.GetScenario(entry.ScenarioID); ok {
-			entryFP.Scenario = executionPlanScenarioApprovalFingerprint(scenario)
+			entryFP.Scenario = executionPlanScenarioApprovalFingerprint(tr.scenarioAsRun(scenario))
 		}
 		fp.Entries = append(fp.Entries, entryFP)
 	}

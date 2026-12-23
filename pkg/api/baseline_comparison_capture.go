@@ -31,6 +31,7 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		g.EffectiveEndAt = nil
 		// Neither the app build nor how the run was given it is setup.
 		g.DeviceApp = nil
+		g.DeviceAvailability = nil
 		g.RuntimeSettings = runtimeSettingsWithoutDeviceApp(g.RuntimeSettings)
 		groups = append(groups, g)
 	}

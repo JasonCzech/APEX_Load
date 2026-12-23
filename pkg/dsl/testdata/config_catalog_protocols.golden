@@ -7,6 +7,7 @@ config.appium.app.id	appium
 config.appium.app.ref	appium
 config.appium.app.version	appium
 config.appium.capabilities	appium
+config.appium.devices	appium
 config.appium.element_timeout_ms	appium
 config.appium.evidence.device_log	appium
 config.appium.evidence.keep_pixels_after_sensitive_input	appium

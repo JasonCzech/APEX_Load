@@ -89,6 +89,9 @@ type RunArchiveDeviceExperience struct {
 	Devices []DeviceExperienceDevice `json:"devices"`
 	// AppWarnings name the apps the devices ran in more than one build.
 	AppWarnings []string `json:"app_warnings,omitempty"`
+	// AvailabilityNotes say what the check of the groups' devices before
+	// the run could not tell.
+	AvailabilityNotes []string `json:"availability_notes,omitempty"`
 	// DevicesOmitted counts the device VUsers the report could not list
 	// (past the device session and unopened VUser bounds).
 	DevicesOmitted int                      `json:"devices_omitted,omitempty"`
@@ -886,7 +889,8 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		return entries[i].key.vuser < entries[j].key.vuser
 	})
 	// A row is named by its device; rows sharing a device (or with none)
-	// add their group and VUser.
+	// add their group and VUser. A device of a list that never opened is
+	// named by its place in the list.
 	base := make([]string, len(entries))
 	uses := map[string]int{}
 	for i, e := range entries {
@@ -901,6 +905,8 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 	for i, e := range entries {
 		name := base[i]
 		switch {
+		case e.failure != nil:
+			name = e.failure.name()
 		case name == "":
 			name = fmt.Sprintf("%s, VUser %d", e.key.group, e.key.vuser)
 		case uses[name] > 1:
@@ -1661,6 +1667,7 @@ func buildReportDeviceExperience(record *storage.RunArchiveRecord, manifest *Run
 	experience := acc.result(in)
 	if experience != nil && manifest != nil {
 		experience.AppWarnings = deviceAppWarnings(manifest.Provenance)
+		experience.AvailabilityNotes = deviceAvailabilityNotes(manifest.Provenance.Groups)
 	}
 	return experience
 }

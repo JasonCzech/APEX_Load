@@ -1,8 +1,6 @@
 package deviceprovider
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"maps"
 	"net/url"
@@ -112,6 +110,11 @@ type SessionRecord struct {
 	// reported; empty when it reported none. See deviceTagBytes for what
 	// it does and does not hide.
 	DeviceTag string `json:"device_tag,omitempty"`
+	// DeviceIndex is the 1-based position of the session's entry in
+	// config.appium.devices and DeviceCount the list's length; both are 0
+	// for a session of a script without a list.
+	DeviceIndex int `json:"device_index,omitempty"`
+	DeviceCount int `json:"device_count,omitempty"`
 }
 
 // MetricSource is how one device metric is read: the source that worked,
@@ -173,6 +176,17 @@ func (r SessionRecord) WithDeviceOf(other SessionRecord) SessionRecord {
 	return r.fillDevice(other.Model, other.PlatformVersion)
 }
 
+// WithDeviceEntry says which entry of the device list the session opened,
+// and relabels the device. The record's device is what the server reported:
+// nothing of the entry but its position is kept.
+func (r SessionRecord) WithDeviceEntry(entry DeviceEntry) SessionRecord {
+	if entry.Index > 0 {
+		r.DeviceIndex, r.DeviceCount = entry.Index, entry.Count
+		r.DeviceLabel = deviceLabel(r)
+	}
+	return r
+}
+
 // fillDevice sets the device model and OS version from the provider's API
 // where the session's own answer named none, and relabels the device.
 func (r SessionRecord) fillDevice(model, platformVersion string) SessionRecord {
@@ -212,9 +226,8 @@ func providerDashboardURL(raw, domain string) string {
 func deviceTag(returned map[string]any) string {
 	for _, key := range []string{"deviceUDID", "appium:deviceUDID", "udid", "appium:udid"} {
 		udid, _ := returned[key].(string)
-		if udid = strings.TrimSpace(udid); udid != "" && !strings.EqualFold(udid, "auto") {
-			sum := sha256.Sum256([]byte(deviceTagPrefix + udid))
-			return hex.EncodeToString(sum[:deviceTagBytes])
+		if tag := DeviceTag(udid); tag != "" {
+			return tag
 		}
 	}
 	return ""
@@ -236,7 +249,9 @@ func validDeviceTag(tag string) bool {
 
 // deviceLabel is "<model> · <platform> <version> · <tag>", from the parts
 // present; "device" stands in when none of model, platform and version is.
-// A long label is cut ahead of the tag, never through it.
+// Without a tag, a session of a device list with more than one entry ends in
+// its entry's position, "#2": two phones of one model would else share one
+// label. A long label is cut ahead of its end, never through it.
 func deviceLabel(record SessionRecord) string {
 	system := strings.TrimSpace(record.Platform + " " + record.PlatformVersion)
 	parts := make([]string, 0, 2)
@@ -249,11 +264,13 @@ func deviceLabel(record SessionRecord) string {
 		parts = append(parts, "device")
 	}
 	label := strings.Join(parts, " · ")
+	suffix := ""
 	if record.DeviceTag != "" {
-		suffix := " · " + record.DeviceTag
-		return truncateRunes(label, maxLabelRunes-utf8.RuneCountInString(suffix)) + suffix
+		suffix = " · " + record.DeviceTag
+	} else if record.DeviceCount > 1 {
+		suffix = fmt.Sprintf(" · #%d", record.DeviceIndex)
 	}
-	return truncateRunes(label, maxLabelRunes)
+	return truncateRunes(label, maxLabelRunes-utf8.RuneCountInString(suffix)) + suffix
 }
 
 func platformLabel(name string) string {
@@ -352,6 +369,9 @@ func (r SessionRecord) Evidence() map[string]any {
 	if r.KeepPixelsAfterSecret {
 		out["pixels_opt_in"] = true
 	}
+	if r.DeviceIndex > 0 {
+		out["device_index"], out["device_count"] = r.DeviceIndex, r.DeviceCount
+	}
 	if len(r.MetricSources) > 0 {
 		sources := make(map[string]any, len(r.MetricSources))
 		for metric, source := range r.MetricSources {
@@ -427,6 +447,9 @@ func RecordFromEvidence(value any) (SessionRecord, bool) {
 	}
 	if tag, _ := fields["device_tag"].(string); validDeviceTag(tag) {
 		record.DeviceTag = tag
+	}
+	if index, count, ok := entryPosition(fields["device_index"], fields["device_count"]); ok {
+		record.DeviceIndex, record.DeviceCount = index, count
 	}
 	record.DeviceLabel = deviceLabel(record)
 	return record, true

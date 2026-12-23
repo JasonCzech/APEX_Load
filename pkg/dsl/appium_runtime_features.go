@@ -19,6 +19,11 @@ const FeatureDeviceCloudV1 = deviceprovider.FeatureDeviceCloudV1
 // config.appium.app (deviceprovider.FeatureDeviceAppV1).
 const FeatureDeviceAppV1 = deviceprovider.FeatureDeviceAppV1
 
+// FeatureDeviceMatrixV1 is the runtime feature of a generator that gives
+// each virtual user its own entry of config.appium.devices
+// (deviceprovider.FeatureDeviceMatrixV1).
+const FeatureDeviceMatrixV1 = deviceprovider.FeatureDeviceMatrixV1
+
 // FeatureDeviceTimingV1 is the generator feature for settle timing:
 // config.appium.timing and a step's params.settle, params.ready and
 // params.ready_using.
@@ -57,7 +62,8 @@ const FeatureDeviceLogV1 = appiumprotocol.FeatureDeviceLogV1
 // script needs from its generator, so a generator that would ignore a key
 // refuses the script: device_observer_v1 once it names a provider,
 // device_cloud_v1 when that is a device cloud or sets provider options,
-// device_app_v1 when it sets config.appium.app, and
+// device_app_v1 when it sets config.appium.app, device_matrix_v1 when it
+// lists devices, and
 // device_timing_v1 once any step settles (by default every tap does) or the script sets timing, so one run never mixes steps timed
 // as commands with steps timed as screens, and device_metrics_v1 whenever
 // it samples device metrics, so every virtual user of a run samples (and
@@ -79,6 +85,9 @@ func RequiredAppiumRuntimeFeatures(script *Script) []string {
 	}
 	if !script.Config.Appium.App.IsZero() {
 		features = append(features, FeatureDeviceAppV1)
+	}
+	if len(AppiumDevices(script)) > 0 {
+		features = append(features, FeatureDeviceMatrixV1)
 	}
 	if appiumScriptSetsTiming(script) {
 		features = append(features, FeatureDeviceTimingV1)

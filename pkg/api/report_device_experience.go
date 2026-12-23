@@ -237,6 +237,7 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		view.Notes = append(view.Notes, "The device figures cover the whole run, not the report's window.")
 	}
 	view.Notes = append(view.Notes, experience.AppWarnings...)
+	view.Notes = append(view.Notes, experience.AvailabilityNotes...)
 	if experience.DevicesOmitted > 0 {
 		view.Notes = append(view.Notes, fmt.Sprintf("%s not listed (past the report's device bound).", reportCountNoun(int64(experience.DevicesOmitted), "more device VUser is", "more device VUsers are")))
 	}

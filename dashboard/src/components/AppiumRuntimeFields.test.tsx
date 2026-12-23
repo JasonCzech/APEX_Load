@@ -71,6 +71,25 @@ describe('AppiumRuntimeFields', () => {
     expect(config.server_url).toContain('hub.example.com')
   })
 
+  it('edits the device list with the provider\'s fields, and leaves the key out without devices', async () => {
+    let config: AppiumConfig = { provider: { name: 'local' } }
+    const render = () => root.render(<AppiumRuntimeFields config={config} onChange={next => { config = next; render() }} />)
+    await act(async () => render())
+    const list = () => container.querySelector('[data-catalog-path="config.appium.devices"]')!
+    const button = (name: string) => Array.from(list().querySelectorAll('button')).find(item => (item.getAttribute('aria-label') ?? item.textContent) === name)!
+    await act(async () => button('Add device').click())
+    await act(async () => setValue(list().querySelector('[aria-label="Device 1 UDID"]') as HTMLInputElement, 'emulator-5554'))
+    expect(config.devices).toEqual([{ udid: 'emulator-5554' }])
+    expect(list().querySelector('[aria-label="Device 1 Device group"]')).toBeNull()
+    expect(appiumDeviceSummary(config)).toContain('1 device')
+    // The rules see the script's own capabilities.
+    config = { ...config, capabilities: { 'appium:deviceName': 'Pixel 8' } }
+    await act(async () => render())
+    expect(list().querySelector('.device-list-problems')?.textContent).toContain('Capability deviceName names one device')
+    await act(async () => button('Remove Device 1').click())
+    expect('devices' in config).toBe(false)
+  })
+
   it('names the app by reference and identity, leaving the block out when it is empty', async () => {
     let config: AppiumConfig = { provider: { name: 'local' } }
     const render = () => root.render(<AppiumRuntimeFields config={config} onChange={next => { config = next; render() }} />)

@@ -120,6 +120,10 @@ message PreparationCheckRequest {
   bool renew_staging = 5;
   // Exact immutable claims for every resource-backed prepared group.
   map<string, RuntimeResourceClaim> expected_runtime_resources = 6;
+  // check_device_hubs also asks the Appium server of every prepared device
+  // list group whether it answers; no session is opened. Send only to
+  // device_matrix_v1 peers.
+  bool check_device_hubs = 7;
 }
 
 message CapacityVector {
@@ -306,6 +310,12 @@ message WorkAssignment {
   // derives the built-in only when this is set; an older controller never
   // sets it and archives no built-in, so its runs are not judged by it live.
   bool device_transition_sla_builtin = 56;
+  // The parameter_offset at which the group's first shard starts, for a group
+  // with a device list (config.appium.devices) only: a VUser takes the list's
+  // entry at parameter_offset - device_base_offset + its local index. Unset
+  // for any other group, which is not zero. Send only to device_matrix_v1
+  // peers.
+  optional uint32 device_base_offset = 57;
 }
 
 message BrowserAuthoredDefinition {
@@ -857,6 +867,11 @@ message GroupMetric {
   // completed is set when this group finished execution on this generator while
   // other groups on the same generator remain active.
   bool completed = 9;
+  // devices_opened is how many device sessions a group with a device list
+  // has opened so far in the run on this generator (a running total). Unset
+  // for any other group and from a generator that predates it, which is not
+  // zero.
+  optional int32 devices_opened = 10;
 }
 
 // HTTPVersionMix counts HTTP actions by negotiated version (1.1, 2, 3,

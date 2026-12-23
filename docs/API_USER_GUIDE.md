@@ -571,6 +571,8 @@ curl -X POST http://localhost:8080/api/v1/tests \
 
 Add `reserve_launch_window: true` to create a manual-start reservation. The API stores the rounded reservation start in `scheduled_start_at`, sets status to `RESERVED`, and waits for `POST /api/v1/tests/{id}/start` before execution begins.
 
+A group whose Appium script has a device list (`config.appium.devices`) runs one VUser per device; the user guide's [Several devices in one group](APPLICATION_USER_GUIDE.md#several-devices-in-one-group) section describes it. Leave `vusers` out or send the list's length; another count is refused with `400`. A device group with no `role` is an `observer`. The run's `groups[]` then carry two read-only fields: `device_count`, the list's length, and `device_availability`, what the device provider said before the start (`state` `available`, `unavailable`, `not_known` or `not_checked`, `reason`, `checked_at`, `devices` with a `state` and `reason` per entry in list order, and `notes`). An `unavailable` answer fails the run. In the runtime settings of a run, a listed udid reads back as `[REDACTED:<tag>]`; sent back unchanged, it keeps the saved udid.
+
 Control endpoints:
 
 - `GET /api/v1/tests/{id}` — Run detail
@@ -580,8 +582,8 @@ Control endpoints:
 - `POST /api/v1/tests/{id}/resume` — Resume
 - `POST /api/v1/tests/{id}/stop` — Graceful stop
 - `POST /api/v1/tests/{id}/abort` — Hard abort
-- `PATCH /api/v1/tests/{id}/vusers` — Scale VUsers
-- `PATCH /api/v1/tests/{id}/goal-targets` — Adjust per-group TPS targets for a `goal_oriented` run. Request: `{"group":"<name>","target_tps":<float>}`. Response includes updated `goal_targets` map and the new aggregate `target_average_tps`. Broadcasts `goal_target_changed` on the WebSocket. Returns `409` if the test is not `goal_oriented`.
+- `PATCH /api/v1/tests/{id}/vusers` — Scale VUsers. A group with a device list keeps its count: shorten its duration to end it early.
+- `PATCH /api/v1/tests/{id}/goal-targets` — Adjust per-group TPS targets for a `goal_oriented` run. Request: `{"group":"<name>","target_tps":<float>}`. Response includes updated `goal_targets` map and the new aggregate `target_average_tps`. Broadcasts `goal_target_changed` on the WebSocket. Returns `409` if the test is not `goal_oriented`. A target on a group with a device list is refused, and so is a target on another group while a load-role group with a device list still runs.
 - `PUT /api/v1/tests/{id}/groups/{group}/parameters` — Replace editable parameters on a pre-start run group (`{"parameters": [...], "expected_revision": "..."}`); returns `409` on revision conflict or after start.
 - `PATCH /api/v1/tests/{id}/duration` — Extend or shorten duration.
 - `PATCH /api/v1/tests/{id}/move` — Move a run into another folder.

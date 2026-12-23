@@ -788,6 +788,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -1717,6 +1718,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -6083,6 +6085,7 @@ export interface operations {
             }) | null;
             "device_experience"?: ({
               "app_warnings"?: Array<string>;
+              "availability_notes"?: Array<string>;
               "charts"?: Array<{
                 "device"?: string;
                 "points"?: Array<Record<string, unknown>>;
@@ -6218,6 +6221,13 @@ export interface operations {
             "device_sessions_omitted"?: number;
             "device_sessions_stale"?: number;
             "device_sessions_unopened"?: Array<{
+              "device_selector"?: ({
+                "count"?: number;
+                "index"?: number;
+                "name"?: string;
+                "platform"?: string;
+                "platform_version"?: string;
+              }) | null;
               "failed_steps"?: number;
               "failure_reason"?: string;
               "group"?: string;
@@ -6816,6 +6826,7 @@ export interface operations {
               "device_evidence_omitted"?: Record<string, number>;
               "device_evidence_session_count"?: number;
               "device_pixels_opt_in_used"?: boolean;
+              "device_warnings"?: Array<string>;
               "dynatrace_evidence_count"?: number;
               "dynatrace_evidence_file"?: string;
               "elk_evidence_count"?: number;
@@ -7493,6 +7504,7 @@ export interface operations {
                 "source"?: string;
                 "start_ms"?: number;
               }>;
+              "unopened_device_groups"?: Array<string>;
             }) | null;
             "messaging_progress"?: ({
               "captured_at"?: string;
@@ -8868,6 +8880,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -9611,6 +9629,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -10112,6 +10131,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -11012,6 +11032,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -11814,6 +11835,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -18344,6 +18366,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -19307,6 +19330,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -20086,6 +20110,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -20831,6 +20856,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -21455,6 +21481,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -22141,6 +22168,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -22859,6 +22887,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -23544,6 +23573,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -24648,6 +24678,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -25424,6 +25455,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -26201,6 +26233,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -27499,6 +27532,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -29378,6 +29412,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -30056,6 +30096,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -30988,6 +31029,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -31666,6 +31713,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -32599,6 +32647,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -33753,6 +33802,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -34653,6 +34703,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -37221,6 +37272,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -38218,6 +38270,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -39703,6 +39756,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -41031,6 +41090,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -41822,6 +41882,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -48645,6 +48706,7 @@ export interface operations {
             "appium"?: ({
               "app"?: Record<string, unknown>;
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<Record<string, unknown>>;
               "element_timeout_ms"?: number;
               "evidence"?: Record<string, unknown>;
               "metrics"?: Record<string, unknown>;
@@ -49249,6 +49311,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -50323,6 +50386,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -52149,6 +52220,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -53651,6 +53723,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -54022,6 +54095,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -55085,6 +55164,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -55763,6 +55848,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -56663,6 +56749,7 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -57966,6 +58053,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -59167,6 +59255,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -59547,6 +59636,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -61510,6 +61605,14 @@ export interface operations {
                 "ref": string;
                 "sha256": string;
               }) | null;
+              "device_availability"?: ({
+                "checked_at": string;
+                "devices"?: Array<Record<string, unknown>>;
+                "notes"?: Array<string>;
+                "reason"?: string;
+                "state": string;
+              }) | null;
+              "device_count"?: number;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -61550,6 +61653,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -66792,6 +66896,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -70644,6 +70754,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -71547,6 +71658,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -72354,6 +72466,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -73257,6 +73370,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -76072,6 +76186,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -76452,6 +76567,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -77261,6 +77382,14 @@ export interface operations {
                 "ref": string;
                 "sha256": string;
               }) | null;
+              "device_availability"?: ({
+                "checked_at": string;
+                "devices"?: Array<Record<string, unknown>>;
+                "notes"?: Array<string>;
+                "reason"?: string;
+                "state": string;
+              }) | null;
+              "device_count"?: number;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -77301,6 +77430,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -78394,6 +78524,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -79206,6 +79337,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -80348,6 +80480,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -83434,6 +83567,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -97904,6 +98038,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -99730,6 +99872,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -102264,6 +102407,7 @@ export interface operations {
             "device_evidence_omitted"?: Record<string, number>;
             "device_evidence_session_count"?: number;
             "device_pixels_opt_in_used"?: boolean;
+            "device_warnings"?: Array<string>;
             "dynatrace_evidence_count"?: number;
             "dynatrace_evidence_file"?: string;
             "elk_evidence_count"?: number;
@@ -102733,6 +102877,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -102950,6 +103102,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -104079,6 +104232,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -104296,6 +104457,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -105085,6 +105247,7 @@ export interface operations {
               "source": string;
               "start_ms"?: number;
             }>;
+            "unopened_device_groups"?: Array<string>;
           }) | null;
         };
       };
@@ -110319,6 +110482,7 @@ export interface operations {
             }) | null;
             "device_experience"?: ({
               "app_warnings"?: Array<string>;
+              "availability_notes"?: Array<string>;
               "charts"?: Array<{
                 "device": string;
                 "points": Array<Record<string, unknown>>;
@@ -110480,6 +110644,13 @@ export interface operations {
             "device_sessions_omitted"?: number;
             "device_sessions_stale"?: number;
             "device_sessions_unopened"?: Array<{
+              "device_selector"?: ({
+                "count": number;
+                "index": number;
+                "name"?: string;
+                "platform"?: string;
+                "platform_version"?: string;
+              }) | null;
               "failed_steps": number;
               "failure_reason"?: string;
               "group": string;
@@ -111340,6 +111511,7 @@ export interface operations {
               "device_evidence_omitted"?: Record<string, number>;
               "device_evidence_session_count"?: number;
               "device_pixels_opt_in_used"?: boolean;
+              "device_warnings"?: Array<string>;
               "dynatrace_evidence_count"?: number;
               "dynatrace_evidence_file"?: string;
               "elk_evidence_count"?: number;
@@ -111613,6 +111785,8 @@ export interface operations {
                   "continue_on_error"?: (Record<string, unknown>) | null;
                   "declared_live_tables"?: Array<Record<string, unknown>>;
                   "device_app"?: (Record<string, unknown>) | null;
+                  "device_availability"?: (Record<string, unknown>) | null;
+                  "device_count"?: number;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -112239,6 +112413,8 @@ export interface operations {
                   "continue_on_error"?: (Record<string, unknown>) | null;
                   "declared_live_tables"?: Array<Record<string, unknown>>;
                   "device_app"?: (Record<string, unknown>) | null;
+                  "device_availability"?: (Record<string, unknown>) | null;
+                  "device_count"?: number;
                   "effective_end_at"?: (string) | null;
                   "ended_at"?: (string) | null;
                   "initialization"?: string;
@@ -112771,6 +112947,7 @@ export interface operations {
                 "source": string;
                 "start_ms"?: number;
               }>;
+              "unopened_device_groups"?: Array<string>;
             }) | null;
             "messaging_progress"?: ({
               "captured_at": string;
@@ -115774,6 +115951,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -116452,6 +116635,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -117134,6 +117318,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -118103,6 +118288,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -118886,6 +119072,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -123762,6 +123949,14 @@ export interface operations {
                 "ref": string;
                 "sha256": string;
               }) | null;
+              "device_availability"?: ({
+                "checked_at": string;
+                "devices"?: Array<Record<string, unknown>>;
+                "notes"?: Array<string>;
+                "reason"?: string;
+                "state": string;
+              }) | null;
+              "device_count"?: number;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -123802,6 +123997,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -129044,6 +129240,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -130017,6 +130219,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -130575,6 +130783,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -131118,6 +131332,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -131661,6 +131881,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -132592,6 +132818,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -132680,6 +132914,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -133340,6 +133575,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -133428,6 +133671,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -134142,6 +134386,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -134487,6 +134732,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -137676,6 +137922,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -139502,6 +139756,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -140446,6 +140701,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -141232,6 +141488,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -147427,6 +147684,7 @@ export interface operations {
                   "appium"?: {
                     "app"?: Record<string, unknown>;
                     "capabilities"?: Record<string, unknown>;
+                    "devices"?: Array<Record<string, unknown>>;
                     "element_timeout_ms"?: number;
                     "evidence"?: Record<string, unknown>;
                     "metrics"?: Record<string, unknown>;
@@ -157675,6 +157933,14 @@ export interface operations {
                 "ref": string;
                 "sha256": string;
               }) | null;
+              "device_availability"?: ({
+                "checked_at": string;
+                "devices"?: Array<Record<string, unknown>>;
+                "notes"?: Array<string>;
+                "reason"?: string;
+                "state": string;
+              }) | null;
+              "device_count"?: number;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -157715,6 +157981,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -162957,6 +163224,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -164382,6 +164655,7 @@ export interface operations {
             "appium"?: ({
               "app"?: Record<string, unknown>;
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<Record<string, unknown>>;
               "element_timeout_ms"?: number;
               "evidence"?: Record<string, unknown>;
               "metrics"?: Record<string, unknown>;
@@ -166568,6 +166842,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -167653,6 +167928,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -168445,6 +168721,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -169306,6 +169583,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -170417,6 +170695,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -171196,6 +171475,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -171941,6 +172221,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -172565,6 +172846,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -173827,6 +174109,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -174604,6 +174887,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -177518,6 +177802,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -178301,6 +178586,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -179077,6 +179363,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -180749,6 +181036,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -182575,6 +182870,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -183785,6 +184081,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -185611,6 +185915,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -186821,6 +187126,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -188647,6 +188960,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -189857,6 +190171,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -191683,6 +192005,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -192893,6 +193216,14 @@ export interface operations {
                   "ref": string;
                   "sha256": string;
                 }) | null;
+                "device_availability"?: ({
+                  "checked_at": string;
+                  "devices"?: Array<Record<string, unknown>>;
+                  "notes"?: Array<string>;
+                  "reason"?: string;
+                  "state": string;
+                }) | null;
+                "device_count"?: number;
                 "effective_end_at"?: (string) | null;
                 "ended_at"?: (string) | null;
                 "initialization"?: string;
@@ -194719,6 +195050,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -195499,6 +195831,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -196124,6 +196462,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -196939,6 +197278,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -197564,6 +197909,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -199853,6 +200199,14 @@ export interface operations {
                 "ref": string;
                 "sha256": string;
               }) | null;
+              "device_availability"?: ({
+                "checked_at": string;
+                "devices"?: Array<Record<string, unknown>>;
+                "notes"?: Array<string>;
+                "reason"?: string;
+                "state": string;
+              }) | null;
+              "device_count"?: number;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -199893,6 +200247,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -205135,6 +205490,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -209393,6 +209754,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -211242,6 +211604,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -211680,6 +212043,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -212515,6 +212879,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -213447,6 +213812,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -215462,6 +215828,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -216107,6 +216479,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -217032,6 +217405,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -217677,6 +218056,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -219383,6 +219763,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -220084,6 +220465,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -220709,6 +221096,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -222299,6 +222687,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -222924,6 +223318,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -224650,6 +225045,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -225295,6 +225696,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -227181,6 +227583,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -227826,6 +228234,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -229708,6 +230117,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -230353,6 +230768,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -232239,6 +232655,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -232884,6 +233306,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -242098,6 +242521,14 @@ export interface operations {
                 "ref": string;
                 "sha256": string;
               }) | null;
+              "device_availability"?: ({
+                "checked_at": string;
+                "devices"?: Array<Record<string, unknown>>;
+                "notes"?: Array<string>;
+                "reason"?: string;
+                "state": string;
+              }) | null;
+              "device_count"?: number;
               "effective_end_at"?: (string) | null;
               "ended_at"?: (string) | null;
               "initialization"?: string;
@@ -242138,6 +242569,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -247380,6 +247812,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -248794,6 +249232,7 @@ export interface operations {
               "appium"?: {
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -249584,6 +250023,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -254022,6 +254462,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -254393,6 +254834,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -255454,6 +255901,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -256132,6 +256585,7 @@ export interface operations {
                 "appium"?: ({
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -257077,6 +257531,7 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -258377,6 +258832,7 @@ export interface operations {
                 "appium"?: {
                   "app"?: Record<string, unknown>;
                   "capabilities"?: Record<string, unknown>;
+                  "devices"?: Array<Record<string, unknown>>;
                   "element_timeout_ms"?: number;
                   "evidence"?: Record<string, unknown>;
                   "metrics"?: Record<string, unknown>;
@@ -264075,6 +264531,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -264641,6 +265103,12 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<{
+                  "group"?: string;
+                  "name"?: string;
+                  "platform_version"?: string;
+                  "udid"?: string;
+                }>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -265713,6 +266181,7 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;
@@ -267173,6 +267642,7 @@ export interface operations {
               "appium"?: ({
                 "app"?: Record<string, unknown>;
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: Record<string, unknown>;
                 "metrics"?: Record<string, unknown>;
@@ -267544,6 +268014,12 @@ export interface operations {
                 "version"?: string;
               };
               "capabilities"?: Record<string, unknown>;
+              "devices"?: Array<{
+                "group"?: string;
+                "name"?: string;
+                "platform_version"?: string;
+                "udid"?: string;
+              }>;
               "element_timeout_ms"?: number;
               "evidence"?: {
                 "device_log"?: (boolean) | null;
@@ -268609,6 +269085,7 @@ export interface operations {
                   "version"?: string;
                 };
                 "capabilities"?: Record<string, unknown>;
+                "devices"?: Array<Record<string, unknown>>;
                 "element_timeout_ms"?: number;
                 "evidence"?: {
                   "device_log"?: (boolean) | null;

@@ -118,8 +118,8 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 	},
 	{
 		Path:         "config.appium.server_url",
-		WhatItDoes:   "URL of the Appium WebDriver server controlling the real device or simulator observer.",
-		Implications: "Appium runs as a single-device observer alongside load generators; ensure the URL is reachable from the controller or designated runner.",
+		WhatItDoes:   "URL of the Appium WebDriver server controlling the observer's real devices or simulators.",
+		Implications: "Appium observes one device, or each device of `config.appium.devices`, alongside load generators; ensure the URL is reachable from the controller or designated runner.",
 	},
 	{
 		Path:         "config.browser.device_profile",
@@ -586,6 +586,11 @@ var extendedConfigRichHelpEntries = []ConfigFieldRichHelp{
 		Path:         "config.appium.provider.options",
 		WhatItDoes:   "The device cloud's session settings, as a map. `browserstack` takes device, os_version, project, build, name, video, device_logs, network_logs and idle_timeout_seconds (1 to 300; the cloud ends a session after 90 idle seconds unless set). `kobiton` takes device, os_version, device_group (ANY, ORGANIZATION or KOBITON), runtime (xium, appium, appium2, appium3 or appium4), name and description. An option the provider does not have is refused, and {{secret.NAME}} is the only reference resolved in one.",
 		Implications: "The options become capabilities, and what the script writes in `config.appium.capabilities` wins over them. `config.appium.server_url` must be the cloud's own https hub with the account's user name and access key as user info, written as {{secret.NAME}} references: the same credentials read the session's details and recording from the cloud's API, and go to no other host. With `config.appium.evidence.video` on, the cloud's own recording is fetched when the virtual user ends, waiting up to two minutes for all its sessions together; the cloud keeps its copy under its own retention, even when the run withholds it because a secret was typed. A governed run fetches it only when its target policy also allows the cloud's API and download hosts. A script that sets a cloud or an option needs a generator that advertises device_cloud_v1. Both adapters are written from the clouds' public documentation and tested against fake servers only.",
+	},
+	{
+		Path:         "config.appium.devices",
+		WhatItDoes:   "Lists the devices one group measures at the same time. Each entry is an object with one or more of `name`, `platform_version`, `udid` and `group`, and each VUser opens the entry at its own position, so the group has as many VUsers as the list has entries (at most 20). `generic` and `local` take name, platform_version and udid (sent as `appium:deviceName`, `appium:platformVersion` and `appium:udid`), `browserstack` takes name and platform_version, and `kobiton` takes all four; `group` is ANY, ORGANIZATION or KOBITON. A field the provider cannot use is refused. {{secret.NAME}} is the only reference resolved in an entry.",
+		Implications: "Leave the group's VUser count out, or make it the list's length. The list chooses the device, so it is refused beside a udid, deviceName or avd in `config.appium.capabilities` or a device in `config.appium.provider.options`; a platformVersion there is the default of entries that set none. On `browserstack`, which opens a device by its name, an entry without a name takes the deviceName (or option device) the script holds, and is refused when it holds none. Two entries may be equal, which means any two such devices, but not name one udid. The list cannot be used with control_parallel steps, whose branches would open more sessions, with an open workload, or with stages on its own group, and it cannot change while the group runs. An override replaces the whole list, and an empty one removes it. A udid stays in the script: results name a device by its tag or by its position in the list. A script with a list needs a generator that advertises device_matrix_v1.",
 	},
 	{
 		Path:         "config.appium.app.ref",

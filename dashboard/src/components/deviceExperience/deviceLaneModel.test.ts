@@ -110,6 +110,18 @@ describe('deviceLanes', () => {
     expect(lanes.some(lane => lane.emptyReason?.startsWith('No device session record in this group'))).toBe(false)
   })
 
+  it('names a listed device whose session never opened by its place in the list', () => {
+    const unopened = (vuser: number, selector: object) => ({ group: 'Phones', vuser_id: vuser, session_key: `${vuser}.UGhvbmVz`, steps: 1, failed_steps: 1, device_selector: selector }) as never
+    const lanes = deviceLanes({ groups: [{ name: 'Phones', protocol: 'appium' }] as never }, {
+      device_sessions_unopened: [
+        unopened(1, { index: 2, count: 4, name: 'Galaxy S24', platform: 'Android', platform_version: '14' }),
+        unopened(2, { index: 3, count: 4, platform_version: '17' }),
+        unopened(3, { index: 4, count: 4 }),
+      ],
+    })
+    expect(lanes.map(lane => lane.label)).toEqual(['Phones, device 2 (Galaxy S24, Android 14)', 'Phones, device 3 (OS 17)', 'Phones, device 4'])
+  })
+
   it('keeps lane labels unique: by VUser, then by group', () => {
     const lanes = deviceLanes(null, { device_sessions: [session('Mobile', 1, 'Pixel 8'), session('Tablet', 1, 'Pixel 8'), session('Mobile', 2, 'Pixel 8')] })
     const labels = lanes.map(lane => lane.label)

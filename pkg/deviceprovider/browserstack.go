@@ -55,6 +55,10 @@ func (p browserStack) Plan(request SessionRequest) (SessionPlan, error) {
 	if err := p.ValidateOptions(request.Options); err != nil {
 		return SessionPlan{}, err
 	}
+	request, err := request.onDevice(BrowserStack)
+	if err != nil {
+		return SessionPlan{}, err
+	}
 	if err := checkHub(BrowserStack, request.ServerURL, browserStackHubs); err != nil {
 		return SessionPlan{}, err
 	}

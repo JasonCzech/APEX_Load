@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -84,14 +85,52 @@ type DeviceSessionUnopened struct {
 	FailureReason string `json:"failure_reason,omitempty"`
 	Steps         int64  `json:"steps"`
 	FailedSteps   int64  `json:"failed_steps"`
+	// DeviceSelector says which device of its group's device list the
+	// VUser asked for; nil for a group without one.
+	DeviceSelector *DeviceSelectorPosition `json:"device_selector,omitempty"`
+}
+
+// DeviceSelectorPosition is an entry of a group's device list as its failed
+// session row names it: its place, and what it asked for, without a udid.
+// Name is set on a device cloud only.
+type DeviceSelectorPosition struct {
+	Index           int    `json:"index"`
+	Count           int    `json:"count"`
+	Name            string `json:"name,omitempty"`
+	Platform        string `json:"platform,omitempty"`
+	PlatformVersion string `json:"platform_version,omitempty"`
+}
+
+// name is what a report calls the VUser: by its device's place in the list
+// ("Phones, device 2 (Galaxy S24, Android 14)"), or by its number. The
+// dashboard's device lanes use the same words (deviceLaneModel.ts).
+func (u DeviceSessionUnopened) name() string {
+	selector := u.DeviceSelector
+	if selector == nil {
+		return fmt.Sprintf("%s, VUser %d", u.Group, u.VUserID)
+	}
+	var about []string
+	if selector.Name != "" {
+		about = append(about, selector.Name)
+	}
+	if selector.PlatformVersion != "" {
+		about = append(about, cmp.Or(selector.Platform, "OS")+" "+selector.PlatformVersion)
+	}
+	name := fmt.Sprintf("%s, device %d", u.Group, selector.Index)
+	if len(about) > 0 {
+		name += " (" + strings.Join(about, ", ") + ")"
+	}
+	return name
 }
 
 // deviceSessionAttempt is what an Appium group's VUser wrote: its step
-// rows, the failed ones, its first error, and whether any row succeeded or
-// reached the device (device_step evidence), which shows its session opened.
+// rows, the failed ones, its first error, the device list entry a row named,
+// and whether any row succeeded or reached the device (device_step
+// evidence), which shows its session opened.
 type deviceSessionAttempt struct {
 	steps, failed int64
 	reason        string
+	selector      *DeviceSelectorPosition
 	opened        bool
 }
 
@@ -229,6 +268,9 @@ func (a *archiveDeviceSessionAccumulator) attempt(tx TransactionEvent) {
 	}
 	attempt.steps++
 	attempt.opened = attempt.opened || opened
+	if entry, named := deviceprovider.DeviceEntryFromEvidence(tx.ProtocolEvidence[deviceprovider.SelectorEvidenceKey]); named {
+		attempt.selector = &DeviceSelectorPosition{Index: entry.Index, Count: entry.Count, Name: entry.Name, Platform: entry.Platform, PlatformVersion: entry.PlatformVersion}
+	}
 	if !tx.Success {
 		attempt.failed++
 		if attempt.reason == "" && tx.ErrorMessage != "" {
@@ -274,7 +316,7 @@ func (a *archiveDeviceSessionAccumulator) unopened() (out []DeviceSessionUnopene
 			continue
 		}
 		out = append(out, DeviceSessionUnopened{Group: key.group, VUserID: key.vuser, SessionKey: DeviceSessionKey(key.group, key.vuser),
-			FailureReason: attempt.reason, Steps: attempt.steps, FailedSteps: attempt.failed})
+			FailureReason: attempt.reason, Steps: attempt.steps, FailedSteps: attempt.failed, DeviceSelector: attempt.selector})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Group != out[j].Group {

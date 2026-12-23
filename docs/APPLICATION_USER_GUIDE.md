@@ -1369,7 +1369,8 @@ A **device observer** times what a person on a real phone or tablet sees while t
 HTTP groups supply the load. It is a script with the **Mobile device (Appium)**
 protocol, run as its own group of one virtual user, usually with a **Start offset**
 so it begins once the load has ramped up. Its transactions appear in the run's
-report next to the load's, by group.
+report next to the load's, by group. One group can also measure several devices at
+once: see [Several devices in one group](#several-devices-in-one-group).
 
 In the script's Runtime settings, set the Appium server (Runtime settings › Target &
 identity) and the capabilities that name the device and the app (Runtime settings ›
@@ -1442,7 +1443,8 @@ timing** below), **appium_execute** runs an Appium mobile command such as `mobil
 transaction** and **End transaction** steps, as in any script. Each virtual user
 opens its Appium session at init (a device cloud may take minutes to allocate the
 device; the session timeout allows three by default) and closes it at teardown.
-Appium does not generate load: give the group one virtual user per device.
+Appium does not generate load: give the group one virtual user per device. A
+[device list](#several-devices-in-one-group) sets that count for you.
 
 Set the group's **Role** to **Observer canary**. A new group that uses an Appium
 script starts that way, with one virtual user. A stepped ramp or closed-VUser model
@@ -1451,10 +1453,10 @@ ramp-down: the model's load numbers size only the load groups. Under such a mode
 observer keeps the size it had when it became an observer. An observer group keeps its size while goal-based scaling resizes the load groups, so the
 device is never added or dropped mid-run. A traffic profile resizes every group it maps,
 so leave observer groups out of its mappings; the launch check warns when it maps one.
-Observer groups are capped at five virtual users. An Appium group left as a load group
-still runs, but the launch check warns when the test's goal scaling or traffic profile
-could resize it, since each virtual user it gains or loses opens or closes a device
-session.
+Observer groups are capped at five virtual users, or 20 when the group's script uses
+Appium. An Appium group left as a load group still runs, but the launch check warns when
+the test's goal scaling or traffic profile could resize it, since each virtual user it
+gains or loses opens or closes a device session.
 
 A step that finds its element waits for it to be ready too: an element that is on
 screen but still opening, covered, or redrawn is tried again until the step's element
@@ -2012,6 +2014,167 @@ A skipped iteration still counts toward an iteration limit and uses its data row
 A redirect from the Appium server is followed only to a host the project's runtime
 target policy allows.
 
+#### Several devices in one group
+
+One observer group can measure up to 20 devices at the same time. Add them under
+**Devices** in the script's Appium settings, next to the device provider
+(`config.appium.devices`). Each entry names one device and gets one virtual user of its
+own, in list order: the first virtual user opens the first device, the second opens the
+second. Without a list every virtual user opens the device the capabilities name.
+
+An entry sets one or more of these fields:
+
+| Field | In the editor | Generic, Local | BrowserStack | Kobiton |
+| --- | --- | --- | --- | --- |
+| `name` | Name | sent as `appium:deviceName` | the device's name | `appium:deviceName` (`*` stands for any text) |
+| `platform_version` | OS version | sent as `appium:platformVersion` | the OS version | `appium:platformVersion` |
+| `udid` | UDID | sent as `appium:udid` | refused | `appium:udid` |
+| `group` | Device group | refused | refused | `ANY`, `ORGANIZATION` or `KOBITON` |
+
+A field the provider cannot use is refused, because ignoring it could measure the wrong
+device. `{{secret.NAME}}` is the only reference an entry may hold. This script measures
+two lab devices with one group:
+
+```json
+{
+  "name": "Shop on two phones",
+  "protocol": "appium",
+  "config": {
+    "appium": {
+      "server_url": "http://127.0.0.1:4723",
+      "provider": { "name": "local" },
+      "capabilities": {
+        "platformName": "Android",
+        "appium:automationName": "UiAutomator2",
+        "appium:appPackage": "com.example.shop",
+        "appium:appActivity": ".MainActivity"
+      },
+      "devices": [
+        { "udid": "emulator-5554" },
+        { "udid": "{{secret.LAB_PHONE_UDID}}", "platform_version": "16" }
+      ]
+    }
+  },
+  "actions": [
+    { "name": "Open the cart", "type": "appium_tap", "target": "Cart" }
+  ]
+}
+```
+
+For BrowserStack an entry looks like
+`{ "name": "Samsung Galaxy S24", "platform_version": "14.0" }`. BrowserStack opens a
+device by its name, so an entry without one is refused, unless the script names the model
+once for all entries that leave it out: `deviceName` in the `bstack:options` capability,
+or `device` in **Device cloud options**. That way a list can hold one model on several OS
+versions.
+
+**What the list decides.**
+
+- **The device.** Remove `udid`, `deviceName`, `device` and `avd` from the capabilities
+  and the device from **Device cloud options**: each names one device for every virtual
+  user, so the script is refused with them. The one exception is the BrowserStack model
+  name above, while at least one entry leaves its name out. An OS version there is the
+  default for entries that do not set one.
+- **The number of virtual users.** The group shows it as "3 devices, 3 VUsers" and you do
+  not enter it. A scenario follows its script: add a device to the script and the next run
+  has one more virtual user. An API or `apexctl` request may leave the count out; any
+  other number than the list's length is refused, naming both.
+- **The role.** A group with a list and no role is an observer.
+
+Two entries may be equal, which means any two such devices. One udid may stand in a list
+only once, and `auto` is not accepted as a udid. The same udid on the same Appium server
+in two groups of one test is refused as well.
+
+A scenario or group override replaces the whole list; an empty one removes it. In a run
+that has not started, you can edit a group's list as long as its length stays the same.
+While the group runs, its list cannot change.
+
+**The check before the start.** Before a generator gets work, the controller asks the
+device provider about the listed devices. No session is opened. Only a definite no stops
+the run; it then fails with the group, the device's place in the list and the reason:
+
+| Provider | Stops the run | Only leaves a note |
+| --- | --- | --- |
+| Generic, Local | nothing: these are not asked | "the availability of its devices was not checked" |
+| BrowserStack | no such device; more devices than the account may run at once; user name or access key refused (HTTP 401) | whether the device is free, which BrowserStack does not say; sessions that may queue because others already run |
+| Kobiton | no such device; every matching device busy or offline; more entries than matching devices; user name or access key refused (HTTP 401) | anything its device list leaves out |
+
+- A busy Kobiton device is asked about again for up to 20 seconds.
+- An answer that is missing or incomplete never stops a run. If the provider does not
+  answer in time, answers with another error, or the project's runtime target policy does
+  not allow its API host, the devices are "not checked". If it lists a device without the
+  name, platform or OS version needed to compare it, that entry is "not known". The run
+  report's **Device experience** section shows these notes.
+- A prepared run is checked again when it starts.
+- A phone can still be taken between the check and its session.
+
+Each generator then asks the Appium server whether it answers. A server that cannot be
+reached, or answers with HTTP 5xx twice, stops the run within about 10 seconds with the
+server's host name. This check covers every provider.
+
+**While it runs.** The devices open their sessions side by side after the run has started,
+or spread over the group's ramp-up. Opening time counts as run time: when a phone needs a
+minute to open, a two-minute run measures it for one minute. A device whose session does
+not open ends only its own virtual user; the other devices and the load go on, and the
+report warns how many devices never opened. A shakeout, a replay and a single debug
+session use the first device of the list. A multi-VUser debug run uses the first devices
+and cannot have more virtual users than the list has entries.
+
+**Results per device.** Each device has its own lane, step times, metrics and SLA series
+under its device label. When the Appium server reports no udid, the label ends in the
+place in the list (`Pixel 8 · Android 16 · #2`), so two phones of one model stay apart. A
+device that never opened is listed by its place, such as "Phones, device 2 (Galaxy S24,
+Android 14)", with the reason. Its failed **Device session** step counts as one error. A phone
+that was still opening when the time ran out is listed the same way. If the run ended
+before a device's turn in the ramp-up came, that device has no lane.
+
+**Where a udid is shown.** A udid you write stays in the script or scenario you wrote it
+in, in script exports and in library bundles. Everywhere else, a listed udid appears only
+as a 6-character tag, the same tag as in the device label, or by its place in the list.
+With the Generic and Local providers a listed name is treated the same way, since it is
+often a serial number. In an override editor a hidden udid reads "device a1b2c3 (kept)":
+leave it to keep it, or choose **Replace** to enter another. A tag hides a phone's udid,
+but a predictable one, such as an emulator's, can be guessed from it. Three places are
+not covered: the result of an **appium_execute** step, text that an app writes to the
+device log, and a udid written in the capabilities instead of the list.
+
+**Limits.**
+
+- **Fixed size.** The group cannot have load stages of its own, an open workload or
+  at-once initialization, and its VUsers cannot be scaled while it runs. To end it early,
+  use **Adjust run** and shorten its duration (not possible when the run's duration is
+  fixed): all its devices then stop at once, without a ramp-down.
+- **Load shapes.** The stages a load shape gives every group are left out for an observer
+  group with a list, and a runtime settings warning says so. The group runs all its
+  devices from start to end and does not wind down with the shape. A load group with a
+  list is refused instead.
+- **Goals and profiles.** A traffic profile cannot map the group, and a CSV-driven
+  scenario, which maps every group, cannot hold one. A capacity sweep cannot name it. A
+  target TPS needs at least one group without a list, and a group with a list must then
+  be an observer. During a run, a group with a list cannot be given a target TPS; neither
+  can any other group while a load group with a list still runs. Goals that hold only SLAs
+  are allowed.
+- **No phone opened.** If a run has only groups with device lists and no session opened,
+  it ends **FAILED** with "no device session could be opened". That includes a run you
+  stop before the first phone has opened; an aborted run stays **ABORTED**. Beside a load
+  group the run completes, and its report warns that the group has no device results.
+- **Lost generator.** Losing a generator that runs one of the devices fails the whole run,
+  its load groups included, even when the run tolerates generator loss. The devices are
+  not moved to another generator. The launch check warns when both are set.
+- **Rendezvous.** A slow phone holds the others at a rendezvous until its session opens or
+  fails; a failed phone is no longer waited for. A distributed rendezvous still counts a
+  failed phone, so it runs into its timeout every time.
+- **Fixed iteration count.** The iterations of a device that never opened are not run and
+  do not fail the run. The report says how many are missing.
+- **Parallel steps.** `control_parallel` steps are refused in a script with a list: each
+  branch would open another session.
+- **Real iOS devices on one Appium server.** Each needs its own WebDriverAgent port
+  (`appium:wdaLocalPort`), which an entry cannot set. Use one group per device there.
+
+The BrowserStack and Kobiton paths, the check included, are built from the clouds' public
+documentation and tested against fake servers. They have not been run against a live
+account. Device lists have not been run on iOS.
+
 #### Device SLAs, baselines and gates
 
 **App launch time** is a step time, so an ordinary transaction SLA judges it: give the
@@ -2130,6 +2293,11 @@ the acceptance evidence names that baseline. The comparison's CSV and the report
 baseline section list the device rows too. A device observer that runs one iteration a
 minute with five steps needs well over an hour and a half to time 100 runs of each step;
 size the observer's iterations or the run so each judged step runs 100 times.
+
+A device label that ends in a list position, such as `Pixel 8 · Android 16 · #2`, names
+the second entry of a [device list](#several-devices-in-one-group), not a particular
+phone. If the list was reordered between the runs, its row compares two different
+phones; the table says so under the label.
 
 The comparison shows each run's app version and build beside its release, when the run
 recorded one. A different app build is what such a comparison is for, so it is not a

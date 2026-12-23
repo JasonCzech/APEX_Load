@@ -446,6 +446,10 @@ var aiAgentHandledConfigPaths = map[string]bool{
 	".Appium.ServerURL":                            true,
 	".Appium.Capabilities":                         true,
 	".Appium.Provider.Options":                     true,
+	".Appium.Devices[].Name":                       true,
+	".Appium.Devices[].PlatformVersion":            true,
+	".Appium.Devices[].UDID":                       true,
+	".Appium.Devices[].Group":                      true,
 	".Appium.App.Ref":                              true,
 	".Appium.App.File.StorageRef":                  true,
 	".SAPGUI.ConnectionString":                     true,
@@ -924,6 +928,15 @@ func sanitizeConfigForAIAgent(cfg dsl.ScriptConfig) dsl.ScriptConfig {
 	out.Appium.ServerURL = maskURLForAIAgent(out.Appium.ServerURL)
 	out.Appium.Capabilities = maskAnyMapForAIAgent(out.Appium.Capabilities)
 	out.Appium.Provider.Options = maskAnyMapForAIAgent(out.Appium.Provider.Options)
+	out.Appium.Devices = maskedDevices(out.Appium.Devices, out.Appium.Provider.Name)
+	for i := range out.Appium.Devices {
+		device := &out.Appium.Devices[i]
+		if !strings.HasPrefix(device.Name, "[REDACTED") {
+			device.Name = sanitizeFreeTextForAIAgent(device.Name, 80)
+		}
+		device.PlatformVersion = sanitizeFreeTextForAIAgent(device.PlatformVersion, 32)
+		device.Group = sanitizeFreeTextForAIAgent(device.Group, 32)
+	}
 	out.Appium.App.Ref = maskSetSecret(out.Appium.App.Ref)
 	out.Appium.App.File.StorageRef = maskSetSecret(out.Appium.App.File.StorageRef)
 

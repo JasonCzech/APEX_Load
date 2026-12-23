@@ -236,7 +236,7 @@ const isAre = (n: number) => n === 1 ? 'is' : 'are'
  * devices, so a block's note bound cuts those.
  */
 export function deviceExperienceNotes(experience: RunArchiveDeviceExperience): string[] {
-  const notes: string[] = [...(experience.app_warnings ?? [])]
+  const notes: string[] = [...(experience.app_warnings ?? []), ...(experience.availability_notes ?? [])]
   if ((experience.devices_omitted ?? 0) > 0) notes.push(`${countNoun(experience.devices_omitted!, 'more device VUser is', 'more device VUsers are')} not listed (past the report's device bound).`)
   const omittedRuns = experience.timings_omitted_runs ?? 0
   if (omittedRuns > 0) notes.push(`${countNoun(omittedRuns, 'run', 'runs')} of device and step rows past the report's ${MAX_TIMINGS} ${isAre(omittedRuns)} not timed.`)

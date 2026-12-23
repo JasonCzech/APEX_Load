@@ -1,7 +1,9 @@
 package dsl
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -628,5 +630,116 @@ func TestAppiumAppFeatureAndDefaults(t *testing.T) {
 	script.Config.Appium.App.ID = "com.example.shop"
 	if issues := appiumLaunchAppIssues(script); len(issues) != 1 || !strings.Contains(issues[0], "not to the launched app com.example.shop") {
 		t.Fatalf("a launch of the script's app: %v", issues)
+	}
+}
+
+// A device list is checked against its provider and the rest of the script,
+// and needs a generator that hands out its entries.
+func TestAppiumDeviceList(t *testing.T) {
+	const udid = "R5CT1234ABC"
+	listed := func() *Script {
+		script := appiumObserverScript()
+		script.Config.Appium.Provider.Name = "kobiton"
+		script.Config.Appium.Devices = []AppiumDevice{{Name: "Pixel 8", PlatformVersion: "16"}, {UDID: udid, Group: "ANY"}}
+		return script
+	}
+	script := listed()
+	if issues := ValidateScriptIssues(script); len(issues) != 0 {
+		t.Fatalf("issues = %v", issues)
+	}
+	if features := RequiredAppiumRuntimeFeatures(script); !slices.Contains(features, FeatureDeviceMatrixV1) {
+		t.Fatalf("features = %v", features)
+	}
+	if devices := AppiumDevices(script); len(devices) != 2 || devices[1].UDID != udid {
+		t.Fatalf("devices = %v", devices)
+	}
+	branch := func(name string) ParallelBranch {
+		return ParallelBranch{Name: name, Steps: []Action{{Name: "Shot " + name, Type: "appium_screenshot"}}}
+	}
+	parallel := Action{Name: "Both", Type: "control_parallel", Control: &ControlFlow{Branches: []ParallelBranch{branch("a"), branch("b")}}}
+	for _, tc := range []struct {
+		name   string
+		change func(*Script)
+		want   string
+	}{
+		{"field the provider cannot use", func(s *Script) {
+			s.Config.Appium.Provider.Name, s.Config.Appium.ServerURL = "browserstack", "https://{{secret.U}}:{{secret.K}}@hub-cloud.browserstack.com/wd/hub"
+			s.Config.Appium.Devices[1].Group = ""
+		}, "config.appium.devices: device 2: the browserstack device provider cannot choose a device by udid"},
+		{"no provider", func(s *Script) {
+			s.Config.Appium.Provider.Name, s.Config.Appium.Devices[1].UDID = "", ""
+		}, "config.appium.devices: device 2: the generic device provider cannot choose a device by group"},
+		{"empty entry", func(s *Script) { s.Config.Appium.Devices[0] = AppiumDevice{} }, "config.appium.devices: device 1: the entry names no device"},
+		{"one udid twice", func(s *Script) { s.Config.Appium.Devices[0].UDID = udid }, "config.appium.devices: device 2 has the same udid as device 1"},
+		{"too many", func(s *Script) {
+			s.Config.Appium.Devices = slices.Repeat([]AppiumDevice{{Name: "Pixel 8"}}, 21)
+		}, "config.appium.devices: the list holds 21 devices"},
+		{"udid capability", func(s *Script) { s.Config.Appium.Capabilities["appium:udid"] = udid }, "config.appium.devices: capability udid names one device"},
+		{"device option", func(s *Script) { s.Config.Appium.Provider.Options = map[string]any{"device": "Pixel 8"} }, "config.appium.devices: provider option device names one device"},
+		{"no name on browserstack", func(s *Script) {
+			s.Config.Appium.Provider.Name, s.Config.Appium.ServerURL = "browserstack", "https://{{secret.U}}:{{secret.K}}@hub-cloud.browserstack.com/wd/hub"
+			s.Config.Appium.Devices[1] = AppiumDevice{PlatformVersion: "15"}
+		}, "config.appium.devices: device 2: browserstack opens a device by its name"},
+		{"parallel", func(s *Script) { s.Actions = append(s.Actions, parallel) }, `config.appium.devices: actions[8] "Both" is a control_parallel`},
+		{"nested parallel", func(s *Script) {
+			s.Actions = []Action{{Name: "Loop", Type: "control_loop", Control: &ControlFlow{Count: 2, Steps: []Action{parallel}}}}
+		}, `config.appium.devices: actions[0].control.steps[0] "Both" is a control_parallel`},
+	} {
+		script := listed()
+		tc.change(script)
+		issues := validateAppiumScriptIssues(script)
+		if len(issues) != 1 || !strings.HasPrefix(issues[0], tc.want) || strings.Contains(issues[0], udid) {
+			t.Errorf("%s: issues = %v", tc.name, issues)
+		}
+	}
+	versions := listed()
+	versions.Config.Appium.Provider.Name, versions.Config.Appium.ServerURL = "browserstack", "https://{{secret.U}}:{{secret.K}}@hub-cloud.browserstack.com/wd/hub"
+	versions.Config.Appium.Capabilities["bstack:options"] = map[string]any{"deviceName": "Pixel 8"}
+	versions.Config.Appium.Devices = []AppiumDevice{{PlatformVersion: "15"}, {PlatformVersion: "16"}}
+	if issues := validateAppiumScriptIssues(versions); len(issues) != 0 {
+		t.Fatalf("one phone on two versions: %v", issues)
+	}
+	listless := listed()
+	listless.Config.Appium.Devices = nil
+	listless.Actions = append(listless.Actions, parallel)
+	if issues := validateAppiumScriptIssues(listless); len(issues) != 0 {
+		t.Fatalf("control_parallel without a list: %v", issues)
+	}
+}
+
+// A script without a device list serializes, and asks of its generator, what
+// it did before config.appium.devices existed: the digests are of that
+// version's encoding.
+func TestListlessAppiumIsUnchanged(t *testing.T) {
+	local := appiumObserverScript()
+	local.Config.Appium.Provider.Name = "local"
+	emptied := appiumObserverScript()
+	emptied.Config.Appium.Devices = []AppiumDevice{}
+	for name, tc := range map[string]struct {
+		script   *Script
+		digest   string
+		features []string
+	}{
+		"no provider":   {appiumObserverScript(), "8ec1b6e3adc39c05868a6ebe6763ab5748913f6e614096a5f0e0d8f7d915468f", []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}},
+		"an empty list": {emptied, "8ec1b6e3adc39c05868a6ebe6763ab5748913f6e614096a5f0e0d8f7d915468f", []string{FeatureDeviceTimingV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}},
+		"local":         {local, "3f3e552d9f9c1552612f4661c95ce102020f9dc6f06172efadd37da2266b826a", []string{FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1}},
+	} {
+		encoded, err := json.Marshal(tc.script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if digest := fmt.Sprintf("%x", sha256.Sum256(encoded)); digest != tc.digest {
+			t.Errorf("%s: digest = %s, want %s", name, digest, tc.digest)
+		}
+		if features := RequiredAppiumRuntimeFeatures(tc.script); !slices.Equal(features, tc.features) {
+			t.Errorf("%s: features = %v, want %v", name, features, tc.features)
+		}
+		if devices := AppiumDevices(tc.script); devices != nil {
+			t.Errorf("%s: devices = %v", name, devices)
+		}
+	}
+	other := &Script{Protocol: "http", Config: ScriptConfig{Appium: AppiumConfig{Devices: []AppiumDevice{{Name: "Pixel 8"}}}}}
+	if AppiumDevices(other) != nil || AppiumDevices(nil) != nil {
+		t.Fatal("a script that is no device observer's has a device list")
 	}
 }

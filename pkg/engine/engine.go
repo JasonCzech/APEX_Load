@@ -215,7 +215,10 @@ func New(cfg Config) (*Engine, error) {
 		return nil, fmt.Errorf("initialize data sources: %s", scrubSensitiveTextWithConfig(err.Error(), cfg.RedactionConfig))
 	}
 	if HasAllocatedParameters(cfg.Script) && isOpenWorkload(cfg.Script) {
-		return nil, fmt.Errorf("unique parameter allocation and browser session identities require a closed workload")
+		return nil, fmt.Errorf("unique parameter allocation, browser session identities and a device list require a closed workload")
+	}
+	if err := checkDeviceRange(cfg.Script, 0, cfg.VUsers); err != nil {
+		return nil, err
 	}
 	if err := ValidateParameterAllocationTopology(cfg.Script); err != nil {
 		return nil, err
@@ -577,7 +580,10 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 			break
 		}
 		bindProtocolRuntimeRedaction(vuProto, func() *RedactionConfig { return e.redaction })
-		initErr := callProtocolInit(loopCtx, vuProto, vuserProtoConfig(protoConfig, vuserID), e.redaction)
+		vuserConfig, initErr := withDeviceConfig(vuserProtoConfig(protoConfig, vuserID), e.script, vuserID)
+		if initErr == nil {
+			initErr = callProtocolInit(loopCtx, vuProto, vuserConfig, e.redaction)
+		}
 		progress := e.metrics.registerMessagingProgress(vuProto, "", e.runtimeResources)
 		if err := initErr; err != nil {
 			if loopCtx.Err() != nil {

@@ -1608,6 +1608,17 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 	if err != nil {
 		return nil, err
 	}
+	workloadShapeID := req.workloadShapeID
+	if scenario := tr.scenarios[req.ScenarioID]; scenario != nil {
+		workloadShapeID = firstNonEmpty(workloadShapeID, scenario.WorkloadShapeID)
+		markLoadShapeStages(groups, scenarioHasLoadShape("", scenario.GoalConfig))
+	}
+	markLoadShapeStages(groups, scenarioHasLoadShape(workloadShapeID, req.GoalConfig))
+	// Before the profile's own checks, which would ask for a mapping that a
+	// device group cannot have.
+	if err := validateDeviceGroupProfile(req.TrafficProfile, workloadShapeID, tr.deviceGroupEntryNamesLocked(groups, req.RuntimeSettings, revisionSource)); err != nil {
+		return nil, err
+	}
 	if req.StopAt != nil {
 		activeDur, _, stopErr := resolveCreateStopAtActiveDuration(*req.StopAt, stopAtAnchorStart, req.TerminationMode, req.StartDelay, req.ResourceBaseline, groups, req.TrafficProfile)
 		if stopErr != nil {
@@ -1839,6 +1850,9 @@ func (tr *TestRunner) buildManagedTestLocked(req CreateTestRequest, id string, s
 		return nil, err
 	}
 	if err := validateTrafficProfileCompiledGroups(req.TrafficProfile, testGroups); err != nil {
+		return nil, err
+	}
+	if err := validateDeviceGroups(req.TrafficProfile, req.GoalConfig, scenarioMode, testGroups); err != nil {
 		return nil, err
 	}
 	applyTransactionResponseTimeSLAThresholds(req.GoalConfig, testGroups, engineGroups)
@@ -2653,6 +2667,9 @@ func createTestRequestFromScenarioRevisionWithDurationFallback(req CreateTestReq
 				req.runtimeSecretReconcileErr = rejectAuthoredReservedRuntimeSecretReferences(runtimeReconcileGroupOwner(req.Groups[i].Name, i), req.Groups[i].RuntimeSettings, prior)
 			}
 			report := &runtimeReconcileReport{}
+			if source := existingManagedTestGroup(revisionSource, req.Groups[i]); source != nil {
+				report.inheritedDevices = dsl.AppiumDevices(source.script)
+			}
 			req.Groups[i].RuntimeSettings = reconcileGroupRuntimeSecretsReporting(req.Groups[i].RuntimeSettings, prior, report)
 			if err := report.err(runtimeReconcileGroupOwner(req.Groups[i].Name, i)); err != nil && req.runtimeSecretReconcileErr == nil {
 				req.runtimeSecretReconcileErr = err
@@ -2700,6 +2717,7 @@ func createGroupEntriesFromStoredScenario(scenario *StoredScenario) []CreateGrou
 			Assignment:                   cloneGeneratorAssignmentSettings(script.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(script.TransactionResponseTimeSLAMs),
 			scenarioParameterOverrides:   dsl.CloneParameterPatches(script.ParameterOverrides),
+			storedVUserCount:             true,
 		})
 	}
 	return groups
@@ -2731,6 +2749,7 @@ func createGroupEntriesFromManagedTest(test *ManagedTest) []CreateGroupEntry {
 			RuntimeSettings:              cloneRuntimeSettings(group.RuntimeSettings),
 			Assignment:                   cloneGeneratorAssignmentSettings(group.Assignment),
 			TransactionResponseTimeSLAMs: cloneFloat64Ptr(group.TransactionResponseTimeSLAMs),
+			storedVUserCount:             true,
 		})
 	}
 	return groups
@@ -3448,19 +3467,36 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 	}
 
-	role, err := normalizeGroupRole(group.Role, script.Protocol, index)
+	name := group.Name
+	if strings.TrimSpace(name) == "" {
+		name = effectiveGroupName("", script.Name, index, totalGroups)
+	}
+	groupIsOpenModel := effectiveGroupWorkloadModel(script.Script, runtimeSettings, group.RuntimeSettings) == "open"
+	devices := effectiveAppiumDevices(script.Script, runtimeSettings, group.RuntimeSettings)
+	role, err := normalizeGroupRole(deviceGroupRole(group.Role, devices), script.Protocol, index)
 	if err != nil {
 		return TestGroup{}, engine.GroupConfig{}, err
 	}
+	deviceStagesDropped := false
+	if len(devices) > 0 {
+		if group.stagesFromLoadShape && role == GroupRoleObserver && len(group.Stages) > 0 {
+			group.Stages, deviceStagesDropped = nil, true
+		}
+		if err := checkDeviceGroupEntry(index, name, group, groupIsOpenModel); err != nil {
+			return TestGroup{}, engine.GroupConfig{}, err
+		}
+	}
 
 	vusers := group.VUsers
+	if group.storedVUserCount && len(devices) > 0 {
+		vusers = 0
+	}
 	if vusers < 0 {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: vusers must be zero or greater", index)
 	}
 	if vusers > maxManagedTestVUsers {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: vusers cannot exceed %d", index, maxManagedTestVUsers)
 	}
-	groupIsOpenModel := effectiveGroupWorkloadModel(script.Script, runtimeSettings, group.RuntimeSettings) == "open"
 	allowStageTargetTPS := normalizeScenarioMode(scenarioMode) != "vuser_driven" || groupIsOpenModel
 	derivedRampUp, derivedRampDown, derivedVUsers, err := loadStageCompatibility(group.Stages, index, allowStageTargetTPS)
 	if err != nil {
@@ -3474,14 +3510,20 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		if role == GroupRoleObserver {
 			vusers = observerDefaultVUsers
 		}
+		if len(devices) > 0 {
+			vusers = len(devices)
+		}
+	}
+	if err := deviceGroupCountError(index, name, len(devices), vusers); err != nil {
+		return TestGroup{}, engine.GroupConfig{}, err
 	}
 	if vusers > maxManagedTestVUsers {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: vusers cannot exceed %d", index, maxManagedTestVUsers)
 	}
-	if role == GroupRoleObserver && vusers > observerMaxVUsers {
+	if limit := observerVUserCap(script.Protocol); role == GroupRoleObserver && vusers > limit {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf(
 			"group[%d]: observer groups are diagnostic experience canaries capped at %d VUsers (got %d); use a load-role group for load",
-			index, observerMaxVUsers, vusers)
+			index, limit, vusers)
 	}
 	rampUpValue := firstNonEmpty(group.RampUp, derivedRampUp)
 	rampDownValue := firstNonEmpty(group.RampDown, derivedRampDown)
@@ -3558,11 +3600,6 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		allowZeroVUsers = initialVUsers == 0
 	}
 
-	name := group.Name
-	if strings.TrimSpace(name) == "" {
-		name = effectiveGroupName("", script.Name, index, totalGroups)
-	}
-
 	initStrategy := strings.ToLower(strings.TrimSpace(group.InitStrategy))
 	if initStrategy == "" {
 		initStrategy = "at_runtime"
@@ -3617,6 +3654,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 		initialVUsers:                initialVUsers,
 		currentVUsers:                initialVUsers,
 		literalRuntimeIdentities:     group.literalRuntimeIdentities,
+		deviceStagesDropped:          deviceStagesDropped,
 	}
 
 	var authoredDefinition protocol.BrowserAuthoredDefinition
@@ -3896,6 +3934,11 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	if issues := launchReviewGateIssues(&scriptCopy); len(issues) > 0 && !group.preserveJMeterDraft {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: %s", index, strings.Join(issues, "; "))
 	}
+	// The list the engine will run is the authority: a count chosen from the
+	// stored script and the rows above must still fit it.
+	if err := deviceGroupCountError(index, name, len(dsl.AppiumDevices(&scriptCopy)), vusers); err != nil {
+		return TestGroup{}, engine.GroupConfig{}, err
+	}
 	if stageDriven && engine.HasAllocatedParameters(&scriptCopy) {
 		return TestGroup{}, engine.GroupConfig{}, fmt.Errorf("group[%d]: stage-driven rescaling cannot preserve unique parameter cursors or observer identities; use a fixed population with a planned ramp", index)
 	}
@@ -4041,6 +4084,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	testGroup.browserAuthoredDefinition = authoredDefinition
 	testGroup.script = &scriptCopy
 	testGroup.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(&scriptCopy)
+	testGroup.DeviceCount = len(dsl.AppiumDevices(&scriptCopy))
 	// Shard validation and the archive report read the goals the group will
 	// execute, so snapshot them after runtime overrides and schedule authority.
 	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)

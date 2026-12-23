@@ -88,6 +88,12 @@ type Appium struct {
 	// app is the app the script asks for: its capabilities, then
 	// config.appium.app (app_build.go).
 	app deviceprovider.App
+	// device is the virtual user's entry of config.appium.devices, the same
+	// for every session it opens; the zero value without a list.
+	device deviceprovider.DeviceEntry
+	// lateSessions are the session requests given up on that may still
+	// bring a session (requestSession); each closes when that is settled.
+	lateSessions []chan struct{}
 	// lost marks a session the server ended; the engine opens a new one at
 	// the next iteration (see RenewSession). lostReason is what the server
 	// said, which the steps that follow in the same iteration repeat.
@@ -176,7 +182,7 @@ func (a *Appium) Name() string { return ProtocolName }
 // RuntimeCapabilities advertises the device observer program's keys;
 // discovery does no I/O.
 func (*Appium) RuntimeCapabilities() protocol.RuntimeCapabilities {
-	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1}}
+	return protocol.RuntimeCapabilities{Available: true, Features: []string{deviceprovider.FeatureDeviceObserverV1, FeatureDeviceTimingV1, FeatureDeviceMetricsV1, FeatureDeviceLaunchV1, FeatureDeviceCrashV1, FeatureDeviceNoAnswerV1, FeatureDeviceVideoV1, FeatureDeviceLogV1, deviceprovider.FeatureDeviceCloudV1, deviceprovider.FeatureDeviceAppV1, deviceprovider.FeatureDeviceMatrixV1}}
 }
 
 // lookupProvider finds a device provider by name (tests add their own).
@@ -192,6 +198,9 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	request := deviceprovider.RequestFromConfig(config)
 	if option := deviceprovider.UnresolvedOption(request.Options); option != "" {
 		return fmt.Errorf("device provider option %s holds a reference the run could not resolve", option)
+	}
+	if a.device, err = sessionDevice(config); err != nil {
+		return err
 	}
 	a.app = deviceprovider.SessionApp(request)
 	if err := checkApp(config, request.App); err != nil {
@@ -219,6 +228,7 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	if err := protocol.ValidateTargetURL(serverURL, policyHosts); err != nil {
 		return err
 	}
+	driver.hidden = newDeviceText(a.device, provider.Name())
 	a.driver = driver
 	a.capabilities = plan.Capabilities
 	if len(a.capabilities) == 0 {
@@ -245,6 +255,23 @@ func (a *Appium) Init(ctx context.Context, config map[string]any) error {
 	a.startSampler()
 	a.startEvidenceLoop()
 	return nil
+}
+
+// sessionDevice is the virtual user's entry of the script's device list. A
+// list without an entry for it is refused: the session would open whichever
+// device the server picks, and another virtual user's may be the same.
+func sessionDevice(config map[string]any) (deviceprovider.DeviceEntry, error) {
+	entry, err := deviceprovider.DeviceEntryFromConfig(config)
+	if err != nil {
+		return entry, err
+	}
+	if entry.Index == 0 && len(deviceprovider.DevicesFromConfig(config)) > 0 {
+		return entry, errors.New("the script has a device list, but the VUser was given no device of it")
+	}
+	if field := entry.Unresolved(); field != "" {
+		return entry, fmt.Errorf("device %d of the device list: %s holds a reference the run could not resolve", entry.Index, field)
+	}
+	return entry, nil
 }
 
 // completeRecordTimeout bounds asking a device cloud's API about a session
@@ -301,10 +328,8 @@ func allowsShell(name string) bool {
 
 // openSession starts the device session the script's capabilities describe.
 func (a *Appium) openSession(ctx context.Context) error {
-	sessionCtx, cancel := context.WithTimeout(ctx, a.sessionTimeout)
-	defer cancel()
 	requested := time.Now()
-	session, capabilities, err := a.driver.newSession(sessionCtx, a.capabilities)
+	session, capabilities, err := a.requestSession(ctx)
 	if err != nil {
 		if app := deviceprovider.AppRefLabel(a.app.Ref); app != "" {
 			// A reference the cloud or server no longer has is the usual
@@ -323,7 +348,7 @@ func (a *Appium) openSession(ctx context.Context) error {
 	a.beginDeviceLog(requested)
 	if a.provider != nil {
 		previous := a.record
-		a.record = a.provider.Describe(session, capabilities)
+		a.record = a.provider.Describe(session, capabilities).WithDeviceEntry(a.device)
 		// The device's metric sources are found once per session; a
 		// provider's metrics API reads the new record.
 		a.probeMetrics(ctx, &a.record)
@@ -402,6 +427,9 @@ func (a *Appium) RenewSession(ctx context.Context) error {
 		case <-timer.C:
 		}
 	}
+	// A request given up on can still take the device, or end the new
+	// session on it when its own is deleted.
+	a.awaitLateSessions(ctx)
 	a.deleteAbandoned(ctx)
 	if err := a.openSession(ctx); err != nil {
 		a.renewFailures++
@@ -938,6 +966,11 @@ func (a *Appium) Teardown(ctx context.Context) error {
 	// ready only some time after the session went: it is left for
 	// CollectDeviceVideos, so waiting holds no teardown.
 	a.finishEvidence()
+	// A session that opens too late is deleted without the teardown's help,
+	// so what is left of its time goes to that last.
+	if !hardStop {
+		a.awaitLateSessions(deleteCtx)
+	}
 	return errors.Join(errs...)
 }
 
