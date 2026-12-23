@@ -977,12 +977,11 @@ func TestProbeDoesNotReaskAHungGetCurrentPackage(t *testing.T) {
 	if got := device.record.MetricSources[protocol.DeviceMetricMemPSSMB].Unavailable; !strings.Contains(got, "no app package: mobile: getCurrentPackage did not answer within the 150 ms") {
 		t.Fatalf("mem_pss_mb = %q", got)
 	}
-	var result *protocol.Result
 	for range 3 {
-		result = run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+		run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
 		sampleOnce(device)
 	}
-	result = run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
+	result := run(t, device, protocol.Action{Name: "Shot", Type: "appium_screenshot"})
 	fake.mu.Lock()
 	calls := current.calls - asked
 	fake.mu.Unlock()
