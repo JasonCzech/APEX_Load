@@ -679,6 +679,9 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	if job.Source.ElasticQuery != nil {
 		settle = job.Source.ElasticQuery.Defaults().OverlapSeconds
 	}
+	if job.Source.LogAnalytics != nil {
+		settle = job.Source.LogAnalytics.Defaults().OverlapSeconds
+	}
 	stableDelay := 50 * time.Second
 	if job.Source.Pack == monitorprovider.PackDynatrace {
 		stableDelay = time.Duration(max(60, job.Source.IntervalSeconds)) * time.Second

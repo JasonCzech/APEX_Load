@@ -148383,6 +148383,23 @@ export interface operations {
               "token_secret_name": string;
             }) | null;
             "legacy_connection_revision"?: number;
+            "log_analytics"?: ({
+              "bucket_seconds"?: number;
+              "client_id": string;
+              "client_secret_name": string;
+              "overlap_seconds"?: number;
+              "project_id": string;
+              "queries": Array<{
+                "column"?: string;
+                "filters"?: Array<Record<string, unknown>>;
+                "name": string;
+                "statistic": string;
+                "table": string;
+                "unit"?: string;
+              }>;
+              "tenant_id": string;
+              "workspace_id": string;
+            }) | null;
             "management_identity"?: ({
               "credential_ref"?: string;
               "credential_version"?: string;
@@ -148665,6 +148682,23 @@ export interface operations {
             "token_secret_name"?: string;
           }) | null;
           "legacy_connection_revision"?: number;
+          "log_analytics"?: ({
+            "bucket_seconds"?: number;
+            "client_id"?: string;
+            "client_secret_name"?: string;
+            "overlap_seconds"?: number;
+            "project_id"?: string;
+            "queries"?: Array<{
+              "column"?: string;
+              "filters"?: Array<Record<string, unknown>>;
+              "name"?: string;
+              "statistic"?: string;
+              "table"?: string;
+              "unit"?: string;
+            }>;
+            "tenant_id"?: string;
+            "workspace_id"?: string;
+          }) | null;
           "management_identity"?: ({
             "credential_ref"?: string;
             "credential_version"?: string;
@@ -148896,6 +148930,23 @@ export interface operations {
               "token_secret_name": string;
             }) | null;
             "legacy_connection_revision"?: number;
+            "log_analytics"?: ({
+              "bucket_seconds"?: number;
+              "client_id": string;
+              "client_secret_name": string;
+              "overlap_seconds"?: number;
+              "project_id": string;
+              "queries": Array<{
+                "column"?: string;
+                "filters"?: Array<Record<string, unknown>>;
+                "name": string;
+                "statistic": string;
+                "table": string;
+                "unit"?: string;
+              }>;
+              "tenant_id": string;
+              "workspace_id": string;
+            }) | null;
             "management_identity"?: ({
               "credential_ref"?: string;
               "credential_version"?: string;
@@ -149179,6 +149230,23 @@ export interface operations {
             "token_secret_name"?: string;
           }) | null;
           "legacy_connection_revision"?: number;
+          "log_analytics"?: ({
+            "bucket_seconds"?: number;
+            "client_id"?: string;
+            "client_secret_name"?: string;
+            "overlap_seconds"?: number;
+            "project_id"?: string;
+            "queries"?: Array<{
+              "column"?: string;
+              "filters"?: Array<Record<string, unknown>>;
+              "name"?: string;
+              "statistic"?: string;
+              "table"?: string;
+              "unit"?: string;
+            }>;
+            "tenant_id"?: string;
+            "workspace_id"?: string;
+          }) | null;
           "management_identity"?: ({
             "credential_ref"?: string;
             "credential_version"?: string;
@@ -149410,6 +149478,23 @@ export interface operations {
               "token_secret_name": string;
             }) | null;
             "legacy_connection_revision"?: number;
+            "log_analytics"?: ({
+              "bucket_seconds"?: number;
+              "client_id": string;
+              "client_secret_name": string;
+              "overlap_seconds"?: number;
+              "project_id": string;
+              "queries": Array<{
+                "column"?: string;
+                "filters"?: Array<Record<string, unknown>>;
+                "name": string;
+                "statistic": string;
+                "table": string;
+                "unit"?: string;
+              }>;
+              "tenant_id": string;
+              "workspace_id": string;
+            }) | null;
             "management_identity"?: ({
               "credential_ref"?: string;
               "credential_version"?: string;
@@ -149693,6 +149778,23 @@ export interface operations {
             "token_secret_name"?: string;
           }) | null;
           "legacy_connection_revision"?: number;
+          "log_analytics"?: ({
+            "bucket_seconds"?: number;
+            "client_id"?: string;
+            "client_secret_name"?: string;
+            "overlap_seconds"?: number;
+            "project_id"?: string;
+            "queries"?: Array<{
+              "column"?: string;
+              "filters"?: Array<Record<string, unknown>>;
+              "name"?: string;
+              "statistic"?: string;
+              "table"?: string;
+              "unit"?: string;
+            }>;
+            "tenant_id"?: string;
+            "workspace_id"?: string;
+          }) | null;
           "management_identity"?: ({
             "credential_ref"?: string;
             "credential_version"?: string;
@@ -149924,6 +150026,23 @@ export interface operations {
               "token_secret_name": string;
             }) | null;
             "legacy_connection_revision"?: number;
+            "log_analytics"?: ({
+              "bucket_seconds"?: number;
+              "client_id": string;
+              "client_secret_name": string;
+              "overlap_seconds"?: number;
+              "project_id": string;
+              "queries": Array<{
+                "column"?: string;
+                "filters"?: Array<Record<string, unknown>>;
+                "name": string;
+                "statistic": string;
+                "table": string;
+                "unit"?: string;
+              }>;
+              "tenant_id": string;
+              "workspace_id": string;
+            }) | null;
             "management_identity"?: ({
               "credential_ref"?: string;
               "credential_version"?: string;
@@ -163728,6 +163847,16 @@ export interface operations {
                   "token_secret_name": string;
                 }) | null;
                 "legacy_connection_revision"?: number;
+                "log_analytics"?: ({
+                  "bucket_seconds"?: number;
+                  "client_id": string;
+                  "client_secret_name": string;
+                  "overlap_seconds"?: number;
+                  "project_id": string;
+                  "queries": Array<Record<string, unknown>>;
+                  "tenant_id": string;
+                  "workspace_id": string;
+                }) | null;
                 "management_identity"?: ({
                   "credential_ref"?: string;
                   "credential_version"?: string;
@@ -163932,6 +164061,16 @@ export interface operations {
                   "token_secret_name": string;
                 }) | null;
                 "legacy_connection_revision"?: number;
+                "log_analytics"?: ({
+                  "bucket_seconds"?: number;
+                  "client_id": string;
+                  "client_secret_name": string;
+                  "overlap_seconds"?: number;
+                  "project_id": string;
+                  "queries": Array<Record<string, unknown>>;
+                  "tenant_id": string;
+                  "workspace_id": string;
+                }) | null;
                 "management_identity"?: ({
                   "credential_ref"?: string;
                   "credential_version"?: string;
@@ -164197,6 +164336,16 @@ export interface operations {
                   "token_secret_name": string;
                 }) | null;
                 "legacy_connection_revision"?: number;
+                "log_analytics"?: ({
+                  "bucket_seconds"?: number;
+                  "client_id": string;
+                  "client_secret_name": string;
+                  "overlap_seconds"?: number;
+                  "project_id": string;
+                  "queries": Array<Record<string, unknown>>;
+                  "tenant_id": string;
+                  "workspace_id": string;
+                }) | null;
                 "management_identity"?: ({
                   "credential_ref"?: string;
                   "credential_version"?: string;
@@ -164401,6 +164550,16 @@ export interface operations {
                   "token_secret_name": string;
                 }) | null;
                 "legacy_connection_revision"?: number;
+                "log_analytics"?: ({
+                  "bucket_seconds"?: number;
+                  "client_id": string;
+                  "client_secret_name": string;
+                  "overlap_seconds"?: number;
+                  "project_id": string;
+                  "queries": Array<Record<string, unknown>>;
+                  "tenant_id": string;
+                  "workspace_id": string;
+                }) | null;
                 "management_identity"?: ({
                   "credential_ref"?: string;
                   "credential_version"?: string;
@@ -164676,6 +164835,16 @@ export interface operations {
                   "token_secret_name": string;
                 }) | null;
                 "legacy_connection_revision"?: number;
+                "log_analytics"?: ({
+                  "bucket_seconds"?: number;
+                  "client_id": string;
+                  "client_secret_name": string;
+                  "overlap_seconds"?: number;
+                  "project_id": string;
+                  "queries": Array<Record<string, unknown>>;
+                  "tenant_id": string;
+                  "workspace_id": string;
+                }) | null;
                 "management_identity"?: ({
                   "credential_ref"?: string;
                   "credential_version"?: string;
@@ -164880,6 +165049,16 @@ export interface operations {
                   "token_secret_name": string;
                 }) | null;
                 "legacy_connection_revision"?: number;
+                "log_analytics"?: ({
+                  "bucket_seconds"?: number;
+                  "client_id": string;
+                  "client_secret_name": string;
+                  "overlap_seconds"?: number;
+                  "project_id": string;
+                  "queries": Array<Record<string, unknown>>;
+                  "tenant_id": string;
+                  "workspace_id": string;
+                }) | null;
                 "management_identity"?: ({
                   "credential_ref"?: string;
                   "credential_version"?: string;

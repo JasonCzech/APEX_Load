@@ -109,6 +109,9 @@ func (s *Server) handleMonitorSources(w http.ResponseWriter, r *http.Request) {
 	if source.Dynatrace != nil {
 		source.Dynatrace.ProjectID = project
 	}
+	if source.LogAnalytics != nil {
+		source.LogAnalytics.ProjectID = project
+	}
 	if source.Kubernetes != nil {
 		source.Kubernetes.ProjectID = project
 	}

@@ -20,7 +20,7 @@ export interface AnalysisImport {
   partition_manifest?: { partitions?: { stats?: { kind?: string; metric?: string; min_time?: string; identity?: { source: string; host: string; service: string; dimensions: Record<string, string> } } }[] }
 }
 export interface AnalysisProviderMeasurement {
-  name: 'appdynamics' | 'dynatrace' | 'prometheus' | 'elasticsearch' | 'opensearch'; mode?: string; backend_profile?: string; query_id?: string; definition_hash?: string; evaluation_step_seconds?: number; analysis_statistic?: 'avg' | 'min' | 'max'; underlying_sample_time?: string; freshness_known?: boolean; metric_id: string; catalog_path?: string; entity_ids?: Record<string, string>; display_labels?: Record<string, string>
+  name: 'appdynamics' | 'dynatrace' | 'prometheus' | 'elasticsearch' | 'opensearch' | 'azure-log-analytics'; mode?: string; backend_profile?: string; query_id?: string; definition_hash?: string; evaluation_step_seconds?: number; analysis_statistic?: 'avg' | 'min' | 'max'; underlying_sample_time?: string; freshness_known?: boolean; metric_id: string; catalog_path?: string; entity_ids?: Record<string, string>; display_labels?: Record<string, string>
   backend?: string; synthetic?: boolean
   bucket_start: string; bucket_end: string; resolution_seconds: number; statistic: string
   count?: number; sum?: number; min?: number; max?: number; settled: boolean; aggregation_eligible: boolean

@@ -51,7 +51,7 @@ func (s KubernetesSelection) Validate() error {
 
 func validateKubernetesMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
 	if m.ConnectionID == "" || m.Kubernetes == nil || m.Kubernetes.ProjectID != m.ProjectID || intervalOutside(m, d) || m.CredentialRef != "" || m.Destination != "" ||
-		m.Elastic != nil || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace != nil || m.ElasticQuery != nil || m.ExecutorMode != "direct" {
+		m.Elastic != nil || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace != nil || m.ElasticQuery != nil || m.LogAnalytics != nil || m.ExecutorMode != "direct" {
 		return errors.New("invalid Kubernetes monitor source")
 	}
 	return m.Kubernetes.Validate()

@@ -11,6 +11,7 @@ const (
 	PackElasticQuery    = "elastic-query"
 	PackElastic         = "elastic"
 	PackKubernetes      = "kubernetes"
+	PackLogAnalytics    = "azure-log-analytics"
 )
 
 // Provider names carried on metric points, diagnostics and monitor rules.
@@ -22,6 +23,7 @@ const (
 	ProviderElasticsearch = "elasticsearch"
 	ProviderOpenSearch    = "opensearch"
 	ProviderKubernetes    = "kubernetes"
+	ProviderLogAnalytics  = "azure-log-analytics"
 )
 
 // Scheduling says how a provider's collection advances.
@@ -119,6 +121,12 @@ var descriptors = map[string]Descriptor{
 		Scheduling: SchedulingPolled, Observation: ObservationSnapshot,
 		DefaultIntervalSeconds: 30, MinIntervalSeconds: 15, MaxIntervalSeconds: 3600,
 		SupportsDiagnostics: true,
+	},
+	PackLogAnalytics: {
+		Pack: PackLogAnalytics, ProviderName: ProviderLogAnalytics, Label: "Azure Log Analytics",
+		CapabilityPack: "azure-log-analytics.v1", ContractUnavailableReason: "collector_log_analytics_contract_unavailable",
+		Scheduling: SchedulingWindowed, Observation: ObservationInterval,
+		DefaultIntervalSeconds: 60, MinIntervalSeconds: 60, MaxIntervalSeconds: 3600, DefaultExecutorMode: "direct",
 	},
 	PackKubernetes: {
 		Pack: PackKubernetes, ProviderName: ProviderKubernetes, Label: "Kubernetes events",

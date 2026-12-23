@@ -99059,6 +99059,58 @@ paths:
                     legacy_connection_revision:
                       type: integer
                       format: int64
+                    log_analytics:
+                      type: object
+                      properties:
+                        bucket_seconds:
+                          type: integer
+                          format: int64
+                        client_id:
+                          type: string
+                        client_secret_name:
+                          type: string
+                        overlap_seconds:
+                          type: integer
+                          format: int64
+                        project_id:
+                          type: string
+                        queries:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              column:
+                                type: string
+                              filters:
+                                type: array
+                                items:
+                                  type: object
+                                  description: 'Go type: LogAnalyticsFilter'
+                                  additionalProperties: true
+                              name:
+                                type: string
+                              statistic:
+                                type: string
+                              table:
+                                type: string
+                              unit:
+                                type: string
+                            required:
+                              - name
+                              - statistic
+                              - table
+                        tenant_id:
+                          type: string
+                        workspace_id:
+                          type: string
+                      required:
+                        - client_id
+                        - client_secret_name
+                        - project_id
+                        - queries
+                        - tenant_id
+                        - workspace_id
+                      nullable: true
                     management_identity:
                       type: object
                       properties:
@@ -99699,6 +99751,46 @@ paths:
                 legacy_connection_revision:
                   type: integer
                   format: int64
+                log_analytics:
+                  type: object
+                  properties:
+                    bucket_seconds:
+                      type: integer
+                      format: int64
+                    client_id:
+                      type: string
+                    client_secret_name:
+                      type: string
+                    overlap_seconds:
+                      type: integer
+                      format: int64
+                    project_id:
+                      type: string
+                    queries:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          column:
+                            type: string
+                          filters:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                          name:
+                            type: string
+                          statistic:
+                            type: string
+                          table:
+                            type: string
+                          unit:
+                            type: string
+                    tenant_id:
+                      type: string
+                    workspace_id:
+                      type: string
+                  nullable: true
                 management_identity:
                   type: object
                   properties:
@@ -100275,6 +100367,57 @@ paths:
                   legacy_connection_revision:
                     type: integer
                     format: int64
+                  log_analytics:
+                    type: object
+                    properties:
+                      bucket_seconds:
+                        type: integer
+                        format: int64
+                      client_id:
+                        type: string
+                      client_secret_name:
+                        type: string
+                      overlap_seconds:
+                        type: integer
+                        format: int64
+                      project_id:
+                        type: string
+                      queries:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            column:
+                              type: string
+                            filters:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            name:
+                              type: string
+                            statistic:
+                              type: string
+                            table:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - name
+                            - statistic
+                            - table
+                      tenant_id:
+                        type: string
+                      workspace_id:
+                        type: string
+                    required:
+                      - client_id
+                      - client_secret_name
+                      - project_id
+                      - queries
+                      - tenant_id
+                      - workspace_id
+                    nullable: true
                   management_identity:
                     type: object
                     properties:
@@ -100915,6 +101058,46 @@ paths:
                 legacy_connection_revision:
                   type: integer
                   format: int64
+                log_analytics:
+                  type: object
+                  properties:
+                    bucket_seconds:
+                      type: integer
+                      format: int64
+                    client_id:
+                      type: string
+                    client_secret_name:
+                      type: string
+                    overlap_seconds:
+                      type: integer
+                      format: int64
+                    project_id:
+                      type: string
+                    queries:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          column:
+                            type: string
+                          filters:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                          name:
+                            type: string
+                          statistic:
+                            type: string
+                          table:
+                            type: string
+                          unit:
+                            type: string
+                    tenant_id:
+                      type: string
+                    workspace_id:
+                      type: string
+                  nullable: true
                 management_identity:
                   type: object
                   properties:
@@ -101491,6 +101674,57 @@ paths:
                   legacy_connection_revision:
                     type: integer
                     format: int64
+                  log_analytics:
+                    type: object
+                    properties:
+                      bucket_seconds:
+                        type: integer
+                        format: int64
+                      client_id:
+                        type: string
+                      client_secret_name:
+                        type: string
+                      overlap_seconds:
+                        type: integer
+                        format: int64
+                      project_id:
+                        type: string
+                      queries:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            column:
+                              type: string
+                            filters:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            name:
+                              type: string
+                            statistic:
+                              type: string
+                            table:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - name
+                            - statistic
+                            - table
+                      tenant_id:
+                        type: string
+                      workspace_id:
+                        type: string
+                    required:
+                      - client_id
+                      - client_secret_name
+                      - project_id
+                      - queries
+                      - tenant_id
+                      - workspace_id
+                    nullable: true
                   management_identity:
                     type: object
                     properties:
@@ -102135,6 +102369,46 @@ paths:
                 legacy_connection_revision:
                   type: integer
                   format: int64
+                log_analytics:
+                  type: object
+                  properties:
+                    bucket_seconds:
+                      type: integer
+                      format: int64
+                    client_id:
+                      type: string
+                    client_secret_name:
+                      type: string
+                    overlap_seconds:
+                      type: integer
+                      format: int64
+                    project_id:
+                      type: string
+                    queries:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          column:
+                            type: string
+                          filters:
+                            type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                          name:
+                            type: string
+                          statistic:
+                            type: string
+                          table:
+                            type: string
+                          unit:
+                            type: string
+                    tenant_id:
+                      type: string
+                    workspace_id:
+                      type: string
+                  nullable: true
                 management_identity:
                   type: object
                   properties:
@@ -102711,6 +102985,57 @@ paths:
                   legacy_connection_revision:
                     type: integer
                     format: int64
+                  log_analytics:
+                    type: object
+                    properties:
+                      bucket_seconds:
+                        type: integer
+                        format: int64
+                      client_id:
+                        type: string
+                      client_secret_name:
+                        type: string
+                      overlap_seconds:
+                        type: integer
+                        format: int64
+                      project_id:
+                        type: string
+                      queries:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            column:
+                              type: string
+                            filters:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                            name:
+                              type: string
+                            statistic:
+                              type: string
+                            table:
+                              type: string
+                            unit:
+                              type: string
+                          required:
+                            - name
+                            - statistic
+                            - table
+                      tenant_id:
+                        type: string
+                      workspace_id:
+                        type: string
+                    required:
+                      - client_id
+                      - client_secret_name
+                      - project_id
+                      - queries
+                      - tenant_id
+                      - workspace_id
+                    nullable: true
                   management_identity:
                     type: object
                     properties:
@@ -711222,6 +711547,39 @@ paths:
                             legacy_connection_revision:
                               type: integer
                               format: int64
+                            log_analytics:
+                              type: object
+                              properties:
+                                bucket_seconds:
+                                  type: integer
+                                  format: int64
+                                client_id:
+                                  type: string
+                                client_secret_name:
+                                  type: string
+                                overlap_seconds:
+                                  type: integer
+                                  format: int64
+                                project_id:
+                                  type: string
+                                queries:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: LogAnalyticsQuery'
+                                    additionalProperties: true
+                                tenant_id:
+                                  type: string
+                                workspace_id:
+                                  type: string
+                              required:
+                                - client_id
+                                - client_secret_name
+                                - project_id
+                                - queries
+                                - tenant_id
+                                - workspace_id
+                              nullable: true
                             management_identity:
                               type: object
                               properties:
@@ -711798,6 +712156,39 @@ paths:
                             legacy_connection_revision:
                               type: integer
                               format: int64
+                            log_analytics:
+                              type: object
+                              properties:
+                                bucket_seconds:
+                                  type: integer
+                                  format: int64
+                                client_id:
+                                  type: string
+                                client_secret_name:
+                                  type: string
+                                overlap_seconds:
+                                  type: integer
+                                  format: int64
+                                project_id:
+                                  type: string
+                                queries:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: LogAnalyticsQuery'
+                                    additionalProperties: true
+                                tenant_id:
+                                  type: string
+                                workspace_id:
+                                  type: string
+                              required:
+                                - client_id
+                                - client_secret_name
+                                - project_id
+                                - queries
+                                - tenant_id
+                                - workspace_id
+                              nullable: true
                             management_identity:
                               type: object
                               properties:
@@ -712455,6 +712846,39 @@ paths:
                             legacy_connection_revision:
                               type: integer
                               format: int64
+                            log_analytics:
+                              type: object
+                              properties:
+                                bucket_seconds:
+                                  type: integer
+                                  format: int64
+                                client_id:
+                                  type: string
+                                client_secret_name:
+                                  type: string
+                                overlap_seconds:
+                                  type: integer
+                                  format: int64
+                                project_id:
+                                  type: string
+                                queries:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: LogAnalyticsQuery'
+                                    additionalProperties: true
+                                tenant_id:
+                                  type: string
+                                workspace_id:
+                                  type: string
+                              required:
+                                - client_id
+                                - client_secret_name
+                                - project_id
+                                - queries
+                                - tenant_id
+                                - workspace_id
+                              nullable: true
                             management_identity:
                               type: object
                               properties:
@@ -713031,6 +713455,39 @@ paths:
                             legacy_connection_revision:
                               type: integer
                               format: int64
+                            log_analytics:
+                              type: object
+                              properties:
+                                bucket_seconds:
+                                  type: integer
+                                  format: int64
+                                client_id:
+                                  type: string
+                                client_secret_name:
+                                  type: string
+                                overlap_seconds:
+                                  type: integer
+                                  format: int64
+                                project_id:
+                                  type: string
+                                queries:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: LogAnalyticsQuery'
+                                    additionalProperties: true
+                                tenant_id:
+                                  type: string
+                                workspace_id:
+                                  type: string
+                              required:
+                                - client_id
+                                - client_secret_name
+                                - project_id
+                                - queries
+                                - tenant_id
+                                - workspace_id
+                              nullable: true
                             management_identity:
                               type: object
                               properties:
@@ -713708,6 +714165,39 @@ paths:
                             legacy_connection_revision:
                               type: integer
                               format: int64
+                            log_analytics:
+                              type: object
+                              properties:
+                                bucket_seconds:
+                                  type: integer
+                                  format: int64
+                                client_id:
+                                  type: string
+                                client_secret_name:
+                                  type: string
+                                overlap_seconds:
+                                  type: integer
+                                  format: int64
+                                project_id:
+                                  type: string
+                                queries:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: LogAnalyticsQuery'
+                                    additionalProperties: true
+                                tenant_id:
+                                  type: string
+                                workspace_id:
+                                  type: string
+                              required:
+                                - client_id
+                                - client_secret_name
+                                - project_id
+                                - queries
+                                - tenant_id
+                                - workspace_id
+                              nullable: true
                             management_identity:
                               type: object
                               properties:
@@ -714284,6 +714774,39 @@ paths:
                             legacy_connection_revision:
                               type: integer
                               format: int64
+                            log_analytics:
+                              type: object
+                              properties:
+                                bucket_seconds:
+                                  type: integer
+                                  format: int64
+                                client_id:
+                                  type: string
+                                client_secret_name:
+                                  type: string
+                                overlap_seconds:
+                                  type: integer
+                                  format: int64
+                                project_id:
+                                  type: string
+                                queries:
+                                  type: array
+                                  items:
+                                    type: object
+                                    description: 'Go type: LogAnalyticsQuery'
+                                    additionalProperties: true
+                                tenant_id:
+                                  type: string
+                                workspace_id:
+                                  type: string
+                              required:
+                                - client_id
+                                - client_secret_name
+                                - project_id
+                                - queries
+                                - tenant_id
+                                - workspace_id
+                              nullable: true
                             management_identity:
                               type: object
                               properties:

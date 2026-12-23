@@ -23,16 +23,17 @@ See [setup and operation](PROMETHEUS_MONITORING.md) and the archived specificati
 
 ## Governed provider registry
 
-Dynatrace, Elasticsearch, Prometheus query and Kubernetes event sources share the durable provider pipeline. Each one's contract is a descriptor in `pkg/monitorprovider/registry.go`, and the controller adds its ingestion, direct-collection, grant and submission hooks in `pkg/api/provider_monitoring.go`. Code dispatches through the registry; a test fails if any other Go source compares a provider name.
+Dynatrace, Elasticsearch, Prometheus query, Azure Log Analytics and Kubernetes event sources share the durable provider pipeline. Each one's contract is a descriptor in `pkg/monitorprovider/registry.go`, and the controller adds its ingestion, direct-collection, grant and submission hooks in `pkg/api/provider_monitoring.go`. Code dispatches through the registry; a test fails if any other Go source compares a provider name.
 
 | Provider | Source pack | Scheduling | Observation | Default / minimum interval | Collector key |
 | --- | --- | --- | --- | --- | --- |
 | Dynatrace | `dynatrace` | Cursor: resumable queries under scan budgets | Interval buckets | 60 s / 60 s | Required |
 | Prometheus query | `prometheus-query` | Polled at a fixed interval | Snapshot evaluations | 30 s / 15 s | Required when `auth_type` is `basic`, `bearer`, or `azure` (`service_principal`), or when `mtls: true` (unsealed only for `auth_type: none` or ambient Azure identity without mTLS) |
 | Elasticsearch query | `elastic-query` | Windowed, re-reading a five-minute overlap | Interval buckets | 60 s / 30 s | Not used (controller only; native `elastic` collector sources require a collector key) |
+| Azure Log Analytics | `azure-log-analytics` | Windowed, re-reading a five-minute overlap | Interval buckets | 60 s / 60 s | Not used (controller only) |
 | Kubernetes events | `kubernetes` | Windowed, re-reading two minutes | Events (no metric points) | 60 s / 30 s | Not used (controller only) |
 
-Intervals may go up to 3,600 seconds. Dynatrace and Kubernetes default to direct execution. The registry marks Dynatrace and Elasticsearch query as trace-lookup providers: Dynatrace sources look up exemplar trace IDs, while Elasticsearch lookups run in the legacy ELK capture. An `elastic-query` search reserves room for a trace lookup but does not yet send exemplar trace IDs. Collectors must advertise the provider's capability (`elastic-query.v1`, `dynatrace.v1` or `prometheus-query.v1`); a job whose collector lacks it records that provider's `collector_*_contract_unavailable` coverage reason.
+Intervals may go up to 3,600 seconds. Dynatrace, Azure Log Analytics and Kubernetes default to direct execution. The registry marks Dynatrace and Elasticsearch query as trace-lookup providers: Dynatrace sources look up exemplar trace IDs, while Elasticsearch lookups run in the legacy ELK capture. An `elastic-query` search reserves room for a trace lookup but does not yet send exemplar trace IDs. Collectors must advertise the provider's capability (`elastic-query.v1`, `dynatrace.v1` or `prometheus-query.v1`); a job whose collector lacks it records that provider's `collector_*_contract_unavailable` coverage reason.
 
 ### Provider qualification
 
@@ -55,6 +56,7 @@ qualification succeeds, then regenerate the table with
 <!-- provider-qualification:begin -->
 | Provider | Capability | Status | Qualified on |
 | --- | --- | --- | --- |
+| Azure Log Analytics | metrics | fixture-tested | — |
 | Dynatrace | metrics | fixture-tested | — |
 | Dynatrace | diagnostics | fixture-tested | — |
 | Dynatrace | grail queries | fixture-tested | — |
@@ -507,8 +509,9 @@ without links and with `links_unavailable`.
   `container_oom_events_total` (see [Prometheus monitoring](PROMETHEUS_MONITORING.md)).
 - **Kubernetes events** (evictions, node conditions, scheduling, rollouts) come
   from the `kubernetes` source (see Kubernetes events below).
+- **Azure Log Analytics** counts and statistics come from the
+  `azure-log-analytics` source (see Azure Log Analytics below).
 - **Not yet built**, each needing its own short spec first:
-  - bounded Azure Log Analytics queries;
   - an IBM MQ PCF queue-depth reader on the messaging management pipeline.
 
 ### Collector specifications
@@ -615,6 +618,54 @@ A source is created through the API; the dashboard has no form for it:
 ```json
 {"pack": "kubernetes", "name": "Shop cluster events", "enabled": true, "connection_id": "<registered cluster>",
  "kubernetes": {"namespaces": ["shop", "default"], "token_secret_name": "shop-events-token"}}
+```
+
+#### Azure Log Analytics
+
+- **Purpose.** Bucketed counts and statistics of log rows (exceptions, slow
+  requests, throttled calls) beside the load, for services whose signals are in
+  a Log Analytics workspace and not in Azure Monitor metrics.
+- **Transport.** One `POST /v1/workspaces/<id>/query` per query to
+  `https://api.loganalytics.io`, from the controller. Only that host and
+  `login.microsoftonline.com` are contacted, at public addresses, and no redirect
+  is followed. Sovereign clouds and Private Link are not supported.
+- **Credential.** The project's own Entra application: `tenant_id`, `client_id`
+  and the name of the project secret with its client secret. It needs **Log
+  Analytics Reader** on the workspace. The controller's own managed or workload
+  identity is not offered, because any project could then read whatever that
+  identity can. The collector's `azure-monitor` pack does use such an identity,
+  approved on the collector's host; it is not used here because a collector's
+  points cannot be revised, and log rows arrive minutes late.
+- **Queries.** At most eight, each a table, up to eight filters, and `count` or
+  the `sum`, `avg`, `min`, `max` or `p95` of one numeric column. The controller
+  writes the KQL from these; no query text is accepted, so a source cannot
+  return a row's text, join another workspace or run a command. Every query
+  ends in one number per bucket.
+- **Buckets.** 60 seconds or more, whole ones only: the bucket the run starts or
+  ends in is left out. No rows is a count of 0, and nothing for a statistic. The
+  last five minutes (`overlap_seconds`) are read again at each poll, and after
+  the load ends until they have settled, so late rows correct their bucket.
+- **Bounds.** 120 buckets per poll, 45 seconds per poll, 1 MiB per response.
+- **Failure.** A query that is refused, throttled or answered in part is
+  `unavailable` by itself, with the HTTP status and not the server's text. It is
+  read again from where it failed while that is within one poll's buckets, and
+  after that its missed buckets stay missing (a coverage warning).
+- **Root cause.** The series are interval gauges named by the query. A query's
+  name says what it measures only through its words; record an
+  `rca_metric_kind` decision where they do not.
+- **Cost.** Each poll scans the tables' last five minutes at least. On Basic and
+  Auxiliary tables that is charged by volume.
+- **Qualification.** Fixture-tested only
+  (`docs/qa/qualification/azure-log-analytics.json`).
+
+A source is created through the API; the dashboard has no form for it:
+
+```json
+{"pack": "azure-log-analytics", "name": "Shop logs", "enabled": true,
+ "log_analytics": {"workspace_id": "<GUID>", "tenant_id": "<GUID>", "client_id": "<GUID>", "client_secret_name": "shop-logs-secret",
+  "queries": [
+   {"name": "shop.exceptions", "table": "AppExceptions", "statistic": "count", "filters": [{"column": "AppRoleName", "operator": "==", "value": "checkout"}]},
+   {"name": "shop.request_ms", "table": "AppRequests", "statistic": "p95", "column": "DurationMs", "unit": "ms"}]}}
 ```
 
 ### Messaging trace carriers

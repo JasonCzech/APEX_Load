@@ -130,6 +130,7 @@ type MonitorSource struct {
 	Dynatrace                *dynatrace.Selection                  `json:"dynatrace,omitempty"`
 	ElasticQuery             *ElasticQuerySelection                `json:"elastic_query,omitempty"`
 	Kubernetes               *KubernetesSelection                  `json:"kubernetes,omitempty"`
+	LogAnalytics             *LogAnalyticsSelection                `json:"log_analytics,omitempty"`
 }
 
 type MonitorBinding struct {
@@ -704,7 +705,7 @@ func (m MonitorSource) Validate() error {
 		return errors.New("invalid legacy connection revision")
 	}
 	if m.ManagementScope != nil || m.ManagementIdentity != nil {
-		if m.Prometheus != nil || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.ExecutorMode != "" || m.ConnectionID != "" {
+		if m.Prometheus != nil || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil || m.ExecutorMode != "" || m.ConnectionID != "" {
 			return errors.New("management source cannot include provider query configuration")
 		}
 		return validateManagementMonitorSource(m)
@@ -723,7 +724,7 @@ func (m MonitorSource) Validate() error {
 	if provider, governed := monitorprovider.Lookup(m.Pack); governed {
 		return monitorSourceValidators[provider.Pack](m, provider)
 	}
-	if m.ExecutorMode == "direct" || m.ConnectionID != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil {
+	if m.ExecutorMode == "direct" || m.ConnectionID != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("provider fields require a governed provider pack")
 	}
 	if m.IntervalSeconds < 1 || m.IntervalSeconds > 3600 {
@@ -1096,6 +1097,7 @@ var monitorSourceValidators = map[string]func(MonitorSource, monitorprovider.Des
 	monitorprovider.PackDynatrace:       validateDynatraceMonitorSource,
 	monitorprovider.PackElasticQuery:    validateElasticMonitorSource,
 	monitorprovider.PackKubernetes:      validateKubernetesMonitorSource,
+	monitorprovider.PackLogAnalytics:    validateLogAnalyticsMonitorSource,
 	"elastic":                           validateExpandedElasticMonitorSource,
 }
 
@@ -1114,21 +1116,21 @@ func intervalOutside(m MonitorSource, d monitorprovider.Descriptor) bool {
 }
 
 func validatePrometheusMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
-	if m.ConnectionID == "" || m.Prometheus == nil || m.Prometheus.ProjectID != m.ProjectID || m.Prometheus.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil {
+	if m.ConnectionID == "" || m.Prometheus == nil || m.Prometheus.ProjectID != m.ProjectID || m.Prometheus.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("invalid Prometheus query source")
 	}
 	return nil
 }
 
 func validateDynatraceMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
-	if m.ConnectionID == "" || m.Dynatrace == nil || m.Dynatrace.ProjectID != m.ProjectID || m.Dynatrace.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace.Cursor != "" || m.Dynatrace.QueryOffset != 0 || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil {
+	if m.ConnectionID == "" || m.Dynatrace == nil || m.Dynatrace.ProjectID != m.ProjectID || m.Dynatrace.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace.Cursor != "" || m.Dynatrace.QueryOffset != 0 || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("invalid Dynatrace monitor source")
 	}
 	return nil
 }
 
 func validateExpandedElasticMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
-	if m.ConnectionID == "" || m.Elastic == nil || m.Elastic.ProjectID != m.ProjectID || m.Elastic.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Prometheus != nil || m.ElasticQuery != nil || m.Kubernetes != nil {
+	if m.ConnectionID == "" || m.Elastic == nil || m.Elastic.ProjectID != m.ProjectID || m.Elastic.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Prometheus != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("invalid Elastic monitor source")
 	}
 	return nil

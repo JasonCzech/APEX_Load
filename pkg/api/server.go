@@ -91,6 +91,8 @@ type Server struct {
 	prometheusClient   func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
 	// elasticHTTPClient replaces the allowlisted Elasticsearch query client in tests.
 	elasticHTTPClient *http.Client
+	// azureLogsHTTPClient replaces the client of Log Analytics sources in tests.
+	azureLogsHTTPClient *http.Client
 	// confluenceTestAllowLoopbackTLS permits dialing 127.0.0.1 HTTPS mock servers
 	// inside unit/integration tests while still running full certificate validation.
 	confluenceTestAllowLoopbackTLS bool

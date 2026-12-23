@@ -63,6 +63,11 @@ func init() {
 			PopulateGrant: populateElasticGrant, GrantUnavailable: "Elasticsearch query sources run in the controller", ContractLabel: "Elasticsearch query",
 			ValidateSubmission: validateElasticSubmission,
 		}),
+		monitorprovider.PackLogAnalytics: describe(monitorprovider.PackLogAnalytics, providerDescriptor{
+			Ingest: (*Server).ingestLogAnalyticsBatch, CollectDirect: (*Server).collectDirectLogAnalytics,
+			PopulateGrant: populateLogAnalyticsGrant, GrantUnavailable: "Log Analytics sources run in the controller", ContractLabel: "Azure Log Analytics",
+			ValidateSubmission: validateLogAnalyticsSubmission,
+		}),
 		monitorprovider.PackKubernetes: describe(monitorprovider.PackKubernetes, providerDescriptor{
 			Ingest: (*Server).ingestKubernetesBatch, CollectDirect: (*Server).collectDirectKubernetes,
 			PopulateGrant: populateKubernetesGrant, GrantUnavailable: "Kubernetes event sources run in the controller", ContractLabel: "Kubernetes events",
