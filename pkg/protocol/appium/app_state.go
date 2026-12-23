@@ -423,6 +423,8 @@ func simctlAppControl(args map[string]any) (appControl, string) {
 	switch command {
 	case "launch":
 		return appOpens, named(0)
+	case "openurl":
+		return appOpens, ""
 	case "terminate", "uninstall":
 		return appCloses, named(0)
 	case "install":

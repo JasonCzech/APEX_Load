@@ -604,8 +604,10 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
-	if err == nil {
-		result.ExcludedTime += a.awaitAppOpening(ctx, action, timing.sent)
+	if commandErr == nil && opensApp(action) && !errors.Is(err, errAppStopped) && !isSessionGone(err) {
+		// Also after a wait for its screen that failed: the next step may
+		// run all the same.
+		result.ExcludedTime += a.awaitAppOpening(ctx, timing.answered)
 	}
 	// Where the step's measured time starts: its command went out after the
 	// element lookup and any launch preparation.

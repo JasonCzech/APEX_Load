@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,10 +33,10 @@ const (
 	// 0.3 s, and the old one's are gone by 0.6 s after the tap (measured on a
 	// simulator), so one hit does not show that the element is there to stay.
 	readyConfirmPause = 500 * time.Millisecond
-	// appOpeningPause is how long after a command that brings an app to the
-	// front was sent the next step may start. While the app zooms open its
-	// elements are found at their final places, but a tap lands elsewhere:
-	// taps sent up to 0.15 s after a warm launch hit another button
+	// appOpeningPause is how long after a command that brought an app to the
+	// front was answered the next command may go out. While the app zooms
+	// open its elements are found at their final places, but a tap lands
+	// elsewhere: taps sent up to 0.1 s after that answer hit another button
 	// (measured on a simulator; a real iPad gets more room).
 	appOpeningPause = time.Second
 	// idleWaitMargin is how long a step whose command ran with the idle waits
@@ -244,14 +245,15 @@ func (a *Appium) lookBefore(ctx context.Context, using, target string) (there, a
 	return err == nil, err == nil || errors.Is(err, errNoSuchElement)
 }
 
-// awaitAppOpening waits, after a step on XCUITest that brought an app to the
-// front, until its opening animation is over, and returns how long that took.
-func (a *Appium) awaitAppOpening(ctx context.Context, action *protocol.Action, sent time.Time) time.Duration {
-	if sent.IsZero() || !a.xcuitest() || !opensApp(action) {
+// awaitAppOpening waits, after a command on XCUITest that brought an app to
+// the front, until its opening animation is over, and returns how long that
+// took. answered is when the command was answered.
+func (a *Appium) awaitAppOpening(ctx context.Context, answered time.Time) time.Duration {
+	if answered.IsZero() || !a.xcuitest() {
 		return 0
 	}
 	started := time.Now()
-	left := sent.Add(appOpeningPause).Sub(started)
+	left := answered.Add(appOpeningPause).Sub(started)
 	if left <= 0 {
 		return 0
 	}
@@ -260,14 +262,27 @@ func (a *Appium) awaitAppOpening(ctx context.Context, action *protocol.Action, s
 	return time.Since(started)
 }
 
-// opensApp reports a step whose command brings an app to the front.
+// opensApp reports a step whose command leaves an app opening in front, one
+// it only sent to the background for some seconds included.
 func opensApp(action *protocol.Action) bool {
 	switch strings.ToLower(strings.TrimSpace(action.Type)) {
 	case launchStep, "appium_activate_app":
 		return true
 	}
-	control, _ := executedAppControl(action)
-	return control == appOpens
+	switch control, _ := executedAppControl(action); control {
+	case appOpens:
+		return true
+	case appHides:
+		args, _ := action.Params["args"].(map[string]any)
+		return mobileCommand(stringParam(action, "script")) == "mobile: backgroundApp" && positiveNumber(args["seconds"])
+	}
+	return false
+}
+
+// positiveNumber reports a number above 0, as a script or its data gives it.
+func positiveNumber(value any) bool {
+	number, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(value)), 64)
+	return err == nil && number > 0
 }
 
 // readXCUIScreen reads the screen a stable settle compares: lean, or whole

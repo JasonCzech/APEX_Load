@@ -1041,44 +1041,69 @@ func TestAndroidSessionGetsNoXCUITestCommand(t *testing.T) {
 }
 
 // While an app zooms open its elements are found but a tap misses them: the
-// next step waits, and no measured time includes the wait.
+// next command waits, and no measured time includes the wait.
 func TestIOSNextStepWaitsForAnOpenedApp(t *testing.T) {
-	execute := func(script string) protocol.Action {
-		return protocol.Action{Type: "appium_execute", Params: map[string]any{"script": script, "args": map[string]any{"bundleId": shopApp}}}
+	execute := func(script string, args map[string]any) protocol.Action {
+		return protocol.Action{Type: "appium_execute", Params: map[string]any{"script": script, "args": args}}
 	}
+	launch := func(mode string) protocol.Action {
+		action := launchAction(mode)
+		action.Target = "Search"
+		return action
+	}
+	app := map[string]any{"bundleId": shopApp}
+	missed := protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp, "ready": "Results", "timeout_ms": float64(200)}}
 	for name, test := range map[string]struct {
-		action protocol.Action
-		waits  bool
+		action        protocol.Action
+		waits, failed bool
 	}{
-		"launch":     {launchAction(LaunchWarm), true},
-		"activate":   {protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp}}, true},
-		"execute":    {execute("mobile:activateApp"), true},
-		"background": {execute("mobile: backgroundApp"), false},
+		"warm launch":      {action: launch(LaunchWarm), waits: true},
+		"cold launch":      {action: launch(LaunchCold), waits: true},
+		"activate":         {action: protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp}}, waits: true},
+		"screen not shown": {action: missed, waits: true, failed: true},
+		"execute":          {action: execute("mobile:activateApp", app), waits: true},
+		"deep link":        {action: execute("mobile: deepLink", map[string]any{"url": "shop://cart"}), waits: true},
+		"simctl openurl":   {action: execute("mobile: simctl", map[string]any{"command": "openurl", "args": []any{"shop://cart"}}), waits: true},
+		"back in 5 s":      {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(5)}), waits: true},
+		"background":       {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(-1)})},
+		"background bare":  {action: execute("mobile: backgroundApp", nil)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeAppium{launch: &fakeLaunch{state: appStateBackground}}
+			fake := &fakeAppium{launch: &fakeLaunch{state: appStateBackground}, readyAfter: 1_000_000, xcui: fakeXCUITest{waits: noXCUIWaits()}}
 			device := startShop(t, fake, nil)
 			result, wall := timedRun(t, device, test.action)
-			if !result.Success || result.Duration > appOpeningPause/2 || result.Duration+result.ExcludedTime > wall {
-				t.Fatalf("%q in %s, excluded %s of %s", result.ErrorMessage, result.Duration, result.ExcludedTime, wall)
+			if result.Success == test.failed {
+				t.Fatalf("success %v: %q", result.Success, result.ErrorMessage)
 			}
-			if waited := wall >= appOpeningPause && result.ExcludedTime >= appOpeningPause/2; waited != test.waits {
-				t.Fatalf("waited %v: excluded %s of %s", waited, result.ExcludedTime, wall)
+			// All of the wait is left out, and nothing else of the step.
+			if waited := result.ExcludedTime >= appOpeningPause-300*time.Millisecond; waited != test.waits || wall-result.Duration-result.ExcludedTime > 100*time.Millisecond || result.Duration+result.ExcludedTime > wall {
+				t.Fatalf("waited %v: %s and excluded %s of %s", waited, result.Duration, result.ExcludedTime, wall)
 			}
 		})
 	}
-	// A run that stops does not wait, and Android has no such wait.
+	// A run that stops ends the wait, and Android has none.
 	device := startShop(t, &fakeAppium{}, nil)
-	action := launchAction(LaunchWarm)
-	stopped, cancel := context.WithCancel(context.Background())
-	cancel()
-	if took := device.awaitAppOpening(stopped, &action, time.Now()); took > appOpeningPause/2 {
-		t.Fatalf("a stopped run waited %s", took)
+	stopping, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if took := device.awaitAppOpening(stopping, time.Now()); took < 40*time.Millisecond || took > appOpeningPause/2 {
+		t.Fatalf("a stopping run waited %s", took)
 	}
-	device.capabilities = map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2"}
-	device.sessionCapabilities = nil
-	if took := device.awaitAppOpening(context.Background(), &action, time.Now()); took != 0 {
+	device.capabilities, device.sessionCapabilities = map[string]any{"platformName": "Android", "appium:automationName": "UiAutomator2"}, nil
+	if took := device.awaitAppOpening(context.Background(), time.Now()); took != 0 {
 		t.Fatalf("Android waited %s", took)
+	}
+}
+
+// The app that is started again after a crash opens the same way: the step's
+// own command waits for it, outside the step's time.
+func TestIOSStepWaitsForTheRelaunchedApp(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	setStates(fake, appStateNotRunning, appStateNotRunning, appStateNotRunning, appStateForeground)
+	run(t, device, snap())
+	result, wall := timedRun(t, device, snap())
+	if !result.Success || activated(fake) != 1 || result.ExcludedTime < appOpeningPause || result.Duration > appOpeningPause/2 || result.Duration+result.ExcludedTime > wall {
+		t.Fatalf("%q after %d activations: %s and excluded %s of %s", result.ErrorMessage, activated(fake), result.Duration, result.ExcludedTime, wall)
 	}
 }
