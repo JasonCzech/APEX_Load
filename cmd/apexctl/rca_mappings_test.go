@@ -52,6 +52,8 @@ func TestRCAMappingsCommands(t *testing.T) {
 		m.Decision = decision
 		return rcaMappingDecision{ID: id, Name: "api", Revision: revision, Definition: m}
 	}
+	deleted := decided("m0", "approved", 2)
+	deleted.Deleted = true
 	pair := []string{"--dependency", s1.Dependency, "--provider", s1.Provider, "--entity-id", s1.EntityID}
 	for name, tc := range map[string]struct {
 		args      []string
@@ -69,6 +71,9 @@ func TestRCAMappingsCommands(t *testing.T) {
 		"revise the decision":  {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 4)}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"approved"},"name":"api","revision":4}`},
 		"the one in force":     {args: append([]string{"reject"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 1), decided("m2", "approved", 3)}, write: `PUT /m2  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"rejected"},"name":"api","revision":3}`},
 		"already so":           {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "approved", 2)}, output: `"m1"`},
+		"one deleted since":    {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{deleted}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"approved"},"name":"http:api.shop.local is S1"}`},
+		"beside a deleted one": {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{deleted, decided("m1", "rejected", 1)}, write: "PUT /m1"},
+		"list without deleted": {args: []string{"list"}, decisions: []rcaMappingDecision{deleted}, output: "[]"},
 		"changed since read":   {args: append([]string{"approve", "--revision", "1"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 2)}, err: "at revision 2, not 1"},
 		"changed as it saved":  {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 2)}, conflict: true, err: "revision conflict", write: "PUT /m1"},
 		"deleted since read":   {args: append([]string{"approve", "--revision", "1"}, pair...), err: "no decision to revise"},

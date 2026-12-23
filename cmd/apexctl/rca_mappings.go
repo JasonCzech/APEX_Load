@@ -55,6 +55,7 @@ type rcaMappingDecision struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Revision   int64      `json:"revision"`
+	Deleted    bool       `json:"deleted,omitempty"`
 	Definition rcaMapping `json:"definition"`
 }
 
@@ -146,7 +147,8 @@ func executeRCAMappingsCommand(ctx context.Context, args []string, out io.Writer
 	return client.decideRCAMapping(ctx, scope, pair, *revision, out)
 }
 
-// rcaMappings reads every page of a project's mapping decisions.
+// rcaMappings reads every page of a project's mapping decisions. The
+// controller lists a deleted one by its last revision; it decides nothing.
 func (c *ApiClient) rcaMappings(ctx context.Context, scope url.Values) ([]json.RawMessage, error) {
 	decisions := []json.RawMessage{}
 	for offset := 0; offset < rcaMappingsPerProject; offset += rcaMappingsPage {
@@ -159,7 +161,17 @@ func (c *ApiClient) rcaMappings(ctx context.Context, scope url.Values) ([]json.R
 		if err := json.Unmarshal(data, &page); err != nil {
 			return nil, fmt.Errorf("decode mappings: %w", err)
 		}
-		decisions = append(decisions, page...)
+		for _, row := range page {
+			var decision struct {
+				Deleted bool `json:"deleted"`
+			}
+			if err := json.Unmarshal(row, &decision); err != nil {
+				return nil, fmt.Errorf("decode mapping: %w", err)
+			}
+			if !decision.Deleted {
+				decisions = append(decisions, row)
+			}
+		}
 		if len(page) < rcaMappingsPage {
 			break
 		}
@@ -190,7 +202,7 @@ func (c *ApiClient) rcaMappingCandidate(ctx context.Context, scope url.Values, i
 			return candidate.rcaMapping, nil
 		}
 	}
-	return rcaMapping{}, fmt.Errorf("mapping candidate %q was not found; it may have been decided since, or its runs analyzed again", id)
+	return rcaMapping{}, fmt.Errorf("mapping candidate %q was not found; it may have been decided since, its runs analyzed again, or it is of a run older than the 50 last analyzed: name its pair with --dependency instead", id)
 }
 
 // decideRCAMapping saves a decision about a pair as a revision of the pair's
