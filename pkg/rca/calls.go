@@ -348,6 +348,11 @@ type dependencyFit struct {
 	note string
 }
 
+// capped lowers what a fit allows, and keeps what else is to be said of it.
+func (f dependencyFit) capped(ceiling, reason string) dependencyFit {
+	return dependencyFit{ceiling: ceiling, reason: reason, note: f.note}
+}
+
 // fit compares a change of a dependency the symptom calls with the symptom's
 // own. A dependency's series pools every call to it, so one that others call
 // too may have changed only for them.

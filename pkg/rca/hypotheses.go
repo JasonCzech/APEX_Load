@@ -178,6 +178,8 @@ type graphWalker struct {
 	generators int
 	// broad are the bound sources that cover many workloads or hosts.
 	broad map[string]int
+	// shared are the nodes that stand for more than one thing of their name.
+	shared map[string]bool
 }
 
 func newGraphWalker(g Graph) graphWalker {
@@ -212,7 +214,7 @@ func newGraphWalker(g Graph) graphWalker {
 			}
 		}
 	}
-	return graphWalker{graph: g, next: next, generators: generators, broad: walk.broad}
+	return graphWalker{graph: g, next: next, generators: generators, broad: walk.broad, shared: walk.shared}
 }
 
 // reach returns the nodes within MaxGraphHops of the start nodes.
@@ -550,6 +552,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			walks[symptom.Series] = walk
 		}
 		reached := walk.reach()
+		apart := walk.apart(reached)
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle)},
 			Available: map[string]signatures.Availability{},
@@ -721,12 +724,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				a, fits[a.ID] = dated, fit
 			}
 			if ceiling := fits[a.ID].ceiling; connected && (ceiling == "" || ceiling == ConfidenceHigh) {
-				if reason, only := walker.throughBroadSource(s, reached); only {
-					fits[a.ID] = dependencyFit{ceiling: ConfidenceMedium, reason: reason}
+				if reason, loosely := walker.looselyConnected(s, evidence, reached, apart); loosely {
+					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, reason)
 				}
 			}
 			if a.Recurring {
-				fits[a.ID] = dependencyFit{ceiling: ConfidenceLow, reason: "surges like that of " + a.Series + " kept coming back before it, so it may have nothing to do with the symptom"}
+				fits[a.ID] = fits[a.ID].capped(ConfidenceLow, "surges like that of "+a.Series+" kept coming back before it, so it may have nothing to do with the symptom")
 			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {

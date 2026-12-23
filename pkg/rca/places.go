@@ -32,15 +32,18 @@ const (
 	ProvenancePodName = "pod_name"
 )
 
-// Source binding limitations.
+// Source binding and naming limitations.
 const (
+	// LimitationSharedNames: monitor points named one workload, pod, node,
+	// service or host in several clusters or environments.
+	LimitationSharedNames            = "infrastructure_name_ambiguous"
 	LimitationSourceBindingUnmatched = "source_binding_unmatched"
 	LimitationSourceBindingBroad     = "source_binding_broad"
 )
 
 const (
-	// MaxBoundSourcePlaces is how many workloads or hosts a bound source may
-	// cover and still be taken to measure one dependency closely enough for
+	// MaxBoundSourcePlaces is how many workloads or hosts, or other labelled
+	// things where its labels name neither, a bound source may cover and still be taken to measure one dependency closely enough for
 	// high confidence.
 	MaxBoundSourcePlaces = 8
 	// maxNamedBindings bounds the sources a limitation names.
@@ -162,9 +165,35 @@ func (b *graphBuilder) bindSources(sources []GraphSource, observations []GraphOb
 		out = append(out, Limitation{Code: LimitationSourceBindingUnmatched, Detail: fmt.Sprintf("%d monitor sources are bound to a dependency the run did not record, so what they measured is not connected through the binding: %s", len(unmatched), nameBindings(unmatched))})
 	}
 	if broad = uniqueSorted(broad); len(broad) > 0 {
-		out = append(out, Limitation{Code: LimitationSourceBindingBroad, Detail: fmt.Sprintf("%d monitor sources bound to one dependency cover more than %d workloads or hosts, so the binding alone allows at most medium confidence: %s", len(broad), MaxBoundSourcePlaces, nameBindings(broad))})
+		out = append(out, Limitation{Code: LimitationSourceBindingBroad, Detail: fmt.Sprintf("%d monitor sources bound to one dependency cover more than %d workloads, hosts or other labelled things, so the binding alone allows at most medium confidence: %s", len(broad), MaxBoundSourcePlaces, nameBindings(broad))})
 	}
 	return out
+}
+
+// shareNames marks the nodes that stand for several things of one name.
+func (b *graphBuilder) shareNames(ids []string) (Limitation, bool) {
+	var named []string
+	for _, id := range ids {
+		if b.nodes[id] != nil {
+			b.shared[id] = true
+			named = append(named, id)
+		}
+	}
+	if len(named) == 0 {
+		return Limitation{}, false
+	}
+	return Limitation{Code: LimitationSharedNames, Detail: fmt.Sprintf("%d names were measured in more than one cluster or environment and cannot be told apart, so what only they connect has at most medium confidence; restrict the queries to the run's own: %s", len(named), nameBindings(uniqueSorted(named)))}, true
+}
+
+// apart is what the walk reaches without passing through, or ending at, a node
+// that stands for several things.
+func (w symptomWalk) apart(reached map[string]bool) map[string]bool {
+	if len(w.shared) == 0 {
+		return reached
+	}
+	return w.reachBy(w.start, func(id string) []string {
+		return slices.DeleteFunc(slices.Clone(w.following(id)), func(to string) bool { return w.shared[to] })
+	})
 }
 
 func nameBindings(names []string) string {
@@ -351,22 +380,34 @@ func (c placeCandidates) of(host, dependencyType string) []string {
 	return out
 }
 
-// throughBroadSource reports whether only a source that covers many workloads
-// or hosts connects a series to the symptom, and why that limits it.
-func (w graphWalker) throughBroadSource(s Series, reached map[string]bool) (string, bool) {
-	covers := 0
+// looselyConnected reports whether what connects a series to the symptom may
+// be of something else, and why that limits it: only a source that covers many
+// workloads or hosts; for an event, only its source, whose watch is as wide as
+// its scope whatever few events it saw; or only a name several things have.
+// apart is what is reached without those names.
+func (w graphWalker) looselyConnected(s Series, evidence string, reached, apart map[string]bool) (string, bool) {
+	covers, bound, shared := 0, false, ""
 	for _, n := range seriesNodes(s) {
 		n = w.graph.Resolve(n)
-		if !reached[n] {
-			continue
-		}
-		if w.broad[n] == 0 {
+		switch {
+		case !reached[n]:
+		case !apart[n]:
+			shared = n
+		case w.broad[n] > 0:
+			covers = w.broad[n]
+		case isSourceNode(n) && providerEvent(s, evidence):
+			bound = true
+		default:
 			return "", false
 		}
-		covers = w.broad[n]
 	}
-	if covers == 0 {
-		return "", false
+	switch {
+	case covers > 0:
+		return fmt.Sprintf("only its monitor source's binding connects %s, and that source covers %d workloads, hosts or other labelled things, not just this dependency's", s.ID, covers), true
+	case bound:
+		return fmt.Sprintf("only its monitor source's binding connects %s: the event names nothing this dependency is known to be, and the source watches more than what had events", s.ID), true
+	case shared != "":
+		return fmt.Sprintf("%s is connected only through names measured in more than one cluster or environment, so it may be another's", s.ID), true
 	}
-	return fmt.Sprintf("only its monitor source's binding connects %s, and that source covers %d workloads or hosts, not just this dependency's", s.ID, covers), true
+	return "", false
 }

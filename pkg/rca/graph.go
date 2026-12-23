@@ -125,6 +125,8 @@ type graphWalk struct {
 	// broad are the bound sources that cover many workloads or hosts, and how
 	// many.
 	broad map[string]int
+	// shared are the nodes that stand for more than one thing of their name.
+	shared map[string]bool
 	// offers are the mappings awaiting a decision, which nothing walks.
 	offers []mappingOffer
 }
@@ -211,8 +213,8 @@ type GraphObservation struct {
 	// values seen, and Placements says which of them belong together.
 	Infrastructure map[string][]string
 	Placements     []GraphPlacement
-	// Covers is how many workloads, or hosts where that is more, its points
-	// are of.
+	// Covers is how many workloads its points are of, or hosts where that is
+	// more, or things their labels tell apart where they name neither.
 	Covers int
 }
 
@@ -242,7 +244,10 @@ type GraphInput struct {
 	Entities        []GraphEntity
 	Relations       []GraphRelation
 	Observations    []GraphObservation
-	Mappings        []GraphMapping
+	// SharedNames are the infrastructure nodes whose name monitor points gave
+	// in more than one cluster or environment: several things, one node.
+	SharedNames []string
+	Mappings    []GraphMapping
 	// Generators are the load generators that drove the run.
 	Generators []string
 	// Limitations the caller found while collecting the evidence.
@@ -306,7 +311,8 @@ type graphBuilder struct {
 	// or a mapping, until something describes them.
 	placeholders map[string]bool
 	// broad are the bound sources that cover many workloads or hosts.
-	broad map[string]int
+	broad  map[string]int
+	shared map[string]bool
 }
 
 func (b *graphBuilder) node(n GraphNode) *GraphNode {
@@ -413,7 +419,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		budgeter = NewBudgeter(DefaultBudget, nil, nil)
 	}
 	limitations := append([]Limitation{}, input.Limitations...)
-	b := &graphBuilder{nodes: map[string]*GraphNode{}, edges: map[string]*GraphEdge{}, aliases: map[string]string{}, placeholders: map[string]bool{}, broad: map[string]int{}}
+	b := &graphBuilder{nodes: map[string]*GraphNode{}, edges: map[string]*GraphEdge{}, aliases: map[string]string{}, placeholders: map[string]bool{}, broad: map[string]int{}, shared: map[string]bool{}}
 
 	// What the run recorded: actions, the dependencies they reached and the
 	// transactions that enclosed them.
@@ -547,6 +553,9 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 	unapproved, ambiguous := b.mapDependencies(input.Mappings)
 	// After the mappings, which can name a workload.
 	b.placePods(input.Observations)
+	if limitation, ok := b.shareNames(input.SharedNames); ok {
+		limitations = append(limitations, limitation)
+	}
 	if unapproved > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationGraphUnapproved, Detail: fmt.Sprintf("%d dependencies have inferred entity matches awaiting approval; they are not used", unapproved)})
 	}
@@ -604,7 +613,7 @@ func (b *graphBuilder) driveBy(generators []string) {
 
 // walk is every used edge, whatever the stored graph keeps.
 func (b *graphBuilder) walk() *graphWalk {
-	w := &graphWalk{kinds: make(map[string]string, len(b.nodes)), aliases: map[string]string{}, broad: b.broad}
+	w := &graphWalk{kinds: make(map[string]string, len(b.nodes)), aliases: map[string]string{}, broad: b.broad, shared: b.shared}
 	for alias, target := range b.aliases {
 		if b.nodes[target] != nil {
 			w.aliases[alias] = target

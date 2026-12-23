@@ -221,3 +221,54 @@ func TestAnUnrelatedEventDoesNotCorroborateThroughItsSource(t *testing.T) {
 		t.Fatalf("%v", h.ConfidenceReasons)
 	}
 }
+
+func TestAnEventOnlyItsSourceConnectsIsNotCertain(t *testing.T) {
+	for name, c := range map[string]struct {
+		nodes      []string
+		mapped     bool
+		confidence string
+	}{
+		"of something else":          {[]string{"workload:shop/ledger"}, false, ConfidenceMedium},
+		"of the mapped dependency's": {[]string{"workload:shop/api"}, true, ConfidenceHigh},
+	} {
+		anomalies, series, input := placesFixture(7*time.Minute, "http:api.shop.local", 1, c.nodes...)
+		series[1].Kind, series[1].Events, series[1].Measures, series[1].Role = SeriesEvent, EventsRare, signatures.KindEviction, RoleCause
+		input.Observations[0].Infrastructure = map[string][]string{InfraWorkload: {"shop/ledger", "shop/api"}}
+		if c.mapped {
+			input.Mappings = []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", NodeID: "workload:shop/api", Decision: MappingApproved}}
+		}
+		graph, _ := BuildGraph(input, nil)
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		if h := hypothesisFor(hypotheses, "node_pressure"); h == nil || h.Confidence != c.confidence {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+func TestNamesOfSeveralClustersAreNotCertain(t *testing.T) {
+	for name, c := range map[string]struct {
+		service    string
+		shared     []string
+		confidence string
+	}{
+		"one cluster":        {"", nil, ConfidenceHigh},
+		"two clusters":       {"", []string{"workload:shop/api"}, ConfidenceMedium},
+		"another name's two": {"", []string{"workload:shop/ledger"}, ConfidenceHigh},
+		"bound besides":      {"http:api.shop.local", []string{"workload:shop/api"}, ConfidenceHigh},
+	} {
+		anomalies, series, input := placesFixture(7*time.Minute, c.service, 1, "pod:shop/api-0")
+		input.Observations[0].Infrastructure = map[string][]string{InfraWorkload: {"shop/api", "shop/ledger"}, InfraPod: {"shop/api-0"}}
+		input.Mappings = []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", NodeID: "workload:shop/api", Decision: MappingApproved}}
+		input.SharedNames = c.shared
+		h, limitations := placesHypothesis(t, anomalies, series, input)
+		if h.Confidence != c.confidence || hasLimitation(limitations, LimitationSharedNames) != (c.shared != nil) {
+			t.Errorf("%s: %s %v %v", name, h.Confidence, h.ConfidenceReasons, limitations)
+		}
+	}
+}
+
+func TestACeilingKeepsTheNote(t *testing.T) {
+	if fit := (dependencyFit{note: "the queue was at 95% of its maximum"}).capped(ConfidenceMedium, "broad"); fit.note == "" || fit.ceiling != ConfidenceMedium || fit.reason != "broad" {
+		t.Fatalf("%+v", fit)
+	}
+}
