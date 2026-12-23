@@ -36011,6 +36011,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "recurring"?: boolean;
                 "role"?: string;
                 "scope": string;
                 "series": string;
@@ -94374,6 +94375,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "recurring"?: boolean;
                 "role"?: string;
                 "scope": string;
                 "series": string;
@@ -94914,6 +94916,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "recurring"?: boolean;
                 "role"?: string;
                 "scope": string;
                 "series": string;
@@ -95466,6 +95469,7 @@ export interface operations {
                 "onset_uncertainty_ns": number;
                 "peak_z": number;
                 "recovered": boolean;
+                "recurring"?: boolean;
                 "role"?: string;
                 "scope": string;
                 "series": string;

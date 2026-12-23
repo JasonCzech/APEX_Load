@@ -42,6 +42,9 @@ export interface RcaAnomaly {
   scope: 'time' | 'load'
   direction: 'increase' | 'decrease'
   recovered: boolean
+  // recurring says that surges of events like this one kept coming back
+  // before it.
+  recurring?: boolean
   level: string
   effect: number
   unit: string

@@ -84,12 +84,14 @@ const (
 
 // betterDeviceBurst reports whether burst a is better evidence for the
 // symptom than b: one not following the symptom beats one that does, then
-// the stronger, then the earlier.
+// one that does not recur, then the stronger, then the earlier.
 func betterDeviceBurst(a, b, symptom Anomaly) bool {
 	aFollows, bFollows := onsetOrder(a, symptom) == signatures.Follows, onsetOrder(b, symptom) == signatures.Follows
 	switch {
 	case aFollows != bFollows:
 		return !aFollows
+	case a.Recurring != b.Recurring:
+		return b.Recurring
 	case math.Abs(a.PeakZ) != math.Abs(b.PeakZ):
 		return math.Abs(a.PeakZ) > math.Abs(b.PeakZ)
 	}
@@ -686,6 +688,9 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					continue
 				}
 				a, fits[a.ID] = dated, fit
+			}
+			if a.Recurring {
+				fits[a.ID] = dependencyFit{ceiling: ConfidenceLow, reason: "surges like that of " + a.Series + " kept coming back before it, so it may have nothing to do with the symptom"}
 			}
 			causes[a.ID] = a
 			for _, n := range seriesNodes(s) {

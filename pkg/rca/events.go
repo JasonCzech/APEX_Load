@@ -50,12 +50,10 @@ const (
 	// the series usually is.
 	eventHabitSize = 0.5
 	// A surge also comes back on a schedule, however long its period: as long
-	// after the last one of its size as that came after the one before, to
-	// within eventScheduleBuckets.
+	// after an earlier one as that came after another, to within
+	// eventScheduleBuckets. The last eventScheduleBursts are looked through.
 	eventScheduleBuckets = 2
-	// eventLoadShare of the distance between two surges is how much further
-	// into its load level one may have come for both to be the load's doing.
-	eventLoadShare = 0.25
+	eventScheduleBursts  = 100
 	// maxEventCitations bounds the events one anomaly cites by themselves.
 	maxEventCitations = 3
 	// maxUnconnectedEvents bounds the unconnected series a limitation names.
@@ -201,54 +199,55 @@ type noisyBurst struct {
 	z            float64
 }
 
-// usualBurst reports whether bursts as large as one kept coming before it, of
-// those before it in time order: the last two such in the time the habit
-// stretches cover, or on a schedule. Those that came with the load's own steps
-// are not usual, whatever their distance.
-func usualBurst(before []noisyBurst, b noisyBurst, bucket time.Duration, levels []LoadLevel) bool {
+// recurs reports whether bursts as large as one kept coming before it, of
+// those before it in time order: two in the time the habit stretches cover, or
+// on a schedule of any period. The last two evenly apart from it are one; with
+// others between, it takes three, for two of many are evenly apart by chance.
+func recurs(before []noisyBurst, b noisyBurst, bucket time.Duration) bool {
 	var alike []time.Time // latest first
-	for i := len(before) - 1; i >= 0 && len(alike) < eventHabitMin; i-- {
+	for i := len(before) - 1; i >= 0 && len(alike) < eventScheduleBursts; i-- {
 		if earlier := before[i]; earlier.excess >= b.excess*eventHabitSize && earlier.peak >= b.peak*eventHabitSize {
 			alike = append(alike, earlier.at)
 		}
 	}
-	if len(alike) < eventHabitMin || withLoad(levels, append([]time.Time{b.at}, alike...)) {
+	if len(alike) < eventHabitMin {
 		return false
 	}
 	if !alike[eventHabitMin-1].Before(b.at.Add(-eventHabitStretches * LeadMargin)) {
 		return true
 	}
-	return (b.at.Sub(alike[0]) - alike[0].Sub(alike[1])).Abs() <= eventScheduleBuckets*bucket
-}
-
-// withLoad reports whether bursts, latest first, each came in a load level of
-// its own and as long into it as the others, to within eventLoadShare of the
-// distance between the last two and at most LeadMargin: each step of the load
-// may have caused its own.
-func withLoad(levels []LoadLevel, bursts []time.Time) bool {
-	within := min(time.Duration(float64(bursts[0].Sub(bursts[1]))*eventLoadShare), LeadMargin)
-	next := len(levels)
-	var least, most time.Duration
-	for i, at := range bursts {
-		level := sort.Search(len(levels), func(j int) bool { return levels[j].Start.After(at) }) - 1
-		if level < 0 || level >= next {
-			return false
+	within := eventScheduleBuckets * bucket
+	// near is the burst closest to a time, if any is within the tolerance.
+	near := func(due time.Time) (int, bool) {
+		best := sort.Search(len(alike), func(i int) bool { return !alike[i].After(due) })
+		if best == len(alike) || best > 0 && alike[best-1].Sub(due) < due.Sub(alike[best]) {
+			best--
 		}
-		next = level
-		into := at.Sub(levels[level].Start)
-		if i == 0 {
-			least, most = into, into
-		}
-		least, most = min(least, into), max(most, into)
+		return best, alike[best].Sub(due).Abs() <= within
 	}
-	return most-least <= within
+	for i, last := range alike {
+		period := b.at.Sub(last)
+		second, has := near(last.Add(-period))
+		if !has || second <= i {
+			continue
+		}
+		if second == 1 {
+			return true
+		}
+		if third, has := near(alike[second].Add(-period)); has && third > second {
+			return true
+		}
+	}
+	return false
 }
 
 // noisyEvents judges a series of events of which some are usual. Like inRun it
 // takes the usual count from the level's first buckets, and like it ends an
 // anomaly after RecoveryBuckets back in range. A surge like those that kept
 // coming before it (a batch that logs its errors every minute, or every hour),
-// at whatever load, is not news, unless each came with a step of the load.
+// at whatever load, is marked as recurring. It stays evidence: each step of the
+// load may have caused its own, and no rule of distances tells those from a
+// schedule.
 func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 	p := o.params
 	spans := segments(s, levels)
@@ -332,8 +331,9 @@ func (o *detectOutput) noisyEvents(s Series, levels []LoadLevel) {
 	}
 	slices.SortStableFunc(had, func(a, b noisyBurst) int { return a.at.Compare(b.at) })
 	for i, b := range had {
-		if len(b.points) > 0 && !usualBurst(had[:i], b, s.Bucket, levels) {
+		if len(b.points) > 0 {
 			o.eventAnomaly(s, b.points, b.label, b.recovered, math.Round(b.excess), b.z)
+			o.anomalies[len(o.anomalies)-1].Recurring = recurs(had[:i], b, s.Bucket)
 		}
 	}
 	if short {
@@ -346,7 +346,7 @@ func providerEvent(evidence string) bool { return evidence == signatures.KindPro
 
 // bonusProviderEvent is added to a hypothesis when a provider recorded an
 // event on the entity its evidence measures, no later than the symptom: it
-// ranks it, and never makes one.
+// ranks it, and never makes one. A recurring event does not rank it.
 const bonusProviderEvent = 0.5
 
 // unconnectedEvents are the provider event series that had an event near a
@@ -436,10 +436,16 @@ func (c corroboration) cite(h *Hypothesis, r signatures.Result) {
 	if len(events) == 0 {
 		return
 	}
-	h.Score = math.Round((h.Score+bonusProviderEvent)*1000) / 1000
+	if slices.ContainsFunc(events, func(a Anomaly) bool { return !a.Recurring }) {
+		h.Score = math.Round((h.Score+bonusProviderEvent)*1000) / 1000
+	}
 	for _, a := range events {
+		reason := "the monitoring provider also recorded " + a.Series + ", no later than the symptom, on what this evidence measures"
+		if a.Recurring {
+			reason += ", though surges like it kept coming back before"
+		}
 		h.Supporting = append(h.Supporting, a.Evidence...)
-		h.ConfidenceReasons = append(h.ConfidenceReasons, "the monitoring provider also recorded "+a.Series+", no later than the symptom, on what this evidence measures")
+		h.ConfidenceReasons = append(h.ConfidenceReasons, reason)
 	}
 }
 

@@ -303,7 +303,8 @@ export function rcaSeriesPopulation(id: string): { population: 'transaction' | '
   return s.dimension === 'transaction' || s.dimension === 'action' ? { population: s.dimension, name: s.name } : null
 }
 
-export function formatRcaEffect(anomaly: Pick<RcaAnomaly, 'effect' | 'unit'>): string {
+export function formatRcaEffect(anomaly: Pick<RcaAnomaly, 'effect' | 'unit' | 'recurring'>): string {
+  if (anomaly.recurring) return `${formatRcaEffect({ effect: anomaly.effect, unit: anomaly.unit })}, recurring`
   const value = anomaly.effect
   if (!Number.isFinite(value)) return 'Not recorded'
   const sign = value > 0 ? '+' : value < 0 ? '−' : ''

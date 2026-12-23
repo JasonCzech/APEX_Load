@@ -1092,6 +1092,10 @@ func rcaRelationText(relation string) string {
 
 // rcaEffectText states an anomaly's change in its unit.
 func rcaEffectText(a rca.Anomaly) string {
+	if a.Recurring {
+		a.Recurring = false
+		return rcaEffectText(a) + ", recurring"
+	}
 	if math.IsNaN(a.Effect) || math.IsInf(a.Effect, 0) {
 		return "change not recorded"
 	}

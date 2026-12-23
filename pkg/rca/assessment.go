@@ -62,7 +62,7 @@ func EngineVersion() string {
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
 		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts,
-			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventLoadShare, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
+			eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			GeneratorMetrics, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
@@ -161,6 +161,9 @@ type Anomaly struct {
 	Scope     string `json:"scope"`
 	Direction string `json:"direction"`
 	Recovered bool   `json:"recovered"`
+	// Recurring says that surges of events like this one kept coming back
+	// before it, so on its own it is weak evidence.
+	Recurring bool `json:"recurring,omitempty"`
 	// Level labels the load level the anomaly was found at.
 	Level string `json:"level"`
 	// Effect is the anomaly's median minus the baseline median, in Unit; for

@@ -520,15 +520,18 @@ evidence.
   it (or its robust spread, when larger) plus 1, and holds at least 5; two such
   buckets in a row are an onset, or one that exceeds by twice that and holds
   10, because over hours chance alone gives single buckets that exceed. Three
-  buckets back in range end it. A burst that comes back is usual, not news: one
-  that at least two others half its size or more preceded in the last fifteen
-  minutes is no onset (`event_habit_size`). So is one on a schedule of any
-  period, a batch every hour say: it came as long after the last burst of such
-  a size as that came after the one before, to within two buckets. Bursts at
-  other loads count, and the first two of a schedule are still onsets. When the
-  three came each in a load level of its own and about as long into it (to
-  within a quarter of their distance, at most five minutes), the steps of the
-  load may have caused them, and all are onsets.
+  buckets back in range end it. A burst that keeps coming back is marked
+  `recurring`, never dropped: one that at least two others half its size or
+  more preceded in the last fifteen minutes, or one on a schedule of any
+  period, a batch every hour say. On a schedule it came as long after the last
+  burst of such a size as that came after the one before, to within two
+  buckets; with other bursts between, three before it must have been as evenly
+  apart. Bursts at other loads count, and the first two of a schedule are not
+  marked. Steps of the load that each cause a burst look the same, so those are
+  marked too from the third on. A recurring burst is weak evidence: alone it
+  supports a hypothesis at most at low confidence, which says why; beside a
+  metric it is cited without raising the score; a burst that does not recur is
+  preferred to it; and past the anomaly limit it gives way first.
   Events are counted in buckets of the run's interval, at least 10 s, wider
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs

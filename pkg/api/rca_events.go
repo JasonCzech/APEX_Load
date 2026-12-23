@@ -356,6 +356,21 @@ func (e *providerEvents) reference(source string, d monitorprovider.Diagnostic) 
 		Source: printableSource(source), Title: eventTitle(title), Link: eventLink(d.DeepLink)}
 }
 
+// eventLogIdentity is what one source's log is known by. An ID made without a
+// document (Grail's, of the query, time and text) is the same for what
+// different entities or environments logged; repeatedContent finds which of
+// those are one.
+func eventLogIdentity(source string, d monitorprovider.Diagnostic) string {
+	if d.DocumentID != "" {
+		return "document\x00" + d.DocumentID
+	}
+	parts := []string{"id", source, d.ID}
+	for _, key := range slices.Sorted(maps.Keys(d.EntityIDs)) {
+		parts = append(parts, key, d.EntityIDs[key])
+	}
+	return strings.Join(parts, "\x00")
+}
+
 // eventTitle is a title anyone may have written, fit to publish: one line,
 // without invisible characters or bare tokens, and bounded.
 func eventTitle(title string) string {
@@ -489,11 +504,7 @@ func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagn
 		return
 	}
 	// Two of a source's queries can match one document, under IDs of their own.
-	identity := "id\x00" + d.ID
-	if d.DocumentID != "" {
-		identity = "document\x00" + d.DocumentID
-	}
-	if id := eventHash(provider, d.Index, identity); e.ids[id] {
+	if id := eventHash(provider, d.Index, eventLogIdentity(source, d)); e.ids[id] {
 		e.repeated++
 		return
 	} else if len(e.ids) < maxEventLogsSeen {
@@ -533,7 +544,11 @@ func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagn
 	logs.total++
 	if cell.first == nil && e.refs < rca.MaxEventRecords {
 		e.refs++
-		cell.first = &rca.SeriesEventRecord{At: d.TimestampUTC.UTC(), Ref: e.reference(source, d)}
+		ref := e.reference(source, d)
+		if d.DocumentID == "" {
+			ref.ID = "event-" + sha256BytesHex([]byte(eventLogIdentity(source, d)))[:16]
+		}
+		cell.first = &rca.SeriesEventRecord{At: d.TimestampUTC.UTC(), Ref: ref}
 	}
 }
 

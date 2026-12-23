@@ -279,7 +279,11 @@ func TestRCAErrorLogsWithoutADocumentCountOnce(t *testing.T) {
 		"two environments":               {[]monitorprovider.Diagnostic{from("one", nowhere("1")), from("two", nowhere("2"))}, 2},
 		"two environments' services":     {[]monitorprovider.Diagnostic{from("one", withheld("a", "1")), from("two", withheld("b", "1"))}, 2},
 		"two sources of one environment": {[]monitorprovider.Diagnostic{from("one", grail("a", "1", "S-1", "refused", 1200)), from("two", grail("b", "1", "S-1", "refused", 1200))}, 1},
-		"withheld documents":             {[]monitorprovider.Diagnostic{withheld("a", "1"), withheld("a", "2"), withheld("b", "1"), withheld("b", "2"), withheld("b", "3")}, 3},
+		// As Grail's IDs are: one for a query's logs of one time and text.
+		"hosts one query returns":       {[]monitorprovider.Diagnostic{on(grail("errors", "1", "S-1", "refused", 1200), "H-A"), on(grail("errors", "1", "S-1", "refused", 1200), "H-B"), on(grail("errors", "1", "S-1", "refused", 1200), "H-B")}, 2},
+		"one query of two environments": {[]monitorprovider.Diagnostic{from("one", nowhere("1")), from("two", nowhere("1"))}, 2},
+		"one query of two sources":      {[]monitorprovider.Diagnostic{from("one", grail("a", "1", "S-1", "refused", 1200)), from("two", grail("a", "1", "S-1", "refused", 1200))}, 1},
+		"withheld documents":            {[]monitorprovider.Diagnostic{withheld("a", "1"), withheld("a", "2"), withheld("b", "1"), withheld("b", "2"), withheld("b", "3")}, 3},
 	} {
 		e := eventCollector()
 		for _, d := range c.logs {
@@ -289,6 +293,15 @@ func TestRCAErrorLogsWithoutADocumentCountOnce(t *testing.T) {
 		total := 0.0
 		for _, s := range series {
 			total += eventTotal(s)
+		}
+		refs := map[string]bool{}
+		for _, s := range series {
+			for _, r := range s.Records {
+				if refs[r.Ref.ID] {
+					t.Errorf("%s: two logs are cited as one", name)
+				}
+				refs[r.Ref.ID] = true
+			}
 		}
 		if total != c.want || e.repeated != len(c.logs)-int(c.want) {
 			t.Errorf("%s: %v events, %d repeated", name, total, e.repeated)

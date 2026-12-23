@@ -33,6 +33,11 @@ func rareEvents(node string, n int, at ...int) Series {
 	return s
 }
 
+// fresh are the anomalies not marked as recurring.
+func fresh(found []Anomaly) []Anomaly {
+	return slices.DeleteFunc(slices.Clone(found), func(a Anomaly) bool { return a.Recurring })
+}
+
 func poisson(rng *rand.Rand, mean float64) float64 {
 	limit, product, n := math.Exp(-mean), rng.Float64(), 0
 	for product > limit {
@@ -165,7 +170,7 @@ func TestPeriodicErrorLogsAreUsual(t *testing.T) {
 		}
 		judge := func() []Anomaly {
 			found, _, _ := detect(t, DetectionInput{Levels: oneLevel(n), Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
-			return found
+			return fresh(found)
 		}
 		if found := judge(); len(found) > eventHabitMin {
 			t.Errorf("every %d buckets: %d onsets", every, len(found))
@@ -197,7 +202,7 @@ func TestScheduledErrorLogsAreUsualAtEveryLoad(t *testing.T) {
 			counts[i] += 180 + poisson(rng, 20)
 		}
 		found, _, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
-		return found
+		return fresh(found)
 	}
 	rng := rand.New(rand.NewSource(4))
 	var scheduled []int
@@ -219,34 +224,102 @@ func TestScheduledErrorLogsAreUsualAtEveryLoad(t *testing.T) {
 	}
 }
 
-// Surges that each step of the load causes are as evenly apart as the steps,
-// and each is news.
-func TestErrorLogsOfEachLoadStepAreNews(t *testing.T) {
-	for name, c := range map[string]struct {
-		steps, length int
-		// into is how far into its step the surge of one begins.
-		into func(step int) int
-	}{
-		"half an hour each":   {5, 180, func(int) int { return 33 }},
-		"sooner at each step": {5, 180, func(i int) int { return 60 - 6*i }},
-		"five minutes each":   {6, 30, func(int) int { return 20 }},
-	} {
-		rng := rand.New(rand.NewSource(6))
+// judgeSurges judges quiet error logs with surges at the buckets
+// given: the onsets found, and those not marked as recurring.
+func judgeSurges(t *testing.T, levels []LoadLevel, n int, at ...int) (all, news []int) {
+	t.Helper()
+	rng := rand.New(rand.NewSource(6))
+	counts := make([]float64, n)
+	for i := range counts {
+		counts[i] = poisson(rng, .1)
+	}
+	for _, i := range at {
+		counts[i] += 80
+	}
+	found, _, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
+	for _, a := range found {
+		all = append(all, bucketOf(a.Onset))
+	}
+	for _, a := range fresh(found) {
+		news = append(news, bucketOf(a.Onset))
+	}
+	return all, news
+}
+
+// A surge that comes back is marked and never dropped, whether the load's
+// steps or a schedule may have caused it, and whatever comes between.
+func TestRecurringErrorLogsAreMarkedAndKept(t *testing.T) {
+	steps := func(count, length int) []LoadLevel {
 		var levels []LoadLevel
-		counts := make([]float64, c.steps*c.length)
-		for i := range counts {
-			counts[i] = poisson(rng, .1)
+		for i := range count {
+			levels = append(levels, LoadLevel{Start: detectStart.Add(time.Duration(i*length+3) * detectBucket), End: detectStart.Add(time.Duration((i+1)*length) * detectBucket), VUsers: float64(200 + 100*i)})
 		}
-		for i := range c.steps {
-			start := i * c.length
-			levels = append(levels, LoadLevel{Start: detectStart.Add(time.Duration(start) * detectBucket), End: detectStart.Add(time.Duration(start+c.length) * detectBucket), VUsers: float64(200 + 100*i)})
-			for j := range 3 {
-				counts[start+c.into(i)+j] += float64(70 + 35*i)
-			}
+		return levels
+	}
+	for name, c := range map[string]struct {
+		levels []LoadLevel
+		n      int
+		// at are the surges, usual those of them in a level's baseline.
+		at, usual, news []int
+	}{
+		"each half-hour step":                    {steps(5, 180), 900, []int{33, 213, 393, 573, 753}, nil, []int{33, 213}},
+		"every 22 minutes over 5-minute steps":   {steps(24, 30), 720, []int{15, 147, 279, 411, 543, 675}, []int{279}, []int{15, 147}},
+		"hourly, with an incident between":       {oneLevel(2160), 2160, []int{360, 720, 1080, 1200, 1440, 1800}, nil, []int{360, 720, 1200}},
+		"two at an even distance, others beside": {oneLevel(720), 720, []int{100, 300, 420, 500}, nil, []int{100, 300, 420, 500}},
+	} {
+		want := slices.DeleteFunc(slices.Clone(c.at), func(i int) bool { return slices.Contains(c.usual, i) })
+		if all, news := judgeSurges(t, c.levels, c.n, c.at...); !slices.Equal(all, want) || !slices.Equal(news, c.news) {
+			t.Errorf("%s: onsets %v, not recurring %v", name, all, news)
 		}
-		found, _, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)}})
-		if len(found) != c.steps {
-			t.Errorf("%s: %d onsets in %d steps", name, len(found), c.steps)
+	}
+}
+
+// A recurring surge supports a hypothesis at low confidence only and does not
+// rank another; one that does not recur is preferred to it.
+func TestRecurringEventIsWeakEvidence(t *testing.T) {
+	const n = 200
+	surges := func(at ...int) Series {
+		counts := make([]float64, n)
+		for _, i := range at {
+			counts[i] = 80
 		}
+		return eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)
+	}
+	confidence := func(events Series) (string, string) {
+		hypotheses, _, _, _ := eventHypotheses(t, false, events)
+		h := hypothesisFor(hypotheses, "provider_event")
+		if h == nil {
+			t.Fatalf("no hypothesis: %+v", hypotheses)
+		}
+		return h.Confidence, strings.Join(h.ConfidenceReasons, "; ")
+	}
+	if got, why := confidence(surges(48)); got != ConfidenceMedium || strings.Contains(why, "coming back") {
+		t.Errorf("a first surge: %s, %s", got, why)
+	}
+	if got, why := confidence(surges(12, 26, 48)); got != ConfidenceLow || !strings.Contains(why, "coming back") {
+		t.Errorf("a recurring surge: %s, %s", got, why)
+	}
+	alone, _, _, _ := eventHypotheses(t, true)
+	beside, _, _, _ := eventHypotheses(t, true, surges(12, 26, 48))
+	h, before := hypothesisFor(beside, "resource_pressure"), hypothesisFor(alone, "resource_pressure")
+	if h == nil || h.Score != before.Score || h.Confidence != before.Confidence || len(h.Supporting) <= len(before.Supporting) {
+		t.Errorf("beside a metric: %+v", beside)
+	}
+	symptom := Anomaly{Onset: detectStart.Add(time.Hour)}
+	recurring, first := Anomaly{Onset: detectStart, PeakZ: 9, Recurring: true}, Anomaly{Onset: detectStart, PeakZ: 5}
+	if betterDeviceBurst(recurring, first, symptom) || !betterDeviceBurst(first, recurring, symptom) {
+		t.Error("a recurring surge is preferred")
+	}
+}
+
+// Recurring surges push nothing else out of a full list.
+func TestRecurringEventsGiveWayFirst(t *testing.T) {
+	at := func(series string, z float64, recurring bool) Anomaly {
+		return Anomaly{ID: series, Series: series, Scope: ScopeTime, Onset: detectStart, PeakZ: z, Recurring: recurring}
+	}
+	isDetail := func(a Anomaly) bool { return a.Series == "detail" }
+	kept, cut, cutEvents := keepAnomalies([]Anomaly{at("event/a/b/error_log", 90, true), at("detail", 5, false), at("event/a/c/error_log", 6, false)}, 2, nil, isDetail)
+	if cut != 1 || len(cutEvents) != 1 || len(kept) != 2 || slices.ContainsFunc(kept, func(a Anomaly) bool { return a.Recurring }) {
+		t.Fatalf("kept %+v, cut %+v", kept, cutEvents)
 	}
 }

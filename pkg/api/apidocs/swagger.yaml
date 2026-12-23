@@ -584198,6 +584198,8 @@ paths:
                               format: double
                             recovered:
                               type: boolean
+                            recurring:
+                              type: boolean
                             role:
                               type: string
                             scope:
@@ -585930,6 +585932,8 @@ paths:
                               format: double
                             recovered:
                               type: boolean
+                            recurring:
+                              type: boolean
                             role:
                               type: string
                             scope:
@@ -587209,6 +587213,8 @@ paths:
                               type: number
                               format: double
                             recovered:
+                              type: boolean
+                            recurring:
                               type: boolean
                             role:
                               type: string
@@ -589351,6 +589357,8 @@ paths:
                               type: number
                               format: double
                             recovered:
+                              type: boolean
+                            recurring:
                               type: boolean
                             role:
                               type: string
