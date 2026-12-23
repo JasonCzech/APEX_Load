@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimelineStageBody-AnOHh1_8.js";import{lt as t}from"./vendor-C7s4zhTl.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`errors`})}export{r as default};
