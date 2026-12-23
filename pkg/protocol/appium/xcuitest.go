@@ -38,6 +38,8 @@ const (
 	// elsewhere: taps sent up to 0.1 s after that answer hit another button
 	// (measured on a simulator; a real iPad gets more room).
 	appOpeningPause = time.Second
+	// appOpeningPoll spaces the reads of the app's state in that time.
+	appOpeningPoll = 300 * time.Millisecond
 	// idleWaitMargin is how long a step whose command ran with the idle waits
 	// on has at least after the command's answer (a stable settle the stable
 	// window more). A screen read waits for a still screen too (2 s, then
@@ -246,23 +248,34 @@ func (a *Appium) lookBefore(ctx context.Context, using, target string) (there, a
 
 // awaitAppOpening waits, after a command on XCUITest that brought an app to
 // the front, until its opening animation is over, and returns how long that
-// took. answered is when the command was answered. The app's state is asked
-// first where the command did not say which app it opened: an app that stops
-// during the wait counts as one that stopped in front.
+// took. answered is when the command was answered. Where the command did not
+// say which app it opened, the app's state is asked until it is in front: one
+// that stops after that stopped in front.
 func (a *Appium) awaitAppOpening(ctx context.Context, answered time.Time) time.Duration {
 	if answered.IsZero() || !a.xcuitest() {
 		return 0
 	}
 	started := time.Now()
-	if a.checksAppState() && a.expectedApp().name != "" && a.expectedApp().state != appStateForeground {
-		if _, err := a.askAppState(ctx, hubProbeTimeout); err != nil {
-			// The check after the step finds the same.
-			return time.Since(started)
+	for {
+		left := time.Until(answered.Add(appOpeningPause))
+		if left <= 0 {
+			break
 		}
-	}
-	// A run that stops cuts it short.
-	if left := time.Until(answered.Add(appOpeningPause)); left > 0 {
-		_ = pause(ctx, left)
+		if a.checksAppState() && a.expectedApp().name != "" && a.expectedApp().state != appStateForeground {
+			if _, err := a.askAppState(ctx, hubProbeTimeout); err != nil {
+				// The check after the step finds the same.
+				break
+			}
+			if a.expectedApp().state != appStateForeground {
+				left = min(left, appOpeningPoll)
+			} else {
+				left = time.Until(answered.Add(appOpeningPause))
+			}
+		}
+		if pause(ctx, left) != nil {
+			// The run stops.
+			break
+		}
 	}
 	return time.Since(started)
 }

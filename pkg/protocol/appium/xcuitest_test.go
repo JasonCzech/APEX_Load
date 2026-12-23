@@ -1086,8 +1086,8 @@ func TestIOSNextStepWaitsForAnOpenedApp(t *testing.T) {
 	// An answer that was lost: the app may be opening all the same.
 	lost := &fakeAppium{launch: &fakeLaunch{state: appStateBackground}, dropActivate: true}
 	result := run(t, startShop(t, lost, nil), protocol.Action{Type: "appium_activate_app", Params: map[string]any{"bundle_id": shopApp}})
-	if result.Success || result.ExcludedTime < appOpeningPause-300*time.Millisecond {
-		t.Fatalf("answer lost: %q, excluded %s", result.ErrorMessage, result.ExcludedTime)
+	if result.Success || result.ExcludedTime < appOpeningPause-300*time.Millisecond || stepEvidence(t, result)[protocol.DeviceStepNoAnswerKey] != true {
+		t.Fatalf("answer lost: %q, excluded %s, %v", result.ErrorMessage, result.ExcludedTime, result.ProtocolEvidence)
 	}
 	// A run that stops ends the wait, and Android has none.
 	device := startShop(t, &fakeAppium{}, nil)
@@ -1131,6 +1131,7 @@ func TestIOSCrashWhileTheAppOpens(t *testing.T) {
 	}{
 		"back after 5 s": {action: execute("mobile: backgroundApp", map[string]any{"seconds": float64(5)}), states: []int{appStateNotRunning}, crash: true},
 		"opened by link": {before: &away, action: link, states: []int{appStateForeground, appStateNotRunning}, crash: true},
+		"opened slowly":  {before: &away, action: link, states: []int{appStateBackground, appStateBackground, appStateForeground, appStateNotRunning}, crash: true},
 		"never back":     {before: &away, action: link, states: []int{appStateBackground, appStateNotRunning}},
 	} {
 		t.Run(name, func(t *testing.T) {
