@@ -73,8 +73,9 @@ func TestPreflightWarnsAboutTheIOSScriptAGroupRuns(t *testing.T) {
 	}
 }
 
-// Two generators cannot see each other's WebDriverAgent ports, so groups that
-// may run on two of them are warned about; one generator needs no warning.
+// Groups on one Appium host are warned about when they can use one
+// WebDriverAgent port: the ports APEX gives out clash only between two
+// generators, those a script writes on one generator too.
 func TestPreflightWarnsAboutASharedWDAPort(t *testing.T) {
 	const mac = "http://mac.test:4723"
 	hosts := func(targets ...string) *GeneratorAssignmentSettings {
@@ -82,6 +83,19 @@ func TestPreflightWarnsAboutASharedWDAPort(t *testing.T) {
 	}
 	labelled := &GeneratorAssignmentSettings{Mode: generatorAssignmentModeAuto, RequiredLabels: map[string]string{"site": "lab"}}
 	capability := func(script *dsl.Script, name string, value any) { script.Config.Appium.Capabilities[name] = value }
+	two, one := []string{"gen-a:9090", "gen-b:9090"}, []string{"gen-a:9090"}
+	list := func(group *TestGroup, udids ...string) {
+		delete(group.script.Config.Appium.Capabilities, "appium:udid")
+		for _, udid := range udids {
+			group.script.Config.Appium.Devices = append(group.script.Config.Appium.Devices, dsl.AppiumDevice{UDID: udid})
+		}
+		group.VUsers = len(udids)
+	}
+	port := func(group *TestGroup, value any) { capability(group.script, "appium:wdaLocalPort", value) }
+	const (
+		always    = "Appium host. Their sessions can use"
+		elsewhere = "Appium host. If they run on different load generators, their sessions can use"
+	)
 	for name, tc := range map[string]struct {
 		generators []string // empty runs on the controller
 		change     func(run *ManagedTest, a, b *TestGroup)
@@ -108,6 +122,32 @@ func TestPreflightWarnsAboutASharedWDAPort(t *testing.T) {
 		"a port of its own": {[]string{"gen-a:9090", "gen-b:9090"}, func(_ *ManagedTest, _, b *TestGroup) {
 			capability(b.script, "appium:options", map[string]any{"wdaLocalPort": 8101})
 		}, ""},
+		"two lists": {two, func(_ *ManagedTest, a, b *TestGroup) { list(a, "a1", "a2"); list(b, "b1") }, elsewhere},
+		// 8100 beside 8110 and up.
+		"a list and one iPad":  {two, func(_ *ManagedTest, a, _ *TestGroup) { list(a, "a1", "a2") }, ""},
+		"a list and two iPads": {two, func(_ *ManagedTest, a, b *TestGroup) { list(a, "a1", "a2"); b.VUsers = 2 }, elsewhere},
+		"ranges that overlap": {one, func(_ *ManagedTest, a, b *TestGroup) {
+			list(a, "a1", "a2", "a3")
+			list(b, "b1", "b2", "b3")
+			port(a, 8101.0)
+			port(b, 8102.0)
+		}, always},
+		"ranges side by side": {two, func(_ *ManagedTest, a, b *TestGroup) {
+			list(a, "a1", "a2", "a3")
+			list(b, "b1", "b2", "b3")
+			port(a, 8101.0)
+			port(b, "8104")
+		}, ""},
+		"one port written twice": {nil, func(_ *ManagedTest, a, b *TestGroup) { port(a, 8101.0); port(b, 8101.0) }, always},
+		"one port, two computers": {two, func(_ *ManagedTest, a, b *TestGroup) {
+			a.script.Config.Appium.ServerURL, b.script.Config.Appium.ServerURL = "http://127.0.0.1:4723", "http://localhost:4723"
+			port(a, 8101.0)
+			port(b, 8101.0)
+		}, "If they run on the same computer, their"},
+		"the default written":        {one, func(_ *ManagedTest, _, b *TestGroup) { port(b, 8100.0) }, always},
+		"a given port written":       {one, func(_ *ManagedTest, a, b *TestGroup) { list(a, "a1"); port(b, 8110.0) }, always},
+		"a port one iPad never gets": {two, func(_ *ManagedTest, _, b *TestGroup) { port(b, 8110.0) }, ""},
+		"a port by secret":           {two, func(_ *ManagedTest, _, b *TestGroup) { port(b, "{{secret.PORT}}") }, ""},
 		"a WebDriverAgent of its own": {[]string{"gen-a:9090", "gen-b:9090"}, func(_ *ManagedTest, a, _ *TestGroup) {
 			capability(a.script, "appium:webDriverAgentUrl", "http://10.0.0.7:8100")
 		}, ""},
@@ -135,11 +175,31 @@ func TestPreflightWarnsAboutASharedWDAPort(t *testing.T) {
 				return
 			}
 			if len(warnings) != 1 || warnings[0].Severity != "warning" || warnings[0].ResourceID != "Front desk" ||
+				!strings.Contains(warnings[0].Message, "outside 8100 and 8110 to 8199. A device list uses one port per device") ||
 				!strings.HasPrefix(warnings[0].Message, `Groups "Front desk" and "Stock room" open iOS devices`) || !strings.Contains(warnings[0].Message, tc.want) ||
 				strings.Contains(warnings[0].Message, markerUDID) {
 				t.Fatalf("warnings = %+v, want one with %q", warnings, tc.want)
 			}
 		})
+	}
+
+	// Only the groups that share a port are named.
+	run := &ManagedTest{}
+	for _, group := range []struct {
+		name string
+		port float64
+	}{{"A", 8010}, {"B", 8020}, {"C", 8010}, {"D", 8030}, {"E", 8020}} {
+		script := heldIPadScript(group.name, mac)
+		capability(script, "appium:wdaLocalPort", group.port)
+		run.Groups = append(run.Groups, TestGroup{Name: group.name, Protocol: "appium", VUsers: 1, script: script})
+	}
+	var named []string
+	for _, warning := range NewTestRunner(10, NewHub(), nil).iosWDAPortLaunchWarnings(run) {
+		groups, _, _ := strings.Cut(warning.Message, " open iOS devices")
+		named = append(named, groups)
+	}
+	if want := []string{`Groups "A" and "C"`, `Groups "B" and "E"`}; !slices.Equal(named, want) {
+		t.Errorf("named %q, want %q", named, want)
 	}
 
 	runner := newDeviceGroupRunner(t, heldIPadScript("desk", mac), heldIPadScript("stock", mac))

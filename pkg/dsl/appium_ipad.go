@@ -1,12 +1,14 @@
 package dsl
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
 
 func appiumSelectors(cfg AppiumConfig) []deviceprovider.DeviceSelector {
@@ -60,7 +62,8 @@ func AppiumIOSWarnings(script *Script) []string {
 }
 
 // appiumSessionPauseWarning compares the script's longest pause with how long
-// Appium keeps a session that gets no command.
+// Appium keeps a session that gets no command. Device metrics are commands
+// too, but sampling can stop during a run.
 func appiumSessionPauseWarning(script *Script) string {
 	cfg := script.Config.Appium
 	seconds, ok := deviceprovider.IOSNewCommandTimeout(cfg.Provider.Name, cfg.Capabilities)
@@ -80,7 +83,11 @@ func appiumSessionPauseWarning(script *Script) string {
 		return ""
 	}
 	pause := time.Duration(longest * float64(time.Millisecond)).Round(time.Second)
-	return fmt.Sprintf("The script can pause for %s %s, but Appium ends the session after %g seconds without a command. Set appium:newCommandTimeout to more than %.0f seconds.", pause, where, seconds, math.Ceil(pause.Seconds()))
+	ends := fmt.Sprintf(", but Appium ends the session after %g seconds without a command", seconds)
+	if interval := cmp.Or(cfg.Metrics.IntervalMs, int(appiumprotocol.DefaultMetricsInterval/time.Millisecond)); appiumScriptSamplesMetrics(script) && float64(interval) < seconds*1000 {
+		ends = fmt.Sprintf(". Device metrics normally keep the session busy, but if they stop, Appium ends it after %g seconds without a command", seconds)
+	}
+	return fmt.Sprintf("The script can pause for %s %s%s. Set appium:newCommandTimeout to more than %.0f seconds.", pause, where, ends, math.Ceil(pause.Seconds()))
 }
 
 // longestPacingMs is the longest wait the pacing can put between two

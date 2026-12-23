@@ -45,6 +45,11 @@ func TestLocalIOSNeedsUDID(t *testing.T) {
 	if issues := validateAppiumScriptIssues(list); len(issues) != 1 || !strings.Contains(issues[0], "wdaLocalPort") {
 		t.Errorf("a list whose ports pass the last one: %q", issues)
 	}
+	delete(list.Config.Appium.Capabilities, "appium:wdaLocalPort")
+	list.Config.Appium.Capabilities["appium:webDriverAgentUrl"] = "http://10.0.0.7:8100"
+	if issues := validateAppiumScriptIssues(list); len(issues) != 1 || !strings.Contains(issues[0], "webDriverAgentUrl") {
+		t.Errorf("a list with one WebDriverAgent: %q", issues)
+	}
 }
 
 // A device text copied from a run's masked settings is refused once, whatever
@@ -133,6 +138,30 @@ func TestIOSPauseBeyondTheSessionTimeoutWarns(t *testing.T) {
 		warnings := AppiumIOSWarnings(script)
 		if test.want == "" && len(warnings) != 0 || test.want != "" && (len(warnings) != 1 || !strings.Contains(warnings[0], test.want)) {
 			t.Errorf("%s: %q, want %q", name, warnings, test.want)
+		}
+	}
+	// The device metrics are commands too, but sampling can stop.
+	on, off := true, false
+	for name, test := range map[string]struct {
+		provider string
+		metrics  AppiumMetricsConfig
+		busy     bool
+	}{
+		"local":             {"local", AppiumMetricsConfig{}, true},
+		"local, off":        {"local", AppiumMetricsConfig{Enabled: &off}, false},
+		"local, too seldom": {"local", AppiumMetricsConfig{IntervalMs: 300_000}, false},
+		"generic":           {"", AppiumMetricsConfig{}, false},
+		"generic, on":       {"", AppiumMetricsConfig{Enabled: &on, IntervalMs: 299_000}, true},
+	} {
+		script := ipadScript(test.provider, map[string]any{"appium:udid": testIPad})
+		script.Config.Appium.Metrics = test.metrics
+		script.Config.Pacing = PacingConfig{Type: "fixed_interval", IntervalMs: 600_000}
+		want := "10m0s between iterations (config.pacing), but Appium ends the session after 300 seconds"
+		if test.busy {
+			want = "10m0s between iterations (config.pacing). Device metrics normally keep the session busy, but if they stop, Appium ends it after 300 seconds"
+		}
+		if warnings := AppiumIOSWarnings(script); len(warnings) != 1 || !strings.Contains(warnings[0], want) || !strings.Contains(warnings[0], "more than 600 seconds") {
+			t.Errorf("%s: %q, want %q", name, warnings, want)
 		}
 	}
 	android := ipadScript("local", nil)

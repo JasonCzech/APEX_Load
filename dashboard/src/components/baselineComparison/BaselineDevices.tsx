@@ -5,7 +5,7 @@ const pairedByPosition = (row: ReturnType<typeof deviceComparisonRows>[number]) 
   / · #\d+$/.test(row.device ?? '') && Boolean(row.current) && Object.values(row.baselines).some(cell => cell?.measurement)
 
 // BaselineDevices lists the compared runs' device observers (MP7.2): each device's steps (UI time, or launch time on a
-// launch step) and its whole run (memory maximum, crashes), paired by device label and step name. A device or step only
+// launch step) and its whole run (memory maximum, crashes), paired by device label (an iPad or iPhone by its tag) and step name. A device or step only
 // one run has is listed but not judged, and so is a row whose VUser drove several devices or whose launches mix modes.
 // device_ui_p90 and device_launch_p90 judge the step rows and need 100 UI times on each side; the figures cover each
 // whole run, not the selected load windows.
@@ -15,7 +15,7 @@ export default function BaselineDevices({ snapshot }: { snapshot: Pick<Compariso
   const columnName = (run: RunIdentity) => `${run.release_name ? `${run.release_name} · ` : ''}${run.name || run.id}${runAppSuffix(run)}`
   return <section className="run-report-panel" aria-label="Device comparison">
     <h2>Devices</h2>
-    <p className="run-report-muted">Each device observer's steps and whole run, over each whole run. Rows pair by device label and step (by label, group and VUser when a label is shared); a device or step only one run has, and a row whose VUser drove several devices, that mixes cold and warm launches, or whose iPad was not in the same conditions, is listed but not judged. Acceptance metrics device UI P90 and device launch P90 need 100 UI times on each side.</p>
+    <p className="run-report-muted">Each device observer's steps and whole run, over each whole run. Rows pair by device label and step (by label, group and VUser when a label is shared), an iPad or iPhone by its tag; a device or step only one run has, and a row whose VUser drove several devices, that mixes cold and warm launches, or whose iPad was not in the same conditions, is listed but not judged. Acceptance metrics device UI P90 and device launch P90 need 100 UI times on each side.</p>
     {snapshot.device_notes?.length ? <ul aria-label="Device conditions">{snapshot.device_notes.map((note, i) => <li key={i}>{note}</li>)}</ul> : null}
     <div className="bc-table-scroll"><table data-table-pagination="off"><thead><tr><th scope="col">Device</th><th scope="col">Step</th><th scope="col">Current{runAppSuffix(snapshot.current)}</th>{snapshot.baselines.map(run => <th scope="col" key={run.id}>{columnName(run)}</th>)}</tr></thead><tbody>
       {rows.map(row => <tr key={row.id} id={deviceRowElementId(row.id)} tabIndex={-1}>

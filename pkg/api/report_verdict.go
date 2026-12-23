@@ -49,7 +49,8 @@ type ReportVerdict struct {
 	// them.
 	Reasons []ReportVerdictReason `json:"reasons,omitempty"`
 	// Note flags a disagreement between this verdict and the end-of-run
-	// check.
+	// check, and says when the devices behind it were simulators, not
+	// confirmed or hot.
 	Note string `json:"note,omitempty"`
 }
 
@@ -64,7 +65,12 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 		return ReportVerdict{Status: reportVerdictConditional, Conditional: true,
 			Explanation: "No archived run evidence was available to evaluate this test."}
 	}
+	verdict := assessReportVerdict(report)
+	verdict.Note = strings.TrimSpace(verdict.Note + " " + strings.Join(reportDeviceConditions(report), " "))
+	return verdict
+}
 
+func assessReportVerdict(report *RunArchiveReport) ReportVerdict {
 	scoped := isScopedReport(report)
 	sla := assessReportSLA(report)
 	rollup := sla.rollup
@@ -331,8 +337,8 @@ func deriveReportFindings(report *RunArchiveReport) []ReportFinding {
 
 	for _, finding := range report.Completeness.Findings {
 		title := "Evidence coverage: " + completenessDimensionLabel(finding.Dimension)
-		if finding.Dimension == completenessDimensionDeviceTiming {
-			title = deviceTimingFindingTitle
+		if own := deviceFindingTitles[finding.Dimension]; own != "" {
+			title = own
 		}
 		findings = append(findings, ReportFinding{
 			Title:    title,
@@ -837,7 +843,7 @@ const (
 func completenessCoverageFindings(score RunArchiveCompletenessScore) int64 {
 	var count int64
 	for _, finding := range score.Findings {
-		if finding.Dimension != completenessDimensionDeviceTiming {
+		if deviceFindingTitles[finding.Dimension] == "" {
 			count++
 		}
 	}

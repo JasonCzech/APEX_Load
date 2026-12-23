@@ -2294,42 +2294,54 @@ Generic providers). What you write yourself always wins.
 
 - **The right device.** With Local, a script for iOS must name the device by its udid,
   and `auto` is refused: Appium could otherwise open a simulator. With Generic a missing
-  udid is a warning, and a simulator that the script did not name is refused when the
-  session opens.
+  udid or `auto` is a warning, and a simulator that the script did not name is refused
+  when the session opens. If a lost session on a real iPad is renewed on such a simulator,
+  APEX refuses that too but keeps trying, because the iPad may come back.
 - **Long pauses.** APEX sets `appium:newCommandTimeout` to 300 seconds, and warns when a
   think time or the pacing can be longer. Appium ends a session that gets no command for
-  that long.
+  that long. Device metrics normally keep the session busy, but they can stop during a
+  run, so the warning stays.
 - **The sign-in.** APEX warns when `appium:app` is set without `appium:noReset` true, and
   when `appium:fullReset` is on. With `appium:enforceAppInstall` false the iPad normally
   keeps the app and its data, but not always, so APEX still warns.
 - **Again at launch.** The launch check gives these warnings for each group, with the
-  scenario's and the group's own settings in place. It also warns when two groups open iOS
-  devices on one Appium host without an `appium:wdaLocalPort` of their own and may run on
-  different load generators. A warning never blocks the launch.
+  scenario's and the group's own settings in place. It also warns when two groups on one
+  Appium host can use the same WebDriverAgent port: when a port that one of them writes
+  is also one of the other's, or when neither writes one and they may run on different
+  load generators. A port written as a secret reference is not compared. A warning never
+  blocks the launch.
 - **Several iPads on one Mac.** Each session gets its own WebDriverAgent port on the Mac.
   The first session without a device list keeps Appium's default, 8100. Every other
-  session, of a list or of another group, gets one from 8110 to 8199.
+  session, of a list or of another group, gets one from 8110 to 8199. When all of those
+  are in use, APEX sends no port: the host is then a hub with many Macs behind it.
 - **Several load generators on one Mac.** They cannot see each other's ports: write a
   different `appium:wdaLocalPort` in each script, outside 8100 and 8110 to 8199. In a
   script with a device list it is the first of as many ports as the list has devices: with
   8010 and three iPads, the session of the first uses 8010, the next 8011 and the last
-  8012. The ranges of different generators must not overlap.
+  8012. The ranges must not overlap, even on one load generator: a port you write is
+  used as it is. A list of two or more iPads
+  cannot have an `appium:webDriverAgentUrl`: every session would go to the WebDriverAgent
+  of one iPad, so APEX refuses the script.
 - **No session.** APEX stops waiting after the session start timeout, and the error names
   the usual causes. Look at the Mac first: a hanging `xcodebuild` was the cause in our
   tests. Restarting the Mac is the simple thing to try.
 
 **What the results say about the iPad.** The run report, its exports and the device
 timeline show the model, the iPadOS version, the app version, the window size and the
-orientation, each only when known.
+orientation, each only when known. The device label shows the iPadOS version the script
+asks for when it writes `appium:platformVersion`; it is better to leave that out.
 
 - A session on a simulator is marked **simulator, not iPad performance**. When neither
   Appium nor the udid says what the device is, it is marked **device not confirmed**. Runs
   from before this was recorded, Android devices and device clouds have no mark.
 - When iPadOS reported the thermal state `serious` or `critical` at the start or the end
-  of the session, the report says "the iPad was hot; it may have slowed itself down". Let
+  of the session, the report says "The iPad was hot; it may have slowed itself down". Let
   it cool and repeat the run. When a lost session is renewed on the same iPad, the start
   reading stays the first one, unless the iPad is `serious` or `critical`, and hotter, at
   the renewal.
+- These marks stand beside the verdict in every report profile and in the agent brief, and
+  each is a finding of its own. They do not change the verdict or the evidence score. A
+  report names five devices per mark and counts the rest.
 - APEX does not write the iPad's udid, serial number or name into a result, only the
   6-character device tag. What the app itself shows or logs can still hold them, in a
   screenshot or a video for example: see **Where a udid is shown** below.
@@ -2485,7 +2497,8 @@ The udid and the device name that the capabilities hold instead of a list are tr
 same way. With the Generic and Local providers a listed name is hidden too, since it is
 often a serial number. A name that is one plain word (`Phone`) or shorter than four
 characters is hidden in an error only where the server puts it in quotes, so that
-ordinary words stay readable. The udid the server reports for a listed device is hidden
+ordinary words stay readable. A name that only says what kind of device it is, such as
+iPad, iPhone, Device or Simulator, stays readable. The udid the server reports for a listed device is hidden
 in errors too, from then on, for every device of the group. In an override editor a hidden udid reads "device a1b2c3 (kept)":
 leave it to keep it, or choose **Replace** to enter another. A tag hides a phone's udid,
 but a predictable one, such as an emulator's, can be guessed from it. Two places are
@@ -2640,7 +2653,9 @@ experience: for each device and step the UI time P90 (the launch time P90 on a l
 step), and for each device's whole run its memory maximum and crash counts. Rows pair by
 device label and step name; when the current run or a baseline gives one label to two
 devices (or a device has no label), their rows pair by label, group and virtual user
-instead. A device or step only one run has is listed, marked as absent from the other
+instead. An iPad or iPhone on your own Appium server pairs by the 6-character tag at the
+end of its label, so it still pairs after an iPadOS update, under the label of the current
+run. A device or step only one run has is listed, marked as absent from the other
 run, and left out of the verdict. When a virtual user drove more than one device (its
 session was renewed on another device, or parallel branches used others), its rows are
 marked **mix devices**, name the other devices, and get no verdict: a change could be the
@@ -2666,12 +2681,15 @@ marked and its time gets no verdict, because the difference can be the wait and 
 app. If both have them, the time is judged. The same applies to a transaction row that is
 or contains such a step, and to the average response time in the release trend. For an
 iPad the comparison also lists, above the table, each run whose device was a simulator,
-not confirmed or hot, and how the iPad's conditions differ between the runs: model, iPadOS
-version, window size, orientation and thermal state, or a simulator against a real device.
-A row whose iPad differed in these, or was hot in one run only, is marked **Device
-conditions differ** and gets no verdict. A smaller thermal difference, such as nominal
-against fair, is only listed. Transaction rows are not held back by these differences, so
-read the list before you trust a transaction verdict of the iPad's group. On an iPad, a
+not confirmed or hot, and how the iPad's conditions differ between the runs. A row whose
+iPad had another iPadOS version, window size or orientation, or was hot in one run only,
+is marked **Device conditions differ** and gets no verdict. That holds too when the other
+run did not record its thermal state. A smaller thermal difference, such as nominal
+against fair, is only listed. The transaction rows of that iPad's group are marked the
+same way: their response times get no verdict, their throughput and error rate do. Other
+groups are judged as usual. Another iPad, or a simulator instead of the iPad, has another
+tag: its steps are listed as absent from one run, and the list above the table names both
+devices and what differs between them. On an iPad, a
 transaction row's samples leave out the runs whose screen was already there. Its
 throughput and error rate count every attempt and need 100 attempts on each side; its
 response times need 100 timed ones. The comparison's CSV and the report's

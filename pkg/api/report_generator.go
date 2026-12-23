@@ -114,6 +114,7 @@ var profileHTMLFuncMap = template.FuncMap{
 	"reportRunName":            reportRunName,
 	"identityName":             identityName,
 	"reportEnvironment":        reportEnvironment,
+	"deviceConditions":         reportDeviceConditions,
 	"reportScripts":            reportScriptLabels,
 	"reportScenario":           reportScenarioLabel,
 	"populationRate": func(rate *float64) string {

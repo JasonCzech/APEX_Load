@@ -107,7 +107,7 @@ describe('device experience block', () => {
     const real = deviceExperienceTables({ ...experience, devices: [{ ...ipad, device_kind: 'real', window_size: undefined, orientation: undefined }] }, 'UTC')
     expect(real.devices.rows[0].slice(3, 5)).toEqual(['iPad', 'iOS 26.1'])
     expect(real.devices.columns.map(column => column.label)).not.toContain('Window (points)')
-    expect(deviceExperienceNotes({ ...experience, device_notes: ['iPad: simulator, not iPad performance.'], app_warnings: ['Two builds ran.'] })[0]).toBe('iPad: simulator, not iPad performance.')
+    expect(deviceExperienceNotes({ ...experience, device_notes: ['Simulator, not iPad performance: iPad.'], app_warnings: ['Two builds ran.'] })[0]).toBe('Simulator, not iPad performance: iPad.')
   })
 
   it('says a not-responding count is not measured on iOS, never 0', () => {

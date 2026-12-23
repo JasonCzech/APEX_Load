@@ -31,14 +31,21 @@ func (m *BaselineMeasurement) attempts() int64 {
 	return max(m.Attempts, m.Samples)
 }
 
+// baselineTimesOnly reports a qualification that holds back a row's times and
+// not its throughput or error share: one side's times may include the driver's
+// idle wait, or the row's iPad was not in comparable conditions.
+func baselineTimesOnly(qualification string) bool {
+	return strings.HasPrefix(qualification, baselineIdleWaitOneSide) || strings.HasPrefix(qualification, baselineDeviceConditionsDiffer)
+}
+
 // baselineCellLimited reports whether a cell's qualifications limit a
 // finding. A finding over every attempt is not limited by what concerns the
-// times only: the driver's idle wait, and, when a side has attempts that
-// were not timed, too few timed samples.
+// times only (baselineTimesOnly, and, when a side has attempts that were not
+// timed, too few timed samples).
 func baselineCellLimited(current, baseline *BaselineMeasurement, qualifications []string, attempts bool) bool {
 	untimed := current.Attempts > 0 || baseline.Attempts > 0
 	for _, q := range qualifications {
-		if attempts && (strings.HasPrefix(q, baselineIdleWaitOneSide) || untimed && q == baselineTooFewSuccesses) {
+		if attempts && (baselineTimesOnly(q) || untimed && q == baselineTooFewSuccesses) {
 			continue
 		}
 		return true
