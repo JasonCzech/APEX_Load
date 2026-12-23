@@ -828,11 +828,13 @@ export function rcaAnomalyCountText(assessment: Pick<RcaAssessment, 'anomalies'>
 }
 
 // rcaLargestChanges are an assessment's strongest anomalies: the symptoms,
-// then the causes, then the detail, each series once. Within a role they rank
+// then the causes, then the detail, then bursts that keep coming back, which
+// are no news however large, each series once. Within each they rank
 // by peak z, the effect measured against each series' own spread, so changes
 // in different units compare; earlier onsets first among equals.
 export function rcaLargestChanges(assessment: RcaAssessment, limit = 5): RcaAnomaly[] {
   const order = (a: RcaAnomaly) => {
+    if (a.recurring) return 3
     const role = rcaAnomalyRole(assessment, a)
     return role === 'symptom' ? 0 : isDetail(role) ? 2 : 1
   }

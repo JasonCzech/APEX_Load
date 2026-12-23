@@ -622,10 +622,10 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		out.judged.markCut(a.Series, a.Onset, a.End)
 	}
 	if out.burstsCut > 0 {
-		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("an event series with more than %d bursts kept every burst a symptom needs, its first and last, and up to %d of the rest spread evenly by onset; %d bursts cut, and those series say nothing over the cut bursts' time", maxDeviceBursts+2, maxDeviceBursts, out.burstsCut)})
+		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("an event series with more than %d bursts kept every burst a symptom needs, its first and last, and up to %d of the rest spread evenly by onset, those that keep coming back only in the room the others leave; %d bursts cut, and those series say nothing over the cut bursts' time", maxDeviceBursts+2, maxDeviceBursts, out.burstsCut)})
 	}
 	if cut > 0 {
-		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the device event bursts each kept primary anomaly's window needs, then the strongest other device bursts, then joint action-dimension slices, then detail series, then bursts that keep coming back", len(anomalies), len(anomalies)+cut)})
+		limitations = append(limitations, Limitation{Code: LimitationAnomaliesTruncated, Detail: fmt.Sprintf("kept %d of %d anomalies: the primary series' largest first, then the event bursts each kept primary anomaly's window needs, then the strongest other event bursts, then joint action-dimension slices, then detail series, then bursts that keep coming back", len(anomalies), len(anomalies)+cut)})
 	}
 	sort.SliceStable(anomalies, func(i, j int) bool {
 		if !anomalies[i].Onset.Equal(anomalies[j].Onset) {
@@ -793,8 +793,9 @@ func sortedPoints(points []SeriesPoint) []SeriesPoint {
 // push out a cause, and detail series' anomalies fill what those leave.
 // Device event bursts fill the room relevance-first: for
 // each kept primary anomaly and device series, the burst its hypothesis
-// would use (relevantBursts), then the strongest others, recurring ones only
-// in the room all the rest leaves. It returns the device bursts it cut, whose series say nothing over their time.
+// would use (relevantBursts), then the strongest others. Recurring bursts,
+// needed ones first, get only the room all the rest leaves. It returns the
+// device bursts it cut, whose series say nothing over their time.
 func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly) bool) ([]Anomaly, int, []Anomaly) {
 	if n <= 0 || len(anomalies) <= n {
 		return anomalies, 0, nil
@@ -818,7 +819,7 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 	score := func(a Anomaly) float64 { return math.Abs(a.PeakZ) }
 	key := func(a Anomaly) string { return a.ID }
 	kept, _ := strongest(primary, n, score, key)
-	var recurring []Anomaly
+	var neededRecurring, recurring []Anomaly
 	if len(device) > 0 {
 		room := max(n-len(kept), 0)
 		// Symptoms' bursts first, then the other primary anomalies'.
@@ -830,28 +831,27 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 				causes = append(causes, a)
 			}
 		}
-		needed := relevantBursts(symptoms, device)
-		seen := make(map[string]bool, len(needed))
-		for _, a := range needed {
-			seen[a.ID] = true
-		}
-		for _, a := range relevantBursts(causes, device) {
-			if !seen[a.ID] {
+		var needed []Anomaly
+		taken := map[string]bool{}
+		for _, a := range slices.Concat(relevantBursts(symptoms, device), relevantBursts(causes, device)) {
+			switch {
+			case taken[a.ID]:
+				continue
+			case a.Recurring:
+				neededRecurring = append(neededRecurring, a)
+			default:
 				needed = append(needed, a)
 			}
-		}
-		if len(needed) > room {
-			needed = needed[:room]
-		}
-		taken := make(map[string]bool, len(needed))
-		for _, a := range needed {
 			taken[a.ID] = true
 		}
+		needed = needed[:min(room, len(needed))]
 		var others []Anomaly
 		for _, a := range device {
-			if !taken[a.ID] && a.Recurring {
+			switch {
+			case taken[a.ID]:
+			case a.Recurring:
 				recurring = append(recurring, a)
-			} else if !taken[a.ID] {
+			default:
 				others = append(others, a)
 			}
 		}
@@ -859,17 +859,19 @@ func keepAnomalies(anomalies []Anomaly, n int, isSymptom, isDetail func(Anomaly)
 		if rest := room - len(needed); rest > 0 {
 			fill, _ = strongest(others, rest, score, key)
 		}
-		for _, a := range fill {
-			taken[a.ID] = true
-		}
 		kept = append(append(kept, needed...), fill...)
 	}
-	for _, last := range [][]Anomaly{joint, detail, recurring} {
+	fillWith := func(last []Anomaly) {
 		if room := n - len(kept); room > 0 {
 			fill, _ := strongest(last, room, score, key)
 			kept = append(kept, fill...)
 		}
 	}
+	fillWith(joint)
+	fillWith(detail)
+	// In the order of what needs them, not by their own strength.
+	kept = append(kept, neededRecurring[:min(max(n-len(kept), 0), len(neededRecurring))]...)
+	fillWith(recurring)
 	return kept, len(anomalies) - len(kept), dropped(device, kept)
 }
 
@@ -1326,8 +1328,9 @@ const maxDeviceBursts = 200
 // boundDeviceBursts bounds each device series' bursts, after detection so
 // the symptoms are known: a series keeps every burst a symptom's hypothesis
 // would use (relevantBursts), its first and last, and up to maxDeviceBursts
-// in all of the rest spread evenly over the run by onset. The cut bursts'
-// time is marked: the series says nothing there.
+// in all of the rest spread evenly over the run by onset, recurring ones only
+// in the room the others leave. The cut bursts' time is marked: the series
+// says nothing there.
 func (o *detectOutput) boundDeviceBursts(isDevice, isSymptom func(Anomaly) bool) {
 	bySeries := map[string][]Anomaly{}
 	var symptoms []Anomaly
@@ -1350,16 +1353,21 @@ func (o *detectOutput) boundDeviceBursts(isDevice, isSymptom func(Anomaly) bool)
 		for _, a := range relevantBursts(symptoms, bursts) {
 			keep[a.ID] = true
 		}
-		var rest []Anomaly
+		var fresh, recurring []Anomaly
 		for _, a := range bursts {
-			if !keep[a.ID] {
-				rest = append(rest, a)
+			switch {
+			case keep[a.ID]:
+			case a.Recurring:
+				recurring = append(recurring, a)
+			default:
+				fresh = append(fresh, a)
 			}
 		}
-		if slots := maxDeviceBursts + 2 - len(keep); slots > 0 && len(rest) > 0 {
+		for _, rest := range [][]Anomaly{fresh, recurring} {
 			// Evenly by onset: the i-th of slots picks rest[i*len/slots].
-			for i := range min(slots, len(rest)) {
-				keep[rest[i*len(rest)/min(slots, len(rest))].ID] = true
+			slots := min(maxDeviceBursts+2-len(keep), len(rest))
+			for i := range max(slots, 0) {
+				keep[rest[i*len(rest)/slots].ID] = true
 			}
 		}
 		for _, a := range bursts {

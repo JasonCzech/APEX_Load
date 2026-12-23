@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 	"slices"
@@ -321,5 +322,60 @@ func TestRecurringEventsGiveWayFirst(t *testing.T) {
 	kept, cut, cutEvents := keepAnomalies([]Anomaly{at("event/a/b/error_log", 90, true), at("detail", 5, false), at("event/a/c/error_log", 6, false)}, 2, nil, isDetail)
 	if cut != 1 || len(cutEvents) != 1 || len(kept) != 2 || slices.ContainsFunc(kept, func(a Anomaly) bool { return a.Recurring }) {
 		t.Fatalf("kept %+v, cut %+v", kept, cutEvents)
+	}
+}
+
+// Recurring surges near symptoms, connected or not, push out no event that is
+// new, nor detail; they fill the room left, the strongest symptom's first.
+func TestNeededRecurringEventsGiveWayToo(t *testing.T) {
+	at := func(series string, minute int, z float64, recurring bool) Anomaly {
+		onset := detectStart.Add(time.Duration(minute) * time.Minute)
+		return Anomaly{ID: series + onset.Format("/1504"), Series: series, Scope: ScopeTime, Onset: onset, End: onset.Add(time.Minute), PeakZ: z, Recurring: recurring}
+	}
+	isSymptom := func(a Anomaly) bool { return strings.HasPrefix(a.Series, "transaction/") }
+	isDetail := func(a Anomaly) bool { return strings.HasPrefix(a.Series, "action/") }
+	problem, detail := at("event/observability/SERVICE-X/problem", 59, 10, false), at("action/Pay/p95_ms", 10, 4, false)
+	joint := at(SeriesJointPrefix+"a", 10, 4, false)
+	all := []Anomaly{problem, detail, joint}
+	for i := range 6 {
+		all = append(all, at("transaction/T"+string(rune('0'+i))+"/p95_ms", 10*(i+1), float64(60-i), false))
+		for s := range 100 {
+			all = append(all, at(fmt.Sprintf("event/observability/SERVICE-%03d/error_log", s), 10*(i+1)-1, 200, true))
+		}
+	}
+	const limit = 109
+	kept, cut, _ := keepAnomalies(all, limit, isSymptom, isDetail)
+	if len(kept) != limit || cut != len(all)-limit {
+		t.Fatalf("kept %d, cut %d", len(kept), cut)
+	}
+	for _, want := range []Anomaly{problem, detail, joint} {
+		if !slices.ContainsFunc(kept, func(a Anomaly) bool { return a.ID == want.ID }) {
+			t.Errorf("%s was cut", want.ID)
+		}
+	}
+	for _, a := range kept {
+		if a.Recurring && !a.Onset.Equal(detectStart.Add(9*time.Minute)) {
+			t.Errorf("%s was kept before the strongest symptom's", a.ID)
+		}
+	}
+}
+
+// A batch each minute does not cut the one new surge between from its series.
+func TestFrequentBatchKeepsTheNewSurge(t *testing.T) {
+	const n = 2160 // 6 hours
+	for _, new := range []int{601, 1081, 1087, 1501} {
+		counts := make([]float64, n)
+		for i := 30; i < n; i += 6 {
+			counts[i] = 40
+		}
+		counts[new] = 400
+		s := eventSeries("error_log", EventsNoisy, "SERVICE-1", counts)
+		anomalies, _, limitations := Detect(DetectionInput{Levels: oneLevel(n), Series: []Series{s}}, DefaultDetectParams, NewBudgeter(DefaultBudget, nil, nil))
+		if !hasLimitation(limitations, LimitationAnomaliesTruncated) || len(anomalies) != maxDeviceBursts+2 {
+			t.Fatalf("%d bursts, %+v", len(anomalies), limitations)
+		}
+		if !slices.ContainsFunc(anomalies, func(a Anomaly) bool { return !a.Recurring && a.Effect > 300 }) {
+			t.Errorf("the surge at %d was cut", new)
+		}
 	}
 }

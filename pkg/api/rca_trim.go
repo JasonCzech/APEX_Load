@@ -143,8 +143,8 @@ func rcaRoleRank(role string) int {
 	return 1
 }
 
-// trimUncitedAnomalies drops anomalies no hypothesis cites, detail first and
-// symptoms last, the weakest of each first, keeping the rest in onset order.
+// trimUncitedAnomalies drops anomalies no hypothesis cites, bursts that keep
+// coming back first, then detail, symptoms last, the weakest of each first, keeping the rest in onset order.
 // keepBreaches spares those that breached a target.
 func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, keepBreaches bool, cut *bool) {
 	if fits() {
@@ -155,8 +155,14 @@ func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, keepBreaches bool
 		spared[x.ID] = spared[x.ID] || keepBreaches && len(x.Targets) > 0
 	}
 	cited, other := splitCited(a.Anomalies, spared, func(x rca.Anomaly) string { return x.ID })
+	rank := func(x rca.Anomaly) int {
+		if x.Recurring {
+			return 3 // after every role: however large, it is no news
+		}
+		return rcaRoleRank(x.Role)
+	}
 	slices.SortStableFunc(other, func(x, y rca.Anomaly) int {
-		return cmp.Or(cmp.Compare(rcaRoleRank(x.Role), rcaRoleRank(y.Role)), cmp.Compare(math.Abs(y.PeakZ), math.Abs(x.PeakZ)))
+		return cmp.Or(cmp.Compare(rank(x), rank(y)), cmp.Compare(math.Abs(y.PeakZ), math.Abs(x.PeakZ)))
 	})
 	for !fits() && len(other) > 0 {
 		other = other[:len(other)/2]

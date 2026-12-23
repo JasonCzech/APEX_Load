@@ -474,11 +474,12 @@ evidence.
   After detection, a series with more than 202 bursts keeps every burst a
   symptom needs, its first and last, and up to 200 in all of the rest,
   spread evenly over the run by onset (a crash loop's bursts all tie on
-  strength). Under the anomaly cap (`detection_anomalies_truncated`) the
+  strength), `recurring` ones only in the room the others leave. Under the anomaly cap (`detection_anomalies_truncated`) the
   primary series' anomalies are kept first, so crash bursts never push a
   symptom out; device bursts then fill the room with the bursts the kept
   symptoms need, then those the other kept primary anomalies (causes) need,
-  then by strength; joint action-dimension slices come last. A device
+  then by strength; joint action-dimension slices come next, then detail
+  series, and `recurring` bursts last, needed or not. A device
   series with bursts cut, by either bound, is unjudged over the cut bursts'
   time. For a symptom whose window overlaps a cut, and where no burst of
   that device was kept in the window (or only one after the onset while a
@@ -531,7 +532,8 @@ evidence.
   marked too from the third on. A recurring burst is weak evidence: alone it
   supports a hypothesis at most at low confidence, which says why; beside a
   metric it is cited without raising the score; a burst that does not recur is
-  preferred to it; and past the anomaly limit it gives way first.
+  preferred to it; past the anomaly limit, its series' burst limit or the
+  stored size it gives way first; and the largest changes list it last.
   Events are counted in buckets of the run's interval, at least 10 s, wider
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
@@ -1158,7 +1160,7 @@ returning v1.
   spikes, capacity results, the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
   remainder), the kinds of failure that rose least, anomalies no hypothesis cites
-  that breached no target, the breached targets beyond the first five without a
+  that breached no target (recurring bursts first), the breached targets beyond the first five without a
   change and the first of each change, the other uncited anomalies, then the
   lowest-ranked hypotheses, and last what breached targets are left without a
   change. A kept hypothesis's anomalies and nodes stay. The cut is

@@ -610,3 +610,15 @@ func TestRCAEarlierEnginesDigestStaysCurrent(t *testing.T) {
 		}
 	}
 }
+
+// Bursts that keep coming back go before a change, however large their z.
+func TestRCATrimCutsRecurringBurstsFirst(t *testing.T) {
+	a := &rca.Assessment{Anomalies: []rca.Anomaly{{ID: "cpu", Role: rca.RoleCause, PeakZ: 12}, {ID: "detail", Role: rca.RoleDetail, PeakZ: 5}}}
+	for i := range 30 {
+		a.Anomalies = append(a.Anomalies, rca.Anomaly{ID: fmt.Sprintf("log%02d", i), Role: rca.RoleCause, PeakZ: 200, Recurring: true})
+	}
+	trimRCAAssessment(a, func() bool { return len(a.Anomalies) <= 2 })
+	if len(a.Anomalies) != 2 || a.Anomalies[0].ID != "cpu" || a.Anomalies[1].ID != "detail" {
+		t.Fatalf("kept %+v", a.Anomalies)
+	}
+}

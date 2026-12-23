@@ -93,6 +93,14 @@ describe('rcaLargestChanges', () => {
     expect(rcaLargestChanges(a, 1).map(x => x.id)).toEqual(['anomaly-sym'])
     expect(rcaLargestChanges(a, 0)).toEqual([])
   })
+  it('ranks bursts that keep coming back last, however large', () => {
+    const a = assessment()
+    const logs = Array.from({ length: 5 }, (_, i) => ({ ...a.anomalies[1], id: `log-${i}`, series: `event/logs/SERVICE-${i}/error_log`, role: 'cause', peak_z: 200, recurring: true }))
+    const first = { ...logs[0], id: 'log-first', peak_z: 5, recurring: undefined }
+    const all = { ...a, hypotheses: [], anomalies: [...logs, first, ...a.anomalies] }
+    expect(rcaLargestChanges(all).map(x => x.id)).toEqual(['anomaly-sym', 'anomaly-cpu', 'log-first', 'log-1', 'log-2'])
+    expect(rcaTimelineOverlays(all, [], 2).filter(o => o.kind === 'anomaly').map(o => o.id)).toEqual(['anomaly-anomaly-sym', 'anomaly-anomaly-cpu'])
+  })
 })
 
 describe('anomaly roles', () => {
