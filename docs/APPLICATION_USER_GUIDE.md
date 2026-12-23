@@ -1637,8 +1637,9 @@ first judged transition. For a CI run with **require SLA**, the built-in counts 
   In the counts of a target, the samples that were not timed are the total less the
   eligible and the excluded ones. While a run is under way, its live P95, the P95 goal
   check and the P99 auto-stop leave such samples out too, on one machine and on load
-  generators: a window without a timed sample neither breaches a response-time limit nor
-  ends a breach.
+  generators: a window in which steps finished but none was timed neither breaches a
+  response-time limit nor ends a breach. A window in which no step finished does end one,
+  so with a single slow device the live stop may not fire.
 - **Short observer runs.** A one-device observer run gives each step few samples, so a
   single slow screen can drop a step below 95%. Set a lower required share for such runs
   (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one

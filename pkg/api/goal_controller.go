@@ -433,6 +433,9 @@ func evaluateGoalController(now time.Time, currentTotalVUsers int, live *LiveMet
 		state.latencyBreach = breaches.latency || held
 		if held {
 			status.LatencyBreached, status.BreachActive = true, true
+			if !breachedNow {
+				state.latencyHeldAt = &now
+			}
 		}
 	}
 
@@ -445,7 +448,7 @@ func evaluateGoalController(now time.Time, currentTotalVUsers int, live *LiveMet
 			status.BreachDurationSec = int(now.Sub(*state.breachStartedAt).Seconds())
 		}
 	} else if state != nil {
-		state.breachStartedAt = nil
+		state.breachStartedAt, state.latencyHeldAt = nil, nil
 	}
 
 	if config.StopOnMaxErrors && breaches.errorCount {
@@ -460,7 +463,12 @@ func evaluateGoalController(now time.Time, currentTotalVUsers int, live *LiveMet
 
 	if config.StopOnSLABreach && breachedNow {
 		window := goalBreachWindow(config)
-		if time.Duration(status.BreachDurationSec)*time.Second >= window {
+		breachedFor := status.BreachDurationSec
+		if !breaches.latency && state != nil && state.latencyHeldAt != nil {
+			// The held time is the P95 goal's, not another goal's.
+			breachedFor = int(now.Sub(*state.latencyHeldAt).Seconds())
+		}
+		if time.Duration(breachedFor)*time.Second >= window {
 			status.StopTriggered = true
 			status.StopReason = goalStopReason(breaches)
 			return goalControllerUpdate{

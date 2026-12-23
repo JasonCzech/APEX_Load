@@ -2033,7 +2033,8 @@ type DiagnosticSample struct {
 
 type goalControllerState struct {
 	breachStartedAt         *time.Time
-	latencyBreach           bool // the breach is, or was last seen as, one of the P95 goal
+	latencyBreach           bool       // the breach is, or was last seen as, one of the P95 goal
+	latencyHeldAt           *time.Time // the last window that only held that breach
 	lastScaleAt             *time.Time
 	lastScaleDirection      string
 	lastScaleReason         string

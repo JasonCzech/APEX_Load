@@ -88,6 +88,10 @@ describe('an interval without a timed attempt', () => {
     // Errors in the interval without a response time do not end the P95 breach.
     const mixed = [history[0], { ...history[1], errorPct: 100 }, { ...history[1], timestampMs: history[1].timestampMs! + 100 }, history[2]]
     expect(buildBreachWindows(mixed, 2000, 5, point => point.timestampMs!)).toEqual([{ start: history[0].timestampMs, end: history[2].timestampMs }])
+    // A P95 breach that ended holds no later error breach together.
+    const at = (index: number, change: object) => ({ ...history[1], timestampMs: 1000 * index, ...change })
+    const ended = [at(0, { p95: 4000, responseNotTimed: undefined }), at(1, { p95: 500, responseNotTimed: undefined }), at(2, { errorPct: 100 }), at(3, {}), at(4, { errorPct: 100 })]
+    expect(buildBreachWindows(ended, 2000, 5, point => point.timestampMs!)).toEqual([0, 2000, 4000].map(ms => ({ start: ms, end: ms })))
     // An error-rate breach ends where the errors do.
     const errors = history.map((point, index) => ({ ...point, errorPct: index === 0 ? 50 : 0 }))
     expect(buildBreachWindows(errors, undefined, 1, point => point.timestampMs!)).toEqual([{ start: history[0].timestampMs, end: history[0].timestampMs }])

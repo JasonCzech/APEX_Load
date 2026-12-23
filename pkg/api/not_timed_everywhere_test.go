@@ -699,6 +699,7 @@ func TestLiveP95GoalHoldsItsBreachAcrossAWindowThatWasNotTimed(t *testing.T) {
 		"held through error":  {[]*LiveMetrics{slow, untimedFailed, untimed, slow}, 3, true},
 		"no stop on untimed":  {[]*LiveMetrics{slow, untimed, untimed, untimed, untimed}, -1, true},
 		"ended by a fast one": {[]*LiveMetrics{slow, untimed, fast, slow, untimed}, -1, true},
+		"not another goal's":  {[]*LiveMetrics{slow, untimed, untimed, untimed, untimedFailed}, -1, true},
 		"none started":        {[]*LiveMetrics{fast, untimed, untimed, untimed, untimed}, -1, false},
 		"error breach ends":   {[]*LiveMetrics{untimedFailed, untimed, untimed, untimed, untimed}, -1, false},
 	} {
@@ -728,12 +729,24 @@ func TestP95BreachPeriodSurvivesAnUntimedIntervalWithErrors(t *testing.T) {
 	if len(windows) != 1 || windows[0].StartMs != 0 || windows[0].EndMs != 3000 {
 		t.Fatalf("breach periods = %+v, want one from 0 to 3000", windows)
 	}
+	// A period that ended, by a fast interval or a lost one, holds nothing.
+	for name, end := range map[string]breachPoint{"fast": {t: 1000, p95: &low, errorPct: &none}, "lost": {t: 1000, gap: true}} {
+		windows = rawBreachWindows([]breachPoint{
+			{t: 0, p95: &high, errorPct: &none}, end, {t: 2000, errorPct: &all, notTimed: true},
+			{t: 3000, errorPct: &none, notTimed: true}, {t: 4000, errorPct: &all, notTimed: true},
+		}, &limit, &maxErrors)
+		if len(windows) != 3 {
+			t.Fatalf("%s: breach periods = %+v, want three", name, windows)
+		}
+	}
 }
 
 // Transactions stored under one name keep their count of untimed attempts.
 func TestStoredTransactionsKeepTheirNotTimedCount(t *testing.T) {
 	restored := intervalTransactionRecordsToLiveMetrics(map[string]*storage.IntervalTransactionRecord{"Open": {Name: "Open", Count: 20, AvgMs: 2000, NotTimed: 10}})
-	live := &LiveMetrics{NotTimed: 10, Transactions: restored}
+	// Evidence without a sketch cannot tell, and must not overwrite the count.
+	live := &LiveMetrics{NotTimed: 10, Transactions: restored, NativeEvidence: &storage.NativeIntervalEvidence{
+		Dimensions: map[string]map[string]storage.NativeIntervalMetric{"transaction": {"Open": {Count: 20}}}}}
 	restoreTransactionsNotTimed(live)
 	if got := live.Transactions["Open"]; got == nil || got.NotTimed != 10 || got.AvgMs != 2000 || got.PercentileQuality == archivePercentileQualityUnavailable {
 		t.Fatalf("restored transaction = %+v", got)

@@ -501,6 +501,7 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
     if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
     activeStart = undefined
     activeEnd = undefined
+    slow = false
   }
   history.forEach(point => {
     if (point.resourceSampleOnly === 1) return
@@ -518,11 +519,7 @@ export function buildBreachWindows(history: MetricsHistoryPoint[], p95SlaMs?: nu
     }
     // No attempt was timed: nothing says the response time is under the limit again.
     if (slow && point.responseNotTimed === 1) return
-    if (activeStart !== undefined && activeEnd !== undefined) {
-      windows.push({ start: activeStart, end: activeEnd })
-    }
-    activeStart = undefined
-    activeEnd = undefined
+    close()
   })
   if (activeStart !== undefined && activeEnd !== undefined) windows.push({ start: activeStart, end: activeEnd })
   return windows

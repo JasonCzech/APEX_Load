@@ -356,6 +356,7 @@ func rawBreachWindows(points []breachPoint, p95Limit, maxError *float64) []RunAr
 			windows = append(windows, *open)
 			open = nil
 		}
+		slow = false
 	}
 	for _, point := range points {
 		if point.gap {

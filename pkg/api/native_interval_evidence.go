@@ -97,7 +97,7 @@ func restoreTransactionsNotTimed(live *LiveMetrics) {
 			if metric == nil {
 				continue
 			}
-			if live.NativeEvidence != nil {
+			if metric.NotTimed == 0 && live.NativeEvidence != nil {
 				if stored, ok := live.NativeEvidence.Dimensions[dimension][name]; ok && stored.Count == metric.Count {
 					metric.NotTimed = nativeNotTimed(stored)
 				}
