@@ -261,8 +261,10 @@ type VUser struct {
 	QuotaPacer             *QuotaPacer
 	llmConversationVars    map[string]struct{}
 	llmConversationHistory map[string][]LLMConversationMessage
-	// llmQuotaWait is the time the current action queued for quota; it is
-	// excluded from transaction times like think time (takeLLMQuotaWait).
+	// llmQuotaWait is the time the current action queued for quota, plus
+	// any time its protocol reported as excluded (protocol.Result.ExcludedTime,
+	// noteProtocolTiming); it is excluded from transaction times like think
+	// time (takeLLMQuotaWait).
 	llmQuotaWait time.Duration
 	// A concurrent child's executor and a parallel branch record when they
 	// queued, so their parent can tell when none of them was busy.

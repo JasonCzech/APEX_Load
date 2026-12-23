@@ -1971,7 +1971,9 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 			continue
 		}
 		if test.Groups[index].ResolvedTransactionSLA != nil {
-			if test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+			// The Appium built-in is derived again by the generator from the
+			// shipped script; a scalar would judge every row against it.
+			if !test.Groups[index].ResolvedTransactionSLA.TransitionsOnly && test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
 				return *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs, true
 			}
 			return 0, false
@@ -1982,6 +1984,23 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 		return defaultMs, defaultMs > 0
 	}
 	return 0, false
+}
+
+// transactionSLADeviceTransitionBuiltinForTestGroup reports whether the
+// group's stored policy has the Appium device-transition built-in: the
+// assignment then asks the generator to derive it, as the archive judges it.
+func transactionSLADeviceTransitionBuiltinForTestGroup(test *ManagedTest, groupName string) bool {
+	if test == nil {
+		return false
+	}
+	for index := range test.Groups {
+		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
+			continue
+		}
+		policy := test.Groups[index].ResolvedTransactionSLA
+		return policy != nil && policy.RequiresFeatureDeviceTransitionSLAV1()
+	}
+	return false
 }
 
 func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.ResolvedTransactionSLAPolicy, bool) {
@@ -1997,7 +2016,7 @@ func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.
 			continue
 		}
 		g := test.Groups[index]
-		if g.ResolvedTransactionSLA != nil && g.ResolvedTransactionSLA.ToScriptConfig() != nil {
+		if g.ResolvedTransactionSLA != nil && (g.ResolvedTransactionSLA.TransitionsOnly || g.ResolvedTransactionSLA.ToScriptConfig() != nil) {
 			return *g.ResolvedTransactionSLA, true
 		}
 		threshold := g.TransactionResponseTimeSLAMs
@@ -2124,7 +2143,7 @@ func remoteTransactionResponseTimeSLAResults(test *ManagedTest) []TransactionRes
 			}
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
 		}
-		if !observedGroups[name] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+		if !observedGroups[name] && !policy.TransitionsOnly && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
 	}

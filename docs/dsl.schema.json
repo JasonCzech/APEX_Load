@@ -941,13 +941,31 @@
             ]
           },
           "then": {
-            "description": "Brings an app to the foreground, launching it if needed.",
+            "description": "Brings an app to the foreground, launching it if needed; timed until the element in params.ready shows when it names one.",
             "properties": {
               "params": {
                 "properties": {
                   "bundle_id": {
                     "description": "The app's bundle id (iOS) or package (Android).",
                     "type": "string"
+                  },
+                  "ready": {
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "type": "string"
+                  },
+                  "ready_using": {
+                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
+                    "type": "string"
+                  },
+                  "settle": {
+                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
+                    "type": "string"
+                  },
+                  "timeout_ms": {
+                    "description": "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this.",
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -983,9 +1001,27 @@
                     "description": "The command's arguments, such as {\"direction\": \"up\"}.",
                     "type": "object"
                   },
+                  "ready": {
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "type": "string"
+                  },
+                  "ready_using": {
+                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
+                    "type": "string"
+                  },
                   "script": {
                     "description": "The command, such as mobile: swipe.",
                     "type": "string"
+                  },
+                  "settle": {
+                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
+                    "type": "string"
+                  },
+                  "timeout_ms": {
+                    "description": "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this.",
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -1030,12 +1066,26 @@
             ]
           },
           "then": {
-            "description": "Waits for an element on the device and taps it.",
+            "description": "Waits for an element on the device and taps it, timed until the next screen is ready.",
             "properties": {
               "params": {
                 "properties": {
+                  "ready": {
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "type": "string"
+                  },
+                  "ready_using": {
+                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
+                    "type": "string"
+                  },
+                  "settle": {
+                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
+                    "type": "string"
+                  },
                   "timeout_ms": {
-                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds).",
+                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen.",
                     "type": "integer"
                   },
                   "using": {
@@ -1077,6 +1127,10 @@
                   "bundle_id": {
                     "description": "The app's bundle id (iOS) or package (Android).",
                     "type": "string"
+                  },
+                  "timeout_ms": {
+                    "description": "How long a settled step waits for its next screen, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds the command itself, at one minute plus this.",
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -1112,8 +1166,22 @@
                     "description": "Clear the field first.",
                     "type": "boolean"
                   },
+                  "ready": {
+                    "description": "An element that shows the next screen is ready; the step is timed until it is found.",
+                    "type": "string"
+                  },
+                  "ready_using": {
+                    "description": "Locator strategy for params.ready; defaults to accessibility id.",
+                    "pattern": "^\\s*(?:[aA][cC][cC][eE][sS][sS][iI][bB][iI][lL][iI][tT][yY] [iI][dD]|[iI][dD]|[nN][aA][mM][eE]|[xX][pP][aA][tT][hH]|[cC][lL][aA][sS][sS] [nN][aA][mM][eE]|-[iI][oO][sS] [pP][rR][eE][dD][iI][cC][aA][tT][eE] [sS][tT][rR][iI][nN][gG]|-[iI][oO][sS] [cC][lL][aA][sS][sS] [cC][hH][aA][iI][nN]|-[aA][nN][dD][rR][oO][iI][dD] [uU][iI][aA][uU][tT][oO][mM][aA][tT][oO][rR]|)\\s*$",
+                    "type": "string"
+                  },
+                  "settle": {
+                    "description": "How the step is timed: ready (until the element in params.ready is found), stable (until the screen stops changing) or none (the whole step). Taps default to stable, or ready when params.ready is set; app launches to ready when params.ready is set, else none, as other steps.",
+                    "pattern": "^\\s*(?:[rR][eE][aA][dD][yY]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE]|)\\s*$",
+                    "type": "string"
+                  },
                   "timeout_ms": {
-                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds).",
+                    "description": "How long to wait for the element, in milliseconds; defaults to config.appium.element_timeout_ms (15 seconds). It also bounds waiting for the next screen.",
                     "type": "integer"
                   },
                   "using": {
@@ -8071,10 +8139,48 @@
         "element_timeout_ms": {
           "type": "integer"
         },
+        "provider": {
+          "$ref": "#/$defs/AppiumProviderConfig"
+        },
         "server_url": {
           "type": "string"
         },
         "session_timeout_ms": {
+          "type": "integer"
+        },
+        "timing": {
+          "$ref": "#/$defs/AppiumTimingConfig"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumProviderConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[gG][eE][nN][eE][rR][iI][cC]|[lL][oO][cC][aA][lL])[ \\t\\n\\f\\r]*$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AppiumTimingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "hub_correction": {
+          "type": "boolean"
+        },
+        "probe": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[sS][oO][uU][rR][cC][eE]|[sS][cC][rR][eE][eE][nN][sS][hH][oO][tT])[ \\t\\n\\f\\r]*$",
+          "type": "string"
+        },
+        "settle": {
+          "pattern": "^[ \\t\\n\\f\\r]*(?:|[aA][uU][tT][oO]|[sS][tT][aA][bB][lL][eE]|[nN][oO][nN][eE])[ \\t\\n\\f\\r]*$",
+          "type": "string"
+        },
+        "stable_ms": {
+          "maximum": 60000,
+          "minimum": 0,
           "type": "integer"
         }
       },

@@ -3,11 +3,14 @@ package appium
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
@@ -43,6 +46,32 @@ type fakeAppium struct {
 	// deletes counts session deletes; deleteFails is how many answer 500.
 	deletes     int
 	deleteFails int
+	// sources are what successive page-source reads answer; the last
+	// repeats. None answers one unchanging screen.
+	sources     []string
+	sourceReads int
+	// readyAfter is how many looks for the element "Results" find nothing
+	// before it shows.
+	readyAfter int
+	readyLooks int
+	// statusDelay slows every /status answer (the hub round trip).
+	statusDelay time.Duration
+	// changing makes every page-source read answer a new screen.
+	changing bool
+	// idleWait is the UiAutomator2 waitForIdleTimeout the settings answer
+	// (0: the server has no settings endpoint).
+	idleWait float64
+	// sourceErrors is how many page-source reads fail, as a read can while
+	// the screen changes under UiAutomator2.
+	sourceErrors int
+	// taps counts the clicks and mobile commands carried out; with no
+	// sources set, each leads to a new screen, as in an app.
+	taps int
+	// dropClicks is how many clicks are carried out and then get no answer:
+	// the connection closes, as when a hub resets it after the request.
+	dropClicks int
+	// clickDelay holds every click's answer (the tap carried out first).
+	clickDelay time.Duration
 }
 
 func (f *fakeAppium) handler(t *testing.T) http.Handler {
@@ -63,7 +92,32 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 		}
 		switch {
 		case r.Method == http.MethodGet && path == "/status":
+			if f.statusDelay > 0 {
+				f.mu.Unlock()
+				time.Sleep(f.statusDelay)
+				f.mu.Lock()
+			}
 			reply(200, map[string]any{"ready": true})
+		case f.idleWait > 0 && r.Method == http.MethodGet && path == "/session/s1/appium/settings":
+			reply(200, map[string]any{"waitForIdleTimeout": f.idleWait, "ignoreUnimportantViews": false})
+		case f.idleWait > 0 && r.Method == http.MethodPost && path == "/session/s1/appium/settings":
+			settings, _ := body["settings"].(map[string]any)
+			f.commands[len(f.commands)-1] += fmt.Sprintf(" waitForIdleTimeout=%v", settings["waitForIdleTimeout"])
+			reply(200, nil)
+		case strings.HasSuffix(path, "/appium/settings"):
+			reply(404, map[string]any{"error": "unknown command", "message": "The requested resource could not be found"})
+		case r.Method == http.MethodGet && path == "/session/s1/source" && f.sourceErrors > 0:
+			f.sourceErrors--
+			reply(500, map[string]any{"error": "unknown error", "message": "Could not get the page source: the view hierarchy changed"})
+		case r.Method == http.MethodGet && path == "/session/s1/source" && !f.ended && !f.crashed:
+			screen := fmt.Sprintf("<hierarchy after-taps=%d/>", f.taps)
+			if f.changing {
+				screen = fmt.Sprintf("<hierarchy frame=%d/>", f.sourceReads)
+			} else if len(f.sources) > 0 {
+				screen = f.sources[min(f.sourceReads, len(f.sources)-1)]
+			}
+			f.sourceReads++
+			reply(200, screen)
 		case r.Method == http.MethodPost && path == "/session":
 			caps, _ := body["capabilities"].(map[string]any)
 			f.capabilities, _ = caps["alwaysMatch"].(map[string]any)
@@ -73,7 +127,7 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			}
 			f.sessions++
 			f.ended = false
-			answered := map[string]any{"deviceName": "iPad (10th generation)"}
+			answered := map[string]any{"deviceName": "iPad (10th generation)", "deviceModel": "iPad (10th generation)"}
 			for key, value := range f.capabilities {
 				answered[key] = value
 			}
@@ -91,6 +145,13 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			reply(500, map[string]any{"error": "unknown error", "message": "'GET /screenshot' cannot be proxied to UiAutomator2 server because the instrumentation process is not running (probably crashed). Check the server log and/or the logcat output for more details"})
 		case f.ended && strings.HasPrefix(path, "/session/s1"):
 			reply(404, map[string]any{"error": "invalid session id", "message": "A session is either terminated or not started"})
+		case r.Method == http.MethodPost && path == "/session/s1/element" && body["value"] == "Results":
+			f.readyLooks++
+			if f.readyLooks > f.readyAfter {
+				reply(200, map[string]any{webdriverElementKey: "e2"})
+				return
+			}
+			reply(404, map[string]any{"error": "no such element", "message": "An element could not be located"})
 		case r.Method == http.MethodPost && path == "/session/s1/element":
 			f.looks++
 			if body["using"] == "accessibility id" && body["value"] == "Search" && f.looks >= 3 {
@@ -103,6 +164,22 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 				f.staleClicks--
 				reply(404, map[string]any{"error": "stale element reference", "message": "The element is no longer attached"})
 				return
+			}
+			f.taps++
+			if f.dropClicks > 0 {
+				f.dropClicks--
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Errorf("hijack: %v", err)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			if f.clickDelay > 0 {
+				f.mu.Unlock()
+				time.Sleep(f.clickDelay)
+				f.mu.Lock()
 			}
 			reply(200, nil)
 		case r.Method == http.MethodPost && path == "/session/s1/element/e1/clear":
@@ -125,6 +202,8 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			reply(200, "3 results")
 		case r.Method == http.MethodPost && path == "/session/s1/execute/sync":
 			f.executed = append(f.executed, body)
+			// An app launch or a gesture moves the screen too.
+			f.taps++
 			reply(200, "done")
 		case r.Method == http.MethodGet && path == "/session/s1/screenshot":
 			reply(200, "iVBORw0KGgo=")
@@ -141,15 +220,23 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 
 func startAppium(t *testing.T, fake *fakeAppium, capabilities map[string]any) (*Appium, error) {
 	t.Helper()
+	return startAppiumWith(t, fake, capabilities, nil)
+}
+
+// startAppiumWith starts a device with extra runtime config keys.
+func startAppiumWith(t *testing.T, fake *fakeAppium, capabilities map[string]any, extra map[string]any) (*Appium, error) {
+	t.Helper()
 	server := httptest.NewServer(fake.handler(t))
 	t.Cleanup(server.Close)
 	serverURL := strings.Replace(server.URL, "http://", "http://cloud-user:cloud-key@", 1) + "/wd/hub"
 	device := &Appium{}
-	err := device.Init(context.Background(), map[string]any{
+	config := map[string]any{
 		"appium_server_url":         serverURL,
 		"appium_capabilities":       capabilities,
 		"appium_element_timeout_ms": float64(2000),
-	})
+	}
+	maps.Copy(config, extra)
+	err := device.Init(context.Background(), config)
 	return device, err
 }
 

@@ -788,8 +788,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -1712,8 +1714,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -6050,6 +6054,21 @@ export interface operations {
                 "title"?: string;
               }>;
             }) | null;
+            "device_sessions"?: Array<{
+              "dashboard_url"?: string;
+              "device_label"?: string;
+              "device_tag"?: string;
+              "group"?: string;
+              "manufacturer"?: string;
+              "model"?: string;
+              "platform"?: string;
+              "platform_version"?: string;
+              "provider"?: string;
+              "provider_ref"?: string;
+              "screen"?: string;
+              "vuser_id"?: number;
+            }>;
+            "device_sessions_omitted"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -8655,8 +8674,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -9376,8 +9404,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -9872,8 +9902,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -10767,8 +10799,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -11564,8 +11598,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -18088,8 +18124,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -19046,8 +19084,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -19820,8 +19860,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -20560,8 +20602,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -21179,8 +21223,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -21860,8 +21906,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -22573,8 +22621,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -23253,8 +23303,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -24352,8 +24404,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -25123,8 +25177,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -25895,8 +25951,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -27188,8 +27246,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -29056,8 +29116,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -29712,8 +29781,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -30633,8 +30704,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -31289,8 +31369,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -32217,8 +32299,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -33366,8 +33450,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -34261,8 +34347,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -36823,8 +36911,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -37815,8 +37905,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -39289,8 +39381,17 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url": string;
               "browser"?: {
@@ -40595,8 +40696,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -41381,8 +41484,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -47718,8 +47823,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: Record<string, unknown>;
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: Record<string, unknown>;
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -48317,8 +48424,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -49389,6 +49498,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -49401,6 +49511,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -51185,8 +51296,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -52682,8 +52795,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -53042,8 +53157,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -54077,8 +54201,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -54733,8 +54866,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -55622,8 +55757,17 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -56903,8 +57047,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -58099,8 +58245,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -58468,8 +58616,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -60420,6 +60577,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -60432,6 +60590,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -60442,8 +60601,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -65637,8 +65798,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -69467,8 +69637,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -70365,8 +70537,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -71167,8 +71341,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -72065,8 +72241,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -74829,8 +75007,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -75198,8 +75378,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -75996,6 +76185,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -76008,6 +76198,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -76018,8 +76209,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -77106,8 +77299,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -77913,8 +78108,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -79050,8 +79247,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -82131,8 +82330,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -96077,6 +96278,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -96089,6 +96291,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -97873,8 +98076,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -100640,6 +100845,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -100652,6 +100858,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -100847,8 +101054,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -101962,6 +102171,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -101974,6 +102184,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -102169,8 +102380,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -107839,6 +108052,21 @@ export interface operations {
                 "title": string;
               }>;
             }) | null;
+            "device_sessions"?: Array<{
+              "dashboard_url"?: string;
+              "device_label"?: string;
+              "device_tag"?: string;
+              "group": string;
+              "manufacturer"?: string;
+              "model"?: string;
+              "platform"?: string;
+              "platform_version"?: string;
+              "provider": string;
+              "provider_ref"?: string;
+              "screen"?: string;
+              "vuser_id": number;
+            }>;
+            "device_sessions_omitted"?: number;
             "dynatrace_evidence"?: Array<{
               "log"?: ({
                 "message"?: string;
@@ -108932,6 +109160,7 @@ export interface operations {
                   "iterations"?: (number) | null;
                   "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
+                  "no_device_transition_transactions"?: boolean;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
@@ -109544,6 +109773,7 @@ export interface operations {
                   "iterations"?: (number) | null;
                   "linked_data_pools"?: Array<Record<string, unknown>>;
                   "name": string;
+                  "no_device_transition_transactions"?: boolean;
                   "parameter_override_sources"?: Record<string, Record<string, string>>;
                   "protocol": string;
                   "ramp_down"?: string;
@@ -113064,8 +113294,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -113720,8 +113959,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -114397,8 +114638,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -115361,8 +115604,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -116139,8 +116384,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -121016,6 +121263,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -121028,6 +121276,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -121038,8 +121287,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -126233,8 +126484,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -127178,8 +127438,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -127708,8 +127977,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -128223,8 +128501,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -128738,8 +129025,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -129650,6 +129946,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -129662,6 +129959,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -129728,8 +130026,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -130386,6 +130686,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -130398,6 +130699,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -130464,8 +130766,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -131173,8 +131477,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -131513,8 +131819,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -134700,6 +135008,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -134712,6 +135021,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -136496,8 +136806,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -137435,8 +137747,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -138216,8 +138530,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -144325,8 +144641,10 @@ export interface operations {
                   "appium"?: {
                     "capabilities"?: Record<string, unknown>;
                     "element_timeout_ms"?: number;
+                    "provider"?: Record<string, unknown>;
                     "server_url"?: string;
                     "session_timeout_ms"?: number;
+                    "timing"?: Record<string, unknown>;
                   };
                   "base_url": string;
                   "browser"?: {
@@ -154573,6 +154891,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -154585,6 +154904,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -154595,8 +154915,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -159790,8 +160112,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -161193,8 +161524,10 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: Record<string, unknown>;
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: Record<string, unknown>;
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -163374,8 +163707,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -164454,8 +164789,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -165241,8 +165578,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -166097,8 +166436,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -167203,8 +167544,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -167977,8 +168320,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -168717,8 +169062,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -169336,8 +169683,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -170593,8 +170942,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -171365,8 +171716,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -174268,8 +174621,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -175046,8 +175401,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -175817,8 +176174,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -177487,6 +177846,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -177499,6 +177859,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -179283,8 +179644,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -180491,6 +180854,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -180503,6 +180867,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -182287,8 +182652,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -183495,6 +183862,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -183507,6 +183875,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -185291,8 +185660,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -186499,6 +186870,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -186511,6 +186883,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -188295,8 +188668,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -189503,6 +189878,7 @@ export interface operations {
                 "iterations"?: (number) | null;
                 "linked_data_pools"?: Array<Record<string, unknown>>;
                 "name": string;
+                "no_device_transition_transactions"?: boolean;
                 "parameter_override_sources"?: Record<string, Record<string, string>>;
                 "protocol": string;
                 "ramp_down"?: string;
@@ -189515,6 +189891,7 @@ export interface operations {
                   "default_threshold_ms"?: (number) | null;
                   "default_threshold_source"?: string;
                   "transactions"?: Record<string, Record<string, unknown>>;
+                  "transitions_only"?: boolean;
                 }) | null;
                 "role"?: string;
                 "run_logic_goals"?: ({
@@ -191299,8 +191676,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -192068,8 +192447,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -192671,8 +193059,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -193475,8 +193865,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -194078,8 +194477,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -196373,6 +196774,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -196385,6 +196787,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -196395,8 +196798,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -201590,8 +201995,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -205820,8 +206234,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -207664,8 +208080,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -208097,8 +208515,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -208927,8 +209347,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -209854,8 +210276,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -211858,8 +212282,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -212481,8 +212914,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -213395,8 +213830,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -214018,8 +214462,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -215719,8 +216165,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -216409,8 +216857,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -217012,8 +217469,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -218589,8 +219048,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -219192,8 +219660,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -220905,8 +221375,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -221528,8 +222007,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -223401,8 +223882,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -224024,8 +224514,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -225893,8 +226385,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -226516,8 +227017,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -228389,8 +228892,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -229012,8 +229524,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -238220,6 +238734,7 @@ export interface operations {
                 "rows_revision"?: string;
               }>;
               "name": string;
+              "no_device_transition_transactions"?: boolean;
               "parameter_override_sources"?: Record<string, Record<string, string>>;
               "protocol": string;
               "ramp_down"?: string;
@@ -238232,6 +238747,7 @@ export interface operations {
                 "default_threshold_ms"?: (number) | null;
                 "default_threshold_source"?: string;
                 "transactions"?: Record<string, Record<string, unknown>>;
+                "transitions_only"?: boolean;
               }) | null;
               "role"?: string;
               "run_logic_goals"?: ({
@@ -238242,8 +238758,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -243437,8 +243955,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -244829,8 +245356,10 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               };
               "base_url"?: string;
               "browser"?: {
@@ -245614,8 +246143,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -250047,8 +250578,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -250407,8 +250940,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -251440,8 +251982,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -252096,8 +252647,10 @@ export interface operations {
                 "appium"?: ({
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 }) | null;
                 "auto_transactions"?: string;
                 "base_url"?: string;
@@ -253030,8 +253583,17 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -254308,8 +254870,10 @@ export interface operations {
                 "appium"?: {
                   "capabilities"?: Record<string, unknown>;
                   "element_timeout_ms"?: number;
+                  "provider"?: Record<string, unknown>;
                   "server_url"?: string;
                   "session_timeout_ms"?: number;
+                  "timing"?: Record<string, unknown>;
                 };
                 "base_url": string;
                 "browser"?: {
@@ -259980,8 +260544,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -260518,8 +261091,17 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -261547,8 +262129,17 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {
@@ -262985,8 +263576,10 @@ export interface operations {
               "appium"?: ({
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: Record<string, unknown>;
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: Record<string, unknown>;
               }) | null;
               "auto_transactions"?: string;
               "base_url"?: string;
@@ -263345,8 +263938,17 @@ export interface operations {
             "appium"?: ({
               "capabilities"?: Record<string, unknown>;
               "element_timeout_ms"?: number;
+              "provider"?: {
+                "name"?: string;
+              };
               "server_url"?: string;
               "session_timeout_ms"?: number;
+              "timing"?: {
+                "hub_correction"?: (boolean) | null;
+                "probe"?: string;
+                "settle"?: string;
+                "stable_ms"?: number;
+              };
             }) | null;
             "auto_transactions"?: string;
             "base_url"?: string;
@@ -264382,8 +264984,17 @@ export interface operations {
               "appium"?: {
                 "capabilities"?: Record<string, unknown>;
                 "element_timeout_ms"?: number;
+                "provider"?: {
+                  "name"?: string;
+                };
                 "server_url"?: string;
                 "session_timeout_ms"?: number;
+                "timing"?: {
+                  "hub_correction"?: (boolean) | null;
+                  "probe"?: string;
+                  "settle"?: string;
+                  "stable_ms"?: number;
+                };
               };
               "base_url"?: string;
               "browser"?: {

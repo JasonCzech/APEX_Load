@@ -307,8 +307,11 @@ func assignedTestDuration(assignment assignedTest) time.Duration {
 }
 
 type transactionBuffer struct {
-	mu           sync.Mutex
-	slaJudge     *dsl.TransactionSLAJudge
+	mu       sync.Mutex
+	slaJudge *dsl.TransactionSLAJudge
+	// slaJudged: slaJudge has judged a sample. A judge with only the Appium
+	// built-in reports fleet SLA counts from then on, as the engine does.
+	slaJudged    bool
 	transactions []TransactionMetric
 	window       *transactionWindowAggregate
 	lastDrainAt  time.Time
@@ -878,11 +881,12 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 		ServerTelemetry:  cloneServerTelemetry(result.ServerTelemetry),
 		Snapshot:         cloneErrorSnapshot(result.Snapshot),
 	}
-	fleetSLAActive := b.slaJudge != nil && b.slaJudge.HasActiveTarget()
+	judging := b.slaJudge != nil && b.slaJudge.HasActiveTarget()
 	txSLAActive := false
+	judgedSample := false
 	var slaEligible, slaMissed int64
-	if fleetSLAActive {
-		txSLAActive = b.slaJudge.HasTargetFor(result.ActionName)
+	if judging {
+		txSLAActive = b.slaJudge.HasTargetForSample(result.ActionName, result.PropertyDimensions)
 		decision := b.slaJudge.JudgeResult(result)
 		switch decision.Judgement {
 		case dsl.TransactionSLAMet:
@@ -891,9 +895,16 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 			slaEligible = 1
 			slaMissed = 1
 		}
+		judgedSample = decision.Judgement == dsl.TransactionSLAExcludedError ||
+			decision.Judgement == dsl.TransactionSLAMet ||
+			decision.Judgement == dsl.TransactionSLAMissed
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if judgedSample {
+		b.slaJudged = true
+	}
+	fleetSLAActive := judging && (b.slaJudge.HasCriterionBeforeJudging() || b.slaJudged)
 	if b.window == nil {
 		b.window = newTransactionWindowAggregate()
 	}
@@ -905,6 +916,21 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 		b.transactions = b.transactions[:1024]
 	}
 	return nil
+}
+
+// fleetSLAActive reports whether the buffer's windows carry fleet SLA
+// counts: its judge has an authored target, or it has judged a sample under
+// the Appium built-in (an idle window then reports 0/0, not no SLA).
+func (b *transactionBuffer) fleetSLAActive() bool {
+	if b == nil || b.slaJudge == nil || !b.slaJudge.HasActiveTarget() {
+		return false
+	}
+	if b.slaJudge.HasCriterionBeforeJudging() {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.slaJudged
 }
 
 func (b *transactionBuffer) RecordLiveBrowserDocumentEvidence(evidence *protocol.BrowserDocumentEvidence) error {
@@ -1959,7 +1985,7 @@ func runtimeAdvertisementWithCapacities(ctx context.Context, requireHealthy bool
 	names := protocol.List()
 	sort.Strings(names)
 	available := make([]string, 0, len(names))
-	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
+	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, dsl.FeatureDeviceTransitionSLAV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
 	if http3ExecutionError() == nil {
 		// Only a generator whose operator enabled HTTP/3 and whose build
 		// carries the transport may receive exact-3 work.
@@ -3391,7 +3417,7 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 	if !changes.shouldPublish(includeIdle, previous != nil) {
 		return executionMetricsSnapshot{}, false
 	}
-	hasSLA := exec.results != nil && exec.results.slaJudge != nil && exec.results.slaJudge.HasActiveTarget()
+	hasSLA := exec.results.fleetSLAActive()
 	if !changes.sourceSnapshot && !hasWindowEvidence {
 		idle := *previous
 		idle.collectionWindow = observed

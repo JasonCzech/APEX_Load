@@ -265,7 +265,7 @@ func configurePodCapacity(settings SystemSettings, load generatorLoadSnapshot) *
 			if cap.Protocol == name {
 				if !cap.Available {
 					limit = 0
-				} else {
+				} else if cap.MaxVUsers > 0 || runtimeCapacityZeroMeansNone(name) {
 					limit = math.Min(limit, float64(cap.MaxVUsers))
 				}
 			}

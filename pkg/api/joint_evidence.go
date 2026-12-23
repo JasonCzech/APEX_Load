@@ -44,7 +44,7 @@ func validateJointEvidenceCategories(projection *engine.JointProjection, groups 
 	}
 	for _, dimension := range projection.Dimensions {
 		name, ok := engine.JointPropertyCategory(dimension)
-		if !ok || name == protocol.BrowserIterationDimension || jointEvidenceCategoryPromoted(groups, name) {
+		if !ok || name == protocol.BrowserIterationDimension || name == protocol.DeviceTransitionDimension || jointEvidenceCategoryPromoted(groups, name) {
 			continue
 		}
 		return fmt.Errorf("joint_evidence: property category %q is not promoted by any of the run's scripts (results.property_analytics)", name)

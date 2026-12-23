@@ -1,0 +1,1 @@
+import{l as e}from"./RunReportPage-BDtz0HEx.js";import{u as t}from"./ReportBuilder-Cx2GZT0_.js";import{lt as n}from"./vendor-C7s4zhTl.js";var r=n();function i({ctx:n}){return r.jsx(e,{sweep:t(n.report)?.capacity_sweep})}export{i as default};

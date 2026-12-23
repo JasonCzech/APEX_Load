@@ -3,7 +3,14 @@ package appium
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,4 +141,84 @@ func TestRealAppiumObserverDrivesSettings(t *testing.T) {
 	if err := device.Teardown(context.Background()); err != nil {
 		t.Fatalf("teardown: %v", err)
 	}
+}
+
+// TestRealAppiumSettleOnSettingsNavigation times ten taps into a Settings
+// screen on a real server, settling stable and on a ready element, then the
+// same through a proxy adding 200 ms to every server round trip: the
+// command time grows with the latency, the perceived time does not.
+func TestRealAppiumSettleOnSettingsNavigation(t *testing.T) {
+	config := realAppiumConfig(t)
+	direct := settleNavigationRuns(t, config, "direct")
+	server, _ := config["appium_server_url"].(string)
+	target, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	delayed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(100 * time.Millisecond) // there
+		proxy.ServeHTTP(w, r)
+		time.Sleep(100 * time.Millisecond) // and back
+	}))
+	t.Cleanup(delayed.Close)
+	slow := maps.Clone(config)
+	slow["appium_server_url"] = delayed.URL
+	far := settleNavigationRuns(t, slow, "200ms")
+	for _, mode := range []string{SettleStable, SettleReady} {
+		near, distant := direct[mode], far[mode]
+		t.Logf("%s: ui median %.0f ms → %.0f ms; command median %.0f ms → %.0f ms; resolution up to %.0f / %.0f ms",
+			mode, near.uiMedian, distant.uiMedian, near.commandMedian, distant.commandMedian, near.resolutionMax, distant.resolutionMax)
+		if distant.commandMedian-near.commandMedian < 150 {
+			t.Errorf("%s: the added latency did not show in the command time", mode)
+		}
+		// The done-when: added hub latency moves perceived time by no more
+		// than the timing's resolution.
+		if shift := math.Abs(distant.uiMedian - near.uiMedian); shift > max(near.resolutionMax, distant.resolutionMax) {
+			t.Errorf("%s: perceived time moved %.0f ms with the latency, more than its resolution", mode, shift)
+		}
+	}
+}
+
+type settleStats struct {
+	uiMedian, commandMedian, resolutionMax float64
+}
+
+func settleNavigationRuns(t *testing.T, config map[string]any, label string) map[string]settleStats {
+	t.Helper()
+	device := &Appium{}
+	if err := device.Init(context.Background(), config); err != nil {
+		t.Fatalf("%s init: %v", label, err)
+	}
+	t.Cleanup(func() { _ = device.Teardown(context.Background()) })
+	t.Logf("%s: hub round trip %s", label, device.hubRTT.Round(time.Millisecond))
+	back := protocol.Action{Name: "Back", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressKey", "args": map[string]any{"keycode": 4}}}
+	home := protocol.Action{Name: "Home", Type: "appium_wait", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+	stats := map[string]settleStats{}
+	for _, mode := range []string{SettleStable, SettleReady} {
+		tap := protocol.Action{Name: "Open network", Type: "appium_tap", Target: `new UiSelector().text("Network & internet")`, Params: map[string]any{"using": "-android uiautomator"}}
+		if mode == SettleReady {
+			tap.Params["ready"] = `new UiSelector().text("Internet")`
+			tap.Params["ready_using"] = "-android uiautomator"
+		}
+		var ui, command []float64
+		resolution := 0.0
+		for range 10 {
+			realStep(t, device, home)
+			result := realStep(t, device, tap)
+			evidence, _ := result.ProtocolEvidence[DeviceStepEvidence].(map[string]any)
+			if evidence["settle"] != mode || !result.DeviceTransition {
+				t.Fatalf("%s %s: evidence %v", label, mode, evidence)
+			}
+			ui = append(ui, evidence["ui_ms"].(float64))
+			command = append(command, evidence["command_ms"].(float64))
+			resolution = max(resolution, evidence["ui_resolution_ms"].(float64))
+			realStep(t, device, back)
+		}
+		slices.Sort(ui)
+		slices.Sort(command)
+		t.Logf("%s %s ui_ms %v", label, mode, ui)
+		stats[mode] = settleStats{uiMedian: ui[len(ui)/2], commandMedian: command[len(command)/2], resolutionMax: resolution}
+	}
+	return stats
 }

@@ -1,7 +1,12 @@
 config.appium.capabilities	appium
 config.appium.element_timeout_ms	appium
+config.appium.provider.name	appium
 config.appium.server_url	appium
 config.appium.session_timeout_ms	appium
+config.appium.timing.hub_correction	appium
+config.appium.timing.probe	appium
+config.appium.timing.settle	appium
+config.appium.timing.stable_ms	appium
 config.base_url	browser,grpc,http,java_http,soap,websocket
 config.browser.available_screen_height	browser
 config.browser.available_screen_width	browser

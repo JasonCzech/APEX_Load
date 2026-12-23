@@ -590,6 +590,56 @@ type AppiumConfig struct {
 	// ElementTimeoutMs is how long a step waits for its element unless it
 	// says otherwise; defaults to 15 seconds.
 	ElementTimeoutMs int `json:"element_timeout_ms,omitempty"`
+	// Provider is where the device lives (pkg/deviceprovider): generic, the
+	// default, opens the session as written; local marks a lab device or
+	// emulator next to the generator. omitzero keeps the digest of a script
+	// that names none.
+	Provider AppiumProviderConfig `json:"provider,omitzero"`
+	// Timing is how a step's time is measured: until the next screen is
+	// ready (settled), with the automation overhead left out.
+	Timing AppiumTimingConfig `json:"timing,omitzero"`
+}
+
+// AppiumTimingConfig sets how device steps are timed. The schema enums and
+// bounds mirror the validator (a schemagen test checks); the validator and
+// the runtime trim and fold case, so the schema does too (x-apex-enum-fold).
+type AppiumTimingConfig struct {
+	// Settle is the default for steps that move to a new screen (taps and
+	// app launches): "auto" or empty (a tap waits for a stable screen, or
+	// for params.ready when it names one), "stable" (the same), or "none"
+	// (the whole step, finding the element included, as before settle
+	// timing). A step's
+	// params.settle overrides it.
+	Settle string `json:"settle,omitempty" jsonschema:"enum=,enum=auto,enum=stable,enum=none" jsonschema_extras:"x-apex-enum-fold=true"`
+	// StableMs is how far apart two identical screen reads must be for the
+	// screen to count as stable; defaults to 500.
+	StableMs int `json:"stable_ms,omitempty" jsonschema:"minimum=0,maximum=60000"`
+	// Probe is what a stable settle compares: "source" (the default, the
+	// page source) or "screenshot" (for apps whose page source does not
+	// reflect what is drawn).
+	Probe string `json:"probe,omitempty" jsonschema:"enum=,enum=source,enum=screenshot" jsonschema_extras:"x-apex-enum-fold=true"`
+	// HubCorrection subtracts the measured server round trip from a step's
+	// perceived time; on unless false.
+	HubCorrection *bool `json:"hub_correction,omitempty"`
+}
+
+// IsZero reports a timing block the script did not set.
+func (t AppiumTimingConfig) IsZero() bool {
+	return t.Settle == "" && t.StableMs == 0 && t.Probe == "" && t.HubCorrection == nil
+}
+
+// AppiumProviderConfig names a device provider. The device cloud adapters
+// add their options here.
+type AppiumProviderConfig struct {
+	// Name is a deviceprovider registry name; empty means generic. Lookup
+	// trims and folds case, so the schema does too (x-apex-enum-fold); its
+	// values mirror deviceprovider.Names() (a schemagen test checks).
+	Name string `json:"name,omitempty" jsonschema:"enum=,enum=generic,enum=local" jsonschema_extras:"x-apex-enum-fold=true"`
+}
+
+// IsZero reports a provider block the script did not set.
+func (p AppiumProviderConfig) IsZero() bool {
+	return p.Name == ""
 }
 
 type SAPGUIConfig struct {

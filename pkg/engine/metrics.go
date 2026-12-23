@@ -45,7 +45,11 @@ type MetricsCollector struct {
 	capWaitPrev                          map[string]throughputCapWaitReading
 	transactionResponseTimeSLAJudges     map[string]*dsl.TransactionSLAJudge
 	transactionResponseTimeSLACumulative map[string]*TransactionResponseTimeSLACompliance
-	groupRunTotals                       sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
+	// transactionResponseTimeSLAJudged: a judge has judged a sample (met,
+	// missed or an excluded error). A run judged only by the Appium built-in
+	// has fleet SLA counts from then on (see HasCriterionBeforeJudging).
+	transactionResponseTimeSLAJudged bool
+	groupRunTotals                   sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
 	// jointProjection, when set, counts every sample of its population
 	// under its exact dimension tuple (joint evidence v4); groupProtocols
 	// names each group's protocol for the protocol dimension.
@@ -949,11 +953,18 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	groupTransactionSketches := make(map[string]*DurationSketch)
 	groupTransactionDurationSum := make(map[string]time.Duration)
 	groupTransactionEntries := 0
+	// A judge with only the Appium built-in counts once it has judged a
+	// transition; before that (and for a script that has none) the run has
+	// no SLA, as the archive reports it.
 	fleetHasActiveSLA := false
+	fleetSLAAwaitsTransition := false
 	for _, judge := range slaJudges {
-		if judge.HasActiveTarget() {
+		if judge.HasCriterionBeforeJudging() {
 			fleetHasActiveSLA = true
 			break
+		}
+		if judge.HasActiveTarget() {
+			fleetSLAAwaitsTransition = true
 		}
 	}
 	var fleetSLAEligible, fleetSLAMissed int64
@@ -980,7 +991,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			var decision dsl.TransactionSLADecision
 			var hasSampleSLATarget bool
 			if judge != nil {
-				hasSampleSLATarget = judge.HasTargetFor(r.ActionName)
+				hasSampleSLATarget = judge.HasTargetForSample(r.ActionName, r.PropertyDimensions)
 				decision = judge.JudgeResult(r)
 				switch decision.Judgement {
 				case dsl.TransactionSLAMet:
@@ -992,6 +1003,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				if decision.Judgement == dsl.TransactionSLAExcludedError ||
 					decision.Judgement == dsl.TransactionSLAMet ||
 					decision.Judgement == dsl.TransactionSLAMissed {
+					mc.transactionResponseTimeSLAJudged = true
 					key := group + "\x00" + strings.ToLower(decision.Transaction)
 					compliance := mc.transactionResponseTimeSLACumulative[key]
 					if compliance == nil && len(mc.transactionResponseTimeSLACumulative) < maxMetricDimensionEntries {
@@ -1316,7 +1328,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					})
 				}
 			}
-			if !observedGroups[group] {
+			// The Appium built-in adds no unobserved default row: a script with no
+			// per-step transactions gives it nothing to judge, which is no gap.
+			if !observedGroups[group] && !judge.DefaultTransitionsOnly() {
 				if thr, pct, ok := judge.DefaultTarget(); ok {
 					snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{
 						Group:          group,
@@ -1416,7 +1430,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	if mc.llmSummary != nil {
 		snap.LLM = mc.llmSummary.Clone()
 	}
-	if fleetHasActiveSLA {
+	if fleetHasActiveSLA || (fleetSLAAwaitsTransition && mc.transactionResponseTimeSLAJudged) {
 		eligible := fleetSLAEligible
 		missed := fleetSLAMissed
 		snap.SLAEligible = &eligible

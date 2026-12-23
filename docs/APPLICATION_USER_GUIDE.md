@@ -1411,6 +1411,115 @@ A step that finds its element waits for it to be ready too: an element that is o
 screen but still opening, covered, or redrawn is tried again until the step's element
 timeout runs out.
 
+**How device steps are timed.** A step's time is what the person sees: a tap ends when
+the next screen is ready, not when the Appium server answers. An app launch is timed
+that way when it names its ready element (`params.ready`); otherwise it is timed as
+before, since launching an app already in front changes nothing on screen. Name
+the element that shows the next screen in the step's `params.ready` (with
+`params.ready_using` for its locator) and the step ends when it appears;
+otherwise it ends when the screen has changed from the one before the step and then
+stops changing for the stable window (500 ms by default; the time counted runs to the
+first moment the final screen showed, not to the end of the window). A tap that leaves the
+screen exactly as it was while it waits on a slow backend is not counted as settled: if
+the screen has not changed when the step's element wait runs out, the step fails as a
+timeout. Any visible change counts as the next screen, though: a button the tap
+disables, an inline "Signing in…" label, a field gaining focus or a box being ticked.
+So for any tap that waits on a backend, name the element of the screen after it in
+`params.ready`. Set `params.settle: none` on a tap that leaves the screen as it is (a tap on
+the selected tab), or it fails after its whole wait. A loading spinner is not the next screen
+when APEX can recognize it: an Android `ProgressBar` reporting 0 (or an empty level), or
+an iOS activity indicator that has not stopped (checked on the English "Progress halted"
+value). Other loading animations (a pull-to-refresh circle, a Lottie animation, a
+skeleton shimmer, a Flutter indicator) look like a still screen in the page source and
+settle the step; use `params.ready` on those screens. With a recognized spinner, the step
+runs until the screen after it. That may be the same screen again, and is timed as a successful step whether it was a
+refresh, a failed request shown only in a message, or a background indicator; name an
+element only the expected screen has in `params.ready` to tell them apart. A progress
+bar showing a level, such as a storage bar, is part of the screen like any other
+content, so a page-load bar that pauses for the stable window settles the step there;
+use `params.ready` for such screens too. A
+screen that never stops changing (a carousel, an animation) fails the step as a
+timeout, which a step retry does not repeat, since the tap was carried out; nor does
+it repeat a tap that was sent but got no answer, which the device may have carried
+out. A step
+with a short wait of its own (`params.timeout_ms`) still gets the stable window plus a
+second for its screen. With `params.ready`, name an element only the next screen has:
+one already on the old screen is found at once. The Appium server's round trip, measured at the start of each
+iteration, is subtracted, so a distant device cloud does not make the app look slower.
+Finding the element and confirming the screen is overhead and is left out of the step
+and of any transaction around it, in load runs and debug runs alike. Typing and mobile
+commands are timed as before unless they set `params.settle` or name a ready element
+(`params.ready`, which times them until it is found); waits,
+screenshots and closing the app always time the whole step. Choosing the Appium
+protocol for a script in the script editor makes each step its own transaction
+(**Auto transactions: per action**), so each step's time is reported on its own. A
+script created any other way (through the API, an import, AI authoring or `apexctl`)
+does not get this: set `config.run_logic.auto_transactions` to `"per_action"` in it
+yourself; otherwise its only transactions are the iteration and any you mark, so no
+step's perceived time is judged on its own. Runtime settings › Protocol behavior & session › **Step timing** changes
+the default: **The whole step, as before** restores the earlier timing. Each settled
+step's evidence (`device_step`) shows the perceived time, the server's command time,
+the round trip subtracted and the timing's resolution. A stable step whose screen could
+not be read before its tap, even on a second try, is marked `baseline_unavailable`: the
+check that the screen changed was skipped, so the step may have settled on the old
+screen, and its time is unverified. A step timed to its next screen, including a step
+whose tap was carried out but whose screen never came, carries the dimension
+`device_transition: true`, as does a transaction block containing one such step; a block
+containing two or more carries `device_transition: multiple`. A step that failed before
+its tap was sent (its element never found) or whose tap the server refused is not
+marked. On Android, the driver's
+wait for the app to go idle is switched off while the screen is watched (it would add
+its quiet time to every step) and put back afterwards. iOS has not been checked yet;
+its driver also waits for the app to be idle and may add the same delay. With the
+**Screenshots** probe, anything that moves on its own (a blinking cursor in a focused
+field, the status-bar clock) counts as a change and can keep the screen from ever
+settling: prefer the page source, or name the ready element. Device steps inside a
+parallel block keep their overhead in the transaction around the block, and that
+transaction is not marked a transition. Every Appium
+script with a tap, or any timing setting, needs generators that advertise
+`device_timing_v1`, so one run never mixes the two timings. A script judged by the
+built-in 2-second target below also needs generators that advertise
+`device_transition_sla_v1`, so every generator judges its transitions the same way.
+
+**The built-in 2-second target.** With no response-time SLA of your own, every screen
+change of an Appium script is judged against 2 seconds: each transaction marked
+`device_transition: true` meets the target when its perceived time is 2,000 ms or
+less, and the transaction passes when at least 95% of its successful samples do. The
+results appear with your other transaction SLAs (live, in the run's SLA table and in
+the report) with the source **builtin**, and the run setup lists the rule as **Each
+device transition / Built-in (Appium)**. Only transitions are judged: the iteration
+transaction, a step that did not settle on a screen (a wait, a screenshot, a launch
+without `params.ready`) is never counted, nor is a transaction block spanning several
+screen changes (`device_transition: multiple`): its time is several screens, not one,
+so give the block a target of its own to judge it, and a failed transition is left out of the
+share as with any transaction SLA, so the target needs nothing written in the script. It judges one transaction per step only when the script has
+per-step transactions (**Auto transactions: per action**, the default for new Appium
+scripts) or transaction blocks around its steps; an older script with neither has only
+its iteration transaction, and the built-in judges nothing: no SLA row appears, the
+live view and the charts show no SLA line, and the run's verdict is **Not assessed** rather than
+inconclusive. The run setup then shows, in place of the built-in row, a note that the
+group has no per-step transactions and to set **Auto transactions** to **Per action**.
+While a run with per-step transactions is under way, the live SLA line starts with the
+first judged transition. For a CI run with **require SLA**, the built-in counts as the script's SLA when the run is accepted, but a run in which it judges nothing still ends `MISSING_SLA`. A run that relies on the built-in and has per-step transactions or transaction blocks waits for its run report for the SLA answer, and reports its SLA as incomplete if that report is never written.
+
+- **Turn it off or replace it** by setting a default target of your own
+  (`config.transaction_sla.default_threshold_ms` in the script, or a scenario or group
+  runtime-settings override, or the scenario's transaction SLA): an authored default
+  replaces the built-in everywhere and judges every named transaction, as for any other
+  protocol. To leave one step out, disable it:
+  `config.transaction_sla.transactions["Open cart"].disabled: true`. Clearing the
+  default target in a scenario or group override (the field listed with no value)
+  does not turn the built-in off: it removes an authored default, so the built-in
+  applies again. Authoring a default or disabling a transaction are the ways to stop it.
+- **A slow launch.** Launching an app commonly takes longer than 2 seconds. Give launch
+  transactions an explicit target (`config.transaction_sla.transactions["Launch"].threshold_ms: 8000`);
+  a transaction with its own target is judged on every sample, settled or not, while
+  every other transition keeps the built-in 2 seconds.
+- **Short observer runs.** A one-device observer run gives each step few samples, so a
+  single slow screen can drop a step below 95%. Set a lower required share for such runs
+  (`config.transaction_sla.default_required_met_pct`, or `required_met_pct` on one
+  transaction); that keeps the built-in target.
+
 When a step fails, its error class says why:
 
 - **timeout**: the element did not appear, show the expected text, or become ready in
