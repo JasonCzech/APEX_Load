@@ -60,6 +60,33 @@ func resolveRunMonitorBindingsTx(tx *storeTx, project, run, scenario string) (*M
 	return b, nil
 }
 
+// lateDataSettleSeconds is how long after load a source's rows may still
+// change, for one that says so itself: 0 for every other.
+func lateDataSettleSeconds(source MonitorSource) int {
+	switch {
+	case source.ElasticQuery != nil:
+		return source.ElasticQuery.Defaults().OverlapSeconds
+	case source.LogAnalytics != nil:
+		return source.LogAnalytics.Defaults().OverlapSeconds
+	}
+	return 0
+}
+
+// providerDrainDeadline is when a source must have been reconciled: five
+// minutes after load, or once its late rows are in and two passes had time to
+// agree on them.
+func providerDrainDeadline(source MonitorSource, end time.Time) time.Time {
+	deadline := end.Add(5 * time.Minute)
+	if settle := lateDataSettleSeconds(source); settle > 0 {
+		// A pass may begin just before the rows count as settled, and its two
+		// successors each take most of a minute.
+		if settled := end.Add(time.Duration(settle+60)*time.Second + 3*time.Minute); settled.After(deadline) {
+			deadline = settled
+		}
+	}
+	return deadline
+}
+
 func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) error {
 	rows, err := tx.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE test_id=? AND project_id=? AND state='collecting'`, run, project)
 	if err != nil {
@@ -78,7 +105,7 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			if err = finalizePrometheusDiagnosticCoverageTx(tx, &j, end); err != nil {
 				return err
 			}
-			deadline := end.Add(5 * time.Minute)
+			deadline := providerDrainDeadline(j.Source, end)
 			if j.Source.Pack == monitorprovider.PackElastic {
 				if j.ElasticContinuation != nil {
 					cursor := j.ElasticContinuation
@@ -676,11 +703,8 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	if job.Source.Dynatrace != nil && job.Source.Dynatrace.SettleSeconds > 0 {
 		settle = job.Source.Dynatrace.SettleSeconds
 	}
-	if job.Source.ElasticQuery != nil {
-		settle = job.Source.ElasticQuery.Defaults().OverlapSeconds
-	}
-	if job.Source.LogAnalytics != nil {
-		settle = job.Source.LogAnalytics.Defaults().OverlapSeconds
+	if late := lateDataSettleSeconds(job.Source); late > 0 {
+		settle = late
 	}
 	stableDelay := 50 * time.Second
 	if job.Source.Pack == monitorprovider.PackDynatrace {
