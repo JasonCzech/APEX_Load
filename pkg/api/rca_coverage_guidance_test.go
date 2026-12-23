@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/dynatrace"
 	"github.com/jasonczech/apexload/pkg/metricsemantics"
@@ -167,6 +168,42 @@ func TestRCAGuidanceChecksASourceRefusedItsEvents(t *testing.T) {
 		got := suggestionTexts(guideKinds([]RunMonitorCoverage{c.source}, nil, c.kinds...))
 		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+// A poll that failed before it could ask anything counts until a later one
+// read its window.
+func TestRCAGuidanceOnAPollThatFailedWhole(t *testing.T) {
+	start := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	row := func(status string, minute int) monitorprovider.Coverage {
+		return monitorprovider.Coverage{Status: status, From: start, To: start.Add(time.Duration(minute) * time.Minute)}
+	}
+	type rows = map[string]monitorprovider.Coverage
+	both, alerts := &dynatrace.Selection{Problems: true, Events: true}, &prometheus.Selection{Alerts: true}
+	logs := &ElasticMonitoringMetadata{Signals: []string{"error"}}
+	for name, c := range map[string]struct {
+		source  RunMonitorCoverage
+		refused bool
+	}{
+		"a collector never asked":      {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"controller": row("unavailable", 60)}}, true},
+		"never asked":                  {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 60)}}, true},
+		"asked again":                  {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 5), "events": row("complete", 60), "problems": row("complete", 60)}}, false},
+		"a collector asked again":      {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"controller": row("unavailable", 5), "events": row("complete", 5), "problems": row("complete", 5)}}, false},
+		"failed after it had answered": {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 60), "events": row("complete", 5), "problems": row("complete", 5)}}, true},
+		"asked again in part":          {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 5), "events": row("complete", 60)}}, true},
+		"asked again, and refused":     {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": row("unavailable", 5), "events": row("complete", 60), "problems": row("permission_denied", 60)}}, true},
+		"logs never read":              {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{"collection": row("unavailable", 60), "retention": row("truncated", 60)}}, true},
+		"logs read again":              {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{"collection": row("unavailable", 5), "6f1e": row("empty", 60)}}, false},
+		"alerts never read":            {RunMonitorCoverage{Pack: "prometheus-query", PrometheusSelection: alerts, ProviderCoverage: rows{"query": row("unavailable", 60), "alerts_polling": row("partial", 60)}}, true},
+		"alerts read again":            {RunMonitorCoverage{Pack: "prometheus-query", PrometheusSelection: alerts, ProviderCoverage: rows{"query": row("unavailable", 5), "alerts": row("complete", 59)}}, false},
+		// Alerts are not read once the load ended.
+		"failed only after the load": {RunMonitorCoverage{Pack: "prometheus-query", PrometheusSelection: alerts, ProviderCoverage: rows{"query": row("unavailable", 60), "alerts": row("complete", 59), "alerts_polling": row("complete", 60)}}, false},
+	} {
+		c.source.SourceID, c.source.Batches = "src", 9
+		got := guideKinds([]RunMonitorCoverage{c.source}, nil, signatures.KindProviderEvent)
+		if refused := len(got) > 0 && got[0].Action == rca.SuggestCheckSource && strings.Contains(got[0].Text, "could not be read"); refused != c.refused || !c.refused && len(got) != 0 {
+			t.Errorf("%s: %s", name, suggestionTexts(got))
 		}
 	}
 }

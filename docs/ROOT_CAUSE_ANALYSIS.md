@@ -1069,7 +1069,8 @@ errors, or falling throughput, on a transaction or action series.
   their queries, that the run's archive froze: a project source the run did not
   use is not known here. A provider asked for its events that answered without
   any is not a gap. One that refused some of them is (`check_source`, with what
-  it answered), and so are node conditions where a kubernetes source does not
+  it answered), as is one whose poll failed whole with no later poll reading
+  that window, and so are node conditions where a kubernetes source does not
   read the namespace `default`, which holds the events of nodes. The Root cause panel lists them under **Evidence
   coverage**, and the report model carries them as `coverage_guidance`. They
   are cut right after the coverage's source lists when an assessment is too

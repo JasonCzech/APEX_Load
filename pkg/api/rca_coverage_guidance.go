@@ -133,48 +133,90 @@ type guidanceSource struct {
 }
 
 // eventReads are the reads a source's events of a kind come from, by their
-// coverage keys.
+// coverage keys. An Elastic source's do not say which of them read its logs.
 func (s guidanceSource) eventReads(kind string) []string {
 	if !s.events[kind] {
 		return nil
 	}
 	var out []string
-	for _, key := range slices.Sorted(maps.Keys(s.ProviderCoverage)) {
-		name, isQuery := strings.CutPrefix(key, "grail:")
-		reads := false
-		switch {
-		case key == "executor" || key == "collection":
-			// It could not ask at all.
-			reads = true
-		case s.Dynatrace != nil && isQuery:
-			reads = slices.ContainsFunc(s.Dynatrace.Grail, func(q dynatrace.GrailQuery) bool {
-				return q.Name == name && (q.Kind == "event" || q.Kind == "log" && kind == signatures.KindProviderEvent)
-			})
-		case s.Dynatrace != nil:
-			reads = key == "events" || key == "problems" && kind == signatures.KindProviderEvent
-		case s.PrometheusSelection != nil:
-			reads = key == "alerts" || key == "targets" || key == "query"
-		case s.guidancePack.pack == monitorprovider.PackKubernetes:
-			reads = strings.HasPrefix(key, kubernetesCoveragePrefix)
-		}
-		if reads {
+	add := func(asked bool, key string) {
+		if asked {
 			out = append(out, key)
+		}
+	}
+	recorded := kind == signatures.KindProviderEvent
+	switch {
+	case s.Dynatrace != nil:
+		add(s.Dynatrace.Events, "events")
+		add(s.Dynatrace.Problems && recorded, "problems")
+		for _, q := range s.Dynatrace.Grail {
+			add(q.Kind == "event" || q.Kind == "log" && recorded, "grail:"+q.Name)
+		}
+	case s.PrometheusSelection != nil:
+		add(s.PrometheusSelection.Alerts, "alerts")
+		add(s.PrometheusSelection.Targets, "targets")
+	case s.guidancePack.pack == monitorprovider.PackKubernetes:
+		for _, key := range slices.Sorted(maps.Keys(s.ProviderCoverage)) {
+			add(strings.HasPrefix(key, kubernetesCoveragePrefix), key)
 		}
 	}
 	return out
 }
 
+// wholePollReads are the coverage keys of a poll that failed before it could
+// ask anything. Nothing clears one when a later poll succeeds.
+var wholePollReads = []string{"collection", "controller", "executor", "query"}
+
 // refused says why some of a source's events of a kind could not be read, and
 // whether that is so.
 func (s guidanceSource) refused(kind string) (string, bool) {
-	for _, key := range s.eventReads(kind) {
+	if !s.events[kind] {
+		return "", false
+	}
+	failed := func(key string) (string, bool) {
 		switch read := s.ProviderCoverage[key]; read.Status {
 		case "", "complete", "partial", "truncated", "pending", "no_data", "empty":
+			return "", false
 		default:
 			return cmp.Or(read.Message, rcaHumanize(read.Status)), true
 		}
 	}
+	reads := s.eventReads(kind)
+	for _, key := range reads {
+		if why, is := failed(key); is && !s.polled(key) {
+			return why, true
+		}
+	}
+	for _, key := range wholePollReads {
+		if why, is := failed(key); is && !s.recovered(s.ProviderCoverage[key], reads) {
+			return why, true
+		}
+	}
 	return "", false
+}
+
+// polled reports whether nearly every poll of a current state read it.
+func (s guidanceSource) polled(key string) bool {
+	return s.ProviderCoverage[key+"_polling"].Status == "complete"
+}
+
+// recovered reports whether the reads reached the end of the window a failed
+// poll was to read. A window is left only once it was read, so reaching its
+// end is reading all of it.
+func (s guidanceSource) recovered(failure monitorprovider.Coverage, reads []string) bool {
+	reached := func(key string) bool {
+		read, has := s.ProviderCoverage[key]
+		return s.polled(key) || has && !read.To.Before(failure.To)
+	}
+	if len(reads) > 0 {
+		return !slices.ContainsFunc(reads, func(key string) bool { return !reached(key) })
+	}
+	for key := range s.ProviderCoverage {
+		if key != "retention" && key != "archive" && !slices.Contains(wholePollReads, key) && reached(key) {
+			return true
+		}
+	}
+	return false
 }
 
 // unwatchedNodes reports whether a kubernetes source leaves out the namespace
