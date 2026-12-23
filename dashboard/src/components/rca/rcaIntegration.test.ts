@@ -11,6 +11,7 @@ import {
   rcaPatternHypotheses,
   rcaSummaryLine,
   rcaTimelineOverlays,
+  rcaSentence,
 } from './rcaModel'
 import { rcaTestAssessment, rcaTestSummary } from './rcaTestFixture'
 import { rcaSummaryWithLatest, rcaSummaryWithResponse } from './useRootCauseSummary'
@@ -36,7 +37,8 @@ describe('rcaSummaryLine', () => {
     expect(line({ ...empty, state: 'failed' })).toMatchObject({ text: 'Analysis failed', tone: 'danger' })
     expect(line({ ...empty, state: 'cancelled' })?.text).toBe('Analysis cancelled')
     expect(line({ ...empty, state: 'none' })?.text).toBe('No analysis yet')
-    expect(line({ ...empty, state: 'not_enabled', presented: false })).toMatchObject({ action: 'none', text: 'Root-cause analysis is not enabled for this project' })
+    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: true })).toMatchObject({ action: 'none', text: 'Root-cause analyses run but are not shown in this project' })
+    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: false })).toMatchObject({ action: 'none', text: 'Root-cause analysis is not enabled for this project' })
     expect(rcaSummaryLine(undefined)).toBeNull()
   })
   it('notes a re-analysis, a failed newer analysis and a changed archive beside the verdict', () => {
@@ -72,6 +74,12 @@ describe('rcaSummaryWithLatest', () => {
   it('takes the panel\'s newer completed analysis as the verdict', () => {
     const next = rcaSummaryWithLatest(summary, { analysis_id: 'rca-3', revision: 3, state: 'completed', presented: true, origin: 'requested', assessment: assessment() })
     expect(next).toMatchObject({ state: 'completed', analysis_id: 'rca-3', revision: 3, origin: 'requested', latest: undefined })
+  })
+  it('stops calling cancelled analyses pending, whichever the panel shows', () => {
+    const at = (revision: number) => ({ analysis_id: `rca-${revision}`, revision, state: 'cancelled' as const, presented: true })
+    const running = rcaTestSummary({ state: 'running', latest: { analysis_id: 'rca-3', revision: 3, state: 'running', created_at: '2026-10-05T12:20:00Z' } })
+    const next = [at(3), at(4), { analysis_id: 'rca-1', revision: 2, state: 'completed' as const, presented: true, assessment: assessment() }].reduce(rcaSummaryWithLatest, running)
+    expect(next).toMatchObject({ state: 'cancelled', analysis_id: 'rca-1', outcome: 'supported', latest: { analysis_id: 'rca-4', state: 'cancelled' } })
   })
   it('changes nothing for the same or an older analysis', () => {
     expect(rcaSummaryWithLatest(summary, { analysis_id: 'rca-1', revision: 2, state: 'completed', presented: true, assessment: assessment() })).toBe(summary)
@@ -157,15 +165,33 @@ describe('timelineOverlayBands', () => {
   })
 })
 
+describe('rcaSentence', () => {
+  it('says an invalid run\'s reason codes in words', () => {
+    expect(rcaSentence('the run is invalid (dropped_results, generator_oom_kill), so its symptoms may differ'))
+      .toBe('The run is invalid (results were dropped; a load generator container was OOM-killed), so its symptoms may differ')
+    expect(rcaSentence('the evidence began before the symptom')).toBe('The evidence began before the symptom')
+  })
+})
+
 describe('rcaActions', () => {
   it('turns a hypothesis into an analyst finding that says where it came from', () => {
     const a = assessment()
     const finding = rcaHypothesisFinding(a.hypotheses[0], a, 'rca-1', 2)
-    expect(finding).toMatchObject({ id: '', title: 'Resource pressure', severity: 'minor' })
+    expect(finding).toMatchObject({ id: '', title: 'Resource pressure', severity: 'major' })
     expect(finding.observed).toBe('Resource pressure (medium confidence) explains Checkout · p95 latency.')
     expect(finding.root_cause).toContain('Generated hypothesis #1 of root-cause analysis rca-1 (revision 2)')
     expect(finding.root_cause).toContain('CPU stays below saturation while latency rises')
     expect(finding.evidence).toContain('began before Checkout · p95 latency')
+  })
+  it('takes a finding\'s severity from the run, not the hypothesis\'s confidence', () => {
+    const a = assessment()
+    const severity = (verdict: string, acceptance: string, confidence = 'high') => rcaHypothesisFinding({ ...a.hypotheses[0], confidence: confidence as never }, {
+      ...a, validity: { ...a.validity, verdict: verdict as never }, acceptance: { ...a.acceptance, status: acceptance as never },
+    }, 'rca-1').severity
+    expect(severity('invalid', 'breached')).toBe('info')
+    expect(severity('suspect', 'breached', 'low')).toBe('major')
+    expect(severity('valid', 'passed')).toBe('minor')
+    expect(severity('unknown', 'unknown', 'low')).toBe('minor')
   })
   it('places a timeline note at the earliest symptom onset', () => {
     const a = assessment()

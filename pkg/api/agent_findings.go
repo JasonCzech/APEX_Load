@@ -386,7 +386,7 @@ func agentValidityFindings(runID string, report *RunArchiveReport, gate string) 
 			}
 			af := AgentFinding{
 				ID: agentFindingID(agentKindValidity, key.rule, key.generator), Kind: agentKindValidity, Severity: severity, Confidence: agentConfidenceHigh,
-				Title:    fmt.Sprintf("Run measurement %s: %s%s (%s vs threshold %s)", validity.Verdict, agentSafeName(key.rule), where, agentFormatNumber(finding.Value, ""), agentFormatNumber(finding.Threshold, "")),
+				Title:    fmt.Sprintf("Run measurement %s: %s%s (%s vs threshold %s)", validity.Verdict, rcaValidityReasonText(key.rule), where, agentFormatNumber(finding.Value, ""), agentFormatNumber(finding.Threshold, "")),
 				Scope:    AgentScope{Generator: key.generator},
 				Metric:   &AgentFindingMetric{Name: key.rule, Observed: agentFloat(finding.Value), Threshold: agentFloat(finding.Threshold)},
 				Sources:  []string{"validity"},
@@ -400,6 +400,7 @@ func agentValidityFindings(runID string, report *RunArchiveReport, gate string) 
 		if len(keys) == 0 {
 			reasons := append([]string(nil), validity.Reasons...)
 			sort.Strings(reasons)
+			reasons = rcaValidityReasonTexts(reasons)
 			findings = append(findings, AgentFinding{
 				ID: agentFindingID(agentKindValidity, "verdict"), Kind: agentKindValidity, Severity: severity, Confidence: agentConfidenceHigh,
 				Title:    agentSafeText("Run measurement "+validity.Verdict+": "+strings.Join(reasons, "; "), agentTitleMaxRunes),

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -148,15 +149,18 @@ func (s *Server) notifyRunValidity(testID string) {
 	}
 	summary := "run validity " + validity.Verdict
 	if len(validity.Reasons) > 0 {
-		summary += ": " + validity.Reasons[0]
+		summary += ": " + rcaValidityReasonText(validity.Reasons[0])
 	}
-	conditions := []string{"run:" + testID, "report:" + rcaReportLink(testID, "", "")}
+	conditions := []string{"run:" + testID}
 	for _, reason := range validity.Reasons {
-		if len(conditions) >= maxTelemetryAcceptanceEventConditions {
+		if len(conditions) >= maxTelemetryAcceptanceEventConditions-1 {
 			break
 		}
 		conditions = append(conditions, "reason:"+reason)
 	}
+	// The link is last: a channel that joins conditions with a bare comma must
+	// not run the next one into it.
+	conditions = append(conditions, rcaReportCondition+rcaPublicReportLink(testID, "", ""))
 	s.runner.notifier.Dispatch(settings, NotificationEvent{Type: notificationEventRunValidity, TestID: testID, ProjectID: project, TestName: name,
 		Status: validity.Verdict, Severity: severity, Summary: summary, Conditions: conditions, Timestamp: time.Now().UTC()})
 }
@@ -173,6 +177,17 @@ func rcaReportLink(testID, analysisID, hypothesisID string) string {
 		link += "&hypothesis=" + hypothesisID
 	}
 	return link
+}
+
+// rcaReportCondition prefixes the event condition that links the run's root
+// cause.
+const rcaReportCondition = "report:"
+
+// rcaPublicReportLink is rcaReportLink as a reader outside the dashboard
+// opens it: absolute when the controller knows its public URL
+// (APEXLOAD_PUBLIC_URL), else a path on the controller.
+func rcaPublicReportLink(testID, analysisID, hypothesisID string) string {
+	return ciPublicURL("/" + rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
 }
 
 // notifyRCAAnalysisCompleted announces a completed analysis of a project that
@@ -219,13 +234,14 @@ func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.As
 		top = assessment.Hypotheses[0].ID
 	}
 	conditions := []string{"run:" + analysis.TestID, fmt.Sprintf("analysis:%s@%d", analysis.ID, analysis.Revision), "origin:" + firstNonEmpty(analysis.Origin, storage.RCAOriginRequested),
-		"validity:" + firstNonEmpty(assessment.Validity.Verdict, rca.ValidityUnknown), "report:" + rcaReportLink(analysis.TestID, analysis.ID, top)}
+		"validity:" + firstNonEmpty(assessment.Validity.Verdict, rca.ValidityUnknown)}
 	for i, hypothesis := range assessment.Hypotheses {
 		if i >= maxRCAEventHypotheses {
 			break
 		}
 		conditions = append(conditions, fmt.Sprintf("hypothesis:#%d %s (%s confidence)", hypothesis.Rank, rcaSignatureTitle(hypothesis.Signature), hypothesis.Confidence))
 	}
+	conditions = append(conditions, rcaReportCondition+rcaPublicReportLink(analysis.TestID, analysis.ID, top)) // Last, as above.
 	stamp := time.Now().UTC()
 	if analysis.CompletedAt != nil {
 		stamp = analysis.CompletedAt.UTC()

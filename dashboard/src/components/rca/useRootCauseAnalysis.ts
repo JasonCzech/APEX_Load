@@ -9,6 +9,8 @@ import { normalizeRcaAssessment } from './rcaModel'
 const POLL_MS = 2000
 const POLL_MAX_MS = 15000
 
+const NONE_ENDED: RcaAnalysisResponse[] = []
+
 const pending = (state?: string) => state === 'queued' || state === 'running'
 
 export interface RootCauseAnalysisModel {
@@ -20,6 +22,15 @@ export interface RootCauseAnalysisModel {
   // request queues an analysis and resolves to it, or null when the
   // controller refused it (requestError says why).
   request: (body?: { enrich?: boolean; baseline_test_id?: string }) => Promise<RcaAnalysisResponse | null>
+  // cancel stops a queued or running analysis, then reads the shown one
+  // again. It resolves to the analysis as it ended (cancelled, or as it had
+  // already ended when the controller refused for that), or null when it
+  // could not be cancelled (requestError says why).
+  cancelling: boolean
+  cancel: (analysisId: string) => Promise<RcaAnalysisResponse | null>
+  // ended are the run's analyses cancel saw end, oldest first; a summary
+  // read before then still calls them pending.
+  ended: RcaAnalysisResponse[]
   reload: () => void
 }
 
@@ -37,8 +48,12 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
   const [error, setError] = useState('')
   const [requesting, setRequesting] = useState(false)
   const [requestError, setRequestError] = useState('')
+  const [cancelling, setCancelling] = useState(false)
+  const [ended, setEnded] = useState<{ testId: string; list: RcaAnalysisResponse[] }>({ testId, list: [] })
   const [reloadKey, setReloadKey] = useState(0)
   const shownKey = useRef('')
+  const shownTestID = useRef(testId)
+  shownTestID.current = testId
 
   useEffect(() => {
     // A reload of the same analysis keeps it shown until the new copy
@@ -103,5 +118,29 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
 
   const reload = useCallback(() => setReloadKey(key => key + 1), [])
 
-  return { response, loading, error, requesting, requestError, request, reload }
+  const cancel = useCallback(async (id: string) => {
+    const key = shownKey.current
+    setCancelling(true)
+    setRequestError('')
+    try {
+      const next = normalized(await api.cancelRootCauseAnalysis(testId, id).catch((err: unknown) => {
+        if ((err as { status?: number } | null)?.status !== 409) throw err
+        return api.getRootCauseAnalysis(testId, id)
+      }))
+      if (shownTestID.current === testId) setEnded(prev => ({ testId, list: [...(prev.testId === testId ? prev.list : []), next] }))
+      // Shown at once, so a failed reload does not leave it pending.
+      if (shownKey.current === key) setResponse(prev => (prev?.analysis_id === id ? next : prev))
+      return next
+    } catch (err) {
+      // The error belongs to the analysis it was asked for, not one the
+      // route moved on to meanwhile.
+      if (shownKey.current === key) setRequestError(getErrorMessage(err, 'Unable to cancel the root-cause analysis'))
+      return null
+    } finally {
+      setCancelling(false)
+      reload()
+    }
+  }, [api, reload, testId])
+
+  return { response, loading, error, requesting, requestError, request, cancelling, cancel, ended: ended.testId === testId ? ended.list : NONE_ENDED, reload }
 }

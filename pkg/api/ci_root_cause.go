@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net/url"
 	"strings"
 )
 
@@ -39,7 +38,7 @@ func (s *Server) ciRunRootCause(ctx context.Context, test *ManagedTest) *ciRunRo
 		out.Confidence = top.Confidence
 		hypothesis = top.ID
 	}
-	out.ReportURL = ciPublicURL("/" + rcaReportLink(url.PathEscape(test.ID), summary.AnalysisID, hypothesis))
+	out.ReportURL = rcaPublicReportLink(test.ID, summary.AnalysisID, hypothesis)
 	return out
 }
 

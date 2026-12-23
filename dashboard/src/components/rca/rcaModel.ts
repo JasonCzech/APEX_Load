@@ -62,14 +62,19 @@ const humanize = (value: string) => {
   return text ? text[0].toUpperCase() + text.slice(1) : value
 }
 
+// Go's rcaSignatureTitles holds the same titles; a Go test compares them.
 const SIGNATURE_LABELS: Record<string, string> = {
   cold_start: 'Cold start',
   consumer_lag: 'Consumer lag',
   database_wait: 'Database wait',
   dead_letters: 'Dead letters',
   garbage_collection: 'Garbage collection',
+  gpu_compute_saturation: 'GPU compute saturation',
+  inference_queueing: 'Inference queueing',
+  kv_cache_saturation: 'KV cache saturation',
   network_phase: 'Network phase delay',
   pool_exhaustion: 'Pool exhaustion',
+  rate_limited: 'Rate limiting',
   rebalance: 'Consumer rebalance',
   resource_pressure: 'Resource pressure',
   retries: 'Retries',
@@ -95,6 +100,31 @@ export const RCA_VALIDITY_LABELS: Record<RcaValidityVerdict, string> = {
 
 export const rcaOutcomeLabel = (outcome: string) => RCA_OUTCOME_LABELS[outcome as RcaOutcome] || humanize(outcome)
 export const rcaValidityLabel = (verdict: string) => RCA_VALIDITY_LABELS[verdict as RcaValidityVerdict] || humanize(verdict)
+
+// Go's validityReasonWordings holds the same texts; a Go test compares them.
+const RCA_VALIDITY_REASON_LABELS: Record<string, string> = {
+  generator_cpu: 'A load generator held high CPU',
+  generator_steal: 'A load generator lost CPU to steal',
+  generator_throttled: "A load generator's CPU was throttled",
+  generator_shared_with_other_runs: 'A load generator was shared with other runs',
+  generator_oom_kill: 'A load generator container was OOM-killed',
+  dropped_results: 'Results were dropped',
+  shed_arrivals: 'The open model shed arrivals',
+  data_exhausted: 'Test data ran out',
+  generator_stats_missing: 'Load generator statistics are missing',
+  evidence_incomplete: 'Run evidence is incomplete',
+  no_intervals: 'No intervals were archived',
+  shared_data_throttled: 'Live table capacity rejected operations',
+  shared_data_outcome_unknown: 'Live table operations have unknown outcomes',
+}
+
+// rcaValidityReasonLabel says a run-validity reason code in words.
+export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_LABELS[reason] || humanize(reason)
+
+// rcaRankingSentence says how the supported hypotheses are ordered.
+export const rcaRankingSentence = (count: number) => count === 1
+  ? 'One hypothesis is supported. It says what would disprove it.'
+  : `${count} hypotheses are ranked by evidence score, strongest first. Each says what would disprove it.`
 
 export type RcaTone = 'success' | 'warning' | 'danger' | 'info'
 
@@ -442,9 +472,16 @@ export function rcaCollapseLabels(labels: string[]): string[] {
   return [...counts].map(([label, count]) => count > 1 ? `${label} (${count} changes)` : label)
 }
 
-// rcaSentence capitalizes the first letter of an engine phrase.
+// rcaReasonCodesInWords says the validity reason codes in an engine phrase
+// ("the run is invalid (dropped_results), so …") in words. Stored analyses
+// keep the engine's wording, so this covers old ones too.
+export const rcaReasonCodesInWords = (text: string) => text.replace(/the run is invalid \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, codes: string) =>
+  `the run is invalid (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
+
+// rcaSentence capitalizes the first letter of an engine phrase, with its
+// validity reason codes in words.
 export function rcaSentence(text: string): string {
-  const trimmed = text.trim()
+  const trimmed = rcaReasonCodesInWords(text).trim()
   return trimmed ? trimmed[0].toUpperCase() + trimmed.slice(1) : trimmed
 }
 
@@ -494,7 +531,11 @@ const plural = (count: number, one: string, many: string) => `${count.toLocaleSt
 export function rcaSummaryLine(summary?: ReportRootCauseSummary | null): RcaSummaryLine | null {
   if (!summary) return null
   const line = (text: string, tone: RcaTone, action: RcaSummaryAction, pending = false): RcaSummaryLine => ({ text, tone, action, actionLabel: RCA_ACTION_LABELS[action], pending })
-  if (summary.state === 'not_enabled') return line('Root-cause analysis is not enabled for this project', 'info', 'none')
+  if (summary.state === 'not_enabled') {
+    return line(summary.analysis_enabled
+      ? 'Root-cause analyses run but are not shown in this project'
+      : 'Root-cause analysis is not enabled for this project', 'info', 'none')
+  }
   const latest = summary.latest
   const pending = summary.state === 'queued' || summary.state === 'running'
   let verdict: RcaSummaryLine | null = null

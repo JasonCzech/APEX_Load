@@ -558,8 +558,8 @@ const pptxMinPackedFigureH = 180.0
 // (a server section's two a slide), its finding cards, then its tables at
 // up to pptxTableRowsPerSlide rows a slide, shared evenly — a short server
 // table joins the cards, the tables or the single figure before it when
-// there is room — else its text. Only the first slide carries the speaker
-// notes and the KEY POINTS card; a section's caveats join the card when
+// there is room — else its text. Only the first slide carries the block's
+// speaker notes and the KEY POINTS card; a section's caveats join the card when
 // they fit, and are NOTES slides of their own otherwise, as many as they
 // need.
 func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
@@ -697,6 +697,13 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			}
 		}
 	}
+	// A card shows what fits; a finding's notes go with the slide it is on.
+	addFindings := func(slide *pptxSlide, findings []pptxFinding) {
+		slide.Findings = findings
+		for _, finding := range findings {
+			slide.Notes = append(slide.Notes, finding.Notes...)
+		}
+	}
 	start := 0
 	if len(slides) == 1 && slides[0].Figure == nil && len(block.Findings) > 0 {
 		// One row of findings fits under one row of stat cards (a figure
@@ -707,13 +714,13 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 		}
 		if len(slides[0].Facts) <= pptxStatColumns(len(slides[0].Facts), width) {
 			start = min(len(block.Findings), pptxFindingColumns(width))
-			slides[0].Findings = block.Findings[:start]
+			addFindings(&slides[0], block.Findings[:start])
 		}
 	}
 	for start < len(block.Findings) {
 		perSlide := 2 * pptxFindingColumns(contentWidth())
 		slide := next()
-		slide.Findings = block.Findings[start:min(start+perSlide, len(block.Findings))]
+		addFindings(&slide, block.Findings[start:min(start+perSlide, len(block.Findings))])
 		slides = append(slides, slide)
 		start += perSlide
 	}

@@ -13,6 +13,9 @@ import (
 // dispatch must not wait on.
 const notificationFormatCloudEvents = "cloudevents"
 
+// agentLinkMaxRunes bounds a condition that is a link.
+const agentLinkMaxRunes = 2048
+
 // AgentCloudEvent is the CloudEvents 1.0 envelope
 // (urn:apexload:contract:agent-v1:event.schema.json).
 type AgentCloudEvent struct {
@@ -91,7 +94,11 @@ func buildCloudEventNotificationPayload(webhook NotificationWebhookSettings, eve
 		Conditions: []string{},
 	}
 	for _, condition := range event.Conditions {
-		summary.Conditions = append(summary.Conditions, agentSafeText(condition, agentTitleMaxRunes))
+		limit := agentTitleMaxRunes
+		if strings.HasPrefix(condition, rcaReportCondition) {
+			limit = agentLinkMaxRunes // A cut link opens nothing.
+		}
+		summary.Conditions = append(summary.Conditions, agentSafeText(condition, limit))
 	}
 	cloudEvent := AgentCloudEvent{
 		SpecVersion:     "1.0",

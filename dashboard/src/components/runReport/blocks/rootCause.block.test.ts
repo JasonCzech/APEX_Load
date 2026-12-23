@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesis } from '../../../types/rca'
-import { rcaConfidenceLabel, rcaSignatureLabel } from '../../rca/rcaModel'
+import { normalizeRcaAssessment, rcaConfidenceLabel, rcaSignatureLabel } from '../../rca/rcaModel'
+import { rcaTestAssessment } from '../../rca/rcaTestFixture'
 import { rootCauseBlock, snapshotRootCause } from './rootCause'
 import { context } from './timeErrorsTestFixtures'
 
@@ -52,7 +53,7 @@ describe('root cause block', () => {
     expect(snapshot.facts?.[0].value).toContain('2 supported hypotheses')
     const table = snapshot.tables![0]
     expect(table.caption).toBe('Hypotheses')
-    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Would disprove it', 'Contradicting evidence'])
+    expect(table.columns.map(column => column.label)).toEqual(['Rank', 'Hypothesis', 'Confidence', 'Explains', 'Would disprove it', 'Contradicting evidence', 'Onset', 'Confidence reasons'])
     expect(table.rows.map(row => row[0])).toEqual(['#1', '#2'])
     expect(table.rows[0][1]).toBe(rcaSignatureLabel('connection_pool_exhaustion'))
     expect(table.rows[0][2]).toBe(rcaConfidenceLabel('high'))
@@ -61,6 +62,20 @@ describe('root cause block', () => {
     // No anomalies: no empty second table.
     expect(snapshot.tables).toHaveLength(1)
     expect(snapshot.notes?.some(note => note.startsWith('Evidence coverage gaps'))).toBe(true)
+  })
+
+  it('gives each hypothesis its onset and confidence reasons, and says the validity reasons in words', async () => {
+    const a = rcaTestAssessment()
+    const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, normalizeRcaAssessment(a)) }))
+    const [first] = snapshot.tables![0].rows
+    expect(first[6]).toMatch(/12:03:20.* ± 10 s/)
+    expect(first[7]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
+    expect(snapshot.tables![0].rows).toHaveLength(2)
+    expect(snapshot.notes).toContain('Load generator statistics are missing')
+    expect(snapshot.notes?.some(note => note.includes('ranked by evidence score'))).toBe(true)
+    // Without a recorded anomaly there is no onset to give.
+    const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))
+    expect(bare.tables![0].rows[0].slice(6)).toEqual(['Not recorded', 'No reason recorded'])
   })
 
   it('says when no cause was supported', async () => {

@@ -24,6 +24,8 @@ import {
   rcaLimitationText,
   rcaOriginLabel,
   rcaOutcomeLabel,
+  rcaRankingSentence,
+  rcaReasonCodesInWords,
   rcaSentence,
   rcaSeriesLabel,
   rcaSignatureLabel,
@@ -31,6 +33,7 @@ import {
   rcaTone,
   rcaValidityConcerns,
   rcaValidityLabel,
+  rcaValidityReasonLabel,
   sameRcaWindow,
   type RcaWindow,
 } from './rcaModel'
@@ -255,7 +258,7 @@ function rcaExplanation(assessment: RcaAssessment): string {
   const changes = assessment.anomalies.length
   switch (assessment.outcome) {
     case 'supported':
-      return `${assessment.hypotheses.length === 1 ? 'One hypothesis is' : `${assessment.hypotheses.length} hypotheses are`} ranked; the first explains the most symptoms. Each says what would disprove it.`
+      return rcaRankingSentence(assessment.hypotheses.length)
     case 'no_supported_hypothesis':
       return changes > 0
         ? `${changes === 1 ? 'One series' : `${changes.toLocaleString()} series`} changed, but no signature explains the symptoms. The largest changes are below; coverage lists what could not be judged.`
@@ -272,6 +275,15 @@ function rcaExplanation(assessment: RcaAssessment): string {
 // names. Analyst findings stay in the report annotations, apart from this.
 export default function RootCausePanel({ testId, model, report, history, historyLoading, canAnalyze, baselineTestId, baselineName, route, onRouteChange, liveSummary, onCopyLink, settingsHref, monitorEvidenceHref, monitorSourcesHref, hypothesisActions }: Props) {
   const [enrich, setEnrich] = useState(false)
+  // What a cancel here came to; it takes the focus the removed button had.
+  const [cancelNotice, setCancelNotice] = useState<{ testId: string; id: string; text: string } | null>(null)
+  const shownTestID = useRef(testId)
+  shownTestID.current = testId
+  const noticeRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (cancelNotice) noticeRef.current?.focus()
+  }, [cancelNotice])
+  useEffect(() => setCancelNotice(null), [testId])
   const { response, loading, error } = model
   // Only a project that presents v2 shows the panel. Until a response says
   // so, it shows only for a link that names an analysis.
@@ -279,9 +291,11 @@ export default function RootCausePanel({ testId, model, report, history, history
     // An analyst learns the capability exists and who turns it on; others
     // see nothing.
     if (!canAnalyze) return null
-    return <p className="run-report-muted" role="note">Root-cause analysis is not enabled for this project. {settingsHref
-      ? <>Turn it on in <a href={settingsHref}>Settings › Workspaces › Project analysis</a>.</>
-      : 'A project administrator turns it on in Settings › Workspaces › Project analysis.'}</p>
+    return <p className="run-report-muted" role="note">{response.analysis_enabled === true
+      ? 'Root-cause analyses run for this project, but their results are not shown. '
+      : 'Root-cause analysis is not enabled for this project. '}{settingsHref
+      ? <>{response.analysis_enabled === true ? 'Show them' : 'Turn it on'} in <a href={settingsHref}>Settings › Workspaces › Project analysis</a>.</>
+      : `A project administrator ${response.analysis_enabled === true ? 'shows them' : 'turns it on'} in Settings › Workspaces › Project analysis.`}</p>
   }
   if (!response && !(route.analysis || route.hypothesis)) return null
   const assessment = response?.assessment
@@ -302,11 +316,20 @@ export default function RootCausePanel({ testId, model, report, history, history
     onRouteChange({ ...pinned, hypothesis: h.id, window: span ? formatRcaWindow(span) : undefined })
   }
   const reanalyze = async () => {
+    setCancelNotice(null)
     const next = await model.request({ enrich, ...(baselineTestId ? { baseline_test_id: baselineTestId } : {}) })
     if (!next?.analysis_id) return
     if (next.analysis_id === route.analysis) model.reload()
     else onRouteChange({ analysis: next.analysis_id, rev: next.revision ? String(next.revision) : undefined, hypothesis: undefined, window: undefined })
   }
+  const cancel = async (id: string) => {
+    const ended = await model.cancel(id)
+    // A reply that arrives after the page moved to another run is not its news.
+    if (ended && shownTestID.current === testId) setCancelNotice({ testId, id, text: `Analysis revision ${ended.revision ?? ''} ${ended.state === 'cancelled' ? 'was cancelled before it completed' : 'had already ended'}.` })
+  }
+  const cancelButton = (id: string | undefined) => canAnalyze && id
+    ? <> <button type="button" className="btn btn-sm btn-ghost" disabled={model.cancelling} onClick={() => void cancel(id)}>{model.cancelling ? 'Cancelling…' : 'Cancel analysis'}</button></>
+    : null
   const detection = assessment?.detection
   // The outcome sits beside the heading. A supported outcome says how many
   // hypotheses and how confident the leading one is, so one low-confidence
@@ -344,13 +367,14 @@ export default function RootCausePanel({ testId, model, report, history, history
       {model.requestError && <p className="run-report-error" role="alert">{model.requestError}</p>}
       {loading && !response && <p role="status">Loading the root-cause analysis…</p>}
       {error && <p className="run-report-error" role="alert">{error} <button type="button" className="btn btn-sm btn-ghost" onClick={model.reload}>Retry</button></p>}
-      {newerPending && latest && <p role="status">{rcaOriginLabel(latest.origin)} analysis revision {latest.revision} is {latest.state}; it replaces this view when it completes.</p>}
+      {newerPending && latest && <p><span role="status">{rcaOriginLabel(latest.origin)} analysis revision {latest.revision} is {latest.state}; it replaces this view when it completes.</span>{cancelButton(latest.analysis_id)}</p>}
       {response?.state === 'none' && !newerPending && (latest?.state === 'failed'
         ? <p className="run-report-error" role="alert">The run's {rcaOriginLabel(latest.origin).toLowerCase()} analysis failed.{canAnalyze && analysisEnabled ? ' Analyze to try again.' : ''}</p>
         : <p>No root-cause analysis has completed for this run.{canAnalyze && analysisEnabled ? ' Analyze it to rank the likely causes.' : ''}</p>)}
-      {pending && <p role="status">Analysis revision {response?.revision} is {response?.state}…</p>}
+      {pending && <p><span role="status">Analysis revision {response?.revision} is {response?.state}…</span>{cancelButton(response?.analysis_id)}</p>}
+      {cancelNotice?.testId === testId && <p ref={noticeRef} role="status" tabIndex={-1}>{cancelNotice.text}</p>}
       {response?.state === 'failed' && <p className="run-report-error" role="alert">The analysis failed: {response.error || 'no reason was recorded'}.</p>}
-      {response?.state === 'cancelled' && <p>This analysis was cancelled before it completed.</p>}
+      {response?.state === 'cancelled' && cancelNotice?.id !== response.analysis_id && <p>This analysis was cancelled before it completed.</p>}
       {route.rev && response?.revision && String(response.revision) !== route.rev && <p className="run-report-muted" role="note">The link named revision {route.rev}; showing revision {response.revision}.</p>}
       {response?.archive_changed && <p className="run-report-muted" role="note">This analysis judged an earlier revision of the run's archive; evidence archived since is not in it.{canAnalyze && analysisEnabled ? ' Re-analyze to include it.' : ''}</p>}
       {assessment && <>
@@ -361,7 +385,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <div><dt>Anomalies</dt><dd>{formatNumber(assessment.anomalies.length, 0)}</dd></div>
         </dl>
         <p className="rca-explanation">{rcaExplanation(assessment)}</p>
-        {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul>}
+        {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{rcaValidityReasonLabel(reason)}</li>)}</ul>}
         {assessment.acceptance.details.length > 0 && <details><summary>Acceptance: {rcaStatusLabel(assessment.acceptance.status)} ({assessment.acceptance.details.length} details)</summary><ul>{assessment.acceptance.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul></details>}
 
         <h3>Hypotheses</h3>
@@ -397,8 +421,8 @@ export default function RootCausePanel({ testId, model, report, history, history
         {(assessment.limitations.length > 0 || assessment.validity.limitations.length > 0) && <details data-report-focus="rca-limitations">
           <summary>Limitations ({assessment.limitations.length + assessment.validity.limitations.length})</summary>
           <ul className="rca-limitations">
-            {assessment.limitations.map((l, i) => <li key={`${l.code}-${i}`}><strong>{rcaLimitationLabel(l.code)}</strong>{l.detail ? `: ${l.detail}` : ''}</li>)}
-            {assessment.validity.limitations.map((item, i) => <li key={`validity-${i}`}>{item}</li>)}
+            {assessment.limitations.map((l, i) => <li key={`${l.code}-${i}`}><strong>{rcaLimitationLabel(l.code)}</strong>{l.detail ? `: ${rcaReasonCodesInWords(l.detail)}` : ''}</li>)}
+            {assessment.validity.limitations.map((item, i) => <li key={`validity-${i}`}>{rcaLimitationLabel(item)}</li>)}
           </ul>
         </details>}
         {(assessment.capacity?.length ?? 0) > 0 && <details>
