@@ -499,6 +499,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
               Text
               <input
                 type="search"
+                autoComplete="off"
                 value={draftQuery}
                 maxLength={MAX_DEVICE_LOG_QUERY_BYTES}
                 placeholder="Find in the log"
@@ -524,7 +525,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
                     ))}
                   </select>
                 </label>
-                <button type="button" className="btn btn-sm" disabled={!crashChoice} onClick={jumpToCrash}>Go to the crash</button>
+                <button type="button" className="btn btn-sm btn-secondary" disabled={!crashChoice} onClick={jumpToCrash}>Go to the crash</button>
               </>
             )}
             {state.moved && (
@@ -579,7 +580,7 @@ export default function DeviceLogViewer({ testId, laneLabel, sessionKey, logs, o
             {state.status === 'loading' && <span className="run-report-muted">Loading the device log…</span>}
             {data && <span className="run-report-muted">{`${rows.length.toLocaleString()} lines shown of ${data.total_lines.toLocaleString()}`}{data.partial ? '; the read stopped at its bound before the page filled' : ''}</span>}
             {pageData?.next_cursor && (
-              <button type="button" className="btn btn-sm" onClick={() => read({ cursor: pageData.next_cursor, append: true, includeLine: lastRequest.current.includeLine })}>Load more</button>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => read({ cursor: pageData.next_cursor, append: true, includeLine: lastRequest.current.includeLine })}>Load more</button>
             )}
           </div>
         </div>
