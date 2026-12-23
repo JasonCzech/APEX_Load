@@ -223,6 +223,41 @@ evidence.
   is judged on a robust scale never below 0.01 (`score_floor`), so changes
   well below it build no onset. Incomplete document evidence is
   `detection_evidence_cut`.
+- **Device crash series.** A run with a mobile device observer (Appium)
+  gives each device label it watched for crashes two `device` series:
+  `device/<label>/app_crashes` and `device/<label>/app_not_responding`, the
+  app's crashes and not-responding events counted in each interval (unit
+  `events`, evidence `interval_summaries.jsonl#device=<label>`), merged
+  across generators. These are event series: a healthy run counts 0
+  throughout, which robust statistics cannot scale, so detection skips the
+  CUSUM for them and makes every bucket with a count above zero an onset
+  (consecutive buckets with events are one anomaly, the quiet buckets after
+  it a fresh baseline, so a second crash after a quiet spell is a second
+  anomaly). Its peak z is the largest count over 0.1 (`event_floor`); a
+  baseline run is never compared. Hypotheses use one burst per device
+  series and symptom: in [onset − 5 min, end], the strongest at or before
+  the onset, else the strongest after it ("the burst a symptom needs").
+  After detection, a series with more than 202 bursts keeps every burst a
+  symptom needs, its first and last, and up to 200 in all of the rest,
+  spread evenly over the run by onset (a crash loop's bursts all tie on
+  strength). Under the anomaly cap (`detection_anomalies_truncated`) the
+  primary series' anomalies are kept first, so crash bursts never push a
+  symptom out; device bursts then fill the room with the bursts the kept
+  symptoms need, then those the other kept primary anomalies (causes) need,
+  then by strength; joint action-dimension slices come last. A device
+  series with bursts cut, by either bound, is unjudged over the cut bursts'
+  time. For a symptom whose window overlaps a cut, and where no burst of
+  that device was kept in the window (or only one after the onset while a
+  cut lies before it, or within the onset's uncertainty plus one bucket
+  after it), the device's `app_crash` is partial: it is not
+  read as "stayed within its baseline", the hypothesis carries the
+  limitation "app_crash partly cut in the symptom's window", and a
+  signature lacking the kind for that reason says "app_crash partly cut",
+  not "not measured". The device summary and the report hold only these
+  per-interval counts; running totals (for MP7.2's crash SLA) are derived
+  from them.
+  Device series rank with dependency timing in the series budget, ahead of
+  joint slices; ones the budget leaves out are `detection_evidence_cut`.
 - **Levels.** Only buckets inside a steady load level are judged: the same
   settled spans validity and baseline comparison use, which skip each level's
   first 30 s. Ramps and pauses are never judged; a run with no steady level
@@ -238,7 +273,9 @@ evidence.
   (`insufficient_baseline`).
 - **Statistic.** Robust z = (x − median) / max(1.4826 × MAD, 5% of the median,
   unit floor): 5 ms of latency, 0.5 points of error rate, 0.1 requests per
-  second of throughput, 0.01 of layout shift score (`score_floor`), and for
+  second of throughput, 0.01 of layout shift score (`score_floor`), device
+  event series are judged by count (`event_floor` 0.1 scales their peak z;
+  `detect.v4`), and for
   providers the unit's latency or percentage floor. Two-sided CUSUM with k = 0.5 and h = 5. An onset needs three
   consecutive buckets beyond k while the alarm is on, so noise just before a
   change cannot complete it. The onset is the maximum-likelihood change point
@@ -443,15 +480,20 @@ points and the mapping decisions frozen into the evidence revision.
 
 ## Root-cause hypotheses and capacity
 
-Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v3` in
+Hypotheses (`pkg/rca/hypotheses.go`, signatures `signatures.v4` in
 `pkg/rca/signatures/`, one file each) explain symptoms: rising latency (including LLM `ttft` and `tpot`), rising
 errors, or falling throughput, on a transaction or action series.
 
 - **Evidence kinds.** Provider series are classified by keywords in their
   metric names (`signatures.Classify`): CPU, memory, GC, pool, consumer lag,
   rebalances, dead letters, retries, scaling (replicas, restarts, OOM kills,
-  cold starts), database wait, LLM inference signals (KV cache usage, GPU compute/tensor/HBM utilization, inference queue depth/time, KV-cache preemption, rate-limit throttling), and the queue depth, arrival rate and
-  residence time Little's law reads. The run's own DNS, connect and TLS time
+  cold starts), database wait, LLM inference signals (KV cache usage, GPU compute/tensor/HBM utilization, inference queue depth/time, KV-cache preemption, rate-limit throttling), app crashes (`app_crash`: crash,
+  crashes, crashed, ANR, not responding; after scaling, so a pod's restarts
+  stay scaling), and the queue depth, arrival rate and
+  residence time Little's law reads. Only the run's own device crash series
+  are `app_crash` evidence (they count as measured, like dependency timing);
+  a monitor series the classifier calls a crash count is never evidence for
+  `device_app_crash`. The run's own DNS, connect and TLS time
   per dependency, averaged per interval over the requests that spent any,
   become `dependency/<label>/dns_ms`, `connect_ms` and `tls_ms` series and are
   detected like any other; the baseline run's are built the same way, so
@@ -471,7 +513,19 @@ errors, or falling throughput, on a transaction or action series.
 - **Signatures.** `resource_pressure`, `garbage_collection`,
   `pool_exhaustion`, `consumer_lag`, `rebalance`, `dead_letters`, `retries`,
   `cold_start`, `database_wait`, `network_phase`, `kv_cache_saturation`,
-  `gpu_compute_saturation`, `inference_queueing` and `rate_limited`. Each names its required
+  `gpu_compute_saturation`, `inference_queueing`, `rate_limited` and
+  `device_app_crash` (signatures.v4: a burst of a device's app crash or
+  not-responding events in the symptom's window, from the lead margin before
+  its onset to its end; each device series gives one observation per
+  symptom, its strongest burst at or before the onset, else its strongest
+  after it; a burst at or before the onset is full support, one only after
+  it is weak support (0.3 of the weight, keeping its `follows` order, with
+  the reason "crashes during a symptom already under way") rather than a
+  contradiction, and all such support together, however many devices give
+  it, adds at most one unordered observation's weight; a hypothesis whose
+  evidence all began after the symptom's onset is `low` confidence;
+  competes with `resource_pressure` and `network_phase`; falsified when the
+  devices' events stay at zero through the window). Each names its required
   evidence kinds, the indicators that support it, its competitors and its
   falsification check. With none of its required kinds measured it lacks
   evidence, and one that cannot explain the symptom's kind is not
@@ -636,7 +690,8 @@ returning v1.
   archive adapter's version (how the archive is read into series, levels and
   evidence; `archive.3` keys provider series by measurement identity, gives
   every series an identity, adds joint, imported and browser document series,
-  and reads unscored telemetry as unknown rather than healthy). Changing a value makes a new analysis; a change to
+  and reads unscored telemetry as unknown rather than healthy; `archive.12`
+  adds the device crash series). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;

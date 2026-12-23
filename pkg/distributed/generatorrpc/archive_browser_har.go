@@ -240,12 +240,15 @@ func (s *Service) AcknowledgeEvidence(_ context.Context, request *pb.EvidenceAck
 		return nil, status.Error(codes.InvalidArgument, "invalid archive source identity")
 	}
 	// A run archive holds at most its HAR limit plus the interactions
-	// sidecar.
-	if len(request.GetArtifacts()) > protocol.MaxBrowserHARArtifactsPerRun+1 {
+	// sidecar, and its device artifacts plus the device sessions sidecar.
+	if len(request.GetArtifacts()) > protocol.MaxBrowserHARArtifactsPerRun+1+protocol.MaxDeviceArtifactsPerRun+1 {
 		return nil, status.Error(codes.InvalidArgument, "too many acknowledged artifacts")
 	}
 	for _, artifact := range request.GetArtifacts() {
-		if _, ok := archiveHARGeneration(artifact.GetName()); !ok && artifact.GetName() != archiveInteractionsName || !validSHA256Hex(artifact.GetSha256()) {
+		_, isHAR := archiveHARGeneration(artifact.GetName())
+		_, _, _, isDevice := protocol.ParseDeviceArtifactName(artifact.GetName())
+		sidecar := artifact.GetName() == archiveInteractionsName || artifact.GetName() == protocol.DeviceEvidenceSessionsFile
+		if !isHAR && !isDevice && !sidecar || !validSHA256Hex(artifact.GetSha256()) {
 			return nil, status.Error(codes.InvalidArgument, "acknowledged artifact is not run archive evidence")
 		}
 	}
@@ -287,7 +290,7 @@ func (s *Service) AcknowledgeEvidence(_ context.Context, request *pb.EvidenceAck
 			continue
 		}
 		digest := sha256.New()
-		_, copyErr := io.Copy(digest, io.LimitReader(file, max(maxArchiveHARBytes, maxArchiveInteractionsRunBytes)+1))
+		_, copyErr := io.Copy(digest, io.LimitReader(file, max(maxArchiveHARBytes, maxArchiveInteractionsRunBytes, protocol.MaxDeviceVideoSegmentBytes, protocol.MaxDeviceEvidenceSessionsFileBytes)+1))
 		closeErr := file.Close()
 		current, statErr := runRoot.Lstat(name)
 		if copyErr != nil || closeErr != nil || statErr != nil || !os.SameFile(info, current) || hex.EncodeToString(digest.Sum(nil)) != artifact.GetSha256() {

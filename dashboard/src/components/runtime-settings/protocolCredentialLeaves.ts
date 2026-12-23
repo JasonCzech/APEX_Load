@@ -85,7 +85,7 @@ export function hasCredentialShapedText(value: string): boolean {
 }
 /** A credential-named assignment inside free text (JAAS password="x", DSN password=x). */
 const CREDENTIAL_ASSIGNMENT = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;&,"']+))/g
-const CAPABILITY_CREDENTIAL_TAILS = new Set(['key', 'accesskey', 'apikey', 'token', 'accesstoken', 'authtoken', 'secret', 'password', 'passwd', 'pwd', 'unlockkey'])
+const CAPABILITY_CREDENTIAL_TAILS = new Set(['key', 'accesskey', 'apikey', 'token', 'accesstoken', 'authtoken', 'secret', 'password', 'passwd', 'pwd', 'unlockkey', 'passcodekey', 'llmapikey'])
 
 function decodeSafely(value: string): string {
   try { return decodeURIComponent(value.replace(/\+/g, '%20')) } catch { return value }
@@ -357,7 +357,7 @@ function stringMapLeaves(prefix: string, kind: ProtocolCredentialKind, values: u
   })
 }
 
-/** anyMapLeaves: every string an Appium capability map holds, nested option objects and lists included. */
+/** anyMapLeaves: every string an Appium capability or device cloud option map holds, nested option objects and lists included. */
 function capabilityLeaves(prefix: string, values: unknown): ProtocolCredentialLeaf[] {
   const leaves: ProtocolCredentialLeaf[] = []
   const walk = (path: string, fieldPath: string, key: string, node: unknown, inList: boolean) => {
@@ -448,6 +448,7 @@ export function protocolCredentialLeaves(
   if (appium && want('appium')) {
     leaves.push(...stringLeaf('appium.server_url', 'url', appium.server_url ?? ''))
     leaves.push(...capabilityLeaves('appium.capabilities', appium.capabilities))
+    leaves.push(...capabilityLeaves('appium.provider.options', appium.provider?.options))
   }
   return leaves
 }

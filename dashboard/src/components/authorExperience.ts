@@ -2,6 +2,7 @@ import type { ScriptActionDefinition as Action, ScriptDefinition } from '../type
 import type { DslCatalogAction } from './dslActionCatalog'
 import type { IssueDetail } from './IssueDetailsDialog'
 import { humanizeActionType } from './scriptActionHelpers'
+import { APPIUM_LAUNCH_APP_ACTION } from './scriptActionTemplates'
 import { jsonPathForActionStepPath, phaseActionsForScript, resolveNestedAction, updateNestedAction, type AuthorCodeFocus } from './scriptEditorJsonModel'
 
 export function humanActionType(type: string) {
@@ -56,6 +57,9 @@ export function buildInitialActionDraft(
       return { ...base, params: { source: 'return {};', inputs: {}, timeout_ms: 5000 } } as Action
     case 'cookie_set':
       return { ...base, params: { name: '', value: '' } } as Action
+    case 'appium_launch_app':
+      // The mode is required; a launch starts as a cold one.
+      return { ...base, params: { ...APPIUM_LAUNCH_APP_ACTION.params } } as Action
     default:
       return base
   }

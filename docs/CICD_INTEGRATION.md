@@ -113,13 +113,19 @@ matches no default is ignored without an error, so a mistyped id changes nothing
 - `id` is required: 1 to 64 characters of `a-z`, `0-9`, `_` or `-`.
 - `enabled` must be sent as `true`. `apexctl` refuses a file that omits it; a direct
   API request that omits it is accepted and the SLA is not applied.
-- `family` is `network_latency` or `monitor`, `statistic` is `avg`, `min` or `max`,
+- `family` is `network_latency`, `monitor` or `device`, `statistic` is `avg`, `min` or `max`,
   `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`, and `severity` is `fail` or
   `warning`.
 - A `network_latency` SLA uses a route latency metric with its own unit (`ms`, or
   `percent` for `probe_success_pct`) and cannot carry `source_id` or `pack`.
+- A `device` SLA judges a device observer's series, one per device label: `app_crashes`
+  and `app_not_responding` (`count`, running totals), `mem_pss_mb` and
+  `mem_pss_growth_mb` (`MiB`), `cpu_pct`, `battery_drop_pct` and `janky_frames_pct`
+  (`percent`). It uses `avg` or `max` only, cannot carry `source_id` or `pack`, may
+  filter only on `device_label`, and needs no monitoring.
 - Optional fields are `name`, `source_id` (one attached monitor), `pack`,
-  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95),
+  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95, or 60 for a
+  `device` SLA),
   `start_offset_seconds` and `end_offset_seconds`. Both offsets count seconds from the
   start of load and bound the judged window, so the end offset must be greater than
   the start offset; it does not trim the tail of the run.
@@ -130,6 +136,52 @@ run monitoring is off for the project, or when its `source_id` is not in the req
 metric, a fail-severity SLA cannot be judged and the run ends `monitoring_incomplete`.
 
 The same object is `goals.metric_slas` on `POST /api/v1/ci/runs`.
+
+A crash gate for a run with a device observer group fails the run on any app crash on
+any device:
+
+```json
+{
+  "additional": [
+    {
+      "id": "no-app-crashes",
+      "family": "device",
+      "metric": "app_crashes",
+      "unit": "count",
+      "statistic": "max",
+      "comparator": "eq",
+      "threshold": 0,
+      "severity": "fail",
+      "enabled": true
+    }
+  ]
+}
+```
+
+A crash breaches it (`sla_breached`, exit 1). When the gate cannot judge a device (no
+device reported, a device session never opened or reported nothing, or crash detection
+was off on a device),
+the run's SLA status carries `sla_incomplete: true` and `apexctl run --api` and
+`apexctl wait` exit 1; a CI run ends `monitoring_incomplete` (exit 3), as for any
+fail-severity SLA that could not be judged. A run without a device observer group leaves
+the gate not evaluated. A system default with the same rule instead ignores the devices
+it cannot judge (not applicable). A default on a sampled metric, such as memory, still
+makes the run incomplete when a device reported it for too little of the run.
+
+To compare two device runs, pin the earlier one as a baseline, then ask for the
+comparison on the later run, naming the baseline and the device acceptance metrics
+(`allow_other_scenarios` only when the two runs used different scenarios):
+
+```bash
+curl -sS -X POST "$APEX/api/v1/tests/$CURRENT/baseline-comparisons" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"baseline_ids":["'"$BASELINE"'"],"regression_metrics":["device_ui_p90","device_launch_p90"]}'
+```
+
+The response's `devices` rows hold each device's step times side by side and `verdict`
+the regression verdict; `GET .../baseline-comparisons/{comparison_id}?format=csv`
+exports them. App launch time is judged by a
+transaction SLA on the launch step (for example P90 at most 1,500 ms on `Launch app`).
 
 | Result | CI outcome | `apexctl ci run` exit |
 | --- | --- | --- |

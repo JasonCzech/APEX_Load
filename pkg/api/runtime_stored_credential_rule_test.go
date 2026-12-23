@@ -25,6 +25,7 @@ var storedRuleLiteralRows = map[string]string{
 	"credential-shaped http username":        `{"http":{"auth":{"username":"AKIAABCDEFGHIJKLMNOP"}}}`,
 	"base url subscription key query":        `{"base_url":"https://api.example.test/v1?subscription-key=apim-literal-value"}`,
 	"appium unlock key capability":           `{"appium":{"capabilities":{"appium:unlockKey":"1234"}}}`,
+	"kobiton passcode key capability":        `{"appium":{"capabilities":{"kobiton:passcodeKey":"1234"}}}`,
 	"env qualified key name":                 `{"env":{"LICENSE_KEY":"license-literal"}}`,
 	"env abbreviation name":                  `{"env":{"GITHUB_PAT":"pat-literal-value"}}`,
 	"protocol url qualified key query param": `{"appium":{"server_url":"https://hub.example.test/wd/hub?subscription-key=hub-literal"}}`,

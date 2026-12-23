@@ -115,6 +115,7 @@ func buildLiveMetricsFromSnapshot(snap engine.MetricsSnapshot, groupVUsers map[s
 		SampleWindowSeconds:        snap.Window.Seconds(),
 	}
 	applyLivePhaseSplit(live, snap.Transactions+snap.Errors)
+	live.Device = snap.Device.Clone()
 	if snap.Browser != nil {
 		live.Browser = &BrowserLiveMetrics{
 			Samples:              snap.Browser.Samples,
@@ -723,6 +724,9 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	publishDiagnostic := false
 	var telemetryRunHealth *TelemetryRunHealth
 	var previousTelemetryRunHealth *TelemetryRunHealth
+	// A distributed point takes its device windows in the install guard,
+	// after the weight above was measured.
+	deviceBeforeGuards := live.Device
 
 	tr.mu.Lock()
 	for _, guard := range installGuards {
@@ -807,7 +811,11 @@ func (tr *TestRunner) publishLiveMetrics(test *ManagedTest, live *LiveMetrics, a
 	test.LiveMetrics = installedLive
 	installedWeight := baseHistoryWeight
 	if installedWeight <= maxManagedTestHistoryBytes {
-		installedWeight = min(maxManagedTestHistoryBytes, installedWeight+lockAddedLiveMetricsWeight(installedLive))
+		added := lockAddedLiveMetricsWeight(installedLive)
+		if live.Device != deviceBeforeGuards {
+			added += int64(installedLive.Device.ApproxBytes())
+		}
+		installedWeight = min(maxManagedTestHistoryBytes, installedWeight+added)
 	}
 	appendManagedTestHistoryPreweighted(test, installedLive, installedWeight, maxManagedTestHistory, maxManagedTestHistoryBytes)
 	if installedLive.Telemetry != nil {
@@ -1182,7 +1190,12 @@ func (tr *TestRunner) broadcastMetrics(test *ManagedTest, mge *engine.MultiGroup
 	// on an unrelated ticker the published snapshot was as old as the two
 	// tickers' phase offset, which was reported as generator processing.
 	engine.PublishOnCollectionEvery(done, interval, mge.CollectionTicked, func() {
-		snap, ok := mge.LatestSnapshot()
+		// The device series is the one window series whose samples are
+		// taken, not sampled: a publication spanning several collection
+		// windows carries all their device samples (and the final
+		// publication takes what is left), so history, the archive and the
+		// report count each sample once.
+		snap, ok := mge.LatestSnapshotTakingDevice()
 		if !ok || (!lastPublishedSnapshot.IsZero() && !snap.Timestamp.After(lastPublishedSnapshot)) {
 			return
 		}

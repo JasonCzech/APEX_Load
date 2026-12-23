@@ -216,6 +216,10 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	if latest, ok := mge.LatestSnapshot(); ok && (finalSnapshot.Timestamp.IsZero() || latest.Timestamp.After(finalSnapshot.Timestamp)) {
 		finalSnapshot = latest
 	}
+	// The final window carries the device samples the broadcaster has not
+	// published (its own window's alone would drop the windows between the
+	// last publication and the end, and repeat a published one).
+	finalSnapshot.Device = mge.TakeUnpublishedDevice()
 	tr.mu.RLock()
 	groupVUsers := make(map[string]int, len(test.Groups))
 	for _, group := range test.Groups {
@@ -225,12 +229,24 @@ func (localExecutionBackend) Run(tr *TestRunner, test *ManagedTest) {
 	tr.publishFinalLocalMetrics(test, finalSnapshot, lastPublishedSnapshot, groupVUsers, artifacts)
 	tr.stopAndJoinLiveBrowserIntelligence(test, endTime)
 
+	// The load is over and measured: endTime is its end. A device cloud's own
+	// recordings may still be on their way; the archive waits for them, and
+	// a stop pressed meanwhile only ends that wait.
 	tr.mu.RLock()
 	testStatus := test.Status
 	testError := test.Error
 	tr.mu.RUnlock()
 	gracefulStopCompleted := mge.GracefulStopRequested() && !mge.HardStopRequested()
 	finalStatus, finalError := localExecutionFinalState(testStatus, testError, err, gracefulStopCompleted)
+	if mge.DeviceVideosPending() {
+		mge.CollectDeviceVideos(ctx)
+		tr.mu.RLock()
+		if isTerminalTestStatus(test.Status) {
+			// Aborted meanwhile: the archive says what the run says.
+			finalStatus, finalError = test.Status, test.Error
+		}
+		tr.mu.RUnlock()
+	}
 
 	// Released with defer, not manually: artifacts.finalize is the archive writer
 	// the run-driver panic backstop exists for, and that backstop terminalizes
@@ -1185,6 +1201,31 @@ func (sink combinedResultSink) RecordBrowserHARArtifact(artifact protocol.Browse
 		}
 	}
 	return fmt.Errorf("browser HAR archive sink is unavailable")
+}
+
+// RecordDeviceArtifact hands a device artifact to the first sink that keeps
+// device evidence; the artifact is copied once. Without one the run has no
+// archive for it: the refusal is no_archive, which stops the virtual
+// user's recording.
+func (sink combinedResultSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	for _, candidate := range sink {
+		if deviceSink, ok := candidate.(engine.DeviceArtifactSink); ok {
+			return deviceSink.RecordDeviceArtifact(artifact)
+		}
+	}
+	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
+}
+
+// RecordDeviceLogArtifact hands a device session's scrubbed log to the
+// first sink that keeps device evidence. Without one the run has no
+// archive for it.
+func (sink combinedResultSink) RecordDeviceLogArtifact(log engine.ScrubbedDeviceLog) error {
+	for _, candidate := range sink {
+		if logSink, ok := candidate.(engine.DeviceLogArtifactSink); ok {
+			return logSink.RecordDeviceLogArtifact(log)
+		}
+	}
+	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 }
 
 func (sink combinedResultSink) RecordBrowserDocumentReceiptEvidence(evidence *protocol.BrowserDocumentReceiptEvidence) error {

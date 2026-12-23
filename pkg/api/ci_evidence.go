@@ -28,6 +28,14 @@ type ciValidatedArchiveEvidence struct {
 	// TelemetryVerdict is the run's telemetry acceptance verdict, nil when
 	// it pinned no acceptance policy.
 	TelemetryVerdict *TelemetryAcceptanceVerdict
+	// DeviceEvidenceNotChecked counts device evidence files (screen
+	// recordings and screenshots) whose content this validation did not
+	// check: each is checked against its manifest entry, and its content
+	// when it is downloaded. A file already downloaded is hashed once (or
+	// was, when it was downloaded) and not counted; a downloaded copy that
+	// no longer matches is removed from the reader cache, to be downloaded
+	// again, and counted.
+	DeviceEvidenceNotChecked int
 }
 
 func (s *Server) validatedCIRunArchiveEvidence(ctx context.Context, test *ManagedTest) (*ciValidatedArchiveEvidence, error) {
@@ -121,7 +129,19 @@ func (s *Server) validatedCIRunArchiveEvidence(ctx context.Context, test *Manage
 		return nil, fmt.Errorf("load durable archive terminal metrics: %w", err)
 	}
 	validity, validityErr := s.archiveReadCaches().cachedRunArchiveValidity(record)
-	return newCIValidatedArchiveEvidence(manifest, finalSummary, validity, validityErr != nil), nil
+	evidence := newCIValidatedArchiveEvidence(manifest, finalSummary, validity, validityErr != nil)
+	// An object-store archive's device evidence files are checked against
+	// their manifest entries above; the content of the ones already
+	// downloaded is checked here (hashed once per copy), and those not
+	// downloaded, or whose copy no longer matches, go unchecked (their
+	// content is checked when they are downloaded). A filesystem archive's
+	// were hashed above.
+	notChecked, err := uncheckedLazyArchiveArtifacts(ctx, record.ArchivePath, archiveLazyArtifactsFor(record, manifest))
+	if err != nil {
+		return nil, fmt.Errorf("verify durable archive integrity: %w", err)
+	}
+	evidence.DeviceEvidenceNotChecked = notChecked
+	return evidence, nil
 }
 
 // cachedRunArchiveValidity is the validity verdict of the report built over
@@ -178,6 +198,7 @@ func mergeCIRunArchiveEvidence(response *ciRunResponse, evidence *ciValidatedArc
 		return
 	}
 	manifest := evidence.Manifest
+	response.DeviceEvidenceNotChecked = evidence.DeviceEvidenceNotChecked
 	response.MonitoringStatus = manifest.MonitoringStatus
 	response.MonitorRuleResults = manifest.MonitorRuleResults
 	response.MetricSLAResults = reportMetricSLAResults(manifest)

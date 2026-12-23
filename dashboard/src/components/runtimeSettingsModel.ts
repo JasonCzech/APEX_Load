@@ -1123,7 +1123,11 @@ function formatPartialEffectiveRuntimeField(
 export const RUNTIME_OVERRIDE_SCHEMA: Readonly<Record<string, string>> = {
   ScriptConfig: 'base_url results:ResultsConfig websocket:WebSocketConfig pacing:PacingConfig think_time:ThinkTimeConfig error_handling:ErrorHandlingConfig transaction_sla:TransactionSLAConfig log:LogConfig run_logic:RunLogicConfig http:HTTPConfig web_runtime:WebRuntimeConfig soap:SOAPConfig browser:BrowserConfig browser_emulation:BrowserEmulationConfig kafka:KafkaConfig jms:JMSConfig eventhubs:EventHubsConfig grpc:GRPCConfig database:DatabaseConfig network:NetworkConfig appium:AppiumConfig java_http:JavaHTTPConfig',
   TransactionSLAConfig: 'default_required_met_pct default_threshold_ms transactions:*',
-  AppiumConfig: 'capabilities:* element_timeout_ms server_url session_timeout_ms',
+  AppiumConfig: 'capabilities:* element_timeout_ms evidence:AppiumEvidenceConfig metrics:AppiumMetricsConfig provider:AppiumProviderConfig server_url session_timeout_ms timing:AppiumTimingConfig',
+  AppiumEvidenceConfig: 'device_log keep_pixels_after_sensitive_input relaunch_after_crash video video_segment_seconds',
+  AppiumMetricsConfig: 'enabled interval_ms',
+  AppiumProviderConfig: 'name options:*',
+  AppiumTimingConfig: 'hub_correction probe settle stable_ms',
   AuthConfig: 'domain hosts password token type username',
   BrowserCacheSimulationConfig: 'cache_content_urls check_newer_versions clear_cache_for_new_user download_non_html_resources new_user_each_iteration simulate_cache simulate_prefetch',
   BrowserConfig: 'available_screen_height available_screen_width cache_content_urls cache_enabled capture_document_metrics capture_interactions capture_screenshots check_newer_versions client_certificates client_metrics device_profile download_resources engine ept_calibration experience_canary geolocation:BrowserGeolocation har_artifact_dir har_capture har_capture_policy har_sla_threshold_ms headless http_credentials:BrowserHTTPCredentials locale new_user_per_iteration orientation proxy:BrowserProxyConfig quic review_policy:BrowserReviewPolicy session:BrowserSessionConfig slow_mo_ms storage_state system_language timezone touch_mode traceparent user_agent viewport:BrowserViewport',

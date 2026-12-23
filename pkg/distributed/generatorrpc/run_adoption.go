@@ -150,6 +150,9 @@ func (s *Service) adoptRunLocked(generation uint64, adoption *pb.RunAdoption, re
 			// flag says every execution ended and the outcome is on its way.
 			finalizing := result(outcome, "the run's executions ended and its terminal outcome is still being finalized")
 			finalizing.Finalizing = true
+			// The successor waits only seconds for the outcome: the archive
+			// closes without the recordings that are not ready yet.
+			s.deviceVideoWaits.stop(testID, prior, false)
 			return finalizing
 		}
 		return result(outcome, detail)
@@ -202,6 +205,7 @@ func (s *Service) adoptRunLocked(generation uint64, adoption *pb.RunAdoption, re
 			execution.executionGeneration = generation
 		}
 	}
+	s.deviceVideoWaits.adopt(testID, prior, generation)
 	lease.generation = generation
 	lease.tokenHash = newHash
 	// The successor must confirm with ClaimRunSupervision under the new token

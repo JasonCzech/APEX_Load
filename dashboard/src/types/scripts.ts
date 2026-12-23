@@ -815,6 +815,65 @@ export interface AppiumConfig {
   capabilities?: Record<string, unknown>
   session_timeout_ms?: number
   element_timeout_ms?: number
+  // provider is where the device lives: generic (the default, absent) opens
+  // the session as written; local marks a lab device or emulator next to
+  // the generator. A script that sets it needs device_observer_v1.
+  provider?: AppiumProviderConfig
+  // timing is how device steps are timed (settle timing); a script that
+  // sets it needs device_timing_v1.
+  timing?: AppiumTimingConfig
+  // metrics is the device metrics sampler. A script whose generator samples
+  // needs device_metrics_v1: metrics.enabled true, or enabled unset with a
+  // provider other than generic (local). enabled false, or unset with the
+  // generic provider, does not (appiumScriptSamplesMetrics in
+  // pkg/dsl/appium_runtime_features.go).
+  metrics?: AppiumMetricsConfig
+  // evidence is what a session keeps beyond each step's result; crash
+  // detection itself is always on (device_crash_v1).
+  evidence?: AppiumEvidenceConfig
+}
+
+export interface AppiumEvidenceConfig {
+  // relaunch_after_crash starts the app again before the step after a
+  // crash; on when unset.
+  relaunch_after_crash?: boolean
+  // video records the device screen into the run archive as MP4 segments
+  // cut between steps (needs device_video_v1); off when unset.
+  video?: boolean
+  // video_segment_seconds is one segment's length, 10 to 170 (120 when
+  // unset); Android's recorder stops by itself at 180.
+  video_segment_seconds?: number
+  // keep_pixels_after_sensitive_input keeps screenshots and video after a step sends
+  // a secret-store value to the device; off when unset, and recorded with
+  // the run when on.
+  keep_pixels_after_sensitive_input?: boolean
+  // device_log keeps the device's whole log of each session in the run
+  // archive (needs device_log_v1); off when unset.
+  device_log?: boolean
+}
+
+export interface AppiumMetricsConfig {
+  // enabled: unset, on for every provider but generic.
+  enabled?: boolean
+  // interval_ms: 5000 when unset, from 1000 to 600000.
+  interval_ms?: number
+}
+
+export interface AppiumProviderConfig {
+  // name: generic (default, absent), local, browserstack or kobiton.
+  name?: string
+  // options: the device cloud's session settings (device, os_version, name, ...).
+  options?: Record<string, unknown>
+}
+
+export interface AppiumTimingConfig {
+  // settle: auto (default, absent), stable or none.
+  settle?: string
+  stable_ms?: number
+  // probe: source (default, absent) or screenshot.
+  probe?: string
+  // hub_correction: on unless false.
+  hub_correction?: boolean
 }
 
 export interface NetworkConfig {
@@ -984,6 +1043,8 @@ export interface ResolvedTransactionSLAPolicy {
   default_required_met_pct: number
   default_required_met_pct_source?: string
   transactions?: Record<string, ResolvedTransactionSLAEntry>
+  /** The Appium built-in: the default target judges device transitions only. */
+  transitions_only?: boolean
 }
 
 export interface ScriptConfig {

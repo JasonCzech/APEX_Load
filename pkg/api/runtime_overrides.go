@@ -985,7 +985,26 @@ func rejectManagedHARArtifactDirOverride(overrides *RuntimeSettingsOverride) err
 	return nil
 }
 
+// authorOnlyPixelsOverridePath is the D-K8 opt-in only a script's author
+// sets. It still parses in an override (like config.think_time.force) but
+// has no effect: applyRuntimeOverridesLayer keeps the authored value.
+const authorOnlyPixelsOverridePath = "appium.evidence.keep_pixels_after_sensitive_input"
+
 func applyRuntimeOverridesLayer(script *dsl.Script, overrides *RuntimeSettingsOverride) error {
+	// keep_pixels_after_sensitive_input is the script author's alone (D-K8):
+	// no runtime override changes it.
+	if script != nil {
+		var authored *bool
+		if value := script.Config.Appium.Evidence.KeepPixelsAfterSecret; value != nil {
+			copied := *value
+			authored = &copied
+		}
+		defer func() { script.Config.Appium.Evidence.KeepPixelsAfterSecret = authored }()
+	}
+	return applyRuntimeOverridesLayerUnguarded(script, overrides)
+}
+
+func applyRuntimeOverridesLayerUnguarded(script *dsl.Script, overrides *RuntimeSettingsOverride) error {
 	if len(overrides.OverrideFields) > 0 {
 		return applyRuntimeOverridesPartial(script, overrides)
 	}

@@ -176,6 +176,13 @@ func TestAdoptionReportsARunStillFinalizing(t *testing.T) {
 			if !report.GetFinalizing() || report.GetTerminalState() != "" || report.GetTerminalCause() != pb.RunTerminalCause_RUN_TERMINAL_CAUSE_UNSPECIFIED {
 				t.Fatalf("report while finalizing = %+v", report)
 			}
+			// The successor waits only seconds: recordings not ready are given up.
+			service.deviceVideoWaits.mu.Lock()
+			graceful, cut := service.deviceVideoWaits.stopped[terminalBatchKey{testID: tc.run.testID, generation: 1}]
+			service.deviceVideoWaits.mu.Unlock()
+			if !cut || graceful {
+				t.Fatalf("the adoption left the archive waiting for recordings (cut %v, graceful %v)", cut, graceful)
+			}
 			// Every case ran supervised, so its supervision tombstone gives
 			// the earlier answer: ALREADY_STOPPED.
 			if outcome := report.GetOutcome(); outcome != pb.RunAdoptionOutcome_RUN_ADOPTION_OUTCOME_ALREADY_STOPPED {

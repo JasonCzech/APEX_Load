@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // EX6.1: the cards compared table by table with their fallback sections'
@@ -572,4 +573,75 @@ func compareGroupBreakdownParity(t *testing.T, c parityCase, snapshot blockParit
 func parityFactNumberless(cell string) bool {
 	_, _, ok := parityNumber(cell)
 	return !ok
+}
+
+// compareDeviceExperienceParity: each device_experience table cell for cell
+// against the section's CSV rows (MP7.1): devices, outcomes, step timings
+// and resources, with the facts summed from the device rows.
+func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockParitySnapshot, rows []parityCSVRow) {
+	t.Helper()
+	const card = "card.device_experience"
+	devices := parityCSVByKey(rows, "device_experience_device")
+	timings := parityCSVByKey(rows, "device_experience_timing")
+	resources := parityCSVByKey(rows, "device_experience_resource")
+	var steps, failed int64
+	for _, values := range devices {
+		n, _ := strconv.ParseInt(values["steps"], 10, 64)
+		f, _ := strconv.ParseInt(values["failed_steps"], 10, 64)
+		steps, failed = steps+n, failed+f
+	}
+	compareParityFacts(t, c, card, snapshot.Facts, map[string]parityFactMatch{
+		"Devices":      parityFactNumber(strconv.Itoa(len(devices))),
+		"Steps run":    parityFactNumber(strconv.FormatInt(steps, 10)),
+		"Steps failed": parityFactNumber(strconv.FormatInt(failed, 10)),
+	})
+	// A cell is the CSV's text (a "not available" reason, a label) or its
+	// number rounded as shown.
+	value := func(metric string) parityColumn {
+		return parityColumn{Metric: metric, Match: func(cell string, csv map[string]string) bool {
+			return cell == csv[metric] || parityMatches(cell, csv[metric])
+		}}
+	}
+	// The active span is the first and last step in the snapshot's zone
+	// (the golden is captured in UTC).
+	active := parityColumn{Metric: "first_step_at", Match: func(cell string, csv map[string]string) bool {
+		first, errFirst := time.Parse(time.RFC3339, csv["first_step_at"])
+		last, errLast := time.Parse(time.RFC3339, csv["last_step_at"])
+		if errFirst != nil || errLast != nil {
+			return cell == deviceExperienceNotAvailable("no step ran")
+		}
+		return cell == first.UTC().Format("15:04:05")+"–"+last.UTC().Format("15:04:05")
+	}}
+	tables := parityTables(t, c, card, snapshot, "Devices", "Device outcomes", "Step timings", "Device resources", "Evidence files")
+	first := func(cells []string) string { return cells[0] }
+	seen := compareParityTable(t, c, card, tables["Devices"], devices, first, map[string]parityColumn{
+		"Status": parityExact("status"), "Provider": parityExact("provider"), "Model": parityExact("model"), "OS": parityExact("os"),
+		"App build": parityExact("app_build"), "Network": parityExact("network"), "Active (UTC)": active,
+	})
+	parityExpectAllSeen(t, c, card, "devices", seen, parityCSVKeys(rows, "device_experience_device"))
+	seen = compareParityTable(t, c, card, tables["Device outcomes"], devices, first, map[string]parityColumn{
+		"Steps": {Metric: "steps"}, "Failed": {Metric: "failed_steps"}, "Crashes": value("crashes"), "Not responding": value("not_responding"), "Evidence": parityExact("evidence"),
+	})
+	parityExpectAllSeen(t, c, card, "device outcomes", seen, parityCSVKeys(rows, "device_experience_device"))
+	seen = compareParityTable(t, c, card, tables["Step timings"], timings, func(cells []string) string { return cells[0] + " / " + cells[1] }, map[string]parityColumn{
+		"Runs": {Metric: "runs"}, "Failed": {Metric: "failed"}, "No UI time": {Metric: "no_ui_time"},
+		"UI P50 (ms)": value("ui_p50_ms"), "UI P90 (ms)": value("ui_p90_ms"), "UI P95 (ms)": value("ui_p95_ms"),
+		"Within target": value("within_target_pct"), "Target (ms)": value("target_ms"), "Launch": parityExact("launch"),
+	})
+	parityExpectAllSeen(t, c, card, "step timings", seen, parityCSVKeys(rows, "device_experience_timing"))
+	seen = compareParityTable(t, c, card, tables["Device resources"], resources, first, map[string]parityColumn{
+		"Samples": {Metric: "samples"}, "CPU avg (%)": value("cpu_avg_pct"), "CPU max (%)": value("cpu_max_pct"),
+		"Memory max (MB)": value("memory_max_mb"), "Memory growth (MB)": value("memory_growth_mb"), "Battery drop (points)": value("battery_drop_points"),
+		"Janky frames (%)": value("janky_frames_pct"), "Sources": parityExact("sources"),
+	})
+	parityExpectAllSeen(t, c, card, "device resources", seen, parityCSVKeys(rows, "device_experience_resource"))
+	// The kept videos and logs by name: one row a device that kept any.
+	seen = compareParityTable(t, c, card, tables["Evidence files"], devices, first, map[string]parityColumn{"Files": parityExact("evidence_files")})
+	var withFiles []string
+	for _, key := range parityCSVKeys(rows, "device_experience_device") {
+		if devices[key]["evidence_files"] != "" {
+			withFiles = append(withFiles, key)
+		}
+	}
+	parityExpectAllSeen(t, c, card, "evidence files", seen, withFiles)
 }

@@ -27,8 +27,13 @@ func metricSLASentence(sla analysis.MetricSLA) string {
 		comparator = cliSafeText(sla.Comparator, 16)
 	}
 	metric := sla.Metric
-	if sla.Family == analysis.MetricSLAFamilyNetworkLatency {
+	switch sla.Family {
+	case analysis.MetricSLAFamilyNetworkLatency:
 		if entry, ok := analysis.RouteLatencyMetric(sla.Metric); ok {
+			metric = strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
+		}
+	case analysis.MetricSLAFamilyDevice:
+		if entry, ok := analysis.DeviceMetric(sla.Metric); ok {
 			metric = strings.ToLower(entry.DisplayName[:1]) + entry.DisplayName[1:]
 		}
 	}

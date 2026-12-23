@@ -2,6 +2,7 @@ import { IntervalSummaryRecord, MetricsHistoryPoint, ResourceSample, TestStatus 
 import { resourceImpactHistoryValues } from './generatorImpact'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
 import { transactionChartSeriesKey, transactionCountKey } from './transactionChartSeries'
+import { deviceHistoryValues } from './deviceHistorySeries'
 import {
   executionChartMinuteRangeValue,
   type ExecutionChartTimeRange,
@@ -226,6 +227,7 @@ export function mapArchiveSummarySamples(summaries: IntervalSummaryRecord[] | un
         point.archiveRequests = requests.count
         point.archiveRequestErrors = requests.errors
       }
+      if (summary.device) Object.assign(point, deviceHistoryValues(summary.device))
       if (summary.transactions) {
         // The interval names its transactions: one missing from it completed none.
         point.transactionBreakdown = 1

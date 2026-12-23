@@ -439,7 +439,7 @@ export function AppiumRuntimeSection({ script, sectionIsActive, onSelectSection,
       </button>
       {runtimeSectionIsActive('appium') && (
         <div className="section-body" data-testid="appium-runtime-section">
-          <AppiumRuntimeFields config={script.config.appium} onChange={appium => updateField('config.appium', appium)} />
+          <AppiumRuntimeFields key={script.id || script.name} config={script.config.appium} onChange={appium => updateField('config.appium', appium)} />
         </div>
       )}
     </div>
