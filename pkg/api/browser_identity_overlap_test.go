@@ -154,6 +154,37 @@ func TestAppiumGroupAcceptsExplicitObserverRole(t *testing.T) {
 	}
 }
 
+// An observer group that names no vusers (an API or apexctl request)
+// gets one virtual user for an Appium script, since each opens a session on
+// the same device, and keeps the browser canary density for a browser one.
+func TestAppiumObserverWithoutVUsersGetsOneDevice(t *testing.T) {
+	runner := NewTestRunner(10, NewHub(), nil)
+	storeAppiumObserverScripts(runner)
+	runner.StoreScript(&dsl.Script{
+		ID: "browser-script", Name: "Home page", Protocol: "browser", Version: "1.0.0",
+		Config:  dsl.ScriptConfig{BaseURL: "https://app.example.test"},
+		Actions: []dsl.Action{{Name: "Home", Type: "browser_navigate", Target: "/"}},
+	})
+	test, err := runner.CreateTest(CreateTestRequest{
+		Name: "Device under load", Duration: "5m",
+		Groups: []CreateGroupEntry{
+			{Name: "ipad", ScriptID: "ipad-script", Role: "observer"},
+			{Name: "browser", ScriptID: "browser-script", Role: "observer"},
+			{Name: "load", ScriptID: "api-script", VUsers: 20},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateTest: %v", err)
+	}
+	sizes := map[string]int{}
+	for _, group := range test.Groups {
+		sizes[group.Name] = group.VUsers
+	}
+	if sizes["ipad"] != 1 || sizes["browser"] != observerDefaultVUsers || sizes["load"] != 20 {
+		t.Fatalf("group sizes = %v, want ipad 1, browser %d, load 20", sizes, observerDefaultVUsers)
+	}
+}
+
 func TestAppiumGroupWithoutRoleStaysLoad(t *testing.T) {
 	runner := NewTestRunner(10, NewHub(), nil)
 	storeAppiumObserverScripts(runner)

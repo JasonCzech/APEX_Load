@@ -22,8 +22,13 @@ const (
 
 const (
 	// observerDefaultVUsers matches the recommended diagnostic canary density
-	// per generator (see BrowserBenchmarkDensityEnvelope).
+	// per generator (see BrowserBenchmarkDensityEnvelope) for a browser
+	// observer.
 	observerDefaultVUsers = 2
+	// deviceObserverDefaultVUsers is one: every virtual user of an Appium
+	// observer opens a session with the script's capabilities, so a second
+	// one would contend for the same device.
+	deviceObserverDefaultVUsers = 1
 	// observerMaxVUsers caps an observer group at the diagnostic envelope —
 	// beyond this it is a browser load group and must carry the load role
 	// (and its benchmark-evidence obligations).
@@ -40,6 +45,15 @@ func observerProtocol(protocol string) bool {
 	default:
 		return false
 	}
+}
+
+// observerDefaultVUsersFor is the size of an observer group that names no
+// vusers: one device for Appium, the canary density for a browser.
+func observerDefaultVUsersFor(protocol string) int {
+	if strings.EqualFold(strings.TrimSpace(protocol), "appium") {
+		return deviceObserverDefaultVUsers
+	}
+	return observerDefaultVUsers
 }
 
 func normalizeGroupRole(role string, protocol string, index int) (string, error) {
