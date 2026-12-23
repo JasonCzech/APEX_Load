@@ -560,3 +560,41 @@ func TestRCAShortPlateausCanConfirmAnOnset(t *testing.T) {
 		}
 	}
 }
+
+// However many hosts a script's pages load from, they never crowd out the
+// calls to its services.
+func TestRCAPageHostsHaveABoundOfTheirOwn(t *testing.T) {
+	c := newGraphCallCollector()
+	var hosts []string
+	for i := range 1000 {
+		hosts = append(hosts, fmt.Sprintf("h%04d.cdn.shop.local", i))
+	}
+	for i := range maxGraphCalls/len(hosts) + 5 {
+		c.add(&TransactionEvent{Population: "action", SourceTransaction: "Browse", ActionName: fmt.Sprintf("page %d", i), DependencyType: "browser", Success: true}, hosts...)
+	}
+	c.add(requestAt(5, "payments", 50))
+	c.keepPageHosts(map[string]bool{})
+	calls := c.list()
+	if c.truncated || len(calls) != 1 || calls[0].Target != "payments" {
+		t.Fatalf("truncated %v, %d calls", c.truncated, len(calls))
+	}
+}
+
+// An analysis an earlier engine made is not stale because this one reads more.
+func TestRCAEarlierEnginesDigestStaysCurrent(t *testing.T) {
+	manifest := &RunArchiveManifest{TransactionsFile: "t.jsonl", MonitorDiagnosticsFile: "d.jsonl", Artifacts: []RunArchiveArtifact{{Name: "t.jsonl", SHA256: "1"}, {Name: "d.jsonl", SHA256: "2"}}}
+	digests := func() (now, before string) {
+		now, _ = rcaEvidenceDigestOf(manifest, true)
+		before, _ = rcaEvidenceDigestOf(manifest, false)
+		return now, before
+	}
+	now, before := digests()
+	manifest.Artifacts[1].SHA256 = "3"
+	if changed, same := digests(); now == before || changed == now || same != before {
+		t.Fatal("only the current digest covers the diagnostics")
+	}
+	manifest.Artifacts[0].SHA256 = "4"
+	if _, changed := digests(); changed == before {
+		t.Fatal("the rows are not covered")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -126,8 +127,9 @@ func rcaTargetRank(status string) int {
 // rcaStateTexts say why a breached target has no change; the dashboard's
 // STATE_TEXT holds the same table.
 var rcaStateTexts = map[string]string{
-	rca.StateNoOnset:   "No change found: it held throughout, or drifted too slowly to detect",
-	rca.StateNotJudged: "Nothing that measures it was judged over time, so when it began is not known",
+	rca.StateNoOnset:       "No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect",
+	rca.StateLoadDependent: "No change found at any one steady load, but it was much worse at one load than at another",
+	rca.StateNotJudged:     "Nothing that measures it was judged over time, so when it began is not known",
 }
 
 var rcaComparatorTexts = map[string]string{"lt": "<", "lte": "≤", "gt": ">", "gte": "≥", "eq": "=", "neq": "≠"}
@@ -148,11 +150,39 @@ func rcaTargetText(t rca.Target) string {
 	} else {
 		name += metric + " "
 	}
-	text := fmt.Sprintf("%s%s %.6g%s", name, firstNonEmpty(rcaComparatorTexts[t.Comparator], t.Comparator), t.Threshold, unit)
+	values := []float64{t.Threshold}
 	if t.Observed != nil {
-		text += fmt.Sprintf(", observed %.6g%s", *t.Observed, unit)
+		values = append(values, *t.Observed)
+	}
+	amounts := rcaTargetAmounts(values...)
+	text := name + firstNonEmpty(rcaComparatorTexts[t.Comparator], t.Comparator) + " " + amounts[0] + unit
+	if t.Observed != nil {
+		text += ", observed " + amounts[1] + unit
 	}
 	return text
+}
+
+// rcaTargetAmounts writes a limit and what was observed to six digits, or as
+// many as their whole part has or it takes to tell them apart, and never with
+// an exponent (the dashboard's rcaTargetAmounts).
+func rcaTargetAmounts(values ...float64) []string {
+	out := make([]string, len(values))
+	for digits := 6; ; digits++ {
+		for i, v := range values {
+			whole := 0
+			if v != 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
+				whole = int(math.Floor(math.Log10(math.Abs(v)))) + 1
+			}
+			rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', max(digits, whole), 64), 64)
+			if err != nil {
+				rounded = v
+			}
+			out[i] = strconv.FormatFloat(rounded, 'f', -1, 64)
+		}
+		if digits >= 17 || len(values) < 2 || values[0] == values[1] || out[0] != out[1] {
+			return out
+		}
+	}
 }
 
 // rcaFailedStates are the targets the run failed that no change explains.

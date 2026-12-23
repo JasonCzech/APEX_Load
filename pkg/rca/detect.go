@@ -124,6 +124,9 @@ type Series struct {
 	Unit        string
 	Observation string
 	Bucket      time.Duration
+	// Part names what of its node the series is of, "" for all of it: one
+	// subscription of a topic.
+	Part string
 	// ClockUncertainty widens every onset found in the series.
 	ClockUncertainty time.Duration
 	// Evidence names where the series came from; anomalies cite it with

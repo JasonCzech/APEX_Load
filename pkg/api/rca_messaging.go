@@ -797,7 +797,11 @@ func brokerSeries(e *brokerStats, measure, kind, file string, interval, clock ti
 	if measure == "lag" {
 		locator += "&isolation=" + e.isolation
 	}
-	return rca.Series{ID: id + measure, Kind: rca.SeriesBroker, Unit: rca.SeriesUnitMessages, Observation: rca.ObservationSnapshot, Bucket: interval, ClockUncertainty: min(clock, interval),
+	part := ""
+	if e.entity.kind == analysis.ManagementKindServiceBus {
+		part = e.entity.part
+	}
+	return rca.Series{ID: id + measure, Kind: rca.SeriesBroker, Part: part, Unit: rca.SeriesUnitMessages, Observation: rca.ObservationSnapshot, Bucket: interval, ClockUncertainty: min(clock, interval),
 		Measures: kind, Role: rca.RoleCause, Nodes: append(nodes, rca.InfrastructureNodeID("queue", e.entity.name)),
 		Evidence: rca.EvidenceRef{Kind: "monitor_series", Locator: locator}}
 }

@@ -246,7 +246,7 @@ func TestRCAJointIntervalEvidenceBecomesTupleSeries(t *testing.T) {
 		m.IntervalDistributionsFile = intervalDistributionsArchiveFileName
 	})
 	manifest, _ := loadRunArchiveManifestFromRecord(record)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestRCAJointIntervalEvidenceBecomesTupleSeries(t *testing.T) {
 	// A series budget that the transactions fill leaves joint slices out.
 	tight := rca.DefaultBudget
 	tight.MaxSeries = 3
-	input, _ = archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(tight, nil, nil), tight, nil, nil)
+	input, _ = archiveDetectionInput(context.Background(), record, manifest, nil, rca.ArrivalClosed, rca.NewBudgeter(tight, nil, nil), tight, nil, nil, 0)
 	for _, s := range input.Series {
 		if strings.HasPrefix(s.ID, rca.SeriesJointPrefix) {
 			t.Fatalf("joint series %s kept beyond the budget", s.ID)

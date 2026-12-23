@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,12 +133,75 @@ func TestRCATargetsInReportsAndTrim(t *testing.T) {
 	}
 	a.Anomalies = []rca.Anomaly{{ID: "x", Targets: make([]rca.Target, 4)}}
 	stored := a.Anomalies
-	trimRCAAssessment(a, func() bool { return len(a.StateSymptoms) == 0 && len(a.Anomalies[0].Targets) <= 1 })
-	if len(a.Anomalies) != 1 || len(a.Anomalies[0].Targets) != 1 || len(stored[0].Targets) != 4 {
+	trimRCAAssessment(a, func() bool { return len(a.StateSymptoms) <= rcaTrimKeptTargets && len(a.Anomalies[0].Targets) <= 1 })
+	if len(a.StateSymptoms) != rcaTrimKeptTargets || len(a.Anomalies) != 1 || len(a.Anomalies[0].Targets) != 1 || len(stored[0].Targets) != 4 {
 		t.Errorf("%+v", a.Anomalies)
+	}
+	// What the run failed outlasts hundreds of changes nothing rests on.
+	for i := range 400 {
+		a.Anomalies = append(a.Anomalies, rca.Anomaly{ID: fmt.Sprint("detail-", i), Role: rca.RoleDetail, PeakZ: 50})
+	}
+	states := len(a.StateSymptoms)
+	trimRCAAssessment(a, func() bool { return len(a.Anomalies) <= 30 })
+	if len(a.StateSymptoms) != states || a.Anomalies[0].ID != "x" && !slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return x.ID == "x" && len(x.Targets) == 1 }) {
+		t.Errorf("%d states, %+v", len(a.StateSymptoms), a.Anomalies)
+	}
+	trimRCAAssessment(a, func() bool { return len(a.StateSymptoms) == 0 })
+	if len(a.StateSymptoms) != 0 {
+		t.Error("nothing else is left to cut")
 	}
 	breached := &rca.Assessment{Outcome: rca.OutcomeNoSupportedHypothesis, Acceptance: rca.Acceptance{Status: rca.AcceptanceBreached}}
 	if summary := reportRootCauseFromV2(breached, nil).Summary; !strings.HasSuffix(summary, "did breach its acceptance criteria.") {
 		t.Error(summary)
+	}
+}
+
+// A rule is tied to the series that measure what it measured, and only those
+// say that it held throughout.
+func TestRCATargetSeriesMeasureTheRule(t *testing.T) {
+	names := newTargetNames()
+	names.add(&TransactionEvent{Population: "transaction", ActionName: "Pay"})
+	names.add(&TransactionEvent{Population: "transaction", ActionName: "Rare"})
+	var series []rca.Series
+	for _, metric := range []string{"p50_ms", "p95_ms", "p99_ms", "error_rate", "throughput"} {
+		series = append(series, rca.Series{ID: "transaction/Pay/" + metric})
+	}
+	series = append(series, rca.Series{ID: "transaction/Rare/p95_ms"})
+	for _, c := range []struct {
+		rule TransactionSLARule
+		want string
+	}{
+		{TransactionSLARule{Metric: "p95_duration_ms", Comparator: "lte"}, "p95_ms [] false"},
+		{TransactionSLARule{Metric: "p99_duration_ms", Comparator: "lte"}, "p99_ms [{transaction/Pay/p95_ms increase}] false"},
+		{TransactionSLARule{Metric: "max_duration_ms", Comparator: "lte"}, "p99_ms [{transaction/Pay/p95_ms increase}] true"},
+		{TransactionSLARule{Metric: "p50_duration_ms", Comparator: "lte"}, "p50_ms [] false"},
+		{TransactionSLARule{Metric: "avg_duration_ms", Comparator: "lte"}, "p95_ms [] true"},
+		{TransactionSLARule{Metric: "tps", Comparator: "gte"}, "throughput [{transaction/Pay/error_rate increase}] false"},
+		{TransactionSLARule{Metric: "minimum_count", Comparator: "gte"}, "throughput [] false"},
+		{TransactionSLARule{Metric: "p95_duration_ms", Phase: "connect", Comparator: "lte"}, " [] true"},
+		{TransactionSLARule{Transaction: "Rare", Metric: "p99_duration_ms", Comparator: "lte"}, "p95_ms [] true"},
+		{TransactionSLARule{Transaction: "Rare", Metric: "p50_duration_ms", Comparator: "lte"}, "p95_ms [] true"},
+	} {
+		c.rule.Transaction = firstNonEmpty(c.rule.Transaction, "Pay")
+		targets, _ := archiveTargets(&RunArchiveManifest{TransactionRuleResults: []TransactionSLARuleResult{{Rule: c.rule, Status: "fail"}}}, names, series)
+		x := targets[0]
+		if got := fmt.Sprintf("%s %v %v", strings.TrimPrefix(x.SeriesID, "transaction/"+c.rule.Transaction+"/"), x.Also, x.Proxy); got != c.want || x.Node != rca.TransactionNodeID(c.rule.Transaction) {
+			t.Errorf("%+v: %s at %s, want %s", c.rule, got, x.Node, c.want)
+		}
+	}
+}
+
+func TestRCATargetAmounts(t *testing.T) {
+	for want, values := range map[string][]float64{
+		"1000000":               {1e6},
+		"2147483648 2147490000": {2147483648, 2147490000},
+		"0.333333 12.5":         {1. / 3, 12.5},
+		"500 500.0004":          {500, 500.0004},
+		"0.0000001 0":           {1e-7, 0},
+		"5 5":                   {5, 5},
+	} {
+		if got := strings.Join(rcaTargetAmounts(values...), " "); got != want {
+			t.Errorf("%v: %s, want %s", values, got, want)
+		}
 	}
 }

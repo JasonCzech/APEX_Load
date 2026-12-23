@@ -19,6 +19,7 @@ import {
   rcaSeriesLabel,
   rcaSeriesPopulation,
   rcaSummaryLine,
+  rcaTargetAmounts,
   rcaTimelinePhases,
   rcaTimelineRows,
   rcaTone,
@@ -34,10 +35,18 @@ describe('rcaModel', () => {
     a.state_symptoms = [{ state: 'no_onset', target: { ...target, id: 's', source: 'transaction_sla', name: 'shop / Search within 200 ms', metric: 'met_pct', comparator: 'gte', threshold: 90, unit: '%', status: 'fail' } }]
     const found = rcaBreachedTargets(a, iso => iso)
     expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ms ≤ 500 ms, observed 1234.57 ms'])
-    expect(found[0].findings).toEqual(['No change found: it held throughout, or drifted too slowly to detect'])
+    expect(found[0].findings).toEqual(['No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect'])
     expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
     expect(rcaNothingChanged(a)).toContain('The run failed a target')
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
+  })
+
+  it('writes amounts in full, as the report does', () => {
+    const cases: [number[], string[]][] = [
+      [[1e6], ['1000000']], [[2147483648, 2147490000], ['2147483648', '2147490000']], [[1 / 3, 12.5], ['0.333333', '12.5']],
+      [[500, 500.0004], ['500', '500.0004']], [[1e-7, 0], ['0.0000001', '0']], [[5, 5], ['5', '5']],
+    ]
+    for (const [values, want] of cases) expect(rcaTargetAmounts(...values)).toEqual(want)
   })
 
   it('fills every list the controller sent as null', () => {

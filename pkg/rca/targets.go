@@ -88,14 +88,14 @@ func (t Target) measuredBy() []TargetSeries {
 	if t.SeriesID == "" {
 		return nil
 	}
-	return append([]TargetSeries{{t.SeriesID, t.worsens()}}, t.Also...)
+	return append([]TargetSeries{{t.SeriesID, t.Worsens()}}, t.Also...)
 }
 
 func (t Target) breached() bool { return t.Status == TargetFail || t.Status == TargetWarning }
 
-// worsens is the direction of its series that breaches the target, "" when
+// Worsens is the direction of its series that breaches the target, "" when
 // either may.
-func (t Target) worsens() string {
+func (t Target) Worsens() string {
 	if t.Source == TargetTransactionSLA {
 		// The share of samples within a time falls as times rise.
 		return DirectionIncrease

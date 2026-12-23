@@ -593,17 +593,31 @@ const COMPARATOR_TEXT: Record<string, string> = { lt: '<', lte: '≤', gt: '>', 
 
 // STATE_TEXT says why a breached target has no change (Go rcaStateTexts).
 const STATE_TEXT: Record<string, string> = {
-  no_onset: 'No change found: it held throughout, or drifted too slowly to detect',
+  no_onset: 'No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect',
+  load_dependent: 'No change found at any one steady load, but it was much worse at one load than at another',
   not_judged: 'Nothing that measures it was judged over time, so when it began is not known',
+}
+
+// rcaTargetAmounts writes a limit and what was observed to six digits, or as
+// many as their whole part has or it takes to tell them apart, and never with
+// an exponent (Go rcaTargetAmounts).
+export function rcaTargetAmounts(...values: number[]): string[] {
+  for (let digits = 6; ; digits++) {
+    const out = values.map(value => {
+      const whole = value ? Math.floor(Math.log10(Math.abs(value))) + 1 : 0
+      return value.toLocaleString('en-US', { maximumSignificantDigits: Math.min(Math.max(digits, whole), 21), useGrouping: false })
+    })
+    if (digits >= 17 || values.length < 2 || values[0] === values[1] || out[0] !== out[1]) return out
+  }
 }
 
 // rcaTargetText states a target's limit and what was observed (Go
 // rcaTargetText).
 export function rcaTargetText(t: RcaTarget): string {
   const unit = !t.unit || t.unit === '%' ? t.unit || '' : t.unit === '1/s' ? '/s' : ` ${t.unit}`
-  const amount = (value: number) => `${Number(value.toPrecision(6))}${unit}`
+  const [limit, observed] = rcaTargetAmounts(...(t.observed === undefined ? [t.threshold] : [t.threshold, t.observed]))
   const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(/_/g, ' ')}`.trim()
-  return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${amount(t.threshold)}${t.observed === undefined ? '' : `, observed ${amount(t.observed)}`}`
+  return `${t.name}: ${measure} ${COMPARATOR_TEXT[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
 export interface RcaBreachedTarget {

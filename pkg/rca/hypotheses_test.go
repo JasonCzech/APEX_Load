@@ -179,6 +179,25 @@ func TestLittlesLaw(t *testing.T) {
 	if len(checks) != 1 || !checks[0].Eligible || checks[0].Ratio < 0.99 || checks[0].Ratio > 1.01 || checks[0].Queue != queue {
 		t.Fatalf("%+v", checks)
 	}
+	// One subscription's depth is comparable with its topic's rate, one of
+	// several is not, and neither hides the topic's own.
+	part := func(name string, value float64) Series {
+		s := series("sub-"+name, signatures.KindQueueDepth, "messages", func(int) float64 { return value })
+		s.Part = name
+		return s
+	}
+	for name, c := range map[string]struct {
+		series []Series
+		depth  float64
+	}{
+		"one":              {append([]Series{part("billing", 10)}, flat[1:]...), 10},
+		"several":          {append([]Series{part("audit", 5000), part("billing", 3)}, flat[1:]...), 0},
+		"beside the topic": {append([]Series{part("audit", 5000), part("billing", 3)}, flat...), 10},
+	} {
+		if checks := LittlesLawChecks(c.series, oneLevel(30)); len(checks) != 1 || checks[0].Eligible != (c.depth > 0) || checks[0].Depth != c.depth {
+			t.Errorf("%s: %+v", name, checks)
+		}
+	}
 	// A growing queue is not in steady state.
 	growing := append([]Series{series("depth", signatures.KindQueueDepth, "messages", func(i int) float64 { return float64(10 + 5*i) })}, flat[1:]...)
 	if checks := LittlesLawChecks(growing, oneLevel(30)); len(checks) != 1 || checks[0].Eligible || !strings.Contains(checks[0].Reason, "steady state") {

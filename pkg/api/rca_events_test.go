@@ -201,3 +201,46 @@ func TestRCADiagnosticFaultStartsSurvivePolling(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 }
+
+// A target that was down when it was first looked at has no known start; one
+// that went down later does.
+func TestRCATargetDownAtTheFirstPollIsUndated(t *testing.T) {
+	at := func(seconds float64) string { return eventAt(seconds).Format(time.RFC3339Nano) }
+	target := func(first float64, count string, starts ...string) monitorprovider.Diagnostic {
+		return monitorprovider.Diagnostic{ID: "t", Provider: monitorprovider.ProviderPrometheus, Kind: "target", Status: "down", TimestampUTC: eventAt(3500), EntityIDs: map[string]string{"job": "checkout"},
+			Properties: map[string]string{"first_observed_utc": at(first), diagnosticFaultStarts: strings.Join(starts, ","), diagnosticFaultCount: count}}
+	}
+	for name, c := range map[string]struct {
+		target  monitorprovider.Diagnostic
+		events  float64
+		undated int
+	}{
+		"down all along":           {target(5, "1", at(5)), 0, 1},
+		"went down":                {target(5, "1", at(900)), 1, 0},
+		"down all along and again": {target(5, "2", at(5), at(900)), 1, 1},
+	} {
+		e := eventCollector()
+		e.add("prom", c.target)
+		series, _ := e.series(-1)
+		if got := eventTotal(seriesByID(series)["event/prom/checkout/target_down"]); got != c.events || e.undated != c.undated || e.cutRare != 0 {
+			t.Errorf("%s: %v events, %d undated, %d cut", name, got, e.undated, e.cutRare)
+		}
+	}
+	if d := target(5, "1", at(5)); d.Properties[diagnosticFaultCount] != "1" {
+		t.Fatal("the diagnostic was changed")
+	}
+}
+
+// One document that two of a source's queries match is one event.
+func TestRCAErrorLogDocumentsCountOnce(t *testing.T) {
+	e := eventCollector()
+	for i := range 3 {
+		for _, kind := range []string{"log", "error"} {
+			e.add("elk", monitorprovider.Diagnostic{ID: fmt.Sprint(kind, i), Kind: kind, Status: "error", Index: "logs-1", DocumentID: fmt.Sprint("doc-", i), TimestampUTC: eventAt(1200), EntityIDs: map[string]string{"service": "checkout"}})
+		}
+	}
+	series, _ := e.series(-1)
+	if len(series) != 1 || eventTotal(series[0]) != 3 || e.repeated != 3 {
+		t.Fatalf("%+v", series)
+	}
+}

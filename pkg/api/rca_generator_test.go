@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -41,7 +43,7 @@ func TestRCAGeneratorSeries(t *testing.T) {
 	resources = append(resources, ResourceSample{Timestamp: eventAt(10), External: map[string]float64{"elk.errors": 3}})
 	manifest := &RunArchiveManifest{ResourceSamplesFile: "resource_samples.jsonl"}
 	manifest.Provenance.GeneratorShards = []GeneratorShardSummary{{Target: "gen-a:7070"}, {Target: "gen-b:7070"}, {Target: "gen-c:7070"}}
-	g := generatorSeries(manifest, secondWindows(hour), resources)
+	g := generatorSeries(manifest, secondWindows(hour), resources, generatorEvidence{})
 	byID := seriesByID(g.series)
 	gc := byID["generator/gen-b:7070/gc_pause_pct"]
 	if !slices.Equal(g.names, []string{"gen-a:7070", "gen-b:7070", "gen-c:7070"}) || len(g.series) != 7 || byID["generator/gen-a:7070/retransmits"].ID != "" || gc.Bucket != time.Second || len(gc.Points) > hour+2 {
@@ -71,7 +73,7 @@ func TestRCAGeneratorSeries(t *testing.T) {
 			}
 		}, names...)...)
 	}
-	g = generatorSeries(&RunArchiveManifest{}, secondWindows(24*3600), sparse)
+	g = generatorSeries(&RunArchiveManifest{}, secondWindows(24*3600), sparse, generatorEvidence{})
 	points := 0
 	for _, s := range g.series {
 		points += len(s.Points)
@@ -83,7 +85,7 @@ func TestRCAGeneratorSeries(t *testing.T) {
 	if len(g.series) != 3 {
 		t.Fatalf("%d", len(g.series))
 	}
-	if none := generatorSeries(&RunArchiveManifest{}, secondWindows(10), nil); len(none.series)+len(none.names)+len(none.limitations) != 0 {
+	if none := generatorSeries(&RunArchiveManifest{}, secondWindows(10), nil, generatorEvidence{}); len(none.series)+len(none.names)+len(none.limitations) != 0 {
 		t.Fatalf("%+v", none)
 	}
 }
@@ -206,14 +208,96 @@ func TestRCAGeneratorRefusals(t *testing.T) {
 // A baseline's only generator is compared with the run's, whatever its
 // address was.
 func TestRCAOnlyGeneratorsAreCompared(t *testing.T) {
-	run := generatorSeries(&RunArchiveManifest{}, secondWindows(60), generatorSamples(60, nil, "10.0.0.4:7070"))
-	baseline := generatorSeries(&RunArchiveManifest{}, secondWindows(60), generatorSamples(60, nil, "10.0.0.9:7070"))
+	run := generatorSeries(&RunArchiveManifest{}, secondWindows(60), generatorSamples(60, nil, "10.0.0.4:7070"), generatorEvidence{})
+	baseline := generatorSeries(&RunArchiveManifest{}, secondWindows(60), generatorSamples(60, nil, "10.0.0.9:7070"), generatorEvidence{})
 	baseline.sameGenerator(run)
 	if len(baseline.series) == 0 || seriesByID(baseline.series)[run.series[0].ID].ID == "" {
 		t.Fatalf("%s", baseline.series[0].ID)
 	}
-	several := generatorSeries(&RunArchiveManifest{}, secondWindows(60), generatorSamples(60, nil, "10.0.0.8:7070", "10.0.0.9:7070"))
+	several := generatorSeries(&RunArchiveManifest{}, secondWindows(60), generatorSamples(60, nil, "10.0.0.8:7070", "10.0.0.9:7070"), generatorEvidence{})
 	if several.sameGenerator(run); slices.Contains(several.names, "10.0.0.4:7070") {
 		t.Fatalf("%v", several.names)
+	}
+}
+
+// A run whose generator refuses requests, or has its CPU throttled, from the
+// first minute shows that only against a baseline that did not.
+func TestRCAHealthyBaselineGeneratorsAreCompared(t *testing.T) {
+	const limit = "browser resource limit (browser_memory): the browser context was closed to protect the generator"
+	collect := func(refuse bool) *errorCollector {
+		c := newErrorCollector(&RunArchiveManifest{TransactionsFile: "transactions.jsonl"}, secondWindows(1800))
+		c.rows.levels = []rca.LoadLevel{{Start: exemplarFixtureStart, End: eventAt(1800), VUsers: 5}}
+		for i := range 9000 {
+			request := errorRow("GET /cart", "action", 0, "")
+			if refuse && i%10 == 0 {
+				request = errorRow("GET /cart", "action", 0, limit)
+				request.Interrupted = true
+			}
+			request.Timestamp = exemplarFixtureStart.Add(time.Duration(i)*200*time.Millisecond + time.Millisecond)
+			c.add(request)
+		}
+		return c
+	}
+	throttled := func(_ int, s *ResourceSample) {
+		s.ContainerCPUPeriodsDelta, s.ContainerCPUThrottledPeriodsDelta = 10, 5
+	}
+	for name, refuse := range map[string]bool{"in trouble": true, "healthy": false} {
+		run, baseline := collect(refuse), collect(false)
+		run.peer, baseline.peer = baseline, run
+		change := throttled
+		if !refuse {
+			change = nil
+		}
+		ours := generatorSeries(&RunArchiveManifest{}, secondWindows(1800), generatorSamples(1800, change, "10.0.0.4:7070"), generatorEvidence{})
+		theirs := generatorSeries(&RunArchiveManifest{}, secondWindows(1800), generatorSamples(1800, nil, "10.0.0.9:7070"), ours)
+		theirs.sameGenerator(ours)
+		found, _, _ := rca.Detect(rca.DetectionInput{Series: append(run.refusals(), ours.series...), Levels: run.rows.levels,
+			Baseline: &rca.DetectionBaseline{TestID: "b", Qualification: rca.BaselineQualified, Series: append(baseline.refusals(), theirs.series...), Levels: run.rows.levels}}, rca.DefaultDetectParams, nil)
+		changed := map[string]bool{}
+		for _, a := range found {
+			changed[a.Series] = a.Scope == rca.ScopeLoad && a.Direction == rca.DirectionIncrease
+		}
+		want := map[string]bool{"generator/all generators/refused_requests_pct": refuse, "generator/10.0.0.4:7070/throttled_pct": refuse}
+		for id, risen := range want {
+			if changed[id] != risen {
+				t.Errorf("%s: %s: %+v", name, id, found)
+			}
+		}
+	}
+}
+
+// Monitors that have more series than an analysis takes leave the load
+// generators' and the providers' events theirs.
+func TestRCAGeneratorsAndEventsComeBeforeManyMonitors(t *testing.T) {
+	var points []analysis.MetricPoint
+	for i := range 6 {
+		for n := range rca.DefaultBudget.MaxSeries + 100 {
+			value := 1.0
+			points = append(points, analysis.MetricPoint{Source: "prom-1", MetricName: fmt.Sprintf("metric_%04d", n), Kind: analysis.KindGauge, Quality: analysis.QualityValid, TimestampUTC: eventAt(float64(60 * i)), Value: &value,
+				Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, Mode: "evaluation_point", EvaluationStepSeconds: 60}})
+		}
+	}
+	server, store := baselineTestServer(t)
+	record := checkoutArchiveFixture(t, server, store, "rca-run", checkoutSteps(460))
+	resources := generatorSamples(360, func(i int, s *ResourceSample) {
+		if i >= 165 {
+			s.EphemeralPortUtilizationPct = 96
+		}
+	}, "")
+	writeArchiveSidecar(t, record, "interval_summaries.jsonl", secondWindows(360), func(m *RunArchiveManifest) { m.IntervalSummaryCount = 360 })
+	writeArchiveSidecar(t, record, "monitor_points.jsonl", points, func(m *RunArchiveManifest) { m.MonitorEvidenceFile = "monitor_points.jsonl" })
+	writeArchiveSidecar(t, record, "monitor_diagnostics.v1.jsonl", []RunMonitorDiagnostic{{SourceID: "dt", Diagnostic: problemAt("p1", 190, "SERVICE-1")}}, func(m *RunArchiveManifest) {
+		m.MonitorDiagnosticsFile, m.MonitorDiagnosticsCount = "monitor_diagnostics.v1.jsonl", 1
+	})
+	writeArchiveSidecar(t, record, "resource_samples.jsonl", resources, func(m *RunArchiveManifest) {
+		m.ResourceSamplesFile, m.ResourceSampleCount = "resource_samples.jsonl", int64(len(resources))
+	})
+	t.Setenv("APEXLOAD_RCA_V2_PROJECTS", storage.DefaultProjectID)
+	a := completedRCAAssessment(t, server, "rca-run", map[string]any{})
+	if !rcaLimitation(a, limitationDetectionEvidenceCut) || rcaLimitation(a, limitationGeneratorSeriesCut) || rcaLimitation(a, limitationProviderEventsCut) || a.Detection.SeriesEvaluated > rca.DefaultBudget.MaxSeries {
+		t.Fatalf("%d series, %+v", a.Detection.SeriesEvaluated, a.Limitations)
+	}
+	if h := rcaHypothesis(a, "load_generator"); h == nil || h.Rank != 1 || rcaAnomalyOf(a, "event/dt/SERVICE-1/problem") == nil {
+		t.Fatalf("%+v\n%+v", a.Hypotheses, a.Anomalies)
 	}
 }

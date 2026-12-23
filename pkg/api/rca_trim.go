@@ -19,22 +19,27 @@ const limitationAssessmentTrimmed = "assessment_trimmed"
 // rcaTrimHeadroom leaves room for the trimming limitation itself.
 const rcaTrimHeadroom = 1 << 10
 
+// rcaTrimKeptTargets are the breached targets without a change that are kept
+// until nothing else is left to cut.
+const rcaTrimKeptTargets = 5
+
 // trimRCAAssessment cuts an assessment until fits reports true, the least
 // load-bearing parts first: coverage's source lists, validity windows, spikes, signature verdicts,
 // capacity results,
 // browser baseline results, the graph's unused edges and then its weakest edges and uncited nodes,
-// the smallest step contributions, the kinds of failure that rose least, the breached targets without a change and then those of each change, anomalies no hypothesis cites, and then the lowest-ranked hypotheses,
-// whose anomalies go with them. A kept hypothesis's anomalies and nodes are
+// the smallest step contributions, the kinds of failure that rose least, anomalies no hypothesis cites that breached no target, the breached targets beyond the first few, the other uncited anomalies, the lowest-ranked hypotheses,
+// whose anomalies go with them, and last what breached targets are left without a change. A kept hypothesis's anomalies and nodes are
 // never cut. It reports whether it cut anything.
 func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 	cut := false
-	halve := func(n int, apply func(int)) {
-		for !fits() && n > 0 {
-			n /= 2
+	halveTo := func(least, n int, apply func(int)) {
+		for !fits() && n > least {
+			n = max(n/2, least)
 			apply(n)
 			cut = true
 		}
 	}
+	halve := func(n int, apply func(int)) { halveTo(0, n, apply) }
 	for index := range a.Coverage {
 		halve(len(a.Coverage[index].Sources), func(n int) { a.Coverage[index].Sources = a.Coverage[index].Sources[:n] })
 	}
@@ -96,20 +101,23 @@ func trimRCAAssessment(a *rca.Assessment, fits func() bool) bool {
 		classes = max(classes, len(anomaly.Errors))
 	}
 	halve(classes, func(n int) { a.Anomalies = rca.KeepErrorClasses(a.Anomalies, n) })
-	// Targets go last to first, warnings before failures.
-	halve(len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
+	trimUncitedAnomalies(a, fits, true, &cut)
+	// Targets go last to first, warnings before failures. They are small, and
+	// what the run failed is not left unsaid to keep anything else.
+	halveTo(rcaTrimKeptTargets, len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
 	listed := 0
 	for _, anomaly := range a.Anomalies {
 		listed = max(listed, len(anomaly.Targets))
 	}
-	halve(listed, func(n int) { a.Anomalies = rca.KeepTargets(a.Anomalies, n) })
-	trimUncitedAnomalies(a, fits, &cut)
+	halveTo(1, listed, func(n int) { a.Anomalies = rca.KeepTargets(a.Anomalies, n) })
+	trimUncitedAnomalies(a, fits, false, &cut)
 	// Hypotheses are stored best first; each cut frees the anomalies only
 	// the dropped ones cited.
 	for !fits() && len(a.Hypotheses) > 0 {
 		a.Hypotheses, cut = a.Hypotheses[:len(a.Hypotheses)/2], true
-		trimUncitedAnomalies(a, fits, &cut)
+		trimUncitedAnomalies(a, fits, false, &cut)
 	}
+	halve(len(a.StateSymptoms), func(n int) { a.StateSymptoms = a.StateSymptoms[:n] })
 	return cut
 }
 
@@ -137,11 +145,16 @@ func rcaRoleRank(role string) int {
 
 // trimUncitedAnomalies drops anomalies no hypothesis cites, detail first and
 // symptoms last, the weakest of each first, keeping the rest in onset order.
-func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, cut *bool) {
+// keepBreaches spares those that breached a target.
+func trimUncitedAnomalies(a *rca.Assessment, fits func() bool, keepBreaches bool, cut *bool) {
 	if fits() {
 		return
 	}
-	cited, other := splitCited(a.Anomalies, citedAnomalies(a), func(x rca.Anomaly) string { return x.ID })
+	spared := citedAnomalies(a)
+	for _, x := range a.Anomalies {
+		spared[x.ID] = spared[x.ID] || keepBreaches && len(x.Targets) > 0
+	}
+	cited, other := splitCited(a.Anomalies, spared, func(x rca.Anomaly) string { return x.ID })
 	slices.SortStableFunc(other, func(x, y rca.Anomaly) int {
 		return cmp.Or(cmp.Compare(rcaRoleRank(x.Role), rcaRoleRank(y.Role)), cmp.Compare(math.Abs(y.PeakZ), math.Abs(x.PeakZ)))
 	})

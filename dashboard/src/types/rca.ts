@@ -92,7 +92,7 @@ export interface RcaTarget {
 // A breached target no change explains.
 export interface RcaStateSymptom {
   target: RcaTarget
-  state: 'no_onset' | 'not_judged' | string
+  state: 'no_onset' | 'load_dependent' | 'not_judged' | string
 }
 
 // One kind of failure (the engine's error taxonomy) in an anomaly's window.

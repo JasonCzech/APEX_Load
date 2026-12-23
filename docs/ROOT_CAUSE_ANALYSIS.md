@@ -191,10 +191,12 @@ evidence.
   busy one its resolution: the narrowest multiple of the interval, up to a
   minute, at which 90% of the windows with requests hold five and no stretch
   of slow requests leaves more than three in a row short (a pause, or a
-  straggler in one, does not count). A level always keeps enough windows for
-  its baseline and a confirmed onset. The baseline run's series uses the
+  straggler in one, does not count). The levels at one load
+  always keep enough windows for their baseline, and a single one of them, as
+  a pulse test's plateaus are short, enough for a confirmed onset. The baseline run's series uses the
   same width at the same load, since percentiles of few and of many requests
-  differ by themselves; where one run cannot, those percentiles are not
+  differ by themselves. A shorter baseline run never costs the run the width it
+  needs itself: where one run cannot use the other's, those percentiles are not
   compared (`insufficient_baseline`). A rate or a mean of requests (error rate
   and the client-observed series below) is pooled further, to 20 in a window
   while the baseline takes at most a third of the level, and judged against
@@ -202,8 +204,10 @@ evidence.
   `dependency_requests_sparse` counts the dependencies with too few even so,
   and those with a cause recorded but never five of it in one window. The
   series of all dependencies together hold at most about a million points, as
-  do those of the error structure, so with many of them each has fewer, wider
-  windows. Requests a stopping VUser or the load generator's own limits
+  do the provider events', and those of each other family counted from the rows
+  or samples (errors, percentiles, messages, protocols, brokers, load
+  generators) a quarter of that, so with many of them each has fewer, wider
+  windows and the heap budget is left to the analysis. Requests a stopping VUser or the load generator's own limits
   cut short are not counted. Only action rows count, so a transaction wrapping a
   request does not count it twice. The requests that spent any DNS, connect or
   TLS time also give `dns_ms`, `connect_ms` and `tls_ms`, averaged per
@@ -372,7 +376,10 @@ evidence.
   archive's rows, would hold too few as well (or the rows do not hold 90% of
   the results), confidence in what explains the series is at most `medium`.
   All of this is `thin_buckets_skipped`. A run longer than the point budget
-  reads its p95 from joined windows too, rather than an average. Each
+  reads its p95 from joined windows too, rather than an average, and so does
+  the run it is compared with, however short: a p95 of few results is lower
+  than one of many. Its long thin stretches are kept as well. p95 series whose
+  windows still differ are not compared (`insufficient_baseline`). Each
   transaction (each action, in a run that authored none) also gives
   `transaction/<name>/p50_ms` (5 results in a window) and `p99_ms` (100) as
   detail, on windows as wide as that takes and as the baseline run's
@@ -425,7 +432,7 @@ evidence.
   reads with one `imported_dataset_unavailable` limitation. A dataset is checked again after its reads and dropped
   (`imported_dataset_changed`) if it changed or lost its association
   meanwhile. The series budget goes to transactions, then
-  dependencies, monitor, device, imported and document series; joint slices
+  dependencies, the run's own load generators and provider events, then monitor, device, imported and document series; joint slices
   give way to all of these, and detail series to joint slices too. Under the
   anomaly cap neither's anomalies displace those of a series that can be a
   symptom or cause.
@@ -494,12 +501,13 @@ evidence.
   configuration, scaling or restart), `event` (any other) and `error_log`
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
-  events. An event counts once, where it began (a problem's start, an alert's
+  events. An event counts once (an error log by its document, when the source names it), where it began (a problem's start, an alert's
   `active_at`), however often it was polled or by how many sources. The
   archive keeps only an alert's or target's last state, so each also carries
   `fault_starts_utc`, when it began to fire or was first seen down (the first
   time and the latest three), and `fault_count`; an older archive's down target
-  has no start and is left out, as is an alert that stopped being seen
+  has no start and is left out, as are a target already down when it was first
+  looked at, for it may have been since long before, and an alert that stopped being seen
   (`provider_events_cut` counts both).
   Two rules judge event series (`detect.v6`), neither against a baseline run.
   *Rare* events (all but `error_log`; device crashes too): any count is an
@@ -512,7 +520,9 @@ evidence.
   it (or its robust spread, when larger) plus 1, and holds at least 5; two such
   buckets in a row are an onset, or one that exceeds by twice that and holds
   10, because over hours chance alone gives single buckets that exceed. Three
-  buckets back in range end it.
+  buckets back in range end it. A burst that comes back is usual, not news: one
+  that at least two others half its size or more preceded in the last fifteen
+  minutes is no onset (`event_habit_size`).
   Events are counted in buckets of the run's interval, at least 10 s, wider
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
@@ -539,7 +549,8 @@ evidence.
   low rates, and controller failovers and the VUsers started again for them the
   event series `event/continuity/failover` and `event/continuity/vuser_restart`.
   A baseline's only generator is compared with the run's only one, whatever
-  its address.
+  its address. What is zero on a healthy generator (refusals, steal,
+  throttling, drops) is compared as zero where only the run had any.
 - **Levels.** Only buckets inside a steady load level are judged: the same
   settled spans validity and baseline comparison use, which skip each level's
   first 30 s. Ramps and pauses are never judged; a run with no steady level
@@ -573,7 +584,7 @@ evidence.
   uncertainty (WP2.2). Three in-band buckets end an anomaly as `recovered`. A
   single bucket that alone reaches the alarm, with an in-band bucket after it,
   is a spike: listed under `detection.spikes`, never an onset. A gap of more
-  than three buckets resets the CUSUM.
+  than three buckets (give or take half of one) resets the CUSUM.
 - **Anomalies** carry a stable ID, series, onset, end, uncertainty, scope,
   direction, level, effect (median minus baseline median, in the series' unit),
   peak z, baseline and an evidence reference to the series window. At most 500
@@ -589,7 +600,8 @@ evidence.
   a long transaction reads as `unordered`, not as later than its effect.
 - **Evidence limits.** A sidecar that cannot be read costs its series, not
   the analysis (`detection_evidence_unreadable`). Transaction series take the
-  series budget first, provider series then, imported and browser document
+  series budget first, then those of dependencies, load generators and provider
+  events, provider series then, imported and browser document
   series and joint action-dimension slices what remains (joint slices last); what the budget or the analysis budget
   leaves out is `detection_evidence_cut`. A baseline run
   none of whose series matches one of the run's is `baseline_series_unmatched`,
@@ -914,7 +926,9 @@ errors, or falling throughput, on a transaction or action series.
   (`phase_transfer_unmodeled`), except on a transaction
   that streamed (its own TTFT or TPOT series has a valid point; the run-level interval-summary fallback does not count), whose tokens all
   arrive after the first byte: there download growth is neither a transfer
-  problem nor evidence for or against any signature. A run or comparable
+  problem nor evidence for or against any signature. Nor does it count against
+  `payload_growth` when a material part of the download time is under the
+  anatomy's folded "Other requests", which do not say whose it was. A run or comparable
   baseline whose report exceeds one of the report's own bounds is noted as
   `phase_attribution_unavailable` (the frozen archive decides it, so the
   assessment is reused). One whose report was not built within the evidence
@@ -934,7 +948,12 @@ errors, or falling throughput, on a transaction or action series.
   system. A rise counts from 80% of its validity limit (68% CPU, 72% memory,
   64% of ports, 8% garbage collection, 8% steal, 8% throttling), or at 10
   packets per second dropped or sent again; one below that, or back to normal
-  before the symptom began, is a reason against it. Confidence is `high` only
+  before the symptom began, is a reason against it. What counts is the use
+  around the symptom's onset, not over the whole rise: a later saturation
+  explains nothing, and a use that climbed for long counts from when it passed
+  that level, however early it began to climb. Refused requests are sized
+  against the symptom: an error symptom by its added failures, and for latency
+  or throughput they are at most `medium`, and less for a small share. Confidence is `high` only
   when the run had one generator; with several, the results do not say which of
   them a symptom came through, so it is at most `medium`, as it is for packet
   counts, which are of the whole host and which the network can cause. A
@@ -1021,6 +1040,8 @@ Capacity is reported beside the hypotheses:
   steady level with at least three points of each and a depth trend that
   moves it by no more than 10% of its mean (or one message). It reports the
   time-average depth against arrival rate × residence time and their ratio.
+  The depth of a topic's subscription is used only when it is the topic's one
+  depth: that of one among several is not the topic's.
   Any other queue or level is `eligible: false` with the reason.
 
 ### Targets
@@ -1028,9 +1049,15 @@ Capacity is reported beside the hypotheses:
 The limits a run was judged by, from the archive's transaction response-time
 SLAs, transaction rules, metric SLAs and monitor rules, are matched with the
 series that measure them: a transaction or action by its name and the rule's
-metric family (any duration with p95 latency, errors with the error rate,
-throughput and counts with throughput), a provider's by source, metric, unit
+metric (p50, p95 and p99 with their own series, errors with the error rate,
+counts with throughput, and `tps`, which counts only what succeeded, with
+throughput and the error rate), a provider's by source, metric, unit
 and dimensions when exactly one series has them.
+
+A mean or maximum, or a p50 or p99 whose own series was not measured, is
+matched with the nearest percentile: a change there is reported, but a quiet
+one does not say that the target held (`not_judged`). A rule on one phase of a
+request, such as connect, has no series and is `not_judged` too.
 
 - **On a change.** An anomaly lists in `targets` the breached ones of its own
   series that a change its way breaches, at most 10 (`anomaly_targets_cut`),
@@ -1038,8 +1065,11 @@ and dimensions when exactly one series has them.
   groups ran is `ambiguous`: the series counts them all.
 - **Without one.** A breached target no anomaly has is listed in
   `state_symptoms`, at most 100, failures first (`state_symptoms_cut`).
-  `no_onset` means its series was judged and never changed for the worse: it
-  was in breach throughout, or drifted there too slowly to detect.
+  `no_onset` means its series was judged and never changed for the worse at any
+  one steady load: it was in breach throughout, only while the load changed, or
+  drifted there too slowly to detect. `load_dependent` means it did not change
+  at any one load, but was at least 20% worse at one than at another, so the
+  load is what breached it.
   `not_judged` means nothing that measures it was judged over time, or
   detection dropped one of its changes. No hypothesis explains these, and the
   summary says how many the run failed.
@@ -1112,9 +1142,11 @@ returning v1.
   source lists, validity windows,
   spikes, capacity results, the graph's unused and weakest edges and uncited
   nodes, the smallest step contributions (folded into their anomaly's
-  remainder), the kinds of failure that rose least, the breached targets
-  without a change and then those of each change, anomalies no hypothesis cites, and then the lowest-ranked
-  hypotheses. A kept hypothesis's anomalies and nodes stay. The cut is
+  remainder), the kinds of failure that rose least, anomalies no hypothesis cites
+  that breached no target, the breached targets beyond the first five without a
+  change and the first of each change, the other uncited anomalies, then the
+  lowest-ranked hypotheses, and last what breached targets are left without a
+  change. A kept hypothesis's anomalies and nodes stay. The cut is
   listed as `assessment_trimmed`. The 256 KiB bundle is cut the same way
   before its evidence and SLA details.
 - **Frozen inputs.** An analysis's `input_digest` hashes the archive's

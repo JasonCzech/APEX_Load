@@ -73,8 +73,10 @@ type generatorEvidence struct {
 // generatorSeries reads a run's resource samples as one series per generator
 // and use, of the generators that came closest to a limit. A use no sample of
 // any generator recorded is a limitation, and one a generator never showed no
-// series. Each bucket holds the mean of its samples.
-func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, resources []ResourceSample) generatorEvidence {
+// series, unless compared, the generators of the run this one is a baseline
+// for, did: none is then what theirs is compared with. Each bucket holds the
+// mean of its samples.
+func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, resources []ResourceSample, compared generatorEvidence) generatorEvidence {
 	type generator struct {
 		name  string
 		peaks []float64
@@ -150,7 +152,7 @@ func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRe
 	var missing []string
 	for m, metric := range rca.GeneratorMetrics {
 		// The others are zero on a healthy generator.
-		if !recorded[m] && slices.Contains([]string{"cpu_pct", "memory_pct", "gc_pause_pct", "ephemeral_port_pct"}, metric.Name) {
+		if !recorded[m] && !zeroWhenHealthy(metric) {
 			missing = append(missing, metric.Name)
 		}
 	}
@@ -158,11 +160,19 @@ func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRe
 		out.limitations = append(out.limitations, rca.Limitation{Code: limitationGeneratorMetricsMissing, Detail: "no load generator recorded " + strings.Join(missing, ", ") + ", so running short of that was not looked for"})
 	}
 
+	wanted := map[string]bool{}
+	for _, s := range compared.series {
+		wanted[s.ID[strings.LastIndex(s.ID, "/")+1:]] = true
+	}
+	shown := func(g *generator, m int) bool {
+		metric := rca.GeneratorMetrics[m]
+		return g.peaks[m] > 0 || wanted[metric.Name] && zeroWhenHealthy(metric)
+	}
 	count := 0
 	first, last := resources[ordered[0]].Timestamp, resources[ordered[len(ordered)-1]].Timestamp
 	for _, g := range generators {
-		for _, peak := range g.peaks {
-			if peak > 0 {
+		for m := range g.peaks {
+			if shown(g, m) {
 				count++
 			}
 		}
@@ -206,7 +216,7 @@ func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRe
 	for _, g := range generators {
 		out.names = append(out.names, g.name)
 		for m, metric := range rca.GeneratorMetrics {
-			if g.peaks[m] <= 0 {
+			if !shown(g, m) {
 				continue
 			}
 			s := rca.Series{ID: rca.SeriesGenerator + "/" + g.name + "/" + metric.Name, Kind: rca.SeriesGenerator, Unit: metric.Unit, Observation: rca.ObservationInterval, Bucket: bucket,
@@ -229,6 +239,12 @@ func generatorSeries(manifest *RunArchiveManifest, summaries []IntervalSummaryRe
 	}
 	slices.Sort(out.names)
 	return out
+}
+
+// zeroWhenHealthy reports whether a generator's use is zero as long as nothing
+// is wrong, so that never seeing it is no missing evidence.
+func zeroWhenHealthy(m rca.GeneratorMetric) bool {
+	return !slices.Contains([]string{"cpu_pct", "memory_pct", "gc_pause_pct", "ephemeral_port_pct"}, m.Name)
 }
 
 // join adds series of the generators as a whole, which need a generator to be

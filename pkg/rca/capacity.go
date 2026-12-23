@@ -171,6 +171,9 @@ type LittlesLaw struct {
 func LittlesLawChecks(series []Series, levels []LoadLevel) []LittlesLaw {
 	type queueSeries map[string]Series
 	queues := map[string]queueSeries{}
+	// A topic's subscriptions each have a depth of their own, and only a
+	// single one is comparable with the topic's arrival rate.
+	parts := map[string][]Series{}
 	for _, s := range series {
 		kind := measures(s)
 		if kind != signatures.KindQueueDepth && kind != signatures.KindArrivalRate && kind != signatures.KindResidenceTime {
@@ -180,9 +183,18 @@ func LittlesLawChecks(series []Series, levels []LoadLevel) []LittlesLaw {
 			if queues[node] == nil {
 				queues[node] = queueSeries{}
 			}
+			if s.Part != "" {
+				parts[node] = append(parts[node], s)
+				continue
+			}
 			if _, taken := queues[node][kind]; !taken {
 				queues[node][kind] = s
 			}
+		}
+	}
+	for node, of := range parts {
+		if _, whole := queues[node][signatures.KindQueueDepth]; !whole && len(of) == 1 && measures(of[0]) == signatures.KindQueueDepth {
+			queues[node][signatures.KindQueueDepth] = of[0]
 		}
 	}
 	out := []LittlesLaw{}

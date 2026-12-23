@@ -203,9 +203,18 @@ func (e *providerEvents) add(source string, d monitorprovider.Diagnostic) {
 		e.addRare(source, provider, d, eventAlert, starts...)
 	case "target":
 		starts := eventFaultStarts(d)
-		if len(starts) == 0 && d.Status == "down" {
-			// It may have been down since long before.
+		first, err := time.Parse(time.RFC3339Nano, d.Properties["first_observed_utc"])
+		if known := len(starts) > 0 && err == nil && starts[0].Equal(first); known || len(starts) == 0 && d.Status == "down" {
+			// It was down when it was first looked at, so it may have been
+			// since long before.
 			e.undated++
+			if known {
+				starts = starts[1:]
+				d.Properties = maps.Clone(d.Properties)
+				if count, err := strconv.Atoi(d.Properties[diagnosticFaultCount]); err == nil {
+					d.Properties[diagnosticFaultCount] = strconv.Itoa(count - 1)
+				}
+			}
 		}
 		e.addRare(source, provider, d, eventTargetDown, starts...)
 	}
@@ -408,8 +417,13 @@ func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagn
 		e.outside++
 		return
 	}
+	// Two of a source's queries can match one document, under IDs of their own.
+	identity := "id\x00" + d.ID
+	if d.DocumentID != "" {
+		identity = "document\x00" + d.DocumentID
+	}
 	hash := fnv.New64a()
-	hash.Write([]byte(provider + "\x00" + d.Index + "\x00" + d.ID))
+	hash.Write([]byte(provider + "\x00" + d.Index + "\x00" + identity))
 	if id := hash.Sum64(); e.ids[id] {
 		e.repeated++
 		return
@@ -454,6 +468,7 @@ func (e *providerEvents) addLog(source, provider string, d monitorprovider.Diagn
 // limit), and says what was left out.
 func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 	e.boundRare()
+	e.used = 0
 	type events struct {
 		entity  *eventEntity
 		kind    string

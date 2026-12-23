@@ -115,7 +115,12 @@ func loadRCAMappings(store any, project string) ([]rca.GraphMapping, string, err
 // covers. A VUser's rows are archived as they complete, so a transaction's
 // row comes after everything it covers.
 type graphCallCollector struct {
-	calls     map[rca.GraphCall]bool
+	calls map[rca.GraphCall]bool
+	// pages are the calls to page hosts, bounded apart so that they never
+	// crowd out others: keepPageHosts adds those that are judged to calls.
+	// cutHosts are the hosts of those there was no room for.
+	pages     map[rca.GraphCall]bool
+	cutHosts  map[string]bool
 	nested    map[rca.GraphNesting]bool
 	truncated bool
 	// transactions says the run had any.
@@ -145,7 +150,7 @@ const limitationCallMembershipIncomplete = "call_membership_incomplete"
 var maxFinishedWork = 500_000
 
 func newGraphCallCollector() *graphCallCollector {
-	return &graphCallCollector{calls: map[rca.GraphCall]bool{}, nested: map[rca.GraphNesting]bool{}, finished: map[timeAnatomyIdentity][]finishedWork{}}
+	return &graphCallCollector{calls: map[rca.GraphCall]bool{}, pages: map[rca.GraphCall]bool{}, cutHosts: map[string]bool{}, nested: map[rca.GraphNesting]bool{}, finished: map[timeAnatomyIdentity][]finishedWork{}}
 }
 
 // add records the call an archived row made: its action, the dependency it
@@ -181,11 +186,17 @@ func (c *graphCallCollector) add(tx *TransactionEvent, pageHosts ...string) {
 	}
 }
 
-// keepPageHosts drops the calls to page hosts that are not judged.
+// keepPageHosts keeps the calls to the page hosts that are judged.
 func (c *graphCallCollector) keepPageHosts(judged map[string]bool) {
-	maps.DeleteFunc(c.calls, func(call rca.GraphCall, _ bool) bool {
-		return call.DependencyType == rca.DependencyBrowser && !judged[call.Target]
-	})
+	for call := range c.pages {
+		if judged[call.Target] {
+			c.calls[call] = true
+		}
+	}
+	for host := range c.cutHosts {
+		c.truncated = c.truncated || judged[host]
+	}
+	clear(c.pages)
 }
 
 // incomplete reports whether a transaction may have made a call no row ties
@@ -193,6 +204,15 @@ func (c *graphCallCollector) keepPageHosts(judged map[string]bool) {
 func (c *graphCallCollector) incomplete() bool { return c.unplaced && c.transactions }
 
 func (c *graphCallCollector) record(call rca.GraphCall) {
+	if call.DependencyType == rca.DependencyBrowser {
+		if !c.pages[call] && len(c.pages) >= maxGraphCalls {
+			// A script has at most rca.MaxBrowserHostCandidates of them.
+			c.cutHosts[call.Target] = true
+			return
+		}
+		c.pages[call] = true
+		return
+	}
 	if c.calls[call] {
 		return
 	}

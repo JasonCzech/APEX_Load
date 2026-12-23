@@ -289,6 +289,12 @@ func rcaManifestDigest(record *storage.RunArchiveRecord) (string, error) {
 // runs; a field this package does not know about still changes it, which
 // errs towards re-analysis.
 func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
+	return rcaEvidenceDigestOf(manifest, true)
+}
+
+// rcaEvidenceDigestOf leaves the providers' diagnostics and the brokers' state
+// out unless events: engines before those were read did.
+func rcaEvidenceDigestOf(manifest *RunArchiveManifest, events bool) (string, error) {
 	if manifest == nil {
 		return "", errors.New("run archive manifest unavailable")
 	}
@@ -308,7 +314,7 @@ func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
 	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.MonitorManagementFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
-		if strings.TrimSpace(name) != "" {
+		if strings.TrimSpace(name) != "" && (events || name != manifest.MonitorDiagnosticsFile && name != manifest.MonitorManagementFile) {
 			inputs[name] = true
 		}
 	}
@@ -828,8 +834,12 @@ func (s *Server) rcaArchiveChanged(ctx context.Context, testID string, payload r
 	if err != nil {
 		return true
 	}
-	return digest != payload.Inputs.Archive
+	return digest.current != payload.Inputs.Archive && (payload.Inputs.Engine == rcaEngineVersion || digest.earlier != payload.Inputs.Archive)
 }
+
+// rcaEvidenceDigestPair is an archive's evidence digest, and what earlier
+// engines took it to be.
+type rcaEvidenceDigestPair struct{ current, earlier string }
 
 // rcaEvidenceDigests caches each archive manifest's evidence digest by the
 // manifest's own digest, so a run's analyses are judged current without
@@ -843,25 +853,27 @@ var (
 
 // rcaCurrentEvidenceDigest is the evidence digest of the run's current
 // archive manifest.
-func rcaCurrentEvidenceDigest(ctx context.Context, record *storage.RunArchiveRecord) (string, error) {
+func rcaCurrentEvidenceDigest(ctx context.Context, record *storage.RunArchiveRecord) (digest rcaEvidenceDigestPair, err error) {
 	key := strings.TrimSpace(record.ManifestSHA256)
 	if key != "" {
 		if cached, ok := rcaEvidenceDigests.Load(key); ok {
-			return cached.(string), nil
+			return cached.(rcaEvidenceDigestPair), nil
 		}
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return "", err
+		return digest, err
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return "", err
+		return digest, err
 	}
-	digest, err := rcaEvidenceDigest(manifest)
-	if err != nil {
-		return "", err
+	if digest.current, err = rcaEvidenceDigest(manifest); err != nil {
+		return digest, err
+	}
+	if digest.earlier, err = rcaEvidenceDigestOf(manifest, false); err != nil {
+		return digest, err
 	}
 	if key != "" {
 		if rcaEvidenceDigestCount.Add(1) > rcaEvidenceDigestCacheLimit {
@@ -1216,8 +1228,8 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	// So are the provider's problems, alerts and error logs.
 	observations := newGraphObservationCollector()
-	events, eventLimitations, err := readProviderEvents(readCtx, record, manifest, summaries,
-		archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(manifest.Provenance.Workload)), observations.observe)
+	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(manifest.Provenance.Workload))
+	events, eventLimitations, err := readProviderEvents(readCtx, record, manifest, summaries, levels, observations.observe)
 	if err != nil {
 		return nil, nil, readErr(err)
 	}
@@ -1259,12 +1271,21 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 
 		BrowserSymptoms: payload.Inputs.BrowserSymptoms,
 	}
-	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows); err != nil {
+	// The load generators' own series, what the run went through and what the
+	// providers recorded as happening come before the monitors' many series.
+	generators := generatorSeries(manifest, summaries, resources, generatorEvidence{})
+	whole := slices.Concat(rows.errors.refusals(), continuitySeries(manifest, summaries, levels))
+	reserved := len(generators.series) + len(whole)
+	var eventSeries []rca.Series
+	var cutEvents []rca.Limitation
+	if events != nil {
+		eventSeries, cutEvents = events.series(-1)
+		reserved += len(eventSeries)
+	}
+	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows, reserved); err != nil {
 		return nil, nil, err
 	}
-	// So do the load generators' own series, and what the run went through.
-	generators := generatorSeries(manifest, summaries, resources)
-	generators.join(slices.Concat(rows.errors.refusals(), continuitySeries(manifest, summaries, input.Detection.Levels)), rcaSeriesRoom(input.Detection.Series, budget))
+	generators.join(whole, rcaSeriesRoom(input.Detection.Series, budget))
 	input.Detection.Series = append(input.Detection.Series, generators.series...)
 	input.Detection.Limitations = append(input.Detection.Limitations, generators.limitations...)
 	if baselineArchive != nil {
@@ -1272,9 +1293,11 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	// What the providers recorded as happening joins as event series.
 	if events != nil {
-		series, limitations := events.series(rcaSeriesRoom(input.Detection.Series, budget))
-		eventLimitations = append(eventLimitations, limitations...)
-		input.Detection.Series = append(input.Detection.Series, series...)
+		if room := rcaSeriesRoom(input.Detection.Series, budget); room >= 0 && room < len(eventSeries) {
+			eventSeries, cutEvents = events.series(room)
+		}
+		eventLimitations = append(eventLimitations, cutEvents...)
+		input.Detection.Series = append(input.Detection.Series, eventSeries...)
 		input.Detection.Limitations = append(input.Detection.Limitations, eventLimitations...)
 	}
 	// Associated analysis datasets join as imported series, at the revisions
@@ -1637,21 +1660,22 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 			// Part of its rows would read as a change of its own.
 			rows = nil
 		}
-		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows); err == nil {
+		// What its load generators used, too, before its monitors' series.
+		generators := generatorEvidence{}
+		if b.resourcesErr == nil {
+			generators = generatorSeries(b.manifest, b.summaries, b.resources, b.runGenerators)
+			generators.sameGenerator(b.runGenerators)
+		}
+		var refused []rca.Series
+		if rows != nil {
+			refused = rows.errors.refusals()
+		}
+		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows, len(generators.series)+len(refused)); err == nil {
 			if b.rowsErr != nil {
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's rows could not be read: " + b.rowsErr.Error()})
 			}
-			// What its load generators used, too.
-			generators := generatorEvidence{}
-			if b.resourcesErr == nil {
-				generators = generatorSeries(b.manifest, b.summaries, b.resources)
-				generators.sameGenerator(b.runGenerators)
-			} else {
+			if b.resourcesErr != nil {
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's load generator samples could not be read: " + b.resourcesErr.Error()})
-			}
-			var refused []rca.Series
-			if rows != nil {
-				refused = rows.errors.refusals()
 			}
 			generators.join(refused, rcaSeriesRoom(evidence.Series, budget))
 			evidence.Series = append(evidence.Series, generators.series...)

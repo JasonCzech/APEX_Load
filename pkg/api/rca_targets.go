@@ -48,24 +48,53 @@ func (n *targetNames) add(tx *TransactionEvent) {
 	}
 }
 
-// targetSeriesMetric is the series metric whose changes breach a transaction
-// rule's metric, "" when the run has no series of its family.
-func targetSeriesMetric(metric string) string {
+// targetSeriesMetrics are the series metrics whose changes breach a
+// transaction rule, the one that measures it best first; none when the run has
+// no series of its family. exact says that the first measures the rule's own
+// metric, and not only one that moves with it.
+func targetSeriesMetrics(rule TransactionSLARule) (metrics []string, exact bool) {
+	if rule.Phase != "" {
+		// No series is of one phase of a request.
+		return nil, false
+	}
+	metric := rule.Metric
+	near := strings.HasPrefix(metric, "p95_") || strings.HasPrefix(metric, "p90_")
 	switch {
 	case strings.HasSuffix(metric, "_duration_ms"):
-		return "p95_ms"
+		switch {
+		case near:
+			return []string{"p95_ms"}, true
+		case strings.HasPrefix(metric, "p50_"):
+			return []string{"p50_ms"}, true
+		case strings.HasPrefix(metric, "p99_"):
+			return []string{"p99_ms", "p95_ms"}, true
+		case strings.HasPrefix(metric, "max_"):
+			return []string{"p99_ms", "p95_ms"}, false
+		}
+		return []string{"p95_ms"}, false
 	case metric == "error_count" || metric == "error_rate_pct":
-		return "error_rate"
+		return []string{"error_rate"}, true
 	case metric == "tps" || metric == "minimum_count":
-		return "throughput"
+		return []string{"throughput"}, true
 	case strings.HasSuffix(metric, "_ttft_ms"):
-		return "ttft_p95_ms"
+		return []string{"ttft_p95_ms"}, near
 	case strings.HasSuffix(metric, "_tpot_ms"), strings.HasSuffix(metric, "_itl_ms"):
-		return "tpot_p95_ms"
+		return []string{"tpot_p95_ms"}, near
 	case metric == "output_tokens_per_sec":
-		return "output_tokens_per_s"
+		return []string{"output_tokens_per_s"}, true
 	case metric == "throttle_rate_pct":
-		return "throttle_rate"
+		return []string{"throttle_rate"}, true
+	}
+	return nil, false
+}
+
+// opposite is the other direction of a change.
+func oppositeDirection(direction string) string {
+	switch direction {
+	case rca.DirectionIncrease:
+		return rca.DirectionDecrease
+	case rca.DirectionDecrease:
+		return rca.DirectionIncrease
 	}
 	return ""
 }
@@ -116,19 +145,34 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 			folded[key] = append(folded[key], name)
 		}
 	}
-	// place finds a named transaction or action, and its series of a metric.
-	place := func(t *rca.Target, kind, name, metric string, scoped bool) {
+	// seriesOf finds a transaction's or action's series of a metric. A
+	// streamed protocol's results are filed under a prefixed name.
+	seriesOf := func(kind, name, metric string) string {
+		for _, prefix := range []string{"", "child:", "aggregate:"} {
+			id := kind + "/" + prefix + name + "/" + metric
+			if _, ok := byID[id]; ok {
+				return id
+			}
+		}
+		return ""
+	}
+	// place finds a named transaction or action, and its series of the metrics.
+	place := func(t *rca.Target, kind, name string, metrics []string, scoped bool) {
 		node := rca.TransactionNodeID(name)
 		if kind == rca.NodeAction {
 			node = rca.ActionNodeID(name)
 		}
 		_, ran := names.groups[node]
-		// A streamed protocol's results are filed under a prefixed name.
-		for _, prefix := range []string{"", "child:", "aggregate:"} {
-			id := kind + "/" + prefix + name + "/" + metric
-			if _, ok := byID[id]; metric != "" && ok {
+		for i, metric := range metrics {
+			id := seriesOf(kind, name, metric)
+			switch {
+			case id == "" && i == 0:
+				t.Proxy = true
+			case id == "":
+			case t.SeriesID == "":
 				t.SeriesID = id
-				break
+			default:
+				t.Also = append(t.Also, rca.TargetSeries{ID: id, Worsens: t.Worsens()})
 			}
 		}
 		if ran || t.SeriesID != "" {
@@ -139,7 +183,7 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 	var out []rca.Target
 	for i, r := range manifest.TransactionResponseTimeSLAResults {
 		t := rca.Target{ID: fmt.Sprintf("%s:%d", rca.TargetTransactionSLA, i+1), Source: rca.TargetTransactionSLA,
-			Name:   fmt.Sprintf("%s within %.6g ms", targetName(r.Group, r.Transaction), r.ThresholdMs),
+			Name:   fmt.Sprintf("%s within %s ms", targetName(r.Group, r.Transaction), rcaTargetAmounts(r.ThresholdMs)[0]),
 			Metric: "met_pct", Comparator: "gte", Threshold: r.RequiredMetPct, Unit: "%", Status: targetStatus(r.Status), Severity: rca.TargetFail}
 		if r.EligibleSuccessCount > 0 {
 			met := r.MetPct
@@ -152,7 +196,7 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 				slices.Sort(spelled)
 				name = spelled[0]
 			}
-			place(&t, rca.NodeTransaction, name, "p95_ms", true)
+			place(&t, rca.NodeTransaction, name, []string{"p95_ms"}, true)
 			t.Ambiguous = t.Ambiguous || len(spelled) > 1
 		}
 		out = append(out, t)
@@ -166,7 +210,20 @@ func archiveTargets(manifest *RunArchiveManifest, names *targetNames, series []r
 		t := rca.Target{ID: fmt.Sprintf("%s:%d", rca.TargetTransactionRule, i+1), Source: rca.TargetTransactionRule, Name: targetName(rule.Group, rule.Transaction),
 			Metric: transactionSLAMetricLabel(rule), Comparator: rule.Comparator, Threshold: rule.Threshold, Observed: r.Observed, Unit: targetMetricUnit(rule.Metric),
 			Status: targetStatus(r.Status), Severity: transactionSLASeverity(rule)}
-		place(&t, kind, rule.Transaction, targetSeriesMetric(rule.Metric), rule.Group != "" || rule.Protocol != "")
+		metrics, exact := targetSeriesMetrics(rule)
+		if len(metrics) > 0 && metrics[0] == "p50_ms" && seriesOf(kind, rule.Transaction, "p50_ms") == "" {
+			metrics, exact = []string{"p95_ms"}, false
+		}
+		place(&t, kind, rule.Transaction, metrics, rule.Group != "" || rule.Protocol != "")
+		t.Proxy = t.Proxy || !exact
+		if rule.Metric == "tps" && t.SeriesID != "" {
+			// It counts only what succeeded, and the series everything.
+			if id := seriesOf(kind, rule.Transaction, "error_rate"); id != "" {
+				t.Also = append(t.Also, rca.TargetSeries{ID: id, Worsens: oppositeDirection(t.Worsens())})
+			} else {
+				t.Proxy = true
+			}
+		}
 		out = append(out, t)
 	}
 	// provider finds the one provider series a target names.

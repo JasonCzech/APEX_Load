@@ -213,12 +213,17 @@ func (c *errorCollector) countRefused(s *errorStats, window int, refused bool) {
 }
 
 // refusals is the share of the requests the load generators' own limits
-// refused or closed, over all of them, or none when hardly any were. A run
-// whose rows record that only of transactions is counted by those.
+// refused or closed, over all of them, or none when hardly any were, in this
+// run and the one it is compared with: against a run that refused some, none
+// is what they are compared with. A run whose rows record that only of
+// transactions is counted by those.
 func (c *errorCollector) refusals() []rca.Series {
-	for _, s := range c.refused {
-		if s.failures < rca.ErrorClassMinFailures {
+	for i, s := range c.refused {
+		if s.failures < rca.ErrorClassMinFailures && (c.peer == nil || c.peer.refused[i].failures < rca.ErrorClassMinFailures) {
 			continue
+		}
+		if s.count == 0 {
+			return nil
 		}
 		c.maxPoints = rowSeriesPoints(1)
 		if c.peer != nil {
