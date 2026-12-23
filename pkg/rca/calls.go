@@ -108,6 +108,18 @@ func (m *callMembership) within(transaction string) []string {
 	return out
 }
 
+// around lists the transactions a transaction ran inside, at any depth.
+func (m *callMembership) around(transaction string) []string {
+	var out []string
+	for outer := range m.nested {
+		if outer != transaction && slices.Contains(m.within(outer), transaction) {
+			out = append(out, outer)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // symptomWalk walks the graph from one symptom: through the calls its own
 // transaction or action recorded, then the graph's edges.
 type symptomWalk struct {
@@ -118,8 +130,9 @@ type symptomWalk struct {
 	own map[string][]string
 	// inside are the transactions the symptom covers; action is the action a
 	// symptom on an action is about.
-	inside []string
-	action string
+	// around are those that ran around it.
+	inside, around []string
+	action         string
 	// dependencies are the dependency nodes its calls reached, in order.
 	dependencies []string
 }
@@ -138,10 +151,16 @@ func (w graphWalker) from(start []string) symptomWalk {
 			if name, ok := strings.CutPrefix(id, NodeTransaction+":"); ok {
 				inside := m.within(name)
 				out.inside = append(out.inside, inside...)
+				out.around = append(out.around, m.around(name)...)
 				for _, transaction := range inside {
 					node := TransactionNodeID(transaction)
 					out.own[node] = nil
 					for _, call := range m.calls[transaction] {
+						// An action that reached nothing here reaches nothing,
+						// whatever another transaction's of its name did.
+						if _, seen := out.own[ActionNodeID(call.action)]; !seen {
+							out.own[ActionNodeID(call.action)] = nil
+						}
 						link(node, ActionNodeID(call.action))
 						link(ActionNodeID(call.action), call.dependency)
 					}
@@ -237,11 +256,49 @@ func (w symptomWalk) otherCallers(dependency string) int {
 		return n
 	}
 	for _, transaction := range m.callers[dependency] {
-		if !slices.Contains(w.inside, transaction) {
+		if !slices.Contains(w.inside, transaction) && !w.madeInside(transaction, dependency) {
 			n++
 		}
 	}
 	return n
+}
+
+// madeInside reports whether what a transaction around the symptom called of
+// a dependency was all called inside the symptom: a call placed by time is
+// recorded under every transaction open then.
+func (w symptomWalk) madeInside(transaction, dependency string) bool {
+	m := w.graph.calls
+	return slices.Contains(w.around, transaction) && !slices.ContainsFunc(m.calls[transaction], func(call recordedCall) bool {
+		return call.dependency == dependency && !slices.ContainsFunc(w.inside, func(inner string) bool { return slices.Contains(m.calls[inner], call) })
+	})
+}
+
+// downloadBefore is how long the symptom's own calls to a dependency took to
+// download before the change, in ms per transaction, when its time anatomy
+// says so for all of them.
+func (w symptomWalk) downloadBefore(nodes []string, shift *signatures.PhaseShift) (float64, bool) {
+	m := w.graph.calls
+	if m == nil || shift == nil || len(nodes) == 0 {
+		return 0, false
+	}
+	seen := map[string]bool{}
+	total := 0.0
+	for _, transaction := range w.inside {
+		for _, call := range m.calls[transaction] {
+			if call.dependency != nodes[0] || seen[call.action] {
+				continue
+			}
+			ms, known := shift.Downloads[call.action]
+			// Its action reached other dependencies too: whose bytes these
+			// were is not known.
+			if !known || slices.ContainsFunc(w.own[ActionNodeID(call.action)], func(id string) bool { return id != nodes[0] }) {
+				return 0, false
+			}
+			seen[call.action] = true
+			total += ms
+		}
+	}
+	return total, len(seen) > 0
 }
 
 // ownChange is how much more the symptom's own calls to a dependency cost it,

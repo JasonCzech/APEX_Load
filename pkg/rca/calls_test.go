@@ -160,6 +160,39 @@ func TestNestedTransactionsKeepTheirCalls(t *testing.T) {
 	}
 }
 
+// A call placed by time is recorded under the inner transaction and the one
+// around it: the outer is no other caller, unless it calls for itself.
+func TestTheTransactionAroundASymptomIsNoOtherCaller(t *testing.T) {
+	nested := []GraphNesting{{Outer: "outer", Inner: "middle"}, {Outer: "middle", Inner: "inner"}}
+	calls := []GraphCall{call("inner", "POST /pay", "payments"), call("middle", "POST /pay", "payments"), call("outer", "POST /pay", "payments")}
+	rng := rand.New(rand.NewSource(11))
+	series := []Series{symptomP95(rng, "inner", 300, 900), serverTime(rng, "http:payments", 80, 680)}
+	for name, c := range map[string]struct {
+		extra      []GraphCall
+		confidence string
+	}{"inside": {nil, ConfidenceHigh}, "by itself": {[]GraphCall{call("outer", "POST /refund", "payments")}, ConfidenceMedium}, "a sibling": {[]GraphCall{call("other", "POST /pay", "payments")}, ConfidenceMedium}} {
+		h := hypothesisFor(analyzeCalls(GraphInput{Calls: slices.Concat(calls, c.extra), Nested: nested}, nil, series...).Hypotheses, "downstream_slowdown")
+		if h == nil || h.Confidence != c.confidence || reasonWith(h.ConfidenceReasons, "also called outside") != (c.confidence == ConfidenceMedium) {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+// An action that recorded no dependency does not borrow its namesake's.
+func TestAnActionWithoutADependencyReachesNone(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "Login", ""), call("checkout", "GET /cart", "cart"), call("admin", "Login", "erp")}}
+	rng := rand.New(rand.NewSource(12))
+	series := []Series{symptomP95(rng, "checkout", 300, 900), serverTime(rng, "http:cart", 60, 60), serverTime(rng, "http:erp", 80, 700)}
+	if h := hypothesisFor(analyzeCalls(graph, nil, series...).Hypotheses, "downstream_slowdown"); h != nil {
+		t.Fatalf("%+v", h)
+	}
+	// With no dependency recorded at all, nothing connects one.
+	graph.Calls = slices.Delete(graph.Calls, 1, 2)
+	if h := hypothesisFor(analyzeCalls(graph, nil, series...).Hypotheses, "downstream_slowdown"); h == nil || h.Confidence != ConfidenceLow || len(h.Path) != 0 {
+		t.Fatalf("%+v", h)
+	}
+}
+
 // A request named like its transaction is still its step.
 func TestATransactionReachesItsNamesakeRequest(t *testing.T) {
 	graph := GraphInput{Calls: []GraphCall{call("checkout", "checkout", "payments"), call("checkout", "cart", "cart")}}

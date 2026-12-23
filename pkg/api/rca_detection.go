@@ -224,6 +224,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		input.Limitations = append(input.Limitations, cut...)
 		failures, cut = rows.errors.series()
 		input.Limitations = append(input.Limitations, cut...)
+		input.Limitations = append(input.Limitations, rows.steps.limitations()...)
 		if limit >= 0 {
 			if ownDropped = max(0, len(own)-limit); ownDropped > 0 {
 				own = own[:limit]

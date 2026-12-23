@@ -57,13 +57,13 @@ func EngineVersion() string {
 		Browser    BrowserBaselineParams
 	}{
 		DefaultBudget, DefaultDetectParams, DefaultValidityRules,
-		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, onsetSupport, maxDeviceBursts},
+		[]any{LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, maxDeviceBursts},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
 		[]any{KneeSlopeRatio, MinKneeLevels, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
 		[]any{MaxGraphBytes, MaxValidityWindows},
-		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, MinRowWindows, RowWindowMinShare, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
+		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
-		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio},
+		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct},
 		DefaultBrowserBaselineParams,
 	})
 	sum := sha256.Sum256(body)

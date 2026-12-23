@@ -53,6 +53,9 @@ type PhaseShift struct {
 	Grown []PhaseGrowth
 	// Dominant is the phase that carried most of it, or "" when none did.
 	Dominant string
+	// Downloads are how long each of its actions took to download before it
+	// slowed, in ms per transaction, when known.
+	Downloads map[string]float64
 	// HandshakesUp says connections were set up more often than in the
 	// baseline: reuse fell or TLS was observed on more requests, so more
 	// full handshakes ran.

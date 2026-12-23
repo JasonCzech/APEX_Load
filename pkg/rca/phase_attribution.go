@@ -84,6 +84,9 @@ type PhaseAttribution struct {
 	// ReferencePhases are the reference side's mean time in each phase, in
 	// ms, when known.
 	ReferencePhases map[string]float64 `json:"reference_phases,omitempty"`
+	// ReferenceDownloads are the reference side's mean download time by
+	// action, in ms per instance, when known.
+	ReferenceDownloads map[string]float64 `json:"reference_downloads,omitempty"`
 	// Connection reuse and TLS-observed share (percent), each side, when
 	// known: a baseline comparison only.
 	ReusePct                *float64    `json:"reuse_pct,omitempty"`
@@ -113,7 +116,7 @@ func (p PhaseAttribution) Shift() (signatures.PhaseShift, bool) {
 	case !finite(p.DeltaMs) || !finite(p.ReferenceMs) || p.DeltaMs < PhaseMinDeltaMs || p.DeltaMs < PhaseMinDeltaRatio*p.ReferenceMs:
 		return signatures.PhaseShift{}, false
 	}
-	shift := signatures.PhaseShift{Transaction: p.Transaction, Source: p.Source, DeltaMs: p.DeltaMs}
+	shift := signatures.PhaseShift{Transaction: p.Transaction, Source: p.Source, DeltaMs: p.DeltaMs, Downloads: p.ReferenceDownloads}
 	for _, phase := range attributedPhases {
 		delta := p.Phases[phase]
 		if !finite(delta) || delta < PhaseMinGrowthMs || delta/p.DeltaMs < PhaseMinShare {

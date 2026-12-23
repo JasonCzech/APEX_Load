@@ -97,10 +97,13 @@ var DefaultDetectParams = DetectParams{
 // minBaseline is the baseline buckets a series needs before its buckets are
 // judged: MinBaselineBuckets, or for a series whose bucket is wide, enough
 // buckets to span MinBaselineSpan, never fewer than MinBaselineBucketsFloor.
-func (p DetectParams) minBaseline(s Series) int {
+func (p DetectParams) minBaseline(s Series) int { return p.BaselineBuckets(s.Bucket) }
+
+// BaselineBuckets is minBaseline for a series of the given bucket.
+func (p DetectParams) BaselineBuckets(bucket time.Duration) int {
 	minimum := p.MinBaselineBuckets
-	if s.Bucket > 0 && p.MinBaselineSpan > 0 {
-		if span := int((p.MinBaselineSpan + s.Bucket - 1) / s.Bucket); span < minimum {
+	if bucket > 0 && p.MinBaselineSpan > 0 {
+		if span := int((p.MinBaselineSpan + bucket - 1) / bucket); span < minimum {
 			minimum = span
 		}
 	}

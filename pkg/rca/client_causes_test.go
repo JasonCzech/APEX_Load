@@ -22,6 +22,7 @@ func clientSeries(label, suffix, kind, unit string, values []float64) Series {
 func slowDownload(from float64) PhaseAttribution {
 	a := tailAttribution(map[string]float64{"download": 380})
 	a.ReferencePhases = map[string]float64{"download": from}
+	a.ReferenceDownloads = map[string]float64{"POST /pay": from, "GET /cart": 0}
 	return a
 }
 
@@ -56,6 +57,37 @@ func TestPayloadGrowthMustAccountForTheDownload(t *testing.T) {
 		// Growth that nothing connects to the symptom explains no download.
 		if hypotheses, _, limitations = HypothesizeWithPhases(anomalies, series, detection.Judged, Graph{}, levels, DefaultDetectParams, c.phases); len(c.phases) > 0 && c.phases[0].Phases["download"] > 0 && !hasLimitation(limitations, LimitationPhaseTransfer) {
 			t.Errorf("%s, unconnected: %+v %+v", name, hypotheses, limitations)
+		}
+	}
+}
+
+// A small response that tripled does not explain another dependency's slower
+// download, and neither does one whose own calls are little of the change.
+func TestPayloadGrowthIsWeighedByItsOwnDownload(t *testing.T) {
+	rng := rand.New(rand.NewSource(31))
+	sizes := onSeconds(clientSeries("http:payments", "response_bytes", signatures.KindPayloadSize, "bytes", stepped(rng, callsSeconds, callsCauseAt, 1_000, 3_000, 20)))
+	big := onSeconds(clientSeries("http:cart", "response_bytes", signatures.KindPayloadSize, "bytes", noisy(rng, callsSeconds, 20_000_000, 10_000)))
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments"), call("checkout", "GET /cart", "cart")}}
+	for name, c := range map[string]struct {
+		downloads  map[string]float64
+		steps      *StepEvidence
+		confidence string
+		transfer   bool
+	}{
+		"another's download": {map[string]float64{"POST /pay": 1, "GET /cart": 799}, nil, ConfidenceMedium, true},
+		"no download at all": {map[string]float64{"POST /pay": 0, "GET /cart": 800}, nil, ConfidenceMedium, true},
+		"its own":            {map[string]float64{"POST /pay": 700, "GET /cart": 100}, nil, ConfidenceHigh, false},
+		"not split":          {nil, nil, ConfidenceMedium, true},
+		"a tenth of the change": {map[string]float64{"POST /pay": 700, "GET /cart": 100},
+			stepSeconds("checkout", fromCause(900, 2100), map[string]func(int) float64{"POST /pay": fromCause(20, 140), "GET /cart": fromCause(850, 1930)}), ConfidenceLow, true},
+	} {
+		phases := tailAttribution(map[string]float64{"download": 1200})
+		phases.DeltaMs, phases.ReferencePhases, phases.ReferenceDownloads = 1250, map[string]float64{"download": 800}, c.downloads
+		out := Analyze(AnalysisInput{Validity: validityRun(callsSeconds), Graph: graph, Steps: c.steps, Phases: []PhaseAttribution{phases},
+			Detection: DetectionInput{Series: []Series{symptomP95(rng, "checkout", 900, 2100), sizes, big}, Levels: secondLevels()}}, nil)
+		h := hypothesisFor(out.Hypotheses, "payload_growth")
+		if h == nil || h.Confidence != c.confidence || hasLimitation(out.Limitations, LimitationPhaseTransfer) != c.transfer {
+			t.Errorf("%s: %+v %+v", name, h, out.Limitations)
 		}
 	}
 }

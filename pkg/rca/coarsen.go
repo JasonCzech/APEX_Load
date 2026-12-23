@@ -155,9 +155,10 @@ func merge(s Series, into *SeriesPoint, weight *int32, p SeriesPoint, w int32) {
 
 // coarsenTo re-buckets a series onto at least the given width.
 func coarsenTo(s Series, bucket time.Duration) Series {
-	if s.Bucket <= 0 || bucket <= s.Bucket || len(s.Points) == 0 {
+	if s.Bucket <= 0 || bucket < s.Bucket || bucket == s.Bucket && len(s.Widths) == 0 || len(s.Points) == 0 {
 		return s
 	}
+	s.Widths = nil
 	c := Coarsening{origin: s.Points[0].At, weights: make([]int32, len(s.Points))}
 	for i, p := range s.Points {
 		c.weights[i] = weightOf(p)

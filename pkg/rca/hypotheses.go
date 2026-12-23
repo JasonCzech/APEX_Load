@@ -38,17 +38,19 @@ const (
 	DependencyMinRequests = 5
 	// RatePoolRequests is how many requests a bucket of a rate or a mean
 	// should hold where windows can be widened: with fewer, one request
-	// moves it by more than the changes worth finding.
-	RatePoolRequests = 20
+	// moves it by more than the changes worth finding. Pooling never takes
+	// more than RatePoolBaselineShare of a load level for its baseline.
+	RatePoolRequests      = 20
+	RatePoolBaselineShare = 1.0 / 3
 	// MaxRowSeriesPoints bounds what all the series one collector builds from
 	// a run's rows hold together; with more series each has fewer, wider
 	// buckets.
 	MaxRowSeriesPoints = 1 << 20
 	// A series whose intervals hold too few requests is measured on wider
-	// ones: up to MaxRowWindow, while the run still has MinRowWindows of
-	// them, until RowWindowMinShare of those with any request hold enough.
+	// ones, for each load level by itself: up to MaxRowWindow, while the
+	// level still holds a baseline and a confirmed onset, until
+	// RowWindowMinShare of those with any request hold enough.
 	MaxRowWindow      = time.Minute
-	MinRowWindows     = 20
 	RowWindowMinShare = 0.9
 )
 
@@ -629,8 +631,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
 				Order: onsetOrder(a, symptom), LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
-				Entity: named.of(s), Growth: a.growth(),
+				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow,
 			})
+			if o := &ctx.Observations[len(ctx.Observations)-1]; connected && evidence == signatures.KindPayloadSize {
+				o.DownloadMs, o.DownloadKnown = walk.downloadBefore(seriesNodes(s), ctx.Phase)
+			}
 		}
 		results := make(map[string]signatures.Result, len(all))
 		var supported []string

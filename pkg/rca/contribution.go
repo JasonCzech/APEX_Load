@@ -255,7 +255,7 @@ func contribute(anomalies []Anomaly, references map[string][]timeSpan, run, base
 	changes := map[string]*stepChange{}
 	runSteps, baselineSteps := run.transactions(), baseline.transactions()
 	unnamed, baselineUnnamed, lost := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	unmeasured, unreported := 0, 0
+	unmeasured, unreported, unresolved := 0, 0, 0
 	for i := range anomalies {
 		a := &anomalies[i]
 		name, latency, ok := contributedSeries(a.Series)
@@ -292,7 +292,12 @@ func contribute(anomalies []Anomaly, references map[string][]timeSpan, run, base
 				continue
 			}
 		}
-		change := changeOf(steps, before, run.within([]timeSpan{{a.Onset, a.End}}), beforeIn.within(references[a.ID]))
+		inAfter := run.within([]timeSpan{{a.Onset, a.End}})
+		if !slices.Contains(inAfter, true) {
+			unresolved++
+			continue
+		}
+		change := changeOf(steps, before, inAfter, beforeIn.within(references[a.ID]))
 		if change == nil {
 			unmeasured++
 			continue
@@ -317,6 +322,7 @@ func contribute(anomalies []Anomaly, references map[string][]timeSpan, run, base
 	add(LimitationStepsCut, len(lost), "%d changed transactions lost their steps to the collector's bound, so their change was not divided")
 	add(LimitationStepsCut, unreported, "%d transactions failed more without any step accounting for it: no request reported those failures")
 	add(LimitationStepsCut, unmeasured, "%d transaction changes were not divided between steps: too few instances or added failures on one side, or the mean did not move with the percentile")
+	add(LimitationStepsCut, unresolved, "%d transaction changes were shorter than the windows their steps were counted on, so they were not divided")
 	dropped, more := len(run.Dropped), run.MoreDropped
 	if baseline != nil {
 		dropped, more = dropped+len(baseline.Dropped), more || baseline.MoreDropped

@@ -285,3 +285,14 @@ func TestContributionsOmitARoundingRemainder(t *testing.T) {
 		t.Fatalf("%+v", a.Contributions)
 	}
 }
+
+// A change shorter than the windows its steps were counted on is said to be.
+func TestStepWindowsWiderThanTheChangeAreSaid(t *testing.T) {
+	evidence := &StepEvidence{Windows: []StepWindow{{detectStart, detectStart.Add(32 * time.Second)}, {detectStart.Add(32 * time.Second), detectStart.Add(64 * time.Second)}},
+		Series: []StepSeries{{Transaction: "checkout", Cells: []StepCell{{0, 640, 0, 64_000}, {1, 640, 0, 90_000}}}, {Transaction: "checkout", Action: "pay", Cells: []StepCell{{0, 640, 0, 6_400}, {1, 640, 0, 32_000}}}}}
+	a := Anomaly{ID: "a", Series: "transaction/checkout/p95_ms", Scope: ScopeTime, Direction: DirectionIncrease, Onset: detectStart.Add(33 * time.Second), End: detectStart.Add(43 * time.Second), Effect: 200}
+	_, limitations := contribute([]Anomaly{a}, map[string][]timeSpan{"a": {{detectStart, detectStart.Add(30 * time.Second)}}}, evidence, nil, NewBudgeter(DefaultBudget, nil, nil))
+	if len(limitations) != 1 || !strings.Contains(limitations[0].Detail, "shorter than the windows") {
+		t.Fatalf("%+v", limitations)
+	}
+}

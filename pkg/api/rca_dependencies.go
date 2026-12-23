@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 	"unsafe"
 
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -170,9 +169,9 @@ type dependencyCollector struct {
 	// totalsCut says the total-time distributions gave way.
 	totalsCut bool
 	bytes     int
-	// peer is the collector of the run this one is compared with: both count
-	// a series on the wider of the widths they need, as percentiles of few
-	// and of many requests differ by themselves.
+	// peer is the collector of the run this one is compared with: at each
+	// load both count a series on the wider of the widths they need, as
+	// percentiles of few and of many requests differ by themselves.
 	peer *dependencyCollector
 	// maxPoints bounds each series' points (rowSeriesPoints), set by series.
 	maxPoints int
@@ -507,9 +506,8 @@ func (c *dependencyCollector) series() (causes, detail []rca.Series, limitations
 		if connectionsUnknown {
 			unclassed++
 		}
-		_, share := c.widthOf(d, dependencyMeasures[errorRateMeasure])
-		quiet := share < 0.5
-		joined := map[time.Duration]dependencyWindows{}
+		quiet := c.needsOf(d, dependencyMeasures[errorRateMeasure]).share() < 0.5
+		joined := map[string]dependencyWindows{}
 		for _, measure := range dependencyMeasures {
 			if c.totalsCut && measure.suffix == dependencyTotalSuffix {
 				continue
@@ -688,52 +686,45 @@ var dependencyMeasures = func() []dependencyMeasure {
 			}, nil})
 }()
 
-// dependencyWindows are a dependency's cells on windows of one width, from
+// dependencyWindows are a dependency's cells on one grid of windows, from
 // the first it was reached in.
 type dependencyWindows struct {
 	windows []rowWindow
 	cells   []*dependencyCell
 }
 
-// reached are a dependency's own windows and cells from its first request.
-func (c *dependencyCollector) reached(d *dependencyStats) dependencyWindows {
-	first := slices.IndexFunc(d.cells, func(cell *dependencyCell) bool { return cell != nil })
-	if first < 0 {
-		return dependencyWindows{}
-	}
-	return dependencyWindows{c.rows.windows[first:], d.cells[first:]}
+// first is the window a dependency was first reached in.
+func (d *dependencyStats) first() int {
+	return max(slices.IndexFunc(d.cells, func(cell *dependencyCell) bool { return cell != nil }), 0)
 }
 
-// widthOf is the width a measure of a dependency needs in this run, and the
-// share of its windows that could hold enough requests for a value.
-func (c *dependencyCollector) widthOf(d *dependencyStats, m dependencyMeasure) (time.Duration, float64) {
-	at := c.reached(d)
-	counts := make([]int, len(at.cells))
-	for i, cell := range at.cells {
+// needsOf is how wide a measure of a dependency needs its windows in this run.
+func (c *dependencyCollector) needsOf(d *dependencyStats, m dependencyMeasure) rowNeeds {
+	first := d.first()
+	counts := make([]int, len(d.cells)-first)
+	for i, cell := range d.cells[first:] {
 		if cell != nil {
 			counts[i] = m.count(d, cell)
 		}
 	}
-	width, share := widthFor(at.windows, counts, c.rows.width, c.rows.base, max(m.need, 1), c.maxPoints)
+	pool := 0
 	if m.noise != nil {
-		pooled, _ := widthFor(at.windows, counts, c.rows.width, c.rows.base, rca.RatePoolRequests, c.maxPoints)
-		width = max(width, pooled)
+		pool = rca.RatePoolRequests
 	}
-	return width, share
+	return c.rows.needs(first, counts, max(m.need, 1), pool, c.maxPoints)
 }
 
-// width is the width a measure of a dependency is given on: the wider of what
-// this run and the one it is compared with need.
-func (c *dependencyCollector) width(d *dependencyStats, m dependencyMeasure) time.Duration {
-	width, _ := c.widthOf(d, m)
+// gridOf is the windows a measure of a dependency is given on: what this run
+// and the one it is compared with need.
+func (c *dependencyCollector) gridOf(d *dependencyStats, m dependencyMeasure) rowGrid {
+	needs := c.needsOf(d, m)
 	if c.peer != nil {
-		width = max(width, c.peer.rows.width)
 		if other := c.peer.dependencies[d.label]; other != nil {
-			theirs, _ := c.peer.widthOf(other, m)
-			width = max(width, theirs)
+			theirs := c.peer.needsOf(other, m)
+			return needs.agree(&theirs)
 		}
 	}
-	return width
+	return needs.agree(nil)
 }
 
 // compareDependencies has two runs' collectors count each series alike.
@@ -741,8 +732,8 @@ func compareDependencies(a, b *dependencyCollector) { a.peer, b.peer = b, a }
 
 // measure builds one series of a dependency, and whether any interval had a
 // value. A dependency first reached part way through starts there. joined
-// keeps the cells of each width between a dependency's measures.
-func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure, joined map[time.Duration]dependencyWindows) (rca.Series, bool) {
+// keeps the cells of each grid between a dependency's measures.
+func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure, joined map[string]dependencyWindows) (rca.Series, bool) {
 	s := rca.Series{
 		ID: rca.NodeDependency + "/" + d.label + "/" + m.suffix, Kind: m.kind, Unit: m.unit, Observation: rca.ObservationInterval,
 		Measures: m.measures, Role: m.role, Nodes: []string{rca.DependencyNodeID(d.label)},
@@ -751,20 +742,21 @@ func (c *dependencyCollector) measure(d *dependencyStats, m dependencyMeasure, j
 	if c.observations(d, m) < m.need {
 		return s, false
 	}
-	width := c.width(d, m)
-	at, done := joined[width]
+	grid := c.gridOf(d, m)
+	key := fmt.Sprint(grid)
+	at, done := joined[key]
 	if !done {
-		at = c.reached(d)
-		if width > c.rows.width {
-			windows, to := regroup(at.windows, width, c.rows.base)
-			at = dependencyWindows{windows, joinCells(at.cells, to)}
+		first := d.first()
+		windows, to := c.rows.join(first, grid)
+		if at = (dependencyWindows{windows, d.cells[first:]}); len(windows) < len(to) {
+			at.cells = joinCells(at.cells, to)
 		}
-		joined[width] = at
+		joined[key] = at
 	}
 	if len(at.cells) == 0 {
 		return s, false
 	}
-	s.Bucket = width
+	s.Bucket, s.Widths = grid.widest, c.rows.levelWidths(grid)
 	if m.measures == signatures.KindPayloadSize {
 		s.Contract = rcaByteContracts[d.contract()]
 	}

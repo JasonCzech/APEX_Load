@@ -114,6 +114,12 @@ type Observation struct {
 	// Growth is how many times its earlier value the series grew to, 0 when
 	// that is not known.
 	Growth float64
+	// Minor says it accounts for little of the symptom's change.
+	Minor bool
+	// DownloadMs is how long the symptom's own calls to what the series
+	// measures took to download before it slowed, when DownloadKnown.
+	DownloadMs    float64
+	DownloadKnown bool
 }
 
 // Availability says whether any series measured a kind, and whether one

@@ -446,28 +446,26 @@ func (c *errorCollector) series() ([]rca.Series, []rca.Limitation) {
 	return out, limitations
 }
 
-// reached are an entry's windows and cells from its first result.
-func (c *errorCollector) reached(s *errorStats) ([]rowWindow, []*errorCell) {
-	first := slices.IndexFunc(s.cells, func(cell *errorCell) bool { return cell != nil && cell.count > 0 })
-	return c.rows.windows[first:], s.cells[first:]
+// first is the window of an entry's first result.
+func (s *errorStats) first() int {
+	return max(slices.IndexFunc(s.cells, func(cell *errorCell) bool { return cell != nil && cell.count > 0 }), 0)
 }
 
-// widthOf is the width at which an entry's windows typically hold enough of
-// what a measure counts: for a rate, enough to pool.
-func (c *errorCollector) widthOf(s *errorStats, m errorMeasure) time.Duration {
-	windows, cells := c.reached(s)
-	counts := make([]int, len(cells))
-	for i, cell := range cells {
+// needsOf is how wide an entry's windows must be to hold enough of what a
+// measure counts: for a rate, enough to pool.
+func (c *errorCollector) needsOf(s *errorStats, m errorMeasure) rowNeeds {
+	first := s.first()
+	counts := make([]int, len(s.cells)-first)
+	for i, cell := range s.cells[first:] {
 		if cell != nil {
 			counts[i] = m.count(cell)
 		}
 	}
-	need := rca.SuccessMinInstances
+	pool := 0
 	if m.failed {
-		need = rca.RatePoolRequests
+		pool = rca.RatePoolRequests
 	}
-	width, _ := widthFor(windows, counts, c.rows.width, c.rows.base, need, c.maxPoints)
-	return width
+	return c.rows.needs(first, counts, rca.SuccessMinInstances, pool, c.maxPoints)
 }
 
 // measure builds one series of a transaction or action, on windows wide
@@ -479,20 +477,21 @@ func (c *errorCollector) measure(s *errorStats, m errorMeasure) (rca.Series, boo
 	if s.node == rca.NodeAction {
 		node = rca.ActionNodeID(name)
 	}
-	windows, cells := c.reached(s)
-	width := c.widthOf(s, m)
+	var theirs *rowNeeds
 	if c.peer != nil {
 		if other := c.peer.entries[s.key]; other != nil && other.count > 0 {
-			width = max(width, c.peer.widthOf(other, m))
+			needs := c.peer.needsOf(other, m)
+			theirs = &needs
 		}
 	}
-	if width > c.rows.width {
-		var to []int32
-		windows, to = regroup(windows, width, c.rows.base)
+	grid, first := c.needsOf(s, m).agree(theirs), s.first()
+	windows, to := c.rows.join(first, grid)
+	cells := s.cells[first:]
+	if len(windows) < len(to) {
 		cells = joinErrorCells(cells, to)
 	}
 	out := rca.Series{ID: s.key + "/" + m.suffix, Kind: m.kind, Unit: m.unit, Observation: rca.ObservationInterval, Role: rca.RoleDetail, Nodes: []string{node},
-		Bucket:   width,
+		Bucket: grid.widest, Widths: c.rows.levelWidths(grid),
 		Evidence: rca.EvidenceRef{Kind: "archive_row", Locator: c.file + "#" + s.node + "=" + name}}
 	seen := false
 	for _, cell := range cells {

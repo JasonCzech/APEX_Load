@@ -128,7 +128,7 @@ func TestRCADependencyMemoryKeepsEveryService(t *testing.T) {
 	got := seriesByID(causes)
 	for s := range services {
 		series := got[fmt.Sprintf("dependency/http:svc-%02d/server_ms", s)]
-		if len(series.Points) < rca.MinRowWindows || series.Bucket > rca.MaxRowWindow || longestGap(series) > 0 {
+		if len(series.Points) < 20 || series.Bucket > rca.MaxRowWindow || longestGap(series) > 0 {
 			t.Fatalf("svc-%02d: %d points of %s", s, len(series.Points), series.Bucket)
 		}
 		// The p95 of a lognormal of median 100 and sigma 0.5.
@@ -193,6 +193,9 @@ func TestRCAStepMemoryKeepsEveryTransaction(t *testing.T) {
 	}
 	if total != seconds {
 		t.Fatalf("%d instances", total)
+	}
+	if limitationCodes(c.limitations()) != limitationRowWindowsWidened {
+		t.Fatalf("%+v", c.limitations())
 	}
 }
 
@@ -382,7 +385,139 @@ func TestRCARowWindowsStayWithinTheSeriesBound(t *testing.T) {
 	for i := range counts {
 		counts[i] = 50
 	}
-	if width, share := widthFor(rows.windows, counts, rows.width, rows.base, 5, rca.DefaultBudget.MaxSeriesPoints); width != 3*time.Second || share != 1 {
-		t.Fatalf("%s, %v", width, share)
+	needs := rows.needs(0, counts, 5, 0, rca.DefaultBudget.MaxSeriesPoints)
+	if grid := needs.agree(nil); grid.widest != 3*time.Second || needs.share() != 1 {
+		t.Fatalf("%+v, %+v", grid, needs)
+	}
+}
+
+// steppedCollector is a run of one-second windows whose steady levels, each
+// after its settle time, call payments at a rate of their own. rate is per
+// second of the run; failed says whether a request fails.
+func steppedCollector(seed int64, seconds int, levels []rca.LoadLevel, rate func(float64) float64, failed func(float64, *rand.Rand) bool) *dependencyCollector {
+	rng := rand.New(rand.NewSource(seed))
+	c := newDependencyCollector(&RunArchiveManifest{}, secondWindows(seconds))
+	c.rows.levels = levels
+	for at := 0.0; ; {
+		if at += rng.ExpFloat64() / rate(at); at >= float64(seconds) {
+			return c
+		}
+		tx := requestAt(at, "payments", 60+rng.Float64()*10)
+		tx.Success = failed == nil || !failed(at, rng)
+		c.add(tx)
+	}
+}
+
+func levelsAt(length int, starts ...int) []rca.LoadLevel {
+	var out []rca.LoadLevel
+	for i, start := range starts {
+		out = append(out, rca.LoadLevel{Start: exemplarFixtureStart.Add(time.Duration(start) * time.Second), End: exemplarFixtureStart.Add(time.Duration(start+length) * time.Second), VUsers: float64(10 * (i + 1))})
+	}
+	return out
+}
+
+func failsBetween(from, to float64, usual, during float64) func(float64, *rand.Rand) bool {
+	return func(at float64, rng *rand.Rand) bool {
+		p := usual
+		if at >= from && at < to {
+			p = during
+		}
+		return rng.Float64() < p
+	}
+}
+
+func rises(t *testing.T, c *dependencyCollector, levels []rca.LoadLevel) []rca.Anomaly {
+	t.Helper()
+	causes, _, _ := c.series()
+	anomalies, _, _ := rca.Detect(rca.DetectionInput{Series: []rca.Series{seriesByID(causes)["dependency/http:payments/error_rate"]}, Levels: levels}, rca.DefaultDetectParams, nil)
+	return slices.DeleteFunc(anomalies, func(a rca.Anomaly) bool { return a.Direction != rca.DirectionIncrease })
+}
+
+// A quiet first level or a ramp must not cost a busy level its resolution.
+func TestRCAQuietLoadDoesNotCoarsenBusyLevels(t *testing.T) {
+	stepped := levelsAt(150, 30, 210, 390, 570, 750)
+	ramped := levelsAt(1170, 630)
+	for name, c := range map[string]struct {
+		seconds     int
+		levels      []rca.LoadLevel
+		rate        func(float64) float64
+		from, to    float64
+		uncertainty time.Duration
+	}{
+		"stepped": {900, stepped, func(at float64) float64 { return 2 * (1 + math.Floor(at/180)) }, 820, 900, 15 * time.Second},
+		"ramp":    {1800, ramped, func(at float64) float64 { return 20 * min(.02+at/600, 1) }, 1200, 1230, 6 * time.Second},
+	} {
+		for seed := range int64(5) {
+			got := rises(t, steppedCollector(seed, c.seconds, c.levels, c.rate, failsBetween(c.from, c.to, .002, .5)), c.levels)
+			onset := exemplarFixtureStart.Add(time.Duration(c.from) * time.Second)
+			if len(got) != 1 || got[0].Onset.Sub(onset).Abs() > 6*time.Second || got[0].Effect < 35 || got[0].OnsetUncertainty > c.uncertainty || got[0].End.Sub(exemplarFixtureStart).Seconds() > c.to+8 {
+				t.Errorf("%s, seed %d: %+v", name, seed, got)
+			}
+		}
+	}
+	// Every level keeps enough windows to be judged, however few requests.
+	causes, _, _ := steppedCollector(1, 900, stepped, func(float64) float64 { return .5 }, nil).series()
+	for _, w := range seriesByID(causes)["dependency/http:payments/error_rate"].Widths {
+		if n := int(150 * time.Second / w.Bucket); n < rca.DefaultDetectParams.BaselineBuckets(w.Bucket)+rca.DefaultDetectParams.ConfirmBuckets {
+			t.Errorf("%d windows of %s", n, w.Bucket)
+		}
+	}
+}
+
+// The run a series is compared with may be sparser or far longer: both are
+// counted alike, and this one's levels can still be judged.
+func TestRCABaselineDoesNotCoarsenTheRunPastJudging(t *testing.T) {
+	levels := levelsAt(150, 30)
+	run := steppedCollector(1, 180, levels, func(float64) float64 { return 20 }, failsBetween(120, 180, 0, .5))
+	long := levelsAt(28_000, 30)
+	baseline := steppedCollector(2, 28_800, long, func(float64) float64 { return .2 }, nil)
+	compareDependencies(run, baseline)
+	if got := rises(t, run, levels); len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	causes, _, _ := run.series()
+	theirs, _, _ := baseline.series()
+	const id = "dependency/http:payments/error_rate"
+	if a, b := seriesByID(causes)[id].Widths, seriesByID(theirs)[id].Widths; len(a) != 1 || len(b) != 1 || a[0].Bucket != b[0].Bucket {
+		t.Fatalf("%v %v", a, b)
+	}
+}
+
+// Stragglers beside a pause, or after a dependency went quiet, are no reason
+// to widen the busy time's windows; requests that go on slowly are.
+func TestRCAStragglersDoNotWidenWindows(t *testing.T) {
+	rows := newRCARowWindows(&RunArchiveManifest{}, secondWindows(3600))
+	counts := func(quiet func(i int) bool, extra ...int) []int {
+		out := make([]int, 3600)
+		for i := range out {
+			if !quiet(i) {
+				out[i] = 100
+			}
+		}
+		for _, i := range extra {
+			out[i]++
+		}
+		return out
+	}
+	after, pause := func(i int) bool { return i >= 600 }, func(i int) bool { return i >= 1500 && i < 1800 }
+	var slow []int
+	for i := 1500; i < 1800; i += 2 {
+		slow = append(slow, i)
+	}
+	for name, c := range map[string]struct {
+		counts      []int
+		least, most time.Duration
+	}{
+		"one after it went quiet": {counts(after, 610), time.Second, time.Second},
+		"right after":             {counts(after, 602), time.Second, time.Second},
+		"a few through the hour":  {counts(after, 700, 1300, 1900, 2500, 3100, 3500), time.Second, time.Second},
+		"one in a pause":          {counts(pause, 1650), time.Second, time.Second},
+		"one every two seconds":   {counts(pause, slow...), 3 * time.Second, 12 * time.Second},
+	} {
+		for _, pool := range []int{0, 20} {
+			if got := rows.needs(0, c.counts, 5, pool, 0).agree(nil).widest; got < c.least || got > c.most {
+				t.Errorf("%s, pool %d: %s", name, pool, got)
+			}
+		}
 	}
 }

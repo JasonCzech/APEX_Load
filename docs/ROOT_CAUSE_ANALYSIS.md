@@ -186,14 +186,19 @@ evidence.
   as a slow dependency. A percentile or rate needs five requests in an
   interval, otherwise it is a gap; a request without a first-byte time gives
   no server time rather than zero. Archives sample about once a second, so a
-  series whose intervals hold too few is counted on wider windows: the
-  narrowest multiple of the interval, up to a minute and with at least 20
-  windows in the run, at which 90% of the windows with requests hold five and
-  no more than three in a row fall short. The baseline run's series uses the
-  same width, since percentiles of few and of many requests differ by
-  themselves. A rate or a mean of requests (error rate and the client-observed
-  series below) is pooled further, to 20 in a window where a minute allows,
-  and judged against its sampling error (see Statistic).
+  series whose intervals hold too few is counted on wider windows, chosen for
+  each load level by itself so that a ramp or a quiet level does not cost a
+  busy one its resolution: the narrowest multiple of the interval, up to a
+  minute, at which 90% of the windows with requests hold five and no stretch
+  of slow requests leaves more than three in a row short (a pause, or a
+  straggler in one, does not count). A level always keeps enough windows for
+  its baseline and a confirmed onset. The baseline run's series uses the
+  same width at the same load, since percentiles of few and of many requests
+  differ by themselves; where one run cannot, those percentiles are not
+  compared (`insufficient_baseline`). A rate or a mean of requests (error rate
+  and the client-observed series below) is pooled further, to 20 in a window
+  while the baseline takes at most a third of the level, and judged against
+  its sampling error (see Statistic).
   `dependency_requests_sparse` counts the dependencies with too few even so,
   and those with a cause recorded but never five of it in one window. The
   series of all dependencies together hold at most about a million points, as
@@ -250,8 +255,9 @@ evidence.
   can pass 100% together, `other` is then negative, and a step that got faster
   has a negative share. At most 2,000 (transaction, action) pairs are counted,
   the busiest kept; over the collector's cell bound the windows widen before a
-  pair is dropped. `step_contribution_cut` says when pairs were left out, when
-  a changed transaction lost its steps, when it failed without any step
+  pair is dropped (`row_windows_widened`). `step_contribution_cut` says when pairs were left out, when
+  a changed transaction lost its steps, when a change was shorter than the
+  windows its steps were counted on, when it failed without any step
   reporting it, or when a change could not be divided (too few instances or
   added failures on one side, or a mean that hardly moved or moved against the
   percentile); `step_membership_missing` when no request of the run, or of the
@@ -404,7 +410,9 @@ evidence.
   requests also has a scale of at least two standard errors of the bucket
   (`sampling_errors`), and its baseline and level are means over all the
   requests, not medians of buckets: at 1% retries most one-second buckets hold
-  none, and one in ten requests is no change. A small rise of a low rate, such
+  none, and one in ten requests is no change. Those means leave out a brief
+  incident in the baseline: buckets more than five standard errors (and one
+  event) from the rest, while they are at most a quarter of it. A small rise of a low rate, such
   as 1% to 5% at 20 requests per second, can therefore go unseen. Two-sided CUSUM with k = 0.5 and h = 5. An onset needs three
   consecutive buckets beyond k while the alarm is on, so noise just before a
   change cannot complete it. The onset is the maximum-likelihood change point
@@ -663,7 +671,8 @@ errors, or falling throughput, on a transaction or action series.
   confidence: with the calling step's share of the change known, under 5% is
   no support and under a quarter is at most `low`; without it, the
   dependency's change over an assumed five calls is judged the same way. A
-  dependency other transactions also call, whose change this one's steps do
+  dependency other transactions also call (one around the symptom only when it
+  calls it for itself), whose change this one's steps do
   not confirm, is at most `medium`. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
   nothing by staying quiet. An indicator "stayed within its baseline" only if
@@ -686,9 +695,11 @@ errors, or falling throughput, on a transaction or action series.
   latency and throughput; competes with `network_phase` and
   `downstream_slowdown`; falsified when the bytes per response are unchanged,
   or the time per byte rose instead: when the growth of the connected
-  responses, applied to the download time before, gives less than half of the
-  added download time, that counts against it by 0.5, and without a measured
-  download growth to compare it is at most `medium`) and
+  responses, applied to the time the symptom's own calls to those
+  dependencies took to download before, gives less than half of the added
+  download time, or when those calls account for little of the symptom's
+  change, that counts against it by 0.5; when the download time cannot be
+  divided between dependencies, or did not grow, it is at most `medium`) and
   `device_app_crash` (signatures.v4: a burst of a device's app crash or
   not-responding events in the symptom's window, from the lead margin before
   its onset to its end; each device series gives one observation per

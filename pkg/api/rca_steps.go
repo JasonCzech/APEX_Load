@@ -2,6 +2,7 @@ package api
 
 import (
 	"cmp"
+	"fmt"
 	"iter"
 	"maps"
 	"slices"
@@ -30,9 +31,14 @@ type rcaRowCollectors struct {
 	errors       *errorCollector
 }
 
-func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *rcaRowCollectors {
-	return &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
+// newRCARowCollectors reads a run whose load levels, those detection judges,
+// its arrival model decides.
+func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, arrivalModel string) *rcaRowCollectors {
+	c := &rcaRowCollectors{dependencies: newDependencyCollector(manifest, summaries), steps: newStepCollector(manifest, summaries),
 		errors: newErrorCollector(manifest, summaries)}
+	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), arrivalModel)
+	c.dependencies.rows.levels, c.errors.rows.levels = levels, levels
+	return c
 }
 
 func (c *rcaRowCollectors) add(tx *TransactionEvent) {
@@ -227,6 +233,14 @@ func (c *stepCollector) evidence() *rca.StepEvidence {
 		return cmp.Or(cmp.Compare(a.Transaction, b.Transaction), cmp.Compare(a.Action, b.Action))
 	})
 	return out
+}
+
+// limitations say what the collector's bound cost in resolution.
+func (c *stepCollector) limitations() []rca.Limitation {
+	if c.rows.width <= c.rows.base || len(c.steps) == 0 {
+		return nil
+	}
+	return []rca.Limitation{{Code: limitationRowWindowsWidened, Detail: fmt.Sprintf("transaction steps were counted on windows of %s instead of %s, to stay within the collector's memory bound, so a change about as short is not divided between steps, or not sharply", c.rows.width, c.rows.base)}}
 }
 
 // detailActions are the busiest actions, or nil (every action) when no more

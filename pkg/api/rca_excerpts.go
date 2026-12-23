@@ -45,7 +45,7 @@ func rcaEvidenceExcerpts(a *rca.Assessment, series []rca.Series) []RCAEvidenceEx
 		if s == nil {
 			continue
 		}
-		bucket := s.Bucket
+		bucket := s.BucketAt(anomaly.Onset)
 		if bucket <= 0 {
 			bucket = 10 * time.Second
 		}

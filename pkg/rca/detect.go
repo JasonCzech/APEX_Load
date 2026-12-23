@@ -130,6 +130,10 @@ type Series struct {
 	// for a mean: the standard deviation of one observation around it. 0 when
 	// they do not apply or are not known.
 	Dispersion, Noise float64
+	// Widths are the buckets a series has in each load level, when it was
+	// counted from requests on windows that suit each level's rate. Bucket is
+	// then the widest, and what it has outside them.
+	Widths []LevelWidth
 	// Native is the bucket the series had before it was coarsened to fit
 	// its point budget, 0 when it was not.
 	Native time.Duration
@@ -163,6 +167,32 @@ type Series struct {
 	// under a transaction for want of a per-key one (the interval-summary
 	// LLM fallback): it does not describe that transaction.
 	RunLevel bool
+}
+
+// LevelWidth is the bucket a series has inside one load level.
+type LevelWidth struct {
+	Start, End time.Time
+	Bucket     time.Duration
+}
+
+// BucketAt is the bucket the series has at a time.
+func (s Series) BucketAt(at time.Time) time.Duration {
+	for _, w := range s.Widths {
+		if !at.Before(w.Start) && at.Before(w.End) {
+			return w.Bucket
+		}
+	}
+	return s.Bucket
+}
+
+// over is the series with the bucket it has in a load level.
+func (s Series) over(level LoadLevel) Series {
+	for _, w := range s.Widths {
+		if !w.Start.After(level.Start) && !w.End.Before(level.End) {
+			s.Bucket = w.Bucket
+		}
+	}
+	return s
 }
 
 // Series roles.
@@ -690,7 +720,7 @@ func boundedSeries(s Series, budgeter *Budgeter) Series {
 		points = points[:budgeter.SeriesPoints(len(points))]
 	} else if limit := budgeter.budget.MaxSeriesPoints; limit > 0 && len(points) > limit {
 		wide := s
-		wide.Points = nil
+		wide.Points, wide.Widths = nil, nil
 		var c Coarsening
 		for _, p := range points {
 			c.Append(&wide, p, limit)
@@ -933,7 +963,7 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	if s.sampled() {
 		// Most buckets of a rare event hold none, so their median says
 		// nothing of its rate.
-		mean, n := weightedMean(points)
+		mean, n := o.usualMean(points, s, out)
 		out.median = mean
 		if s.Dispersion > 0 {
 			// As if one more had happened: none so far is not never.
@@ -945,6 +975,54 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 
 // sampled reports whether how far the series moves by chance is known.
 func (s Series) sampled() bool { return s.Dispersion > 0 || s.Noise > 0 }
+
+// Buckets further than incidentZ standard errors from a baseline's mean are an
+// incident in it, not its usual level, unless they are more than
+// incidentMaxShare of it.
+const (
+	incidentZ        = 5
+	incidentMaxShare = 0.25
+)
+
+// usualMean is the mean of a baseline's points by count, and the sum of their
+// counts, without a brief incident: one outage must neither raise what later
+// failures are measured from nor widen its noise. robust is the points' median
+// and its scale.
+func (o *detectOutput) usualMean(points []SeriesPoint, s Series, robust reference) (float64, float64) {
+	mean, n := weightedMean(points)
+	all, total := mean, n
+	if robust.median > 0 {
+		// An incident may hold most of what the mean adds up.
+		mean = robust.median
+	}
+	kept := -1
+	// Each pass measures every point from the mean of those the last one
+	// kept; it settles within a few.
+	for range 20 {
+		noise := s.Noise
+		if s.Dispersion > 0 {
+			noise = math.Sqrt(s.Dispersion * mean)
+		}
+		sum, count, used := 0.0, 0.0, 0
+		for _, p := range points {
+			weight := float64(max(p.Count, 1))
+			// One event more is never an incident, however rare they are.
+			if math.Abs(p.Value-mean) > incidentZ*math.Max(robust.scale, noise/math.Sqrt(weight))+s.Dispersion/weight {
+				continue
+			}
+			sum, count, used = sum+p.Value*weight, count+weight, used+1
+		}
+		if float64(len(points)-used) > incidentMaxShare*float64(len(points)) {
+			return all, total
+		}
+		next := sum / math.Max(count, 1)
+		if used == kept && next == mean {
+			break
+		}
+		mean, n, kept = next, math.Max(count, 1), used
+	}
+	return mean, n
+}
 
 // weightedMean is the points' mean by their counts, and the sum of those.
 func weightedMean(points []SeriesPoint) (float64, float64) {
@@ -1015,6 +1093,7 @@ func unitFloor(s Series, p DetectParams) float64 {
 func segments(s Series, levels []LoadLevel) [][]SeriesPoint {
 	out := make([][]SeriesPoint, len(levels))
 	for i, level := range levels {
+		s := s.over(level)
 		first := sort.Search(len(s.Points), func(j int) bool { return !s.Points[j].At.Before(level.Start) })
 		last := first
 		for last < len(s.Points) && s.within(s.Points[last], level) {
@@ -1078,12 +1157,19 @@ func levelGroups(levels []LoadLevel, tolerance float64) [][]int {
 	return groups
 }
 
+// LevelGroups groups the indexes of levels detection judges as one load.
+func LevelGroups(levels []LoadLevel) [][]int {
+	return levelGroups(levels, DefaultDetectParams.LevelTolerance)
+}
+
+// SameLevel reports whether detection compares two levels.
+func SameLevel(a, b LoadLevel) bool { return sameLoad(a, b, DefaultDetectParams.LevelTolerance) }
+
 // inRun compares each bucket with earlier buckets at the same load in this
 // run. The baseline is the first buckets of the level, so a slow drift is
 // measured against where the level began.
 func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
-	p := o.params
-	minimum := p.minBaseline(s)
+	p, whole := o.params, s
 	spans := segments(s, levels)
 	short := false
 	groups := levelGroups(levels, p.LevelTolerance)
@@ -1094,6 +1180,9 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 		}
 	}
 	for _, group := range groups {
+		// Levels of one load share their baseline, and so their bucket.
+		s := whole.over(levels[group[0]])
+		minimum := p.minBaseline(s)
 		var baseline []SeriesPoint
 		var ref reference
 		// Whether the level ever had enough baseline to judge; an onset can
@@ -1296,19 +1385,26 @@ func (o *detectOutput) boundDeviceBursts(isDevice, isSymptom func(Anomaly) bool)
 // againstBaseline compares each bucket of a level with the baseline run's
 // buckets at the same load.
 func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, baselineLevels []LoadLevel, ref BaselineRef) {
-	p := o.params
-	minimum := p.minBaseline(s)
+	p, whole, wholeBaseline := o.params, s, b
 	spans := segments(s, levels)
 	baselineSpans := segments(b, baselineLevels)
-	s.Dispersion, s.Noise = max(s.Dispersion, b.Dispersion), max(s.Noise, b.Noise)
+	whole.Dispersion, whole.Noise = max(s.Dispersion, b.Dispersion), max(s.Noise, b.Noise)
 	short := false
 	for index, level := range levels {
 		if len(spans[index]) == 0 {
 			continue
 		}
+		s, b := whole.over(level), wholeBaseline
+		minimum := p.minBaseline(s)
 		var used []SeriesPoint
 		for bi, bl := range baselineLevels {
 			if sameLoad(level, bl, p.LevelTolerance) {
+				b = wholeBaseline.over(bl)
+				if len(s.Widths) > 0 && len(b.Widths) > 0 && !s.sampled() && max(s.Bucket, b.Bucket)*10 > min(s.Bucket, b.Bucket)*11 {
+					// Percentiles of few and of many requests differ by
+					// themselves.
+					continue
+				}
 				for _, point := range baselineSpans[bi] {
 					if usableForSeries(b, point) {
 						used = append(used, point)

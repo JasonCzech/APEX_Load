@@ -22,9 +22,10 @@ var PayloadGrowth = Signature{
 	Extra:         judgePayloadTime,
 }
 
-// judgePayloadTime compares the growth of the responses with that of the
-// symptom's download time. Without the latter larger responses are only a
-// possible cause, and when each byte took longer they are not the main one.
+// judgePayloadTime compares what the larger responses add to the symptom's
+// download time, each dependency's growth over the time its own calls took to
+// download before, with what was added. Without that larger responses are only
+// a possible cause, and when they add too little they are not the main one.
 func judgePayloadTime(ctx Context, r *Result) {
 	if len(r.Supporting) == 0 {
 		return
@@ -41,22 +42,36 @@ func judgePayloadTime(ctx Context, r *Result) {
 			}
 		}
 	}
-	growth := 0.0
+	if download == nil {
+		r.Reasons = append(r.Reasons, "nothing measured shows that the symptom's downloads took longer")
+		return
+	}
+	added, known, unknown, minor := 0.0, false, false, true
 	for _, o := range r.Supporting {
-		if o.Connected {
-			growth = math.Max(growth, o.Growth)
+		switch {
+		case !o.Connected:
+		case o.Growth <= 0 || !o.DownloadKnown:
+			unknown = true
+		default:
+			known = true
+			added += o.DownloadMs * math.Max(o.Growth-1, 0)
+			minor = minor && o.Minor
 		}
 	}
+	enough := known && added >= payloadMinShare*download.DeltaMs
 	switch {
-	case download == nil:
-		r.Reasons = append(r.Reasons, "nothing measured shows that the symptom's downloads took longer")
-	case !download.FromKnown || growth <= 0:
-		r.Reasons = append(r.Reasons, "whether the larger responses account for the added download time is not known")
-	case download.FromMs*(growth-1) < payloadMinShare*download.DeltaMs:
-		r.Score -= penaltyPhase
-		r.PhaseContradicted = true
-		r.Reasons = append(r.Reasons, fmt.Sprintf("%s's download time grew from %.0f ms by %s while the responses grew %.1f times: each byte took longer", ctx.Phase.Transaction, download.FromMs, signedMs(download.DeltaMs), growth))
-	default:
+	case enough && !minor:
 		r.PhaseExplained = true
+	case unknown || !known:
+		r.Reasons = append(r.Reasons, "whether the larger responses account for the added download time is not known")
+	case enough:
+		r.PhaseContradicted = true
+		r.Reasons = append(r.Reasons, "the symptom's own calls whose responses grew account for little of its change")
+	default:
+		r.PhaseContradicted = true
+		r.Reasons = append(r.Reasons, fmt.Sprintf("the larger responses account for about %.0f ms of the %.0f ms added to %s's download time: other downloads grew, or each byte took longer", added, download.DeltaMs, ctx.Phase.Transaction))
+	}
+	if r.PhaseContradicted {
+		r.Score -= penaltyPhase
 	}
 }

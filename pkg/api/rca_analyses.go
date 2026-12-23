@@ -1190,7 +1190,7 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	// calls the graph is built from.
 	counter := newValidityResultCounter(archiveValidityIntervals(manifest, summaries))
 	calls := newGraphCallCollector()
-	rows := newRCARowCollectors(manifest, summaries)
+	rows := newRCARowCollectors(manifest, summaries, archiveArrivalModel(manifest.Provenance.Workload))
 	if err := forEachArchiveTransactionContext(readCtx, record, func(tx *TransactionEvent) error {
 		counter.add(tx.Timestamp)
 		calls.add(tx)
@@ -1537,7 +1537,7 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 	}
 	// The baseline's own dependencies and steps, so theirs can be compared at
 	// the same level too.
-	b.rows = newRCARowCollectors(baselineManifest, b.summaries)
+	b.rows = newRCARowCollectors(baselineManifest, b.summaries, archiveArrivalModel(&b.key))
 	b.rowsErr = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
 		b.rows.add(tx)
 		return ctx.Err()

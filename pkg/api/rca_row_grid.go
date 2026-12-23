@@ -32,6 +32,8 @@ type rcaRowWindows struct {
 	// base is the native window's typical width and width the current one.
 	base, width time.Duration
 	windows     []rowWindow
+	// levels are the run's steady load levels, in time order.
+	levels []rca.LoadLevel
 	// of maps a native window to the current one holding it.
 	of []int32
 }
@@ -148,58 +150,259 @@ func (n samplingNoise) deviation() float64 {
 	return math.Sqrt(max(n.squares-n.explained, 0) / float64(n.observations-n.windows))
 }
 
-// widthFor is the narrowest width at which windows typically hold need
-// requests: rca.RowWindowMinShare of those with any do, and no stretch of
-// them that would make detection start over holds too few. Failing that it is
-// the widest allowed. share is how many of the windows with requests held
-// enough at that width. counts are per window, and maxPoints the most windows
-// the series may have.
-func widthFor(windows []rowWindow, counts []int, width, base time.Duration, need, maxPoints int) (time.Duration, float64) {
-	if len(windows) == 0 || width <= 0 {
-		return width, 0
+// levelNeed is what one load of a run needs its windows to be for a series:
+// width, at most limit so that the load's levels still hold a baseline and a
+// confirmed onset.
+type levelNeed struct {
+	load         rca.LoadLevel
+	levels       []int
+	width, limit time.Duration
+	// used windows had a request, and enough of them as many as needed.
+	used, enough int
+}
+
+// rowNeeds are a series' needs in one run. floor is the least width that
+// keeps it within its points.
+type rowNeeds struct {
+	floor time.Duration
+	loads []levelNeed
+}
+
+// share is how many of the windows with requests, in steady load, held enough;
+// 1 when there were none to judge.
+func (n rowNeeds) share() float64 {
+	used, enough := 0, 0
+	for _, l := range n.loads {
+		used, enough = used+l.used, enough+l.enough
 	}
-	limit := min(rca.MaxRowWindow, windows[len(windows)-1].end.Sub(windows[0].start)/rca.MinRowWindows)
-	best, share := width, 0.0
+	if used == 0 {
+		return 1
+	}
+	return float64(enough) / float64(used)
+}
+
+// steady are the run's load levels, or the whole of it when none is known.
+func (w *rcaRowWindows) steady(windows []rowWindow) []rca.LoadLevel {
+	if len(w.levels) > 0 || len(windows) == 0 {
+		return w.levels
+	}
+	return []rca.LoadLevel{{Start: windows[0].start, End: windows[len(windows)-1].end}}
+}
+
+// levelWindows are the windows that lie in a level, as detection reads them.
+func levelWindows(windows []rowWindow, level rca.LoadLevel) (from, to int) {
+	from = sort.Search(len(windows), func(i int) bool { return !windows[i].start.Before(level.Start) })
+	end := level.End.Add(time.Millisecond)
+	return from, max(from, sort.Search(len(windows), func(i int) bool { return windows[i].end.After(end) }))
+}
+
+// needs is how wide a series' windows must be, for each load by itself:
+// ramps are never judged, and a quiet level must not cost a busy one its
+// resolution. counts are per window from the series' first, need how many
+// requests a value takes and pool how many it should rest on, 0 for no more
+// than need.
+func (w *rcaRowWindows) needs(first int, counts []int, need, pool, maxPoints int) rowNeeds {
+	windows := w.windows[first:]
+	levels := w.steady(windows)
+	out := rowNeeds{floor: w.width}
+	if len(windows) == 0 || w.width <= 0 {
+		return out
+	}
+	if maxPoints > 0 && len(windows) > maxPoints {
+		// A longer series would be averaged down later, and the mean of
+		// percentiles is not one. A level's edges can split two windows.
+		for _, multiple := range rowWindowMultiples[1:] {
+			if w.width*multiple > rca.MaxRowWindow {
+				break
+			}
+			out.floor = w.width * multiple
+			if joined, _ := regroup(windows, out.floor, w.base); len(joined)+2*len(levels) <= maxPoints {
+				break
+			}
+		}
+	}
+	for _, group := range rca.LevelGroups(levels) {
+		l := levelNeed{load: levels[group[0]], levels: group, width: w.width, limit: w.width}
+		var spans [][]int
+		var steady time.Duration
+		for _, i := range group {
+			if from, to := levelWindows(windows, levels[i]); to > from {
+				spans = append(spans, []int{from, to})
+				steady += windows[to-1].end.Sub(windows[from].start)
+			}
+		}
+		l.fit(windows, spans, counts, w.base, steady, need, pool)
+		out.loads = append(out.loads, l)
+	}
+	return out
+}
+
+// fit sets the width at which a load's windows typically hold need requests:
+// the narrowest where rca.RowWindowMinShare of those with any do and no
+// stretch that would make detection start over holds too few. When only the
+// stretches cannot be helped it is the narrowest without them, and otherwise
+// the limit. Pooling further is worth less: it stops where the baseline would
+// take more than rca.RatePoolBaselineShare of the load.
+func (l *levelNeed) fit(windows []rowWindow, spans [][]int, counts []int, base, steady time.Duration, need, pool int) {
+	params := rca.DefaultDetectParams
+	unit := l.width
+	settled, narrowest, pooled := false, time.Duration(0), pool <= need
+	var poolWidth time.Duration
 	for _, multiple := range rowWindowMultiples {
-		candidate := width * multiple
-		if multiple > 1 && candidate > limit {
+		candidate := unit * multiple
+		baseline := time.Duration(params.BaselineBuckets(candidate)) * candidate
+		if multiple > 1 && (candidate > rca.MaxRowWindow || baseline+time.Duration(params.ConfirmBuckets)*candidate > steady) {
 			break
 		}
-		sums := counts
-		if multiple > 1 {
-			joined, to := regroup(windows, candidate, base)
-			sums = make([]int, len(joined))
-			for i, n := range counts {
-				sums[to[i]] += n
-			}
-		}
-		used, enough, short, some, broken := 0, 0, 0, false, false
-		for _, n := range sums {
-			if n > 0 {
-				used++
-			}
-			if n >= need {
-				enough++
-				short, some = 0, false
-				continue
-			}
-			// A stretch without any request is a pause, which no width fixes.
-			short, some = short+1, some || n > 0
-			broken = broken || some && short > rowGapLimit
-		}
-		if used == 0 {
-			return width, 0
-		}
-		// A longer series would be averaged down later, and the mean of
-		// percentiles is not one.
-		if maxPoints > 0 && len(sums) > maxPoints {
-			best, share = candidate, float64(enough)/float64(used)
+		l.limit = candidate
+		if settled && pooled {
 			continue
 		}
-		best, share = candidate, float64(enough)/float64(used)
-		if share >= rca.RowWindowMinShare && !broken {
-			break
+		used, enough, full, broken := 0, 0, 0, false
+		for _, span := range spans {
+			sums := counts[span[0]:span[1]]
+			if multiple > 1 {
+				joined, to := regroup(windows[span[0]:span[1]], candidate, base)
+				merged := make([]int, len(joined))
+				for i, n := range sums {
+					merged[to[i]] += n
+				}
+				sums = merged
+			}
+			for _, n := range sums {
+				if n > 0 {
+					used++
+				}
+				if n >= need {
+					enough++
+				}
+				if n >= pool {
+					full++
+				}
+			}
+			broken = broken || sparseStretch(sums, need)
+		}
+		if used == 0 {
+			settled, pooled = true, true
+			continue
+		}
+		typical := func(n int) bool { return float64(n) >= rca.RowWindowMinShare*float64(used) }
+		if !settled {
+			if typical(enough) && narrowest == 0 {
+				narrowest, l.used, l.enough = candidate, used, enough
+			}
+			switch {
+			case typical(enough) && !broken:
+				settled, l.width, l.used, l.enough = true, candidate, used, enough
+			case narrowest == 0:
+				l.width, l.used, l.enough = candidate, used, enough
+			}
+		}
+		if !pooled {
+			if multiple > 1 && float64(baseline) > rca.RatePoolBaselineShare*float64(steady) {
+				pooled = true
+			} else {
+				poolWidth, pooled = candidate, typical(full)
+			}
 		}
 	}
-	return best, share
+	if !settled && narrowest > 0 {
+		l.width = narrowest
+	}
+	l.width = max(l.width, poolWidth)
+}
+
+// sparseStretch reports whether requests went on for more than rowGapLimit
+// windows without need of them in any, though there were as many in all. What
+// comes before the first of them or after the last is a pause, which no width
+// fixes, and so is one with only a straggler in it.
+func sparseStretch(sums []int, need int) bool {
+	first, last, total := -1, -1, 0
+	for i, n := range sums {
+		switch {
+		case n >= need:
+			if first >= 0 && last-first >= rowGapLimit && total >= need {
+				return true
+			}
+			first, total = -1, 0
+		case n > 0:
+			if first < 0 {
+				first = i
+			}
+			last, total = i, total+n
+		}
+	}
+	return first >= 0 && last-first >= rowGapLimit && total >= need
+}
+
+// rowGrid is the windows a series is counted on: one width in each load
+// level, and the widest of those elsewhere.
+type rowGrid struct {
+	widths []time.Duration
+	widest time.Duration
+}
+
+// agree gives a series the windows both runs need, so that its values are
+// alike at each load: the wider, within what both can still be judged on.
+func (n rowNeeds) agree(peer *rowNeeds) rowGrid {
+	floor, levels := n.floor, 0
+	if peer != nil {
+		floor = max(floor, peer.floor)
+	}
+	for _, l := range n.loads {
+		levels += len(l.levels)
+	}
+	out := rowGrid{widths: make([]time.Duration, levels), widest: floor}
+	for _, l := range n.loads {
+		width, limit := l.width, l.limit
+		if peer != nil {
+			for _, other := range peer.loads {
+				if other.used > 0 && rca.SameLevel(l.load, other.load) {
+					width, limit = max(width, other.width), min(limit, other.limit)
+				}
+			}
+		}
+		width = max(min(width, limit), floor)
+		out.widest = max(out.widest, width)
+		for _, i := range l.levels {
+			out.widths[i] = width
+		}
+	}
+	return out
+}
+
+// join joins windows from a series' first onto a grid, returning where each
+// went. No window crosses the edge of a level.
+func (w *rcaRowWindows) join(first int, grid rowGrid) ([]rowWindow, []int32) {
+	windows := w.windows[first:]
+	var out []rowWindow
+	to := make([]int32, 0, len(windows))
+	add := func(from, end int, width time.Duration) {
+		joined, at := regroup(windows[from:end], width, w.base)
+		for _, i := range at {
+			to = append(to, int32(len(out))+i)
+		}
+		out = append(out, joined...)
+	}
+	done := 0
+	for i, level := range w.steady(windows) {
+		from, end := levelWindows(windows, level)
+		if from = max(from, done); end <= from {
+			continue
+		}
+		add(done, from, grid.widest)
+		add(from, end, grid.widths[i])
+		done = end
+	}
+	add(done, len(windows), grid.widest)
+	return out, to
+}
+
+// levelWidths states a grid's widths for detection.
+func (w *rcaRowWindows) levelWidths(grid rowGrid) []rca.LevelWidth {
+	var out []rca.LevelWidth
+	for i, level := range w.levels {
+		out = append(out, rca.LevelWidth{Start: level.Start, End: level.End, Bucket: grid.widths[i]})
+	}
+	return out
 }
