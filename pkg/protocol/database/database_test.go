@@ -825,6 +825,15 @@ func TestDependencyTargetIsTheHostAlone(t *testing.T) {
 		"user=ann password=pw-1 dbname=orders":                                           "pgx",
 		"{{secret.DB}}":                                                                  "pgx",
 		"":                                                                               "pgx",
+		// No part of a password is taken for a host.
+		"user=ann dbname=orders password=p@ssw0rd":                 "pgx",
+		"user=ann dbname=orders password='x host=ssw0rd'":          "pgx",
+		"user=ann password='p\\' host=ssw0rd' host=db1.shop.local": "db1.shop.local",
+		"user=ann password=p@ss host = 'db1.shop.local'":           "db1.shop.local",
+		"postgres:///orders?user=ann&password=p@ssw0rd":            "pgx",
+		"postgres:///orders?host=db1.shop.local&password=p@s":      "db1.shop.local",
+		"postgres://ann:p@ss@db1.shop.local/orders":                "db1.shop.local",
+		"ann:p@ssw0rd": "pgx",
 	} {
 		if got := dependencyTarget("pgx", dsn); got != want {
 			t.Errorf("%q: %q, want %q", dsn, got, want)

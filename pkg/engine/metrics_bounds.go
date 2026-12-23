@@ -298,3 +298,14 @@ func estimateMetricsSnapshotBytes(snapshot MetricsSnapshot) int {
 	}
 	return bytes
 }
+
+// DependencyMetricKey is what live metrics count a dependency under: its
+// target, and for a database named by its host the type as well, because an
+// HTTP service on the default port has the same name there.
+func DependencyMetricKey(dependencyType, target string) string {
+	target = strings.TrimSpace(target)
+	if dependencyType != "database" || target == "" || target == "sqlite" || target == "pgx" {
+		return target
+	}
+	return dependencyType + ":" + target
+}

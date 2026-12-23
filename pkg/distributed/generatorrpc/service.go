@@ -523,10 +523,12 @@ func (a *transactionWindowAggregate) addWithSLA(tx TransactionMetric, fleetSLAAc
 		}
 		transactionName = acc.name
 	}
-	if target := strings.TrimSpace(tx.DependencyTarget); target != "" {
-		acc := boundedWindowAccumulator(a.dependencies, target)
+	if key := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); key != "" {
+		acc := boundedWindowAccumulator(a.dependencies, key)
 		if acc.dependencyTarget == "" {
-			acc.dependencyTarget = acc.name
+			if acc.dependencyTarget = acc.name; acc.name == key {
+				acc.dependencyTarget = strings.TrimSpace(tx.DependencyTarget)
+			}
 		}
 		acc.add(tx)
 	}

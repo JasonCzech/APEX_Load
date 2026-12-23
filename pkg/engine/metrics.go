@@ -1251,7 +1251,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			recordDurationSample(actionDigests, actionDurationSum, actionName, r.Duration)
 			recordPhaseSample(actionPhases, actionName, r)
 
-			if dependencyTarget := strings.TrimSpace(r.DependencyTarget); dependencyTarget != "" {
+			if dependencyTarget := DependencyMetricKey(r.DependencyType, r.DependencyTarget); dependencyTarget != "" {
 				dependencyTarget = boundedDimensionKey(dependencyTarget, snap.ByDependencyTarget)
 				dm, ok := snap.ByDependencyTarget[dependencyTarget]
 				if !ok {

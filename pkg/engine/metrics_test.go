@@ -970,7 +970,12 @@ func TestMetricsCollector_ByDependencyTargetAggregatesLatencyAndTelemetry(t *tes
 			DependencyTarget: "search.example.test",
 			ServerTelemetry:  &protocol.ServerTelemetry{ServerProcessingMs: 30, TransferMs: 10},
 		},
+		// A database on the same host is a dependency of its own.
+		{ActionName: "SELECT", Success: true, Duration: time.Millisecond, DependencyType: "database", DependencyTarget: "api.example.test"},
 	}, time.Second)
+	if db := snap.ByDependencyTarget["database:api.example.test"]; db == nil || db.Count != 1 || db.DependencyType != "database" || db.DependencyTarget != "api.example.test" {
+		t.Fatalf("%#v", db)
+	}
 
 	dep := snap.ByDependencyTarget["api.example.test"]
 	if dep == nil {

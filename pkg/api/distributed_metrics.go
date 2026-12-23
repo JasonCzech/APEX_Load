@@ -851,7 +851,7 @@ func buildRawDistributedMetricFallbacks(transactions []generatorrpc.TransactionM
 		if name := strings.TrimSpace(tx.Name); name != "" {
 			boundedRawMetricAccumulator(transactionsByName, name).add(tx)
 		}
-		if target := strings.TrimSpace(tx.DependencyTarget); target != "" {
+		if target := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); target != "" {
 			boundedRawMetricAccumulator(dependenciesByName, target).add(tx)
 		}
 		if operation := strings.TrimSpace(tx.SOAPOperation); operation != "" {
@@ -1070,7 +1070,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 		}
 		mergeDistributedTransactionMetrics(metrics, tx)
 
-		if dependencyTarget := strings.TrimSpace(tx.DependencyTarget); dependencyTarget != "" {
+		if dependencyTarget := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); dependencyTarget != "" {
 			durationsByDependencyTarget[dependencyTarget] = append(durationsByDependencyTarget[dependencyTarget], tx.DurationMs)
 			dependencyMetrics := live.DependencyHealth[dependencyTarget]
 			if dependencyMetrics == nil {
@@ -1392,7 +1392,7 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 	errorBreakdown := make(map[string]int64)
 	for _, tx := range batch.Transactions {
 		mergeDistributedAggregateTransactionDetails(metricForAggregateSeries(live.Transactions, tx.Name), tx)
-		if dependencyTarget := strings.TrimSpace(tx.DependencyTarget); dependencyTarget != "" {
+		if dependencyTarget := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); dependencyTarget != "" {
 			mergeDistributedAggregateTransactionDetails(metricForAggregateSeries(live.DependencyHealth, dependencyTarget), tx)
 		}
 		if operation := strings.TrimSpace(tx.SOAPOperation); operation != "" {

@@ -789,13 +789,80 @@ var databaseHostPattern = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_.:-]*[a-z0-9_])
 
 // dependencyTarget is what results name as the database they reached: the DSN's
 // hosts, sorted and joined, never its user, password, port or path. It is the
-// driver when the DSN names none (SQLite) or not only plain hosts.
+// driver when the DSN names none (SQLite) or not only plain hosts. Only what
+// the DSN itself says is a host counts: a host guessed from the rest of it, as
+// an allowlist may, can be the end of a password.
 func dependencyTarget(driver, dsn string) string {
-	hosts, err := protocol.TargetDSNHosts(driver, dsn)
-	if err != nil || len(hosts) == 0 || slices.ContainsFunc(hosts, func(host string) bool { return len(host) > 253 || !databaseHostPattern.MatchString(host) }) {
+	var hosts []string
+	for _, addresses := range statedDSNHosts(dsn) {
+		for _, address := range strings.Split(addresses, ",") {
+			if strings.TrimSpace(address) == "" {
+				continue
+			}
+			host, err := protocol.TargetAddressHost(address)
+			if err != nil || len(host) > 253 || !databaseHostPattern.MatchString(host) {
+				return driver
+			}
+			hosts = append(hosts, host)
+		}
+	}
+	if len(hosts) == 0 {
 		return driver
 	}
-	return strings.Join(hosts, ",")
+	slices.Sort(hosts)
+	return strings.Join(slices.Compact(hosts), ",")
+}
+
+// statedDSNHosts are the hosts a PostgreSQL DSN names as such: a URL's
+// authority and host parameters, or a keyword DSN's host and hostaddr.
+func statedDSNHosts(dsn string) []string {
+	if strings.Contains(dsn, "{{") {
+		return nil
+	}
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		parsed, err := url.Parse(dsn)
+		if err != nil {
+			return nil
+		}
+		query := parsed.Query()
+		return slices.Concat([]string{parsed.Host}, query["host"], query["hostaddr"])
+	}
+	var hosts []string
+	for rest := strings.TrimSpace(dsn); rest != ""; rest = strings.TrimSpace(rest) {
+		key, after, found := strings.Cut(rest, "=")
+		if !found {
+			return nil
+		}
+		value, quoted := strings.CutPrefix(strings.TrimLeft(after, " \t\r\n"), "'")
+		var text strings.Builder
+		end, escaped, closed := len(value), false, !quoted
+		for i, r := range value {
+			if escaped {
+				escaped = false
+				text.WriteRune(r)
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if quoted && r == '\'' || !quoted && strings.ContainsRune(" \t\r\n", r) {
+				end, closed = i, true
+				break
+			}
+			text.WriteRune(r)
+		}
+		if !closed {
+			return nil
+		}
+		if rest = value[end:]; quoted {
+			rest = strings.TrimPrefix(rest, "'")
+		}
+		if key = strings.TrimSpace(key); key == "host" || key == "hostaddr" {
+			hosts = append(hosts, text.String())
+		}
+	}
+	return hosts
 }
 
 func normalizeDriver(driver string) string {
