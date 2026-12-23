@@ -1067,7 +1067,10 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 			a.expectedApp().opened()
 		}
 	}
-	return took, evidence
+	if commandReached(ctx, err) {
+		a.awaitAppOpening(ctx, time.Now())
+	}
+	return time.Since(started), evidence
 }
 
 // attachCrashCounts puts the watch and its running totals on the step's

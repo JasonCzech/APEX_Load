@@ -2,8 +2,10 @@ package appium
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -382,6 +384,9 @@ func executedAppControl(action *protocol.Action) (appControl, string) {
 	case "mobile: terminateApp", "mobile: killApp", "mobile: removeApp", "mobile: clearApp", "mobile: installApp", "mobile: setPermission", "mobile: resetPermission":
 		return appCloses, bundle
 	case "mobile: backgroundApp":
+		if comesBack(args["seconds"]) {
+			return appOpens, ""
+		}
 		return appHides, bundle
 	case "mobile: pressButton":
 		if name, _ := args["name"].(string); strings.EqualFold(strings.TrimSpace(name), "home") {
@@ -391,6 +396,32 @@ func executedAppControl(action *protocol.Action) (appControl, string) {
 		return simctlAppControl(args)
 	}
 	return appUntouched, ""
+}
+
+// comesBack reports the seconds of a mobile: backgroundApp after which the
+// driver brings the app back by itself: a number that is not negative, also
+// as {timeout: milliseconds}. For anything else, a number written as text
+// included, the app stays in the background.
+func comesBack(seconds any) bool {
+	if options, ok := seconds.(map[string]any); ok {
+		if text, isText := options["timeout"].(string); isText {
+			number, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+			return err == nil && number >= 0
+		}
+		seconds = options["timeout"]
+	}
+	switch number := seconds.(type) {
+	case float64:
+		return number >= 0
+	case int:
+		return number >= 0
+	case int64:
+		return number >= 0
+	case json.Number:
+		value, err := number.Float64()
+		return err == nil && value >= 0
+	}
+	return false
 }
 
 // mobileCommand is a script's command as the driver reads it: it takes any
@@ -423,6 +454,8 @@ func simctlAppControl(args map[string]any) (appControl, string) {
 	switch command {
 	case "launch":
 		return appOpens, named(0)
+	case "openurl":
+		return appOpens, ""
 	case "terminate", "uninstall":
 		return appCloses, named(0)
 	case "install":

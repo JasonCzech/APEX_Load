@@ -78,6 +78,8 @@ type fakeAppium struct {
 	// dropClicks is how many clicks are carried out and then get no answer:
 	// the connection closes, as when a hub resets it after the request.
 	dropClicks int
+	// dropActivate closes the connection of each activateApp unanswered.
+	dropActivate bool
 	// clickDelay holds every click's answer (the tap carried out first).
 	clickDelay time.Duration
 	// step tags the commands logged in events with the step the test is
@@ -361,6 +363,12 @@ func (f *fakeAppium) handler(t *testing.T) http.Handler {
 			reply(200, "3 results")
 		case f.launch != nil && r.Method == http.MethodPost && path == "/session/s1/execute/sync" && f.launch.handles(body):
 			status, value := f.launch.answer(body)
+			if f.dropActivate && body["script"] == "mobile: activateApp" {
+				if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+					_ = conn.Close()
+				}
+				return
+			}
 			if script := body["script"]; status == http.StatusOK && (script == "mobile: startActivity" || script == "mobile: activateApp") {
 				// A launch moves the screen too.
 				f.taps++

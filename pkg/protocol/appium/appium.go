@@ -648,9 +648,6 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 			result.DeviceLaunch = requested
 		}
 	}
-	if err == nil {
-		result.ExcludedTime += a.awaitAppOpening(ctx, action, timing.sent)
-	}
 	// Where the step's measured time starts: its command went out after the
 	// element lookup and any launch preparation.
 	noteSentOffset(result, timing.sent)
@@ -671,6 +668,11 @@ func (a *Appium) Execute(ctx context.Context, action *protocol.Action) (*protoco
 	// launch is not one: it is counted as a launch (result.DeviceLaunch).
 	// Nor is a step whose screen was there before its command.
 	result.DeviceTransition = mode != SettleNone && !(timing.readyBefore && err == nil) && !strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && timing.reached && (err == nil || ctx.Err() == nil)
+	if (commandErr == nil || timing.reached) && opensApp(action) && !errors.Is(err, errAppStopped) && !isSessionGone(err) {
+		// Also when the answer was lost or the wait for its screen failed:
+		// the next step may run all the same.
+		result.ExcludedTime += a.awaitAppOpening(ctx, timing.answered)
+	}
 	// Crash detection reads the device log in the gap after the step: its
 	// time is not the step's (Duration is already set) and is left out of
 	// the transactions around it, like the sample wait.
