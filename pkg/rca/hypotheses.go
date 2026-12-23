@@ -520,6 +520,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 		}
 	}
+	readyReplicas := map[string]Series{}
+	for _, s := range series {
+		if place := replicaPlace(s, graph); place != "" && measures(s) == signatures.KindReplicasReady {
+			readyReplicas[place] = s
+		}
+	}
 	named := newEntities(graph)
 	all := signatures.All()
 	merged := map[string]*Hypothesis{}
@@ -584,7 +590,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if walk.excludes(s.ID, evidence, connected) || providerEvent(evidence) && !connected {
+			if walk.excludes(s.ID, evidence, connected) || providerEvent(s, evidence) && !connected {
 				continue
 			}
 			available := ctx.Available[evidence]
@@ -658,7 +664,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				continue
 			}
 			connected := walker.connected(seriesNodes(s), reached)
-			if providerEvent(evidence) && !connected {
+			if providerEvent(s, evidence) && !connected {
 				// What happened to something else is said, not blamed.
 				if onsetOrder(a, symptom) != signatures.Follows {
 					unconnected.add(a)
@@ -728,8 +734,11 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				Order: onsetOrder(a, symptom), LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
 				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow,
 			})
-			if o := &ctx.Observations[len(ctx.Observations)-1]; connected && evidence == signatures.KindPayloadSize {
+			switch o := &ctx.Observations[len(ctx.Observations)-1]; {
+			case connected && evidence == signatures.KindPayloadSize:
 				o.DownloadMs, o.DownloadKnown = walk.downloadBefore(seriesNodes(s), ctx.Phase)
+			case evidence == signatures.KindReplicasDesired:
+				o.Replicas = replicaGap(s, a, symptom, readyReplicas[replicaPlace(s, graph)])
 			}
 		}
 		results := make(map[string]signatures.Result, len(all))
@@ -739,7 +748,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			results[sig.Name] = r
 			// What providers recorded as events, and how the generators fared,
 			// say little of what was measured of the system.
-			if r.Verdict != signatures.MissingEvidence && r.Verdict != signatures.NotApplicable && aboutSystem(sig.Name) {
+			if r.Verdict != signatures.MissingEvidence && r.Verdict != signatures.NotApplicable && aboutSystem(sig.Name) && sig.Name != signatures.DeploymentChange.Name {
 				measured++
 			}
 			if r.Verdict == signatures.Supported {

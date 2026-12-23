@@ -20,10 +20,10 @@ func TestEverySignatureHasPositiveContradictedAndMissingCases(t *testing.T) {
 		if direction == "" {
 			direction = Increase
 		}
-		available := map[string]Availability{indicator.Kind: {Any: true, Connected: true}}
+		available := availableFor(s, indicator.Kind)
 
 		positive := s.Judge(Context{Symptom: symptomFor(s), Available: available, Observations: []Observation{
-			{AnomalyID: "cause", Kind: indicator.Kind, Direction: direction, PeakZ: 8, Order: Precedes, Connected: true},
+			{AnomalyID: "cause", Kind: indicator.Kind, Direction: direction, PeakZ: 8, Order: Precedes, Connected: true, Replicas: &ReplicaGap{Short: true}},
 		}})
 		if positive.Verdict != Supported || len(positive.Supporting) != 1 || positive.Score <= 0 {
 			t.Errorf("%s positive: %+v", s.Name, positive)

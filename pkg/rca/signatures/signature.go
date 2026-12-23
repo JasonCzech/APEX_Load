@@ -27,7 +27,8 @@ import (
 // (metricsemantics) or an operator's decision before its name. It adds
 // cpu_throttling, whose evidence was CPU's before, disk_io_saturation,
 // network_loss, thread_exhaustion, cache_miss_storm, slow_query,
-// replication_lag and circuit_breaker.
+// replication_lag, circuit_breaker, node_pressure, autoscaling_lag and
+// deployment_change.
 const Version = "signatures.v7"
 
 // Evidence kinds: what a series measures.
@@ -77,6 +78,17 @@ const (
 	KindDBReplicationLag = "db_replication_lag"
 	// KindBreakerOpen is a circuit breaker letting no calls through.
 	KindBreakerOpen = "breaker_open"
+	// KindNodeCondition is a cluster node under pressure or not ready, and
+	// KindEviction pods a node evicted.
+	KindNodeCondition = "node_condition"
+	KindEviction      = "eviction"
+	// KindReplicasDesired is how many replicas a workload should have, and
+	// KindReplicasReady how many could serve.
+	KindReplicasDesired = "replicas_desired"
+	KindReplicasReady   = "replicas_ready"
+	// KindDeployEvent is a deployment, rollout or rollback, as a provider
+	// recorded it or as replicas not yet on the new version show it.
+	KindDeployEvent = "deploy_event"
 	// KindInferencePhaseTime is the prefill or decode part of an inference
 	// request, and KindGPUThermal a GPU's temperature or power: they describe
 	// what other kinds are evidence of.
@@ -171,6 +183,18 @@ type Observation struct {
 	// and else at least that.
 	DownloadMs    float64
 	DownloadKnown bool
+	// Replicas is how the replicas a KindReplicasDesired series wanted compare
+	// with those ready, nil when that was not measured.
+	Replicas *ReplicaGap
+}
+
+// ReplicaGap compares a workload's wanted replicas with its ready ones.
+type ReplicaGap struct {
+	// Short means fewer were ready than wanted as the symptom began.
+	Short bool
+	// ReadyFor is how long the symptom lasted once all were ready, 0 when
+	// they never were.
+	ReadyFor time.Duration
 }
 
 // Availability says whether any series measured a kind, and whether one
@@ -242,8 +266,13 @@ type Signature struct {
 	Name string
 	// Required evidence: at least one of these kinds must have been measured
 	// for the signature to be judged.
-	Required   []string
-	Indicators []Indicator
+	Required []string
+	// RequiresAll says every one of them must have been.
+	RequiresAll bool
+	Indicators  []Indicator
+	// Refuses says why an observation of an indicator is no support after all,
+	// "" when it is, and whether that is only for want of evidence.
+	Refuses func(Observation) (reason string, unknown bool)
 	// Principal, when set, is the indicator kind the others only add to: while
 	// it has not risen in time they support nothing.
 	Principal string
@@ -327,7 +356,7 @@ const (
 
 // NoteUnderWay explains support from an InWindow indicator that began after
 // the symptom.
-const NoteUnderWay = "crashes during a symptom already under way: they began after its onset, so they are weak evidence of its cause"
+const NoteUnderWay = "it happened during a symptom already under way: it began after its onset, so it is weak evidence of its cause"
 
 // Judge decides a signature for one symptom: missing evidence when none of
 // its required kinds was measured; supported when indicators moved in the
@@ -348,16 +377,20 @@ func (s Signature) Judge(ctx Context) Result {
 	for _, kind := range s.Required {
 		if ctx.Available[kind].Any {
 			measured = true
+		} else {
+			r.Missing = append(r.Missing, kind)
 		}
 	}
-	if !measured {
-		r.Verdict, r.Missing = MissingEvidence, append([]string{}, s.Required...)
+	if !measured || s.RequiresAll && len(r.Missing) > 0 {
+		r.Verdict = MissingEvidence
 		return r
 	}
+	r.Missing = nil
 	led := s.Principal == "" || slices.ContainsFunc(ctx.Observations, func(o Observation) bool {
 		return o.Kind == s.Principal && o.Order != Follows && s.indicates(o)
 	})
 	moved := map[string]bool{}
+	refused, unknown := []string{}, map[string]bool{}
 	var support, late []contribution
 	// After-onset (InWindow) support is weak and, however many series give
 	// it (one per device), adds at most what one unordered observation
@@ -369,6 +402,15 @@ func (s Signature) Judge(ctx Context) Result {
 			continue
 		}
 		moved[o.Kind] = true
+		if s.Refuses != nil {
+			if reason, lacking := s.Refuses(o); reason != "" {
+				refused = append(refused, reason)
+				if lacking {
+					unknown[o.Kind] = true
+				}
+				continue
+			}
+		}
 		if o.Order == Follows && s.InWindow {
 			r.Supporting = append(r.Supporting, o)
 			underWay += Weight(o) * weightFollowsInWindow
@@ -401,6 +443,13 @@ func (s Signature) Judge(ctx Context) Result {
 	// pressure beside it. It stayed flat only if it was judged through the
 	// window and had not already moved.
 	explained := false
+	if len(r.Supporting) == 0 {
+		r.Reasons = append(r.Reasons, refused...)
+		explained = len(refused) > 0 && len(unknown) == 0
+		for kind := range unknown {
+			r.Unjudged = append(r.Unjudged, kind)
+		}
+	}
 	for _, indicator := range s.Indicators {
 		available := ctx.Available[indicator.Kind]
 		if s.Principal != "" && indicator.Kind != s.Principal {
@@ -552,6 +601,7 @@ func All() []Signature {
 		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator, BrokerBacklog,
 		CPUThrottling, DiskIOSaturation, NetworkLoss, ThreadExhaustion,
 		CacheMissStorm, SlowQuery, ReplicationLag, CircuitBreaker,
+		NodePressure, AutoscalingLag, DeploymentChange,
 	}
 }
 

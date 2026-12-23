@@ -34,6 +34,8 @@ var classifiers = []struct {
 	{KindInferenceQueue, nil, []string{"num_requests_waiting", "request_queue_time", "inference_queue"}},
 	{KindRateLimit, []string{"ratelimit", "throttled", "429"}, []string{"rate_limit", "ptu_utilization", "provisioned_managed_utilization"}},
 	{KindGC, []string{"gc", "garbage"}, []string{"suspension_time", "collection_time"}},
+	{KindDeployEvent, []string{"rollout", "rollouts"}, []string{"deployment_event", "deploy_event"}},
+	{KindNodeCondition, nil, []string{"node_condition", "node_status_condition", "node_not_ready"}},
 	{KindScaling, []string{"replica", "replicas", "restart", "restarts", "oom", "coldstart", "scaling"}, []string{"cold_start", "oom_kill"}},
 	// After scaling, so a pod's restarts and OOM kills stay scaling.
 	{KindAppCrash, []string{"crash", "crashes", "crashed", "anr", "anrs"}, []string{"app_crash", "app_crashes", "app_not_responding", "not_responding"}},
@@ -178,6 +180,7 @@ var (
 	cacheTokens       = []string{"cache"}
 	messagingTokens   = []string{"consumer", "consumergroup", "kafka", "record", "records", "offset", "topic", "queue", "subscription", "message", "messages"}
 	replicationTokens = []string{"replication", "replica", "replicas"}
+	replicaTokens     = []string{"replica", "replicas"}
 	shareTokens       = []string{"ratio", "rate", "percent", "percentage", "pct"}
 	durationTokens    = []string{"time", "seconds", "duration"}
 	// inverseTokens mark a measure of what is left, which worsens as it
@@ -217,6 +220,13 @@ func preclassify(n tokenized) (string, bool) {
 		return KindDBReplicationLag, true
 	case n.has("_seconds_behind_master_") || n.has("_seconds_behind_source_") || n.has("_replication_delay_"):
 		return KindDBReplicationLag, true
+	case n.any(replicaTokens) && n.set["desired"]:
+		return KindReplicasDesired, true
+	case n.any(replicaTokens) && n.any([]string{"available", "ready"}):
+		return KindReplicasReady, true
+	case n.any([]string{"eviction", "evictions", "evicted"}) && n.any([]string{"pod", "pods", "node", "kubelet"}):
+		// A cache evicts too.
+		return KindEviction, true
 	case n.set["cache"] && n.set["hit"] && n.any(shareTokens) && !n.set["prefix"]:
 		// A count of hits follows the load, and a model server's prefix cache
 		// is no store's.
@@ -334,10 +344,11 @@ func Fingerprint() string {
 		InWindow            bool
 		Ceiling, Reason     string
 		Principal           string
+		RequiresAll         bool
 	}
 	var set []described
 	for _, s := range All() {
-		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal})
+		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll})
 	}
 	// The classifier table's fields are unexported, which JSON would skip.
 	type keywords struct {
@@ -348,14 +359,14 @@ func Fingerprint() string {
 	for _, c := range classifiers {
 		table = append(table, keywords{c.kind, c.tokens, c.phrases})
 	}
-	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators}
+	weights := []float64{weightUnconnected, weightUnordered, penaltyFollows, penaltyFlat, penaltyFlatLoose, penaltyAgainst, bonusLoadStep, bonusPhase, penaltyPhase, weightFollowsInWindow, supportDecay, weightZCap, bonusErrorClass, penaltyHealthyGenerators, replicasReadyLong.Seconds()}
 	body, _ := json.Marshal(struct {
 		Version     string
 		Signatures  []described
 		Classifiers []keywords
 		Rules       [][]string
 		Weights     []float64
-	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, shareTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights})
+	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, replicaTokens, shareTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:6])
 }

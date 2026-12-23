@@ -7,7 +7,7 @@ var CPUThrottling = Signature{
 	Required:      []string{KindCPUThrottle},
 	Indicators:    []Indicator{{KindCPUThrottle, Increase}},
 	Symptoms:      symptomsOfService,
-	Competing:     []string{"resource_pressure"},
+	Competing:     []string{"resource_pressure", "autoscaling_lag"},
 	Falsification: "This is wrong if raising the CPU limit leaves latency unchanged.",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},
 	Extra: func(ctx Context, r *Result) {

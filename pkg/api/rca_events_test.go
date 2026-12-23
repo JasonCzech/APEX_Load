@@ -12,6 +12,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/dynatrace"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -305,6 +306,24 @@ func TestRCAErrorLogsWithoutADocumentCountOnce(t *testing.T) {
 		}
 		if total != c.want || e.repeated != len(c.logs)-int(c.want) {
 			t.Errorf("%s: %v events, %d repeated", name, total, e.repeated)
+		}
+	}
+}
+
+// A deployment a provider recorded measures the evidence of its own cause;
+// other changes stay events.
+func TestRCADeploymentEventsAreTheirOwnEvidence(t *testing.T) {
+	e := eventCollector(RunMonitorCoverage{SourceID: "dt"})
+	for i, eventType := range []string{"CUSTOM_DEPLOYMENT", "SERVICE_ROLLBACK", "PROCESS_RESTART", "CUSTOM_ALERT"} {
+		d := problemAt(fmt.Sprintf("e%d", i), 1200, "SERVICE-1")
+		d.Kind, d.Properties = "event", map[string]string{"event_type": eventType}
+		e.add("dt", d)
+	}
+	series, _ := e.series(-1)
+	got := seriesByID(series)
+	for kind, measures := range map[string]string{"deployment": signatures.KindDeployEvent, "change_event": signatures.KindProviderEvent, "event": signatures.KindProviderEvent} {
+		if s := got["event/dt/SERVICE-1/"+kind]; s.Measures != measures {
+			t.Errorf("%s measures %q: %+v", kind, s.Measures, series)
 		}
 	}
 }

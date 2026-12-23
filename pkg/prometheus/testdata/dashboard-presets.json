@@ -406,6 +406,73 @@
     "max_sample_age_seconds": 90
   },
   {
+    "id": "deployment_replicas_desired",
+    "name": "deployment_replicas_desired",
+    "expression": "sum by (namespace, deployment) (kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"})",
+    "unit": "replicas",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace, deployment) (timestamp(kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "deployment_rollout_percent",
+    "name": "deployment_rollout_percent",
+    "expression": "100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}) / sum by (namespace, deployment) (kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), 0)",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace, deployment) (label_replace(timestamp(kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "node_condition_pressure",
+    "name": "node_condition_pressure",
+    "expression": "100 * max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=~\"MemoryPressure|DiskPressure|PIDPressure\",status=\"true\"})",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "node"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (node) (timestamp(kube_node_status_condition{job=\"kube-state-metrics\",condition=~\"MemoryPressure|DiskPressure|PIDPressure\",status=\"true\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "node_condition_not_ready",
+    "name": "node_condition_not_ready",
+    "expression": "100 * (1 - max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\"}))",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "node"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (node) (timestamp(kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "pod_evicted_percent",
+    "name": "pod_evicted_percent",
+    "expression": "100 * avg by (namespace) (kube_pod_status_reason{job=\"kube-state-metrics\",namespace=\"checkout\",reason=\"Evicted\"})",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace) (timestamp(kube_pod_status_reason{job=\"kube-state-metrics\",namespace=\"checkout\",reason=\"Evicted\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
     "id": "hpa_desired_replicas",
     "name": "hpa_desired_replicas",
     "expression": "max by (namespace, horizontalpodautoscaler) (kube_horizontalpodautoscaler_status_desired_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"})",

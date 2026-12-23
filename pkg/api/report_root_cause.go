@@ -858,6 +858,7 @@ func rcaEvidenceText(ref rca.EvidenceRef) string {
 }
 
 var rcaSignatureTitles = map[string]string{
+	"autoscaling_lag":     "Autoscaling lag",
 	"cache_miss_storm":    "Cache misses",
 	"circuit_breaker":     "Circuit breaker open",
 	"cold_start":          "Cold start",
@@ -865,6 +866,7 @@ var rcaSignatureTitles = map[string]string{
 	"cpu_throttling":      "CPU throttling",
 	"database_wait":       "Database wait",
 	"dead_letters":        "Dead letters",
+	"deployment_change":   "Deployment",
 	"device_app_crash":    "App crash on device",
 	"disk_io_saturation":  "Disk saturation",
 	"downstream_errors":   "Failing dependency",
@@ -873,6 +875,7 @@ var rcaSignatureTitles = map[string]string{
 	"garbage_collection":  "Garbage collection",
 	"network_loss":        "Packet loss",
 	"network_phase":       "Network phase delay",
+	"node_pressure":       "Node pressure",
 	"pool_exhaustion":     "Pool exhaustion",
 	"provider_event":      "Provider event",
 	"load_generator":      "Load generator",
@@ -944,6 +947,7 @@ var rcaMetricTitles = map[string]string{
 	"alert":                     "firing alerts",
 	"alert_pending":             "pending alerts",
 	"target_down":               "targets down",
+	"deployment":                "deployments",
 	"change_event":              "changes",
 	"event":                     "events",
 	"error_log":                 "error logs",

@@ -41,6 +41,7 @@ var (
 	readingHost       = map[string]string{"job": "payments", "instance": "10.0.0.7:9100"}
 	readingPod        = map[string]string{"namespace": "shop", "pod": "payments-7d9f8b6c5d-x2x4z"}
 	readingDatabase   = map[string]string{"job": "payments", "instance": "10.0.0.7:9187", "datname": "orders"}
+	readingNode       = map[string]string{"node": "node-a"}
 	readingDeployment = map[string]string{"namespace": "shop", "deployment": "payments"}
 )
 
@@ -54,7 +55,14 @@ var shippedReadings = map[string][]presetReading{
 	"slow_query":         {{"postgres_statement_time_ms", readingDatabase, 4, 300}, {"mysql_statement_time_ms", readingHost, 4, 300}},
 	"replication_lag":    {{"postgres_replication_lag_seconds", readingHost, 0.1, 40}, {"mysql_replication_lag_seconds", readingHost, 0, 40}},
 	"circuit_breaker":    {{"circuit_breaker_open_percent", map[string]string{"job": "payments", "instance": "10.0.0.7:9100", "name": "bank"}, 0, 100}},
+	"node_pressure":      {{"node_condition_pressure", readingNode, 0, 100}, {"node_condition_not_ready", readingNode, 0, 100}, {"pod_evicted_percent", map[string]string{"namespace": "shop"}, 0, 20}},
+	"autoscaling_lag":    {{"deployment_replicas_desired", readingDeployment, 2, 6}},
+	"deployment_change":  {{"deployment_rollout_percent", readingDeployment, 0, 75}},
 }
+
+// shippedBeside are what a signature needs measured beside each reading, and
+// which did not change.
+var shippedBeside = map[string][]presetReading{"autoscaling_lag": {{"deployment_replicas_available", readingDeployment, 2, 2}}}
 
 // failingSteps are the checkout's with its payment slower and failing
 // from 200 s.
@@ -113,7 +121,7 @@ func TestRCAShippedPresetsFeedTheirSignatures(t *testing.T) {
 			// A run too short to call a metric steady can still see one improve.
 			all = append(all, presetReading{reading.preset, reading.labels, reading.bad, reading.good})
 			t.Run(fmt.Sprintf("%s from %s", signature, reading.preset), func(t *testing.T) {
-				a := shippedCheckout(t, steps, reading)
+				a := shippedCheckout(t, steps, append([]presetReading{reading}, shippedBeside[signature]...)...)
 				want := rca.ConfidenceHigh
 				if signature == "slow_query" {
 					// Without the database's waits it may be one of them.
@@ -124,6 +132,9 @@ func TestRCAShippedPresetsFeedTheirSignatures(t *testing.T) {
 				}
 			})
 		}
+	}
+	for _, beside := range shippedBeside {
+		all = append(all, beside...)
 	}
 	better, unwatched := shippedCheckout(t, steps, all...), shippedCheckout(t, steps)
 	for signature := range shippedReadings {

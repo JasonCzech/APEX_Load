@@ -525,9 +525,11 @@ evidence.
 - **Provider event series.** What the monitoring providers recorded as
   happening (`monitor_diagnostics.v1.jsonl`, now part of the evidence digest)
   becomes `event/<source>/<entity>/<kind>` series (`pkg/api/rca_events.go`,
-  unit `events`, evidence kind `provider_event`), one per set of entities an
+  unit `events`, evidence kind `provider_event`, or `deploy_event` for a
+  deployment), one per set of entities an
   event names: `problem` (Dynatrace problems), `alert` (Prometheus alerts that
-  fired), `target_down`, `change_event` (events whose type names a deployment,
+  fired), `target_down`, `deployment` (events whose type names a deployment, rollout or
+  rollback), `change_event` (whose type names a
   configuration, scaling or restart), `event` (any other) and `error_log`
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
@@ -964,8 +966,11 @@ errors, or falling throughput, on a transaction or action series.
   ratio (`cache_hit`, worse as it falls; a count of hits is none), a
   database's statement time and replication lag (`db_query_time`,
   `db_replication_lag`; a broker's replicas are neither), an open circuit
-  breaker (`breaker_open`), consumer lag,
-  rebalances, dead letters, retries, scaling (replicas, restarts, OOM kills,
+  breaker (`breaker_open`), a node under pressure or not ready
+  (`node_condition`), pods evicted (`eviction`), replicas wanted and ready
+  (`replicas_desired`, `replicas_ready`), deployments (`deploy_event`), consumer
+  lag,
+  rebalances, dead letters, retries, scaling (other replica counts, restarts, OOM kills,
   cold starts), database wait, LLM inference signals (KV cache usage, GPU compute/tensor/HBM utilization, inference queue depth/time, KV-cache preemption, rate-limit throttling), app crashes (`app_crash`: crash,
   crashes, crashed, ANR, not responding; after scaling, so a pod's restarts
   stay scaling), and the queue depth, arrival rate and
@@ -1032,7 +1037,7 @@ errors, or falling throughput, on a transaction or action series.
   symptom, its strongest burst at or before the onset, else its strongest
   after it; a burst at or before the onset is full support, one only after
   it is weak support (0.3 of the weight, keeping its `follows` order, with
-  the reason "crashes during a symptom already under way") rather than a
+  the reason "it happened during a symptom already under way") rather than a
   contradiction, and all such support together, however many devices give
   it, adds at most one unordered observation's weight; a hypothesis whose
   evidence all began after the symptom's onset is `low` confidence;
@@ -1092,6 +1097,33 @@ errors, or falling throughput, on a transaction or action series.
   `mysql_statement_time_ms`, `mysql_row_lock_waits` (the waits that tell a
   MySQL `slow_query` apart), `postgres_replication_lag_seconds`,
   `mysql_replication_lag_seconds` and `circuit_breaker_open_percent`.
+- **Nodes, scaling and deployments.** Each explains latency, errors and
+  throughput, and also feeds a symptom already under way: evidence that only
+  began after the onset is weak support, as a device's crash is, and `low`.
+  - `node_pressure`: a node reported memory, disk or process ID pressure or was
+    not ready, or pods were evicted. Competes with `resource_pressure` and
+    `cold_start`; wrong if affected pods ran on other nodes.
+  - `autoscaling_lag`: the replicas a workload wanted rose, and over 10% of
+    them were not ready as the symptom began (or as they were wanted, if
+    later). It needs both counts of the same workload from the same source: an
+    autoscaler's own wanted count names no workload, so it is not enough. All
+    ready then is a reason against it. A symptom that lasted over five minutes
+    more once they were ready costs it 0.5 and keeps it from `high`. Competes
+    with `cpu_throttling` and `cold_start`; wrong if latency stayed high once
+    replicas were ready. Both counts still are evidence of a `cold_start`.
+  - `deployment_change`: a provider's `deployment` event (Dynatrace), or a
+    Kubernetes rollout, on what the symptom depends on. An event on something
+    else is only named in `provider_events_unconnected`. A deployment event is
+    a cause of its own, so it no longer adds to another signature as other
+    provider events do, and like them it says nothing of what else was
+    measured (`insufficient_evidence` stays). Competes with `cold_start`; wrong
+    if the previous version shows the same symptom.
+
+  Their presets are `node_condition_pressure` and `node_condition_not_ready`
+  (cluster-wide: they leave out the namespace), `pod_evicted_percent`,
+  `deployment_replicas_desired` with `deployment_replicas_available`, and
+  `deployment_rollout_percent` (the replicas not yet on the newest version; a
+  rollout that ends between two scrapes is not seen).
 - **Phase attribution.** A latency symptom (TTFT and TPOT included) on a
   business transaction also reads that
   transaction's time anatomy from the archive report: where its P95 tail's
@@ -1109,11 +1141,12 @@ errors, or falling throughput, on a transaction or action series.
   contradicted signature into a hypothesis, and is cited as `time_anatomy`
   supporting evidence, with the transaction and numbers in the confidence
   reasons: download for `payload_growth`, connect for `network_phase` and `pool_exhaustion` (a client pool,
-  SNAT or port exhaustion), DNS and TLS for `network_phase`, connect, TLS and
+  SNAT or port exhaustion) and `node_pressure`, DNS and TLS for `network_phase`, connect, TLS and
   download for `network_loss`, server for
   `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`,
   `pool_exhaustion`, `cpu_throttling`, `disk_io_saturation`,
-  `thread_exhaustion`, `cache_miss_storm`, `slow_query` and `replication_lag`,
+  `thread_exhaustion`, `cache_miss_storm`, `slow_query`, `replication_lag`,
+  `node_pressure`, `autoscaling_lag` and `deployment_change`,
   and TLS for `resource_pressure` (handshake CPU) only
   when the baseline comparison shows more full handshakes (reuse down or TLS
   observed on more requests by 10 points or more). A change dominated by a
@@ -1175,7 +1208,7 @@ errors, or falling throughput, on a transaction or action series.
   An auto-stop is a consequence of a symptom and the controller's route latency
   probe is not the generators', so neither is a cause.
 - **Provider events.** `provider_event` explains every service symptom by a
-  problem, alert, change, target down or burst of error logs on something the
+  problem, alert, change other than a deployment, target down or burst of error logs on something the
   symptom depends on. It says that something happened, not what, so it is
   `medium` at most and never ranks as the cause behind a dependency. An event
   leads only when it started within the lead margin; one that began after the

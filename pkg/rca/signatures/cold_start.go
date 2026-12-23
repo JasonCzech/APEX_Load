@@ -8,8 +8,8 @@ const bonusLoadStep = 0.5
 // step fits it better.
 var ColdStart = Signature{
 	Name:          "cold_start",
-	Required:      []string{KindScaling},
-	Indicators:    []Indicator{{KindScaling, ""}},
+	Required:      []string{KindScaling, KindReplicasDesired, KindReplicasReady},
+	Indicators:    []Indicator{{KindScaling, ""}, {KindReplicasDesired, ""}, {KindReplicasReady, ""}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"resource_pressure"},
 	Falsification: "replica counts, restarts and kills stay constant through the window",

@@ -15,6 +15,18 @@ func symptomFor(s Signature) Observation {
 	return symptom
 }
 
+// availableFor is that kind measured, beside the others a signature that needs
+// all of its kinds must have.
+func availableFor(s Signature, kind string) map[string]Availability {
+	out := map[string]Availability{kind: {Any: true, Connected: true}}
+	for _, other := range s.Required {
+		if s.RequiresAll {
+			out[other] = Availability{Any: true, Connected: true}
+		}
+	}
+	return out
+}
+
 // typedCauses are the signatures on kinds a metric declares, with each kind
 // that alone supports them.
 var typedCauses = map[string]struct {
@@ -29,6 +41,9 @@ var typedCauses = map[string]struct {
 	"slow_query":         {SlowQuery, []string{KindDBQueryTime}},
 	"replication_lag":    {ReplicationLag, []string{KindDBReplicationLag}},
 	"circuit_breaker":    {CircuitBreaker, []string{KindBreakerOpen}},
+	"node_pressure":      {NodePressure, []string{KindNodeCondition, KindEviction}},
+	"autoscaling_lag":    {AutoscalingLag, []string{KindReplicasDesired}},
+	"deployment_change":  {DeploymentChange, []string{KindDeployEvent}},
 }
 
 func TestTypedCauses(t *testing.T) {
@@ -43,11 +58,11 @@ func TestTypedCauses(t *testing.T) {
 			}
 		}
 		for _, kind := range tc.kinds {
-			available := map[string]Availability{kind: {Any: true, Connected: true}}
+			available := availableFor(s, kind)
 			judge := func(direction, order string) Result {
 				ctx := Context{Symptom: symptomFor(s), Available: available}
 				if direction != "" {
-					ctx.Observations = []Observation{{AnomalyID: "cause", Kind: kind, Direction: direction, PeakZ: 8, Order: order, Connected: true}}
+					ctx.Observations = []Observation{{AnomalyID: "cause", Kind: kind, Direction: direction, PeakZ: 8, Order: order, Connected: true, Replicas: &ReplicaGap{Short: true}}}
 				}
 				return s.Judge(ctx)
 			}
@@ -60,8 +75,9 @@ func TestTypedCauses(t *testing.T) {
 			if r := judge(Decrease, Precedes); r.Verdict != Contradicted {
 				t.Errorf("%s on a better %s: %+v", name, kind, r)
 			}
-			if r := judge(Increase, Follows); r.Verdict == Supported && !s.InWindow {
-				t.Errorf("%s on a later %s: %+v", name, kind, r)
+			before, later := judge(Increase, Unordered), judge(Increase, Follows)
+			if (later.Verdict == Supported) != s.InWindow || later.Score >= before.Score || slices.Contains(later.Notes, NoteUnderWay) != s.InWindow {
+				t.Errorf("%s on a later %s: %+v", name, kind, later)
 			}
 		}
 		if r := s.Judge(Context{Symptom: symptomFor(s), Available: map[string]Availability{}}); r.Verdict != MissingEvidence || len(r.Missing) != len(s.Required) {
@@ -114,5 +130,34 @@ func TestSlowQueryBesideWaits(t *testing.T) {
 func TestCircuitBreakerExplainsOnlyErrors(t *testing.T) {
 	if r := CircuitBreaker.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindBreakerOpen: {Any: true}}}); r.Verdict != NotApplicable {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// Replicas wanted are a cause only while too few are ready.
+func TestAutoscalingLagNeedsTheReadyReplicas(t *testing.T) {
+	judge := func(available map[string]Availability, gap *ReplicaGap) Result {
+		return AutoscalingLag.Judge(Context{Symptom: latencySymptom(), Available: available,
+			Observations: []Observation{{Series: "wanted", Kind: KindReplicasDesired, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true, Replicas: gap}}})
+	}
+	both := availableFor(AutoscalingLag, KindReplicasDesired)
+	short := judge(both, &ReplicaGap{Short: true})
+	if short.Verdict != Supported || len(short.Reasons) != 0 {
+		t.Errorf("short: %+v", short)
+	}
+	if r := judge(both, &ReplicaGap{}); r.Verdict != Contradicted || !strings.Contains(strings.Join(r.Reasons, " "), "were ready when the symptom began") {
+		t.Errorf("all ready: %+v", r)
+	}
+	if r := judge(both, nil); r.Verdict != MissingEvidence || len(r.Reasons) != 1 {
+		t.Errorf("another workload's ready replicas: %+v", r)
+	}
+	if r := judge(map[string]Availability{KindReplicasDesired: {Any: true, Connected: true}}, nil); r.Verdict != MissingEvidence || !slices.Equal(r.Missing, []string{KindReplicasReady}) {
+		t.Errorf("ready replicas not measured: %+v", r)
+	}
+	if r := judge(both, &ReplicaGap{Short: true, ReadyFor: 2 * replicasReadyLong}); r.Verdict != Supported || r.Score >= short.Score || len(r.Reasons) != 1 {
+		t.Errorf("the symptom outlasted it: %+v", r)
+	}
+	// They still tell a cold start.
+	if r := ColdStart.Judge(Context{Symptom: latencySymptom(), Available: both, Observations: []Observation{{Kind: KindReplicasReady, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}}}); r.Verdict != Supported {
+		t.Errorf("cold start: %+v", r)
 	}
 }

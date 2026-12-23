@@ -16,7 +16,8 @@ it('requires discovered dependencies and an explicit safe application scope', ()
 it('scopes all presets and retains approved labels, units and conservative freshness expressions', () => {
   for (const preset of prometheusPresets) {
     const query = buildPrometheusPreset(preset, { job: 'checkout', namespace: 'production' })!
-    expect(query.expression).toContain('job="checkout",namespace="production"')
+    expect(query.expression).toContain(preset.clusterWide ? 'job="checkout"' : 'job="checkout",namespace="production"')
+    if (preset.clusterWide) expect(query.expression).not.toContain('namespace')
     expect(query.unit).toBeTruthy()
     expect(query.allowed_labels.length).toBeGreaterThan(0)
     expect(query.freshness_expression).toContain('min by (')
@@ -70,4 +71,13 @@ it('measures databases, caches and circuit breakers by what changes when they go
   expect(statements.unit).toBe('ms')
   expect(statements.freshness_expression).toContain('timestamp(pg_stat_statements_calls_total{job="orders"})')
   expect(built('circuit_breaker_open_percent').expression).toBe('100 * max by (job, instance, name) (resilience4j_circuitbreaker_state{job="orders",state="open"})')
+})
+
+it('leaves the namespace out of what is measured per cluster node, and shows rollouts', () => {
+  const built = (id: string, namespace?: string) => buildPrometheusPreset(prometheusPresets.find(preset => preset.id === id)!, { job: 'kube-state-metrics', namespace })
+  expect(built('node_condition_pressure', 'checkout')).toEqual(built('node_condition_pressure'))
+  expect(built('node_condition_pressure')!.expression).toBe('100 * max by (node) (kube_node_status_condition{job="kube-state-metrics",condition=~"MemoryPressure|DiskPressure|PIDPressure",status="true"})')
+  expect(built('deployment_rollout_percent')).toBeUndefined()
+  expect(built('deployment_rollout_percent', 'checkout')!.expression).toBe('100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job="kube-state-metrics",namespace="checkout"}) / sum by (namespace, deployment) (kube_deployment_spec_replicas{job="kube-state-metrics",namespace="checkout"}), 0)')
+  expect(built('pod_evicted_percent', 'checkout')!.allowed_labels).toEqual(['namespace'])
 })

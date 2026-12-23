@@ -33,13 +33,14 @@ const (
 	eventProblem      = "problem"
 	eventAlert        = "alert"
 	eventTargetDown   = "target_down"
+	eventDeployment   = "deployment"
 	eventChange       = "change_event"
 	eventOther        = "event"
 	eventErrorLog     = "error_log"
 	eventAlertPending = "alert_pending"
 )
 
-var eventKindOrder = []string{eventProblem, eventAlert, eventTargetDown, eventChange, eventOther, eventErrorLog, eventAlertPending}
+var eventKindOrder = []string{eventProblem, eventAlert, eventTargetDown, eventDeployment, eventChange, eventOther, eventErrorLog, eventAlertPending}
 
 // Bounds on reading a run's diagnostics; variables so tests can reach them.
 var (
@@ -240,11 +241,17 @@ func eventFaultStarts(d monitorprovider.Diagnostic) []time.Time {
 	return out
 }
 
-// eventChangeKind tells a provider event about a change (a deployment, a
-// configuration change, a restart) from one about anything else.
+// eventChangeKind tells a provider event about a deployment, and one about
+// another change (a configuration change, a restart), from one about anything
+// else.
 func eventChangeKind(eventType string) string {
 	kind := strings.ToUpper(eventType)
-	for _, word := range []string{"DEPLOY", "CONFIG", "CHANGE", "RESTART", "UPDATE", "UPGRADE", "SCAL", "ROLLOUT", "ROLLBACK"} {
+	for _, word := range []string{"DEPLOY", "ROLLOUT", "ROLLBACK"} {
+		if strings.Contains(kind, word) {
+			return eventDeployment
+		}
+	}
+	for _, word := range []string{"CONFIG", "CHANGE", "RESTART", "UPDATE", "UPGRADE", "SCAL"} {
 		if strings.Contains(kind, word) {
 			return eventChange
 		}
@@ -624,6 +631,8 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 			s.Events, s.Observation = rca.EventsNoisy, rca.ObservationInterval
 		case eventTargetDown:
 			s.ClockUncertainty = rca.EventPollUncertainty
+		case eventDeployment:
+			s.Measures = signatures.KindDeployEvent
 		case eventAlertPending:
 			s.Role = rca.RoleDetail
 		}
