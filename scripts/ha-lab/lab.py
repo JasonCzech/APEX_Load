@@ -3,6 +3,7 @@
 
   lab.py init      generate fresh secrets into the git-ignored state directory
   lab.py build     build the controller, generator and tools images from this checkout
+                   (APEXLOAD_BUILD_* mirror settings: deployments/ARTIFACTORY_BUILDS.md)
   lab.py up        start a clean stack and wait until one controller is the admitted leader
   lab.py down      remove every lab container, network and volume
   lab.py status    print the lease row and each controller's view
@@ -25,6 +26,9 @@ from pathlib import Path
 
 import halab
 from halab import LabError
+
+sys.path.insert(0, str(halab.REPO / "scripts" / "docker"))
+import mirror_args  # noqa: E402
 
 BUILD_DIR = halab.STATE_DIR / "build"
 
@@ -132,9 +136,12 @@ def build() -> None:
         copy.write_bytes(dockerfile.read_bytes())  # verbatim copy of the checkout's Dockerfile
         (BUILD_DIR / f"Dockerfile.{binary}.dockerignore").write_text(ignore, encoding="utf-8")
         print(f"building {image} from {dockerfile.name} ...", flush=True)
-        subprocess.run(["docker", "build", "--build-arg", f"BINARY={binary}", "--build-arg", "VERSION=halab",
+        subprocess.run(["docker", "build", *mirror_args.mirror_args(),
+                        "--build-arg", f"BINARY={binary}", "--build-arg", "VERSION=halab",
                         "--build-arg", f"COMMIT={sha}", "-t", image, "-f", str(copy), str(halab.REPO)], check=True)
-    subprocess.run(["docker", "build", "-t", halab.TOOLS_IMAGE, str(halab.LAB_DIR / "tools")], check=True)
+    subprocess.run(["docker", "build", *mirror_args.mirror_args(),
+                    "--build-context", f"mirror={halab.REPO / 'scripts' / 'docker'}",
+                    "-t", halab.TOOLS_IMAGE, str(halab.LAB_DIR / "tools")], check=True)
     # apexctl for the CI exit-code scenario (J2); a host binary, not an image.
     (halab.STATE_DIR / "bin").mkdir(exist_ok=True)
     subprocess.run(["go", "build", "-o", str(halab.STATE_DIR / "bin" / "apexctl"), "./cmd/apexctl"], cwd=halab.REPO, check=True)

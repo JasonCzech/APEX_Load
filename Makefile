@@ -156,34 +156,45 @@ clean:
 	rm -rf bin/ coverage.out coverage.html
 
 # Optional Artifactory / private-mirror build settings (see deployments/ARTIFACTORY_BUILDS.md).
+# Each is the variable APEXLOAD_BUILD_<name>, on the command line or exported.
+# make does not read the .env file that docker compose reads.
+# The bare names are not read: a shell that exports GOPROXY or
+# NPM_CONFIG_REGISTRY for other work must not change what an image is built from.
 comma := ,
 squote := '
+MIRROR_BUILD_ARGS := BASE_REGISTRY GOPROXY GOSUMDB NPM_CONFIG_REGISTRY APK_MIRROR APT_MIRROR APT_SECURITY_MIRROR PLAYWRIGHT_DOWNLOAD_HOST JFROG_USER JFROG_LOGIN_HOSTS
+shell_quote = '$(subst $(squote),'\'',$(1))'
+ifneq ($(filter docker-%,$(MAKECMDGOALS)),)
+$(foreach name,$(MIRROR_BUILD_ARGS) JFROG_TOKEN_FILE,$(if $(filter command,$(origin $(name))),$(error $(name)= is not an image build setting; use APEXLOAD_BUILD_$(name)=)))
+endif
 DOCKER_MIRROR_ARGS = \
-	$(if $(BASE_REGISTRY),--build-arg 'BASE_REGISTRY=$(subst $(squote),'\'',$(BASE_REGISTRY))',) \
-	$(if $(GOPROXY),--build-arg 'GOPROXY=$(subst $(squote),'\'',$(GOPROXY))',) \
-	$(if $(GOSUMDB),--build-arg 'GOSUMDB=$(subst $(squote),'\'',$(GOSUMDB))',) \
-	$(if $(NPM_CONFIG_REGISTRY),--build-arg 'NPM_CONFIG_REGISTRY=$(subst $(squote),'\'',$(NPM_CONFIG_REGISTRY))',) \
-	$(if $(APK_MIRROR),--build-arg 'APK_MIRROR=$(subst $(squote),'\'',$(APK_MIRROR))',) \
-	$(if $(APT_MIRROR),--build-arg 'APT_MIRROR=$(subst $(squote),'\'',$(APT_MIRROR))',) \
-	$(if $(APT_SECURITY_MIRROR),--build-arg 'APT_SECURITY_MIRROR=$(subst $(squote),'\'',$(APT_SECURITY_MIRROR))',) \
-	$(if $(PLAYWRIGHT_DOWNLOAD_HOST),--build-arg 'PLAYWRIGHT_DOWNLOAD_HOST=$(subst $(squote),'\'',$(PLAYWRIGHT_DOWNLOAD_HOST))',) \
-	$(if $(JFROG_USER),--build-arg 'JFROG_USER=$(subst $(squote),'\'',$(JFROG_USER))',) \
-	$(if $(JFROG_TOKEN_FILE),--secret 'id=jfrog_token$(comma)src=$(subst $(squote),'\'',$(JFROG_TOKEN_FILE))',)
+	$(foreach name,$(MIRROR_BUILD_ARGS),$(if $(APEXLOAD_BUILD_$(name)),--build-arg $(call shell_quote,$(name)=$(APEXLOAD_BUILD_$(name))))) \
+	$(if $(APEXLOAD_BUILD_JFROG_TOKEN_FILE),--secret $(call shell_quote,id=jfrog_token$(comma)src=$(APEXLOAD_BUILD_JFROG_TOKEN_FILE))) \
+	$(if $(APEXLOAD_BUILD_ARTIFACTORY_CA_FILE),--secret $(call shell_quote,id=artifactory_ca$(comma)src=$(APEXLOAD_BUILD_ARTIFACTORY_CA_FILE)))
+# A development version carries semver build metadata ("+commit"), which an image
+# tag cannot contain.
+IMAGE_TAG = $(subst +,-,$(VERSION))
+IMAGE_BUILD_ARGS = $(DOCKER_MIRROR_ARGS) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME)
 
 docker-generator:
-	docker build $(DOCKER_MIRROR_ARGS) --build-arg BINARY=generator --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-generator:$(VERSION) -f Dockerfile .
+	docker build $(IMAGE_BUILD_ARGS) --build-arg BINARY=generator -t apexload-generator:$(IMAGE_TAG) -f Dockerfile .
 
 docker-controller:
-	docker build $(DOCKER_MIRROR_ARGS) --build-arg BINARY=controller --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-controller:$(VERSION) -f Dockerfile.controller .
+	docker build $(IMAGE_BUILD_ARGS) --build-arg BINARY=controller -t apexload-controller:$(IMAGE_TAG) -f Dockerfile.controller .
 
 docker-browser-generator:
-	docker build $(DOCKER_MIRROR_ARGS) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-browser-generator:$(VERSION) -f Dockerfile.browser-generator .
+	docker build $(IMAGE_BUILD_ARGS) -t apexload-browser-generator:$(IMAGE_TAG) -f Dockerfile.browser-generator .
 
 docker-java-vuser-runner:
-	docker build $(DOCKER_MIRROR_ARGS) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t apexload-java-vuser-runner:$(VERSION) -f runners/java_vuser/Dockerfile .
+	docker build $(IMAGE_BUILD_ARGS) -t apexload-java-vuser-runner:$(IMAGE_TAG) -f runners/java_vuser/Dockerfile .
+
+# compose.mirror.yaml joins only when a mirror setting is given. Naming files
+# turns off Compose's own lookup of an override file, so that is named too.
+MIRROR_COMPOSE = $(if $(strip $(DOCKER_MIRROR_ARGS)),-f compose.mirror.yaml)
+COMPOSE_OVERRIDE = $(firstword $(wildcard compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml))
 
 docker-local-up:
-	docker compose up --build -d
+	docker compose $(if $(MIRROR_COMPOSE),-f compose.yaml $(MIRROR_COMPOSE) $(addprefix -f ,$(COMPOSE_OVERRIDE)) )up --build -d
 
 docker-local-down:
 	docker compose down
@@ -192,7 +203,7 @@ docker-local-logs:
 	docker compose logs -f controller prometheus
 
 docker-local-data-up:
-	docker compose -f compose.yaml -f deployments/docker/compose.data-platform.yaml up --build -d
+	docker compose -f compose.yaml $(if $(MIRROR_COMPOSE),$(MIRROR_COMPOSE) )-f deployments/docker/compose.data-platform.yaml up --build -d
 
 docker-local-data-down:
 	docker compose -f compose.yaml -f deployments/docker/compose.data-platform.yaml down
@@ -209,10 +220,10 @@ docker-local-prometheus-check:
 # .github/workflows/release.yml and .github/workflows/publish-onprem.yml.
 docker-push: docker-controller docker-generator
 	test -n "$(REGISTRY)" || (echo "REGISTRY is required, e.g. make docker-push REGISTRY=registry.example.internal/apexload" && exit 1)
-	docker tag apexload-controller:$(VERSION) $(REGISTRY)/apexload-controller:$(VERSION)
-	docker tag apexload-generator:$(VERSION) $(REGISTRY)/apexload-generator:$(VERSION)
-	docker push $(REGISTRY)/apexload-controller:$(VERSION)
-	docker push $(REGISTRY)/apexload-generator:$(VERSION)
+	docker tag apexload-controller:$(IMAGE_TAG) $(REGISTRY)/apexload-controller:$(IMAGE_TAG)
+	docker tag apexload-generator:$(IMAGE_TAG) $(REGISTRY)/apexload-generator:$(IMAGE_TAG)
+	docker push $(REGISTRY)/apexload-controller:$(IMAGE_TAG)
+	docker push $(REGISTRY)/apexload-generator:$(IMAGE_TAG)
 
 k8s-onprem-apply:
 	kubectl apply -k deployments/k8s/onprem
@@ -226,14 +237,28 @@ k8s-onprem-status:
 k8s-onprem-delete:
 	kubectl delete -k deployments/k8s/onprem --ignore-not-found=true
 
-# Build in ACR and tag for AKS. Usage: make docker-push-acr ACR_NAME=myregistry
+# Build the AKS images here with BuildKit and push them to ACR. Usage:
+#   make docker-push-acr ACR_NAME=myregistry
+# `az acr build` cannot build these Dockerfiles: it does not use BuildKit and
+# rejects RUN --mount. A registry without public access works when this machine
+# is inside its network. The login comes first, so a missing permission shows
+# before the long builds. AKS node pools and release images are linux/amd64.
+# az stores the login under the lower-case server name.
+ACR_LOGIN_SERVER ?= $(shell printf %s $(call shell_quote,$(ACR_NAME)) | tr A-Z a-z).azurecr.io
+ACR_PLATFORM ?= linux/amd64
 docker-push-acr:
-	test -n "$(ACR_NAME)" || (echo "ACR_NAME is required, e.g. make docker-push-acr ACR_NAME=myregistry" && exit 1)
-	az acr build --registry $(ACR_NAME) --image apexload-controller:$(VERSION) --build-arg BINARY=controller --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) --file Dockerfile.controller .
-	az acr build --registry $(ACR_NAME) --image apexload-generator:$(VERSION) --build-arg BINARY=generator --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) --file Dockerfile .
+	@test -n "$(ACR_NAME)" || { echo "ACR_NAME is required, e.g. make docker-push-acr ACR_NAME=myregistry" >&2; exit 1; }
+	@command -v docker >/dev/null || { echo "docker is required: this target builds the images on this machine" >&2; exit 1; }
+	@docker buildx version >/dev/null 2>&1 || { echo "docker buildx is required: the Dockerfiles use BuildKit RUN --mount" >&2; exit 1; }
+	@command -v az >/dev/null || { echo "the Azure CLI (az) is required to log in to $(ACR_NAME)" >&2; exit 1; }
+	az acr login --name $(ACR_NAME)
+	docker buildx build --platform $(ACR_PLATFORM) --load $(IMAGE_BUILD_ARGS) --build-arg BINARY=controller -t $(ACR_LOGIN_SERVER)/apexload-controller:$(IMAGE_TAG) -f Dockerfile.controller .
+	docker buildx build --platform $(ACR_PLATFORM) --load $(IMAGE_BUILD_ARGS) --build-arg BINARY=generator -t $(ACR_LOGIN_SERVER)/apexload-generator:$(IMAGE_TAG) -f Dockerfile .
+	docker push $(ACR_LOGIN_SERVER)/apexload-controller:$(IMAGE_TAG)
+	docker push $(ACR_LOGIN_SERVER)/apexload-generator:$(IMAGE_TAG)
 
 k8s-aks-render:
-	./scripts/render-aks-manifests.sh --output "$(AKS_RENDERED_MANIFEST)" --image-tag "$(VERSION)"
+	./scripts/render-aks-manifests.sh --output "$(AKS_RENDERED_MANIFEST)" --image-tag "$(IMAGE_TAG)"
 
 k8s-aks-apply: k8s-aks-render
 	kubectl apply -f "$(AKS_RENDERED_MANIFEST)"
@@ -245,7 +270,7 @@ k8s-aks-delete:
 	kubectl delete -k deployments/k8s/aks --ignore-not-found=true
 
 k8s-eks-render:
-	./scripts/render-eks-manifests.sh --output "$(EKS_RENDERED_MANIFEST)" --image-tag "$(VERSION)"
+	./scripts/render-eks-manifests.sh --output "$(EKS_RENDERED_MANIFEST)" --image-tag "$(IMAGE_TAG)"
 
 k8s-eks-apply: k8s-eks-render
 	kubectl apply -f "$(EKS_RENDERED_MANIFEST)"

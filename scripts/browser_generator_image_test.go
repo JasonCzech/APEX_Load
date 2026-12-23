@@ -37,7 +37,7 @@ func TestBrowserImagesRunPlaywrightChromium(t *testing.T) {
 			"node /opt/playwright-driver/package/cli.js install --with-deps chromium",
 			"chmod -R a+rX /ms-playwright",
 			"apt-get purge -y --auto-remove xvfb xserver-common",
-			"apt-get -o Acquire::https::CaInfo=/tmp/bootstrap-ca.crt upgrade -y --no-install-recommends",
+			"mirror apt-get upgrade -y --no-install-recommends",
 			"ARG PLAYWRIGHT_DOWNLOAD_HOST",
 			"USER 65532:65532",
 		} {
@@ -60,6 +60,13 @@ func TestBrowserImagesRunPlaywrightChromium(t *testing.T) {
 	ci := read(".github/workflows/ci.yml")
 	if !strings.Contains(ci, "dockerfile: Dockerfile.browser-generator") || !strings.Contains(ci, `scripts/ci/browser-generator-smoke.sh "${IMAGE}"`) {
 		t.Error("CI must build and smoke-test the browser generator image")
+	}
+	// The shipped controller builds from its own Dockerfile, not the plain one.
+	if !strings.Contains(ci, "- binary: controller\n            profile: standard\n            variant: -native\n            dockerfile: Dockerfile.controller\n") {
+		t.Error("CI must build and smoke-test Dockerfile.controller")
+	}
+	if strings.Count(ci, "sbom-${{ matrix.binary }}-${{ matrix.profile }}${{ matrix.variant }}") != 3 {
+		t.Error("the two standard controller images need distinct artifact names")
 	}
 	smoke := read("scripts/ci/browser-generator-smoke.sh")
 	for _, required := range []string{"--read-only", "--cap-drop ALL", "--user 65532:65532", "browsers.json", "chromium.launch"} {

@@ -26,7 +26,7 @@ func TestAlpineBaseImagePinsAgree(t *testing.T) {
 	}{
 		{"../compose.yaml", `(?m)^  bruno-artifacts-init:\r?\n    image: (\S+)\r?$`, 1},
 		{"multiproject/stack.py", `(?m)^\s*'MP_INIT_IMAGE': '([^']+)',`, 1},
-		{"../deployments/docker/ha-lab/tools/Dockerfile", `(?m)^FROM (alpine:\S+)`, 1},
+		{"../deployments/docker/ha-lab/tools/Dockerfile", `(?m)^FROM \$\{BASE_REGISTRY\}/(alpine:\S+)`, 1},
 		{"../runners/java_vuser/Dockerfile", `(?m)^FROM (?:\$\{BASE_REGISTRY\}/)?(alpine:\S+)`, 2},
 		{"../runners/java_vuser/Dockerfile.supervisor", `(?m)^FROM (?:\$\{BASE_REGISTRY\}/)?(alpine:\S+)`, 2},
 	} {

@@ -757,15 +757,18 @@ environment proxy.
 | **AKS system & bootstrap images** | Pull directly from `mcr.microsoft.com` (required with `userDefinedRouting`, the confirmed topology), or run a **network-isolated cluster** (outbound type `none`, or `block` in preview) with an **ACR Artifact Cache** (`bootstrap_profile.artifact_source=Cache`, with `container_registry_id` pointing to the private ACR). Microsoft does not list JFrog as a supported upstream for ACR cache rules. | **Not available.** Microsoft documents only MCR and a private ACR as sources for node bootstrap and system images. |
 | **APEX Load app images** (`controller`, `generator`, `browser-generator`, `java-vuser-runner`) | Push/import into private ACR (Premium + PE). Kubelet uses managed identity (`AcrPull`) with no pull secrets. | Mirror published digest-pinned images to JFrog (or build in-house from source) and configure `imagePullSecrets` on ServiceAccounts and pod specs. |
 
-For in-house builds behind Artifactory (see `deployments/ARTIFACTORY_BUILDS.md`),
-use `BASE_REGISTRY`, `GOPROXY`, `GOSUMDB`, `NPM_CONFIG_REGISTRY`, `APK_MIRROR`,
-`APT_MIRROR`, `APT_SECURITY_MIRROR`, `PLAYWRIGHT_DOWNLOAD_HOST`, `JFROG_USER`,
-and BuildKit `--secret id=jfrog_token`, keeping immutable base-image
-`@sha256:...` digests intact. Playwright's Node installer ignores
+For in-house builds behind Artifactory, set the `APEXLOAD_BUILD_*` make
+variables described in `deployments/ARTIFACTORY_BUILDS.md`. They cover the
+base-image registry, the Go, npm, apk, apt and Playwright mirrors, the token
+(BuildKit secret `jfrog_token`), the hosts that may receive it
+(`JFROG_LOGIN_HOSTS`), and a private CA for the mirror (BuildKit secret
+`artifactory_ca`). Keep the immutable base-image `@sha256:...` digests
+intact. Playwright's Node installer ignores
 `--secret id=jfrog_token`, `.netrc`, and `auth.conf.d`, so
 `PLAYWRIGHT_DOWNLOAD_HOST` must allow unauthenticated access or sit behind an
-auth-injecting proxy (on the Alpine generator image `PLAYWRIGHT_DOWNLOAD_HOST`
-is accepted as a no-op).
+auth-injecting proxy. Only the controller and browser-generator images use
+it. Set `APEXLOAD_BUILD_JFROG_LOGIN_HOSTS` whenever you pass a token, so that
+only the hosts you name can receive it.
 
 ---
 

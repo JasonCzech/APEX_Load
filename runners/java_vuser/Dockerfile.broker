@@ -6,109 +6,14 @@ FROM ${BASE_REGISTRY}/golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1
 ARG GOPROXY=https://proxy.golang.org,direct
 ARG GOSUMDB=sum.golang.org
 ARG JFROG_USER=token
+ARG JFROG_LOGIN_HOSTS=""
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY third_party/playwright-go/ ./third_party/playwright-go/
-RUN --mount=type=secret,id=jfrog_token \
-	set -eu; \
-	case "${GOPROXY}" in \
-		*[[:space:]]*) echo "GOPROXY must not contain whitespace" >&2; exit 2 ;; \
-	esac; \
-	old_ifs="${IFS}"; \
-	IFS=',|'; \
-	set -f; \
-	for entry in ${GOPROXY}; do \
-		case "${entry}" in \
-			*://*) ;; \
-			*) continue ;; \
-		esac; \
-		scheme="$(printf '%s' "${entry%%://*}" | tr '[:upper:]' '[:lower:]')"; \
-		case "${scheme}" in \
-			http|https) ;; \
-			*) continue ;; \
-		esac; \
-		authority_raw="${entry#*://}"; \
-		authority_raw="${authority_raw%%/*}"; authority_raw="${authority_raw%%\?*}"; authority_raw="${authority_raw%%#*}"; \
-		if [ -z "${authority_raw}" ]; then \
-			echo "GOPROXY URL must include a non-empty host" >&2; exit 2; \
-		fi; \
-		case "${authority_raw}" in \
-			*@*) echo "GOPROXY must not contain embedded credentials; use --secret id=jfrog_token" >&2; exit 2 ;; \
-		esac; \
-	done; \
-	set +f; \
-	IFS="${old_ifs}"; \
-	netrc="$(mktemp /tmp/jfrog-netrc.XXXXXX)"; \
-	chmod 600 "${netrc}"; \
-	trap 'rm -f "${netrc}"' EXIT; \
-	tok=""; \
-	if [ -f /run/secrets/jfrog_token ]; then \
-		cr="$(printf '\r')"; \
-		tok="$(cat /run/secrets/jfrog_token)"; \
-		while :; do case "${tok}" in *"${cr}") tok="${tok%"${cr}"}" ;; *) break ;; esac; done; \
-	fi; \
-	if [ -n "${tok}" ]; then \
-		if [ -z "${JFROG_USER}" ]; then \
-			echo "JFROG_USER must not be empty for .netrc" >&2; exit 2; \
-		fi; \
-		case "${JFROG_USER}" in \
-			*[[:space:]]*) echo "JFROG_USER must not contain whitespace for .netrc" >&2; exit 2 ;; \
-		esac; \
-		case "${tok}" in \
-			*[[:space:]]*) echo "jfrog_token must not contain whitespace for .netrc" >&2; exit 2 ;; \
-		esac; \
-		seen=" "; \
-		old_ifs="${IFS}"; \
-		IFS=',|'; \
-		set -f; \
-		for entry in ${GOPROXY}; do \
-			case "${entry}" in \
-				*://*) ;; \
-				*) continue ;; \
-			esac; \
-			scheme="$(printf '%s' "${entry%%://*}" | tr '[:upper:]' '[:lower:]')"; \
-			case "${scheme}" in \
-				http|https) ;; \
-				*) continue ;; \
-			esac; \
-			authority="${entry#*://}"; \
-			authority="${authority%%/*}"; authority="${authority%%\?*}"; authority="${authority%%#*}"; \
-			authority="$(printf '%s' "${authority}" | tr '[:upper:]' '[:lower:]')"; \
-			case "${authority}" in \
-				\[*\]:*) host="${authority#\[}"; host="${host%%\]*}"; port="${authority#*\]:}"; auth_norm="[${host}]:${port}" ;; \
-				\[*\]) host="${authority#\[}"; host="${host%%\]*}"; port=""; auth_norm="[${host}]" ;; \
-				*:*) host="${authority%%:*}"; port="${authority#*:}"; auth_norm="${host}:${port}" ;; \
-				*) host="${authority}"; port=""; auth_norm="${host}" ;; \
-			esac; \
-			while :; do case "${host}" in *.) host="${host%.}" ;; *) break ;; esac; done; \
-			if [ -n "${port}" ]; then \
-				case "${auth_norm}" in \[*) auth_norm="[${host}]:${port}" ;; *) auth_norm="${host}:${port}" ;; esac; \
-			else \
-				case "${auth_norm}" in \[*) auth_norm="[${host}]" ;; *) auth_norm="${host}" ;; esac; \
-			fi; \
-			case "${auth_norm}${host}" in \
-				*[[:space:]]*) echo "GOPROXY authority must not contain whitespace for .netrc" >&2; exit 2 ;; \
-			esac; \
-			case "${host}" in \
-				""|direct|off|proxy.golang.org|sum.golang.org) continue ;; \
-			esac; \
-			if [ "${scheme}" = "http" ]; then \
-				echo "authenticated GOPROXY must use https://" >&2; exit 2; \
-			fi; \
-			case "${seen}" in \
-				*" ${auth_norm} "*) continue ;; \
-			esac; \
-			seen="${seen}${auth_norm} "; \
-			printf 'machine %s login %s password %s\n' "${auth_norm}" "${JFROG_USER}" "${tok}" >> "${netrc}"; \
-		done; \
-		set +f; \
-		IFS="${old_ifs}"; \
-	fi; \
-	if [ -s "${netrc}" ]; then \
-		GOPROXY="${GOPROXY}" GOSUMDB="${GOSUMDB}" NETRC="${netrc}" go mod download; \
-	else \
-		GOPROXY="${GOPROXY}" GOSUMDB="${GOSUMDB}" go mod download; \
-	fi
+RUN --mount=type=bind,source=scripts/docker,target=/run/apexload-build,ro \
+	--mount=type=secret,id=jfrog_token \
+	--mount=type=secret,id=artifactory_ca \
+	sh /run/apexload-build/mirror.sh go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
     -o /apexload-java-host-broker ./cmd/apexload-java-host-broker
